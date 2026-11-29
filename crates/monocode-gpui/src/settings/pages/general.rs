@@ -181,6 +181,64 @@ impl SettingsView {
                 |this, v, cx| this.update(cx, |p| p.set_terminal_placement(v)),
             )],
         ));
+        let clone_dir_label = p
+            .default_clone_dir
+            .as_deref()
+            .filter(|dir| !dir.trim().is_empty())
+            .map(|dir| format!("Cloned repositories default to {dir}."))
+            .unwrap_or_else(|| {
+                "Where repositories cloned from Git are saved. Automatic uses your existing projects folder."
+                    .into()
+            });
+        let has_clone_dir = p
+            .default_clone_dir
+            .as_deref()
+            .is_some_and(|dir| !dir.trim().is_empty());
+        workspace.push(self.row(
+            Some("default-clone-dir"),
+            false,
+            "Default clone folder",
+            Some(clone_dir_label.into()),
+            vec![
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(has_clone_dir, |d| {
+                        d.child(
+                            secondary_button("reset-default-clone-dir", "Automatic", false, false)
+                                .child("Automatic")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.update(cx, |p| p.default_clone_dir = None);
+                                })),
+                        )
+                    })
+                    .child(
+                        secondary_button("choose-default-clone-dir", "Choose…", false, false)
+                            .child("Choose…")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+                                    files: false,
+                                    directories: true,
+                                    multiple: false,
+                                    prompt: Some("Choose default clone folder".into()),
+                                });
+                                cx.spawn(async move |this, cx| {
+                                    if let Ok(Ok(Some(paths))) = picker.await
+                                        && let Some(path) = paths.first()
+                                    {
+                                        let dir = path.to_string_lossy().into_owned();
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.update(cx, |p| p.default_clone_dir = Some(dir));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })),
+                    )
+                    .into_any_element(),
+            ],
+        ));
         if cfg!(target_os = "windows") {
             workspace.push(self.row(
                 Some("close-to-tray"),

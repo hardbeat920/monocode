@@ -58,6 +58,7 @@ fn command(binding: &KeyBinding) -> Option<&'static str> {
         "workspace::FocusSearch" => "App: Search",
         "workspace::FocusPrompt" => "App: Focus Prompt",
         "workspace::OpenProject" => "App: Open Project",
+        "workspace::CloneProject" => "App: Clone Repository",
         "workspace::ToggleSidebar" => "App: Toggle Sidebar",
         "workspace::ToggleRightPanel" => "App: Toggle Session Sidebar",
         "workspace::SwitchModel" => "App: Switch Model",

@@ -1428,6 +1428,7 @@ pub(crate) enum ProjectPicked {
     Project(String),
     Mono(String),
     New,
+    Clone(Option<String>),
     Remote,
 }
 
@@ -1448,6 +1449,7 @@ pub(crate) struct ProjectPicker {
     active_mono: Option<String>,
     current: String,
     active: usize,
+    allow_clone: bool,
     allow_remote: bool,
     search: Entity<input::Input>,
     _changed: Subscription,
@@ -1472,6 +1474,7 @@ impl ProjectPicker {
             active_mono: None,
             current: current.into(),
             active: 0,
+            allow_clone: false,
             allow_remote: false,
             search,
             _changed: changed,
@@ -1479,6 +1482,10 @@ impl ProjectPicker {
     }
     pub(crate) fn search_focus(&self, cx: &gpui::App) -> FocusHandle {
         self.search.focus_handle(cx)
+    }
+    pub(crate) fn allow_clone(mut self) -> Self {
+        self.allow_clone = true;
+        self
     }
     pub(crate) fn allow_remote(mut self) -> Self {
         self.allow_remote = true;
@@ -1534,8 +1541,24 @@ impl ProjectPicker {
             .cloned()
             .collect()
     }
+    fn clone_suggestion(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(String, monocode_core::git::clone::CloneSource)> {
+        if !self.allow_clone {
+            return None;
+        }
+        let query = self.search.read(cx).content.trim();
+        let source = monocode_core::git::clone::parse_clone_source(
+            query,
+            monocode_core::git::clone::GitProtocol::Https,
+        )
+        .ok()?;
+        Some((query.to_owned(), source))
+    }
     fn step(&mut self, direction: isize, cx: &mut Context<Self>) {
-        let count = self.matching_monos(cx).len() + self.matches(cx).len();
+        let clone_count = usize::from(self.clone_suggestion(cx).is_some());
+        let count = self.matching_monos(cx).len() + self.matches(cx).len() + clone_count;
         if count > 0 {
             self.active = (self.active as isize + direction).clamp(0, count as isize - 1) as usize;
             cx.notify();
@@ -1545,12 +1568,18 @@ impl ProjectPicker {
         let monos = self.matching_monos(cx);
         if let Some(mono) = monos.get(ix) {
             cx.emit(ProjectPicked::Mono(mono.id.clone()));
-        } else if let Some(path) = self
-            .matches(cx)
-            .into_iter()
-            .nth(ix.saturating_sub(monos.len()))
+            return;
+        }
+        let matches = self.matches(cx);
+        let project_ix = ix.saturating_sub(monos.len());
+        if let Some(path) = matches.get(project_ix) {
+            cx.emit(ProjectPicked::Project(path.clone()));
+            return;
+        }
+        if project_ix == matches.len()
+            && let Some((raw, _)) = self.clone_suggestion(cx)
         {
-            cx.emit(ProjectPicked::Project(path));
+            cx.emit(ProjectPicked::Clone(Some(raw)));
         }
     }
 }
@@ -1727,6 +1756,67 @@ impl Render for ProjectPicker {
                 .on_click(cx.listener(move |this, _, _, cx| this.pick(ix, cx)))
                 .into_any()
         }));
+        if let Some((_, source)) = self.clone_suggestion(cx) {
+            let ix = rows.len();
+            let active = self.active == ix;
+            let label = format!("Clone {}…", source.display_name);
+            rows.push(
+                div()
+                    .id("project-picker-clone-suggestion")
+                    .debug_selector(|| "project-picker-clone-suggestion".into())
+                    .role(Role::ListBoxOption)
+                    .aria_label(label.clone())
+                    .aria_selected(active)
+                    .cursor_pointer()
+                    .flex_shrink_0()
+                    .h(px(36.))
+                    .px(px(10.))
+                    .gap(px(10.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .text_color(content(if active { 1. } else { 0.8 }))
+                    .when(active, |d| d.bg(content(0.1)))
+                    .when(!active, |d| {
+                        d.hover(|s| s.bg(content(0.05)).text_color(content(1.)))
+                    })
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("git-branch", 14.).text_color(content(0.75))),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .when_some(source.host, |d, host| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(content(0.4))
+                                .child(host),
+                        )
+                    })
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.active = ix;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick(ix, cx)))
+                    .into_any_element(),
+            );
+        }
         let empty = rows.is_empty();
         div()
             .id("project-picker")
@@ -1831,6 +1921,30 @@ impl Render for ProjectPicker {
                             .child("New project")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectPicked::New))),
                     )
+                    .when(self.allow_clone, |d| {
+                        d.child(
+                            div()
+                                .id("project-clone")
+                                .debug_selector(|| "project-picker-clone".into())
+                                .role(Role::Button)
+                                .aria_label("Clone from Git")
+                                .cursor_pointer()
+                                .h(px(36.))
+                                .px(px(10.))
+                                .gap(px(10.))
+                                .rounded(px(8.))
+                                .flex()
+                                .items_center()
+                                .text_size(px(13.))
+                                .text_color(content(0.75))
+                                .hover(|s| s.bg(content(0.08)).text_color(content(1.)))
+                                .child(icon("git-branch", 16.).text_color(content(0.75)))
+                                .child("Clone from Git…")
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(ProjectPicked::Clone(None))),
+                                ),
+                        )
+                    })
                     .when(self.allow_remote, |d| {
                         d.child(
                             div()

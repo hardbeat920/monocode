@@ -108,6 +108,7 @@ fn original_project_plus_offers_local_and_remote_folders(cx: &mut TestAppContext
         "the plus opens a menu before choosing a folder source"
     );
     assert!(visual.debug_bounds("menu-action-open-project").is_some());
+    assert!(visual.debug_bounds("menu-action-clone-project").is_some());
     assert!(
         visual
             .debug_bounds("menu-action-open-remote-project")
@@ -121,6 +122,16 @@ fn original_project_plus_offers_local_and_remote_folders(cx: &mut TestAppContext
         None
     });
     visual.run_until_parked();
+    click("rail-open-project", visual);
+    click("menu-action-clone-project", visual);
+    assert!(visual.debug_bounds("clone-project-picker").is_some());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    window
+        .read_with(visual, |shell, _| {
+            assert!(shell.clone_project_picker.is_none());
+        })
+        .unwrap();
     click("rail-open-project", visual);
     click("menu-action-open-remote-project", visual);
     assert!(visual.debug_bounds("remote-project-picker").is_some());

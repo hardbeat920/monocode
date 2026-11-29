@@ -31,6 +31,8 @@ pub(crate) struct Preferences {
     /// Terminal tab) or "title" (their own title bar tabs). Empty falls back
     /// to `terminal_in_panel`.
     pub terminal_placement: String,
+    /// Optional default parent folder for repositories cloned from Git.
+    pub default_clone_dir: Option<String>,
     // Appearance
     pub theme: String,
     pub wayland_window_decorations: bool,
@@ -130,6 +132,7 @@ impl Default for Preferences {
             action_opens_terminal: true,
             terminal_in_panel: false,
             terminal_placement: String::new(),
+            default_clone_dir: None,
             theme: "dark".into(),
             wayland_window_decorations: true,
             workspace_theme: "default".into(),

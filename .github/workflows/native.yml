@@ -8,6 +8,7 @@ on:
     paths:
       - 'crates/monocode-core/**'
       - 'crates/monocode-gpui/**'
+      - 'crates/git-clone/**'
       - 'crates/mobile-link/**'
       - 'vendor/gpui-pre*/**'
       - 'scripts/*native*'

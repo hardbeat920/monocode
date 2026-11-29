@@ -267,6 +267,12 @@ pub(crate) const INDEX: &[(&str, Section, &str, &str)] = &[
         "terminal placement dock bottom side right panel title bar tab shell focused layout",
     ),
     (
+        "default-clone-dir",
+        Section::General,
+        "Default clone folder",
+        "git clone repository url folder directory destination path",
+    ),
+    (
         "file-tabs",
         Section::General,
         "File tabs",

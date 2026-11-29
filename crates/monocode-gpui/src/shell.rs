@@ -7,6 +7,7 @@ mod classic_sidebar;
 #[cfg(test)]
 mod classic_surface_tests;
 mod classic_surfaces;
+mod clone_project;
 mod file_panes;
 mod github_star;
 mod idle_agents;
@@ -97,6 +98,7 @@ actions!(
         NewCodex,
         NewClaude,
         OpenProject,
+        CloneProject,
         CloseTab,
         CloseAllTabs,
         ArchiveSession,
@@ -661,6 +663,7 @@ pub(crate) struct Shell {
     tabs_frame: Entity<Chrome>,
     store: Database,
     remote: Arc<monocode_core::remote::Connections>,
+    clone_project_picker: Option<clone_project::Open>,
     remote_project_picker: Option<remote_projects::Open>,
     remote_refreshing: bool,
     remote_marks: HashMap<i64, (bool, bool)>,
@@ -1053,6 +1056,7 @@ impl Shell {
             tabs_frame,
             store,
             remote,
+            clone_project_picker: None,
             remote_project_picker: None,
             remote_refreshing: false,
             remote_marks: HashMap::new(),
@@ -5602,6 +5606,9 @@ impl Shell {
                     MenuAction::new("open-project", "Open folder…")
                         .icon("folder-add")
                         .into(),
+                    MenuAction::new("clone-project", "Clone from Git…")
+                        .icon("git-branch")
+                        .into(),
                     MenuAction::new("open-remote-project", "Open folder on a machine…")
                         .icon("globe")
                         .into(),
@@ -5633,6 +5640,7 @@ impl Shell {
                 let picker = cx.new(|cx| {
                     ProjectPicker::new(&self.workspace.projects, &self.workspace.project, cx)
                         .appearance(self.workspace.project_appearance.clone())
+                        .allow_clone()
                         .allow_remote()
                         .monos(monos, active, cx)
                 });
@@ -5651,6 +5659,10 @@ impl Shell {
                                 }
                             }
                             ProjectPicked::New => this.open_project(cx),
+                            ProjectPicked::Clone(prefill) => {
+                                this.open_clone_project(prefill.clone(), window, cx);
+                                return;
+                            }
                             ProjectPicked::Remote => {
                                 this.open_remote_project(window, cx);
                                 return;
@@ -5674,6 +5686,7 @@ impl Shell {
                 let picker = cx.new(|cx| {
                     ProjectPicker::new(&self.workspace.projects, &self.workspace.project, cx)
                         .appearance(self.workspace.project_appearance.clone())
+                        .allow_clone()
                         .allow_remote()
                 });
                 events.push(cx.subscribe_in(
@@ -5687,6 +5700,10 @@ impl Shell {
                             }
                             ProjectPicked::Project(_) | ProjectPicked::Mono(_) => {}
                             ProjectPicked::New => this.open_project(cx),
+                            ProjectPicked::Clone(prefill) => {
+                                this.open_clone_project(prefill.clone(), window, cx);
+                                return;
+                            }
                             ProjectPicked::Remote => {
                                 this.open_remote_project(window, cx);
                                 return;
@@ -5909,6 +5926,7 @@ impl Shell {
             MenuTarget::Folder(folder) => self.run_folder_menu(folder, action, window, cx),
             MenuTarget::ProjectRailAdd => match action {
                 "open-project" => self.open_project(cx),
+                "clone-project" => self.open_clone_project(None, window, cx),
                 "open-remote-project" => self.open_remote_project(window, cx),
                 _ => {}
             },
@@ -8942,6 +8960,9 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|this, _: &NewClaude, _, cx| this.create(Kind::Claude, cx)))
             .on_action(cx.listener(|this, _: &OpenProject, _, cx| this.open_project(cx)))
+            .on_action(cx.listener(|this, _: &CloneProject, window, cx| {
+                this.open_clone_project(None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 // A pinned tab stays put: ⌘W only closes what sits inside
                 // it, a dock terminal, a review file or one pane of a split.
@@ -9052,6 +9073,10 @@ impl Render for Shell {
                     return;
                 }
                 if this.cancel_classic_sidebar_tab(cx) {
+                    return;
+                }
+                if this.clone_project_picker.is_some() {
+                    this.dismiss_clone_project(window, cx);
                     return;
                 }
                 if this.remote_project_picker.is_some() {
@@ -9300,6 +9325,7 @@ impl Render for Shell {
             .children(self.quick_open_modal(window, cx))
             .children(self.search_modal(window, cx))
             .children(self.remote_project_modal(window, cx))
+            .children(self.clone_project_modal(window, cx))
             .children(self.notice_modals(window, cx))
             .children(self.folder_picker_popover(window, cx))
             .children(crate::accounts::get(cx))
