@@ -1087,10 +1087,11 @@ impl Input {
             let start = self.content[..ix].rfind('\n').map_or(0, |i| i + 1);
             let end = self.content[ix..]
                 .find('\n')
-                .map_or(self.content.len(), |i| ix + i);
+                .map_or(self.content.len(), |i| ix + i + 1);
             self.move_to(start, cx);
             self.select_to(end, cx);
         } else if e.click_count == 2 {
+            let ix = self.pointed_character(e.position, ix);
             let range = self
                 .content
                 .split_word_bound_indices()
@@ -1101,6 +1102,21 @@ impl Input {
             self.select_to(range.end, cx);
         } else {
             self.move_to(ix, cx)
+        }
+    }
+    /// The character under the pointer, given the caret stop nearest to it: the
+    /// right half of a character is nearer to the stop after it.
+    fn pointed_character(&self, p: Point<Pixels>, nearest: usize) -> usize {
+        let Some(bounds) = self.bounds.filter(|_| self.code.is_none()) else {
+            return nearest;
+        };
+        let p = p - bounds.origin + point(self.scroll_x, self.scroll_y);
+        let stop = self.position(nearest);
+        let on_stop_row = p.y >= stop.y && p.y < stop.y + self.line_height();
+        if (on_stop_row && p.x < stop.x) || nearest == self.content.len() {
+            self.prev(nearest)
+        } else {
+            nearest
         }
     }
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -2117,6 +2133,50 @@ mod native_input_tests {
                 assert_eq!(input.content.as_ref(), "hello world");
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn double_click_takes_the_word_under_the_pointer_and_triple_click_the_line_break(
+        cx: &mut TestAppContext,
+    ) {
+        let window = field(cx, false);
+        let input = window.root(cx).unwrap();
+        replace(window, "alpha beta\ngamma", cx);
+        // Clicks `across` of the way through the character at `at`, or past the line's end.
+        let click = |at: usize, across: f32, click_count: usize, cx: &mut TestAppContext| {
+            window
+                .update(cx, |i, w, cx| {
+                    let bounds = i.bounds.unwrap();
+                    let start = i.position(at);
+                    let end = i.position(i.next(at));
+                    let x = if across > 1. {
+                        bounds.size.width - px(2.)
+                    } else {
+                        start.x + (end.x - start.x) * across
+                    };
+                    let position = bounds.origin + point(x, start.y + i.line_height() / 2.);
+                    for click_count in 1..=click_count {
+                        i.mouse_down(
+                            &MouseDownEvent {
+                                position,
+                                click_count,
+                                ..Default::default()
+                            },
+                            w,
+                            cx,
+                        );
+                        i.end_drag();
+                    }
+                })
+                .unwrap();
+            selected(&input, cx)
+        };
+        assert_eq!(click(4, 0.25, 2, cx), "alpha");
+        assert_eq!(click(4, 0.75, 2, cx), "alpha");
+        assert_eq!(click(5, 0.75, 2, cx), " ");
+        assert_eq!(click(13, 2., 2, cx), "gamma");
+        assert_eq!(click(2, 0.5, 3, cx), "alpha beta\n");
+        assert_eq!(click(13, 0.5, 3, cx), "gamma");
     }
 
     #[gpui::test]
