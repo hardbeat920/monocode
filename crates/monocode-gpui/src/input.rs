@@ -640,7 +640,7 @@ impl Input {
             self.code_scroll(event, window, cx);
             return;
         }
-        if self.single_line {
+        if self.single_line || self.content.is_empty() {
             return;
         }
         let line_height = px(self.line_height);
@@ -1166,6 +1166,9 @@ impl Input {
         if self.code.is_some() {
             return self.code_max_scroll_y();
         }
+        if self.single_line || self.content.is_empty() {
+            return px(0.);
+        }
         let total = self
             .lines
             .iter()
@@ -1650,10 +1653,13 @@ impl Element for InputElement {
             base += line.len() + 1;
             y += line.size(line_height).height;
         }
-        // A line taller than its viewport cannot fit, so anchor its top to avoid oscillation.
-        let scroll_y = if i.manual_scroll {
+        // Empty placeholders and single-line fields never scroll vertically, and a line
+        // at least as tall as its viewport anchors its top to avoid oscillation.
+        let scroll_y = if placeholder || i.single_line {
+            px(0.)
+        } else if i.manual_scroll {
             i.scroll_y
-        } else if i.single_line || bounds.size.height < line_height || caret.y < i.scroll_y {
+        } else if bounds.size.height <= line_height || caret.y < i.scroll_y {
             caret.y
         } else if caret.y + line_height > i.scroll_y + bounds.size.height {
             caret.y + line_height - bounds.size.height
@@ -2417,6 +2423,54 @@ mod native_input_tests {
                 px(0.)
             );
         }
+    }
+
+    #[gpui::test]
+    fn composer_placeholder_stays_still_at_exact_line_height(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        window
+            .update(cx, |input, _, cx| {
+                input.height = LINE_HEIGHT;
+                cx.notify();
+            })
+            .unwrap();
+        for _ in 0..12 {
+            cx.refresh().unwrap();
+            assert_eq!(
+                window.update(cx, |input, _, _| input.scroll_y).unwrap(),
+                px(0.)
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn composer_placeholder_ignores_wheel_scroll_in_short_viewport(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        window
+            .update(cx, |input, _, cx| {
+                input.height = 20.;
+                cx.notify();
+            })
+            .unwrap();
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let position = window
+            .update(visual, |input, _, _| input.bounds.unwrap().center())
+            .unwrap();
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        visual.run_until_parked();
+        window
+            .update(visual, |input, _, _| {
+                assert!(!input.manual_scroll);
+                assert_eq!(input.scroll_y, px(0.));
+                assert_eq!(input.max_scroll_y(), px(0.));
+            })
+            .unwrap();
     }
 
     #[gpui::test]
