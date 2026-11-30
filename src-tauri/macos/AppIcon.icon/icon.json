@@ -1,10 +1,23 @@
 {
   "fill" : {
-    "solid" : "extended-srgb:0.00000,0.00000,0.00000,1.00000"
+    "solid" : "extended-srgb:0.30196,0.61569,0.96078,1.00000"
   },
   "groups" : [
     {
       "layers" : [
+        {
+          "blend-mode" : "normal",
+          "fill" : "none",
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "background.png",
+          "name" : "background",
+          "opacity" : 1,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [0, 0]
+          }
+        },
         {
           "blend-mode" : "normal",
           "fill" : "none",
