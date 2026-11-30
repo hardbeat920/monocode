@@ -683,7 +683,9 @@ pub(crate) fn run_with_client(
             next.provider_id = snapshot["session"]["providerSessionId"]
                 .as_str()
                 .map(str::to_owned);
-            next.model = snapshot["session"]["model"].as_str().map(str::to_owned);
+            next.model = snapshot["session"]["model"]
+                .as_str()
+                .map(|id| id.to_owned().into());
             (next.context, next.metrics) = accounting(&snapshot);
             let current_ids: HashSet<_> = current_approvals.iter().map(|a| a.id.clone()).collect();
             next.approvals_resolved = seen_approvals.difference(&current_ids).cloned().collect();

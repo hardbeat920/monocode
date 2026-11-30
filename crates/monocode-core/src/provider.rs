@@ -83,6 +83,12 @@ pub enum Event {
     SessionId(String),
     TurnId(String),
     Model(String),
+    /// The running model by its catalog id, with the effort the provider
+    /// reports as a separate option.
+    ModelConfigured {
+        model: String,
+        effort: Option<String>,
+    },
     Context {
         used: Option<u64>,
         window: Option<u64>,

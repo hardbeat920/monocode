@@ -33,7 +33,7 @@ use crate::{
         menu_popover, popover,
     },
     response_actions::{Request as ResponseRequest, Transfer},
-    runtime::{Database, locked, run_turn},
+    runtime::{Database, RunningModel, locked, run_turn},
     theme::*,
     transcript::TranscriptView,
 };
@@ -1314,30 +1314,8 @@ impl Conversation {
                             this.save_settings(cx);
                         }
                         if let Some(model) = update.model {
-                            turn_model_id = Some(model.clone());
-                            let name: SharedString = this
-                                .catalog
-                                .iter()
-                                .find(|entry| source_selected && entry.id == model)
-                                .map(|entry| {
-                                    let name = model_display_name(
-                                        Kind::from_id(&source_provider),
-                                        &entry.id,
-                                        &entry.name,
-                                    );
-                                    name.strip_prefix("Claude ")
-                                        .unwrap_or(&name)
-                                        .to_owned()
-                                        .into()
-                                })
-                                .unwrap_or_else(|| {
-                                    model_name(Kind::from_id(&source_provider), Some(&model))
-                                });
-                            if source_selected {
-                                this.resolved_model = Some(model);
-                            }
-                            this.transcript
-                                .update(cx, |v, _| v.identity(&source_provider, &name));
+                            turn_model_id = Some(model.id.clone());
+                            this.show_running_model(&source_provider, source_selected, model, cx);
                         }
                         if let Some(context) = update.context.filter(|_| source_selected) {
                             this.context = Some(context);
@@ -1544,6 +1522,37 @@ impl Conversation {
         .detach();
         cx.emit(SessionChanged);
         cx.notify();
+    }
+    /// Names the model the provider reports for the running turn.
+    fn show_running_model(
+        &mut self,
+        provider: &str,
+        source_selected: bool,
+        model: RunningModel,
+        cx: &mut Context<Self>,
+    ) {
+        let RunningModel { id, effort } = model;
+        let kind = Kind::from_id(provider);
+        let mut name: SharedString = self
+            .catalog
+            .iter()
+            .find(|entry| source_selected && entry.id == id)
+            .map(|entry| {
+                let name = model_display_name(kind, &entry.id, &entry.name);
+                name.strip_prefix("Claude ")
+                    .unwrap_or(&name)
+                    .to_owned()
+                    .into()
+            })
+            .unwrap_or_else(|| model_name(kind, Some(&id)));
+        if let Some(effort) = effort {
+            name = format!("{name} {}", effort_name(&effort)).into();
+        }
+        if source_selected {
+            self.resolved_model = Some(id);
+        }
+        self.transcript
+            .update(cx, |v, _| v.identity(provider, &name));
     }
     fn begin_turn(&mut self, cx: &mut Context<Self>) {
         self.submission_generation = self.submission_generation.wrapping_add(1);
@@ -4203,6 +4212,70 @@ mod menu_tests {
                     "unknown saved models must not inherit a different model's controls"
                 );
                 assert!(view.trigger_effort_label().is_none());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn running_models_show_their_catalog_name_and_reported_effort(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        window
+            .update(cx, |view, _, cx| {
+                let entry = |id: &str, name: &str| Model {
+                    alias_target: None,
+                    id: id.into(),
+                    name: name.into(),
+                    efforts: vec!["medium".into(), "high".into()],
+                    default_effort: Some("high".into()),
+                    fast: false,
+                    thinking: false,
+                    default: id == "gemini-3.8-flash",
+                    tiers: Vec::new(),
+                    controls: Vec::new(),
+                };
+                view.summary.provider = "antigravity".into();
+                view.model = None;
+                view.catalog = vec![
+                    entry("gemini-3.8-flash", "Gemini 3.8 Flash"),
+                    entry("gemini-4-neon", "Gemini 4 Neon"),
+                    entry("tuned-medium", "Tuned Medium"),
+                ];
+                view.begin_turn(cx);
+                let settings = view.settings.clone();
+                view.transcript.update(cx, |transcript, cx| {
+                    transcript.submit_prompt("Hello", &settings, cx)
+                });
+                let label = |view: &Conversation, cx: &gpui::App| {
+                    let transcript = view.transcript.read(cx);
+                    let turn = transcript.active_turn().unwrap();
+                    transcript.turns[&turn].model.clone()
+                };
+                for (id, effort, name) in [
+                    ("gemini-4-neon", Some("high"), "Gemini 4 Neon High"),
+                    ("gemini-4-neon", Some("medium"), "Gemini 4 Neon Medium"),
+                    ("tuned-medium", None, "Tuned Medium"),
+                    ("unlisted-high", None, "unlisted-high"),
+                ] {
+                    let model = RunningModel {
+                        id: id.into(),
+                        effort: effort.map(str::to_owned),
+                    };
+                    view.show_running_model("antigravity", true, model, cx);
+                    assert_eq!(label(view, cx), name);
+                    assert_eq!(view.resolved_model.as_deref(), Some(id));
+                    assert_eq!(
+                        view.model, None,
+                        "the report never becomes an explicit choice"
+                    );
+                }
+                let model = RunningModel::from("gemini-4-neon".to_owned());
+                view.show_running_model("antigravity", true, model, cx);
+                assert_eq!(label(view, cx), "Gemini 4 Neon");
+                assert_eq!(
+                    view.model_info().map(|model| model.name.as_str()),
+                    Some("Gemini 4 Neon"),
+                    "a default conversation keeps its running model's controls"
+                );
             })
             .unwrap();
     }
