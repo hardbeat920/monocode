@@ -7,6 +7,7 @@ mod color_picker;
 mod dashboard;
 mod files;
 mod filters;
+mod fleet;
 mod floating;
 mod host;
 mod html;
@@ -164,6 +165,17 @@ pub(crate) struct Monos {
     session_filter_anchor: AnchorSlot,
     app_results: HashMap<(i64, String), (String, Result<serde_json::Value, String>)>,
     app_pending: HashSet<(i64, String)>,
+    peer_turn_counts: HashMap<(String, u64), usize>,
+    pending_chat_configs: HashMap<String, PendingChatConfig>,
+    #[cfg(test)]
+    pub(super) pause_dispatch: bool,
+}
+
+#[derive(Default)]
+struct PendingChatConfig {
+    harness: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 impl EventEmitter<Changed> for Monos {}
 impl EventEmitter<TabOpened> for Monos {}
@@ -394,6 +406,10 @@ impl Monos {
             session_filter_anchor: AnchorSlot::default(),
             app_results: HashMap::new(),
             app_pending: HashSet::new(),
+            peer_turn_counts: HashMap::new(),
+            pending_chat_configs: HashMap::new(),
+            #[cfg(test)]
+            pause_dispatch: false,
         };
         if let Some(rx) = rx {
             this._bridge_task = Some(cx.spawn(async move |this, cx| {
@@ -679,6 +695,7 @@ impl Monos {
         };
         let store = self.store.clone();
         let prefs = self.prefs.clone();
+        let pending_cfg = self.pending_chat_configs.remove(id);
         let id = id.to_string();
         let work = cx.background_executor().spawn(async move {
             let db = locked(&store)?;
@@ -704,10 +721,12 @@ impl Monos {
             let home = std::env::var("HOME")
                 .or_else(|_| std::env::var("USERPROFILE"))
                 .unwrap_or_else(|_| ".".into());
-            let provider = prefs
-                .default_provider
+            let cfg = pending_cfg.unwrap_or_default();
+            let provider = cfg
+                .harness
                 .as_deref()
                 .and_then(Kind::parse)
+                .or_else(|| prefs.default_provider.as_deref().and_then(Kind::parse))
                 .unwrap_or(Kind::Codex);
             let mut summary = db.create(provider.id(), &home)?;
             summary.title = mono.label();
@@ -717,8 +736,10 @@ impl Monos {
             // this; existing Monos keep whatever effort they already have.
             let settings = Settings {
                 access: AccessMode::Auto,
-                model: prefs.default_models.get(provider.id()).cloned(),
-                effort: Some("low".into()),
+                model: cfg
+                    .model
+                    .or_else(|| prefs.default_models.get(provider.id()).cloned()),
+                effort: cfg.effort.or_else(|| Some("low".into())),
                 ..Default::default()
             };
             db.configure_agent(summary.id, provider.id(), &settings)?;
@@ -934,6 +955,7 @@ impl Monos {
                 internal,
                 error: None,
                 attachments,
+                ..Default::default()
             });
             self.save(cx);
             self.configure_chat(id, cx);
@@ -983,6 +1005,7 @@ impl Monos {
                 .unwrap_or_default();
             if !reports.is_empty() {
                 let mut failed = Vec::new();
+                let mut posted_card = false;
                 for report in reports {
                     if self.failed_reports.contains(id) {
                         failed.push(report);
@@ -1005,13 +1028,22 @@ impl Monos {
                     } else if let Some(body) = body {
                         let session = view.read(cx).summary.id;
                         cx.emit(NotificationPosted { session, body });
+                    } else if role == "mono-card" {
+                        posted_card = true;
                     }
                 }
                 if let Some(mono) = self.roster.get_mut(id) {
                     mono.pending_reports.extend(failed);
                 }
                 self.save(cx);
+                if posted_card {
+                    self.refresh_cards_for(id, cx);
+                }
             }
+        }
+        #[cfg(test)]
+        if self.pause_dispatch {
+            return;
         }
         let Some(view) = self.chats.get(id).cloned() else {
             return;
@@ -1055,19 +1087,30 @@ impl Monos {
         }
         if finished {
             if let Some(mut sent) = self.inflight.remove(id) {
+                let peer_request_id = sent.peer_request_id.clone();
                 let (ok, status) = self.chats[id].read(cx).external_outcome(cx);
+                let reply_body = self.chats[id].read(cx).notification_reply_body(cx);
                 if !ok && !status.starts_with("Stopped") {
                     if let Some(mono) = self.roster.get_mut(id) {
                         if let Some(queued) = mono.outbox.iter_mut().find(|m| m.id == sent.id) {
-                            queued.error = Some(status);
+                            queued.error = Some(status.clone());
                         } else {
                             sent.id = mono::new_id();
-                            sent.error = Some(status);
+                            sent.error = Some(status.clone());
                             mono.outbox.insert(0, sent);
                         }
                     }
                     self.save(cx);
                     self.configure_chat(id, cx);
+                }
+                if let Some(req_id) = peer_request_id {
+                    self.settle_peer_request(
+                        id,
+                        &req_id,
+                        ok,
+                        if ok { reply_body } else { status },
+                        cx,
+                    );
                 }
             }
             self.check_completions(cx);

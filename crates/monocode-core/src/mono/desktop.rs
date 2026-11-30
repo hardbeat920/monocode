@@ -292,6 +292,12 @@ mod tests {
             .unwrap();
         roster.get_mut("existing").unwrap().name = "Native rename".into();
         roster.get_mut("existing").unwrap().seen_rows = 42;
+        roster.get_mut("existing").unwrap().created_from_card = Some("card-1".into());
+        roster
+            .get_mut("existing")
+            .unwrap()
+            .card_outcomes
+            .insert("card-offer".into(), CardOutcome::Dismissed);
         roster.monos.retain(|m| m.id != "removed");
         let raw = serde_json::to_string(&roster).unwrap();
         let mut roster: Roster = serde_json::from_str(&raw).unwrap();
@@ -304,6 +310,11 @@ mod tests {
         assert_eq!(mono.mascot, "rocket");
         assert_eq!(mono.session_id, Some(51));
         assert_eq!(mono.seen_rows, 42);
+        assert_eq!(mono.created_from_card.as_deref(), Some("card-1"));
+        assert_eq!(
+            mono.card_outcomes.get("card-offer"),
+            Some(&CardOutcome::Dismissed)
+        );
         assert!(roster.get("removed").is_none());
         roster.merge_desktop(Vec::new()).unwrap();
         assert!(roster.monos.is_empty());

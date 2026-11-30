@@ -1,15 +1,16 @@
 //! Session-scoped local app access. Provider children inherit only their own
 //! capability; all requests are checked again against the Mono's project list.
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc,
+        mpsc,
     },
     time::Duration,
 };
@@ -34,11 +35,12 @@ artifacts.list {kind?,limit?,offset?}; artifacts.read {id}; artifacts.write {id?
 soul.read {}; soul.update {text,expectedHash}
 memory.read {topic?}; memory.search {query,since?}; memory.add {fact,topic?,until?}; memory.replace {find,fact,topic?,until?}; memory.remove {find,topic?}
 habits.list {}; habits.add {name,instructions,schedule:{kind,time?,minute?,dayOfWeek?}}; habits.update {id,name?,instructions?,schedule?,enabled?}; habits.run {id}; habits.remove {id}
-chat.card {type:"pr",repo?,number,note?} / {type:"session",sessionId,note?} / {type:"choices",options:[text]} / {type:"habit",name,instructions,schedule}
+monos.list {}; monos.propose {name?,purpose?,template?,soul?,projects?,mascot?,color?,harness?,model?,effort?,note?}; monos.ask {to,subject,body}; monos.handoff {to,subject,body,notifyOnComplete?}
+chat.card {type:"pr",repo?,number,note?} / {type:"session",sessionId,note?} / {type:"choices",question?,note?,multi?,options:[text | {label,detail?,recommended?}]} / {type:"habit",name,instructions,schedule,note?}
 Ordinary Operator sessions are visible in project history. Mono launches follow its Show started sessions preference. reveal defaults to false and controls navigation, not history visibility. placement right/down explicitly opens a split beside besideSessionId (or the caller).
 sessions.read returns up to three prose exchanges and nextBefore for older turns; pass that turn ID as before. maxChars (200-6000) caps each message; a longer one has nextCharOffset, so read on by repeating the call with that value as charOffset (without limit, charOffset reads only the latest exchange).
 notes.write requires body for a new note; existing notes accept title, body or tags independently.
-Artifacts, memory, soul, habits, cards and notifyOnComplete:true require a Mono.
+Artifacts, memory, soul, habits, cards, monos.* and notifyOnComplete:true require a Mono. Only the user can create a Mono; use monos.propose (templates: pr-review, release, triage).
 The CLI returns {ok,result,requestId}. Retry uncertain mutations with the same request ID and identical input.
 Assigned projects alone may be addressed. Credentials are provided in the environment; never print them.
 "#;
@@ -337,7 +339,7 @@ pub fn configure_codex(
 pub fn tool_definitions() -> Vec<Value> {
     vec![json!({
         "name": "app",
-        "description": format!("Run a MonoCode app action: sessions, worktrees, folders, notes, artifacts, soul, memory, habits and chat cards. Pass the action name and its JSON input. Retry an uncertain mutation with the same requestId and identical input.\n\n{HELP}"),
+        "description": format!("Run a MonoCode app action: sessions, worktrees, folders, notes, artifacts, soul, memory, habits, peer Monos (monos.*) and chat cards. Pass the action name and its JSON input. Retry an uncertain mutation with the same requestId and identical input.\n\n{HELP}"),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -496,10 +498,12 @@ mod capability_tests {
         let (server, rx) = Server::start().unwrap();
         let credential = server.environment(7)["MONOCODE_APP_TOKEN"].clone();
         assert_ne!(credential, server.environment(8)["MONOCODE_APP_TOKEN"]);
-        assert!(send(&server, 8, credential.clone())
-            .join()
-            .unwrap()
-            .is_none());
+        assert!(
+            send(&server, 8, credential.clone())
+                .join()
+                .unwrap()
+                .is_none()
+        );
         assert!(rx.try_recv().is_err());
         let request = send(&server, 7, credential);
         let deadline = std::time::Instant::now() + Duration::from_secs(3);

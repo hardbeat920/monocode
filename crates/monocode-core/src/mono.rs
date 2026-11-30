@@ -8,6 +8,7 @@ pub mod files;
 pub mod habits;
 pub mod heartbeat;
 pub mod memory;
+pub mod templates;
 pub mod work;
 pub(crate) use desktop::codex_home;
 #[cfg(test)]
@@ -20,7 +21,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -65,6 +66,27 @@ pub struct Mono {
     /// The model and effort for sessions it starts without naming any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subsessions: Option<Subsessions>,
+    /// The proposal card ID that created this Mono, for idempotent dedupe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_from_card: Option<String>,
+    /// Durable per-card lifecycle outcomes (created, started habit, dismissed).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub card_outcomes: HashMap<String, CardOutcome>,
+}
+
+/// Durable lifecycle state for an inline proposal card in a Mono's chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CardOutcome {
+    Created {
+        #[serde(rename = "monoId")]
+        mono_id: String,
+    },
+    StartedHabit {
+        #[serde(rename = "habitId")]
+        habit_id: String,
+    },
+    Dismissed,
 }
 
 /// What a Mono's sessions start with when it names no provider, model or
@@ -134,6 +156,8 @@ impl Default for Mono {
             seen_rows: 0,
             heartbeat_minutes: heartbeat::DEFAULT_MINUTES,
             subsessions: None,
+            created_from_card: None,
+            card_outcomes: HashMap::new(),
         }
     }
 }
@@ -234,8 +258,11 @@ pub struct Document {
     pub updated_at: u64,
 }
 pub type Work = (Vec<Document>, Vec<Launch>);
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
     pub text: String,
@@ -247,12 +274,90 @@ pub struct Message {
     pub error: Option<String>,
     #[serde(default)]
     pub attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub peer_depth: u8,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PeerPurpose {
+    Question,
+    Handoff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PeerStatus {
+    Pending,
+    Answered,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerRequest {
+    pub id: String,
+    pub card_id: String,
+    pub from_mono_id: String,
+    pub to_mono_id: String,
+    pub to_mono_name: String,
+    pub purpose: PeerPurpose,
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub depth: u8,
+    #[serde(default)]
+    pub notify_on_complete: bool,
+    pub status: PeerStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<u64>,
+}
+
+/// Validated payload for proposing a new Mono from chat (`monos.propose`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MonoProposal {
+    pub name: String,
+    pub purpose: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soul: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mascot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl MonoProposal {
+    pub fn rendered_soul(&self) -> String {
+        let tpl = self.template.as_deref().and_then(templates::find);
+        templates::render_soul(&self.purpose, self.soul.as_deref(), tpl)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Roster {
     pub monos: Vec<Mono>,
     pub hidden_sessions: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_requests: Vec<PeerRequest>,
     /// Last observed desktop identities, for reconciling later desktop edits
     /// without discarding deliberate native edits or resurrecting deletions.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -306,6 +411,115 @@ impl Roster {
         mono.normalize();
         self.monos.push(mono);
         self.monos.last().unwrap()
+    }
+    pub fn has_name(&self, name: &str) -> bool {
+        let needle = name.trim();
+        !needle.is_empty()
+            && self.monos.iter().any(|m| {
+                m.label().eq_ignore_ascii_case(needle) || m.name.trim().eq_ignore_ascii_case(needle)
+            })
+    }
+    pub fn resolve_peer(&self, query: &str, exclude_id: &str) -> Result<&Mono, String> {
+        let needle = query.trim();
+        if needle.is_empty() {
+            return Err("Specify the target Mono by id or name".into());
+        }
+        if let Some(mono) = self.monos.iter().find(|m| m.id == needle) {
+            if mono.id == exclude_id {
+                return Err("A Mono cannot send a request to itself".into());
+            }
+            return Ok(mono);
+        }
+        let matches: Vec<&Mono> = self
+            .monos
+            .iter()
+            .filter(|m| {
+                m.label().eq_ignore_ascii_case(needle) || m.name.trim().eq_ignore_ascii_case(needle)
+            })
+            .collect();
+        match matches.as_slice() {
+            [] => Err(format!(
+                "No Mono named \"{needle}\" found. Run monos.list to see available Monos."
+            )),
+            [only] if only.id == exclude_id => Err("A Mono cannot send a request to itself".into()),
+            [only] => Ok(only),
+            _ => Err(format!(
+                "Multiple Monos match \"{needle}\"; pass the target Mono id from monos.list."
+            )),
+        }
+    }
+    pub fn preview_appearance(&self, proposal: &MonoProposal) -> (String, u32) {
+        let tpl = proposal.template.as_deref().and_then(templates::find);
+        let mascot = proposal
+            .mascot
+            .as_deref()
+            .filter(|m| MASCOTS.contains(m))
+            .or_else(|| tpl.map(|t| t.mascot))
+            .or_else(|| {
+                MASCOTS
+                    .iter()
+                    .find(|name| !self.monos.iter().any(|m| &m.mascot == *name))
+                    .copied()
+            })
+            .unwrap_or(MASCOTS[self.monos.len() % MASCOTS.len()])
+            .to_string();
+        let color = proposal
+            .color
+            .filter(|c| *c <= 0xffffff)
+            .or_else(|| tpl.map(|t| t.color))
+            .or_else(|| {
+                COLORS_MONO
+                    .iter()
+                    .find(|color| !self.monos.iter().any(|m| m.color == **color))
+                    .copied()
+            })
+            .unwrap_or(COLORS_MONO[self.monos.len() % COLORS_MONO.len()]);
+        (mascot, color)
+    }
+    pub fn create_from_proposal(
+        &mut self,
+        card_id: &str,
+        proposal: &MonoProposal,
+    ) -> Result<&Mono, String> {
+        let name: String = proposal.name.trim().chars().take(40).collect();
+        if name.is_empty() {
+            return Err("Provide a name for the new Mono".into());
+        }
+        if self.has_name(&name) {
+            return Err(format!("A Mono named \"{name}\" already exists"));
+        }
+        let (mascot, color) = self.preview_appearance(proposal);
+        let mut mono = Mono {
+            name,
+            mascot,
+            color,
+            projects: proposal.projects.clone(),
+            created_from_card: Some(card_id.into()),
+            ..Default::default()
+        };
+        mono.normalize();
+        self.monos.push(mono);
+        Ok(self.monos.last().unwrap())
+    }
+    pub fn prune_peer_requests(&mut self) {
+        const MAX_SETTLED: usize = 200;
+        let settled_count = self
+            .peer_requests
+            .iter()
+            .filter(|r| r.status != PeerStatus::Pending)
+            .count();
+        if settled_count <= MAX_SETTLED {
+            return;
+        }
+        let mut drop_n = settled_count - MAX_SETTLED;
+        self.peer_requests.retain(|r| {
+            if r.status != PeerStatus::Pending && drop_n > 0 {
+                drop_n -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
     pub fn get(&self, id: &str) -> Option<&Mono> {
         self.monos.iter().find(|m| m.id == id)
@@ -394,6 +608,8 @@ Reach the app through your `app` tool (MCP server monocode_app): pass the action
 Start one directly, without reading help first: the app tool with action sessions.start, or `{cli} sessions.start --json '{{\"project\":\"<assigned path>\",\"title\":\"<short title>\",\"prompt\":\"<complete instructions>\",\"notifyOnComplete\":true}}'`. Only prompt is required, plus project when you have several; the session inherits your harness and model. Choose another model only when it is clearly better for the work, and avoid overlapping edits. Once a launch is accepted, tell the user and end your turn; never poll delegated work. You will receive one completion report after every session in that turn's group stops: inspect and integrate the results, then reply with a brief summary, not the whole transcript. sessions.send supports notifyOnComplete:true. While sessions run, answer other messages and start other work if asked; the user can open the sessions you started from your details panel.\n\n\
 ## Soul, memory and habits\n\
 Your soul holds the user's standing instructions; they rank below the user's current request. Change it only when asked, through soul.read and soul.update with expectedHash; never edit its file directly. Keep useful facts through memory.add/replace/remove, saved after you have written your reply rather than before or in the middle of it; use memory.search before answering about earlier facts, and never save credentials. Topic notes are read with memory.read. Habits are scheduled work in separate sessions: suggest them when useful, but add one with habits.add only after agreement, state whether its instructions allow changes, and have quiet runs return NOTHING_TO_REPORT.\n\n\
+## Fleet & cards\n\
+Check monos.list when work fits another Mono or before proposing a new one. Only the user can create a Mono: propose one with monos.propose (optional template: pr-review, release, triage) and never claim it is created until the user accepts the card. Coordinate with peer Monos through monos.ask (when the job stays yours and you need input) or monos.handoff (when another Mono owns the job). Use chat.card with type choices (optional question, note, multi, and rich {{label, detail, recommended}} options) for crisp user decisions and type habit for recurring tasks.\n\n\
 ## Output\n\
 Save substantial written reports with artifacts.write, kind document, title, summary and complete Markdown body. Show charts, dashboards and other visuals with the native visual tools (visual_show) in your reply, never as HTML; they also appear in your Documents. Cards appear in the chat and overview. Use notes.write only for the user's Notes. For acknowledgements requiring no words, your whole reply may be <reaction>👍</reaction> with one fitting emoji; questions and requests still get a written answer.",
         mono.label(),

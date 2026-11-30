@@ -1180,7 +1180,7 @@ impl Monos {
             })
             .into_any_element()
     }
-    fn save_habit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_habit(&mut self, cx: &mut Context<Self>) {
         if self.habit_ui.saving || self.route != Some(Route::NewHabit) {
             return;
         }
@@ -1614,6 +1614,7 @@ impl Monos {
                             internal: true,
                             error: None,
                             attachments: Vec::new(),
+                            ..Default::default()
                         };
                         view.update(cx, |v, cx| v.mono_dispatch(&message, cx));
                     }
@@ -1647,6 +1648,7 @@ impl Monos {
                 internal: true,
                 error: None,
                 attachments: Vec::new(),
+                ..Default::default()
             };
             view.update(cx, |v, cx| v.mono_dispatch(&message, cx));
             return;
