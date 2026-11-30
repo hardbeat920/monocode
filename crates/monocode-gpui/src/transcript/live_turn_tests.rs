@@ -247,3 +247,56 @@ fn a_running_turn_with_an_attachment_keeps_the_mono_ticker(cx: &mut TestAppConte
         .unwrap();
     render(window, cx);
 }
+
+/// Attaching to a stored prompt-only turn that stops without any response rows
+/// records completion so the next turn's start does not recreate its live line.
+#[gpui::test]
+fn an_attached_prompt_only_turn_stays_settled_after_stopping(cx: &mut TestAppContext) {
+    for layout in [Layout::Chat, Layout::Mono] {
+        let window = open(cx, layout);
+        window
+            .update(cx, |view, _, cx| {
+                let mut rows = earlier();
+                rows.push(row("user", "Stored prompt"));
+                view.patch(0, rows, cx);
+                view.streaming(true, cx);
+                assert!(work_line(view, 3).is_some(), "{layout:?}");
+                view.streaming(false, cx);
+                view.streaming(true, cx);
+                assert_eq!(
+                    work_line(view, 3),
+                    None,
+                    "{layout:?}: completed attached prompt must not reopen"
+                );
+                assert_eq!(view.awaiting_first_row(), None, "{layout:?}");
+            })
+            .unwrap();
+        render(window, cx);
+    }
+}
+
+/// A dated internal mono-system prompt opening a new stretch emits its day
+/// separator on the synthetic placeholder start, matching the real response.
+#[gpui::test]
+fn internal_mono_placeholder_keeps_its_day_separator(cx: &mut TestAppContext) {
+    let window = open(cx, Layout::Mono);
+    window
+        .update(cx, |view, _, cx| {
+            let mut old = row("user", "Yesterday");
+            old.sent_at = Some(1_700_000_000_000);
+            let mut answer = row("assistant", "Done.");
+            answer.sent_at = Some(1_700_000_060_000);
+            let mut internal = row("mono-system", "Heartbeat");
+            internal.sent_at = Some(1_700_200_000_000);
+            view.patch(0, vec![old, answer, internal], cx);
+            view.streaming(true, cx);
+            assert!(view.mono_separator(3).is_some());
+            // Ordinary user prompts already render their own separator above the bubble.
+            let mut next_user = row("user", "Later");
+            next_user.sent_at = Some(1_700_400_000_000);
+            view.patch(3, vec![next_user], cx);
+            assert!(view.mono_separator(4).is_none());
+        })
+        .unwrap();
+    render(window, cx);
+}

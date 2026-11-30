@@ -2759,6 +2759,11 @@ impl TranscriptView {
         } else {
             HashSet::new()
         };
+        let awaiting_turn = if !streaming {
+            self.awaiting_first_row()
+        } else {
+            None
+        };
         self.streaming = streaming;
         if streaming {
             self.active_provider_turn_id = None;
@@ -2797,7 +2802,7 @@ impl TranscriptView {
         } else {
             self.follow.until = Some(Instant::now() + std::time::Duration::from_millis(1200));
             if let Some(started) = self.started.take()
-                && let Some(turn) = self.active_turn()
+                && let Some(turn) = self.active_turn().or(awaiting_turn)
             {
                 self.elapsed.insert(turn, started.elapsed());
                 let completed_at = monocode_core::time::now_ms();
