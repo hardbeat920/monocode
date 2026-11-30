@@ -343,6 +343,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn extending_the_selection_ends_a_run_even_back_at_the_same_caret(cx: &mut TestAppContext) {
+        let window = field(cx);
+        let m = modifier();
+        cx.simulate_keystrokes(window.into(), "a b shift-left shift-right c");
+        assert_eq!(content(window, cx), "abc");
+        cx.simulate_keystrokes(window.into(), &format!("{m}-z"));
+        assert_eq!(content(window, cx), "ab");
+        cx.simulate_keystrokes(window.into(), &format!("{m}-z"));
+        assert_eq!(content(window, cx), "");
+        cx.simulate_keystrokes(
+            window.into(),
+            "a b c d backspace shift-left shift-right backspace backspace",
+        );
+        assert_eq!(content(window, cx), "a");
+        cx.simulate_keystrokes(window.into(), &format!("{m}-z"));
+        assert_eq!(content(window, cx), "abc");
+        cx.simulate_keystrokes(window.into(), &format!("{m}-z"));
+        assert_eq!(content(window, cx), "abcd");
+    }
+
+    #[gpui::test]
     fn an_app_write_over_a_composition_keeps_the_composed_text_undoable(cx: &mut TestAppContext) {
         let window = field(cx);
         window

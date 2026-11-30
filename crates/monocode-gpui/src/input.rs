@@ -697,6 +697,13 @@ impl Input {
         cx.notify();
     }
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        // Typing after the selection moves is a new step, as after a caret move.
+        self.history.break_run();
+        self.extend_selection_to(offset, cx);
+    }
+    /// Backspace and Delete select the character they remove. That selection
+    /// is part of the edit, so a run of them stays one step.
+    fn extend_selection_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.manual_scroll = false;
         self.reveal_pending = self.reveal_in_parent;
         self.reveal_code();
@@ -1025,14 +1032,14 @@ impl Input {
         }
         if self.selection.is_empty() {
             self.edit_kind = Some((EditKind::Deleting, Some(self.cursor())));
-            self.select_to(self.prev(self.cursor()), cx);
+            self.extend_selection_to(self.prev(self.cursor()), cx);
         }
         self.replace_text_in_range(None, "", w, cx);
     }
     fn delete(&mut self, _: &Delete, w: &mut Window, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
             self.edit_kind = Some((EditKind::Deleting, Some(self.cursor())));
-            self.select_to(self.next(self.cursor()), cx);
+            self.extend_selection_to(self.next(self.cursor()), cx);
         }
         self.replace_text_in_range(None, "", w, cx);
     }
