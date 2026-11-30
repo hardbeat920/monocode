@@ -686,9 +686,28 @@ impl ModelList {
         cx.spawn(async move |this, cx| {
             if let Ok(catalog) = work.await {
                 let _ = this.update(cx, |this, cx| {
+                    let query_empty = this.query(cx).is_empty();
+                    let prev_selected = (!query_empty)
+                        .then(|| {
+                            this.entries(cx)
+                                .get(this.highlighted)
+                                .map(|entry| (entry.kind, entry.id.clone()))
+                        })
+                        .flatten();
                     this.apply_remote_catalog(catalog);
-                    if this.query(cx).is_empty() {
+                    if query_empty {
                         this.highlighted = this.current_index(cx);
+                    } else {
+                        let entries = this.entries(cx);
+                        this.highlighted = prev_selected
+                            .and_then(|(kind, id)| {
+                                entries
+                                    .iter()
+                                    .position(|entry| entry.kind == kind && entry.id == id)
+                            })
+                            .unwrap_or_else(|| {
+                                this.highlighted.min(entries.len().saturating_sub(1))
+                            });
                     }
                     cx.notify();
                 });
