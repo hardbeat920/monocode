@@ -46,6 +46,8 @@ pub(super) struct State {
     notices: Vec<Event>,
     stale_model: Option<String>,
     mode: Option<&'static str>,
+    /// Antigravity's last reported model and effort.
+    running: Option<(String, Option<String>)>,
 }
 
 pub(super) fn configure(command: &mut Command, request: &Request) -> Result<(), String> {
@@ -297,6 +299,9 @@ impl Protocol {
             {
                 return self.acp_next(stdin);
             }
+            if self.request.kind == Kind::Antigravity && method == "session/set_config_option" {
+                self.antigravity_selecting(&params);
+            }
             self.acp_send(Stage::Configure, method, params, stdin)
         } else if !self.acp.settings_applied {
             self.acp.settings_applied = true;
@@ -318,12 +323,73 @@ impl Protocol {
                 stdin,
             )
         } else {
+            if self.request.kind == Kind::Antigravity {
+                // Every setting is applied: new, resumed and warm turns all
+                // learn here which model the prompt runs on.
+                self.acp.running = None;
+                let event = self.antigravity_running();
+                self.acp.notices.extend(event);
+            }
             self.acp_send(
                 Stage::Prompt,
                 "session/prompt",
                 json!({"sessionId":self.acp.session,"prompt":self.request.acp_content()?}),
                 stdin,
             )
+        }
+    }
+    /// The model and effort Antigravity is on, when they differ from the last
+    /// reported ones. Its config options are authoritative; `currentModelId`
+    /// joins both into an id the catalog doesn't use.
+    fn antigravity_running(&mut self) -> Option<Event> {
+        let setup = &self.acp.setup;
+        let options = setup["configOptions"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let current = |option: &Value| {
+            option["currentValue"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let running = if let Some(model) = model_option(options).and_then(current) {
+            (model, setting_option(options, "effort").and_then(current))
+        } else {
+            let id = setup["models"]["currentModelId"].as_str()?;
+            split_model_id(options, id).unwrap_or_else(|| (id.to_owned(), None))
+        };
+        if self.acp.running.as_ref() == Some(&running) {
+            return None;
+        }
+        self.acp.running = Some(running.clone());
+        let (model, effort) = running;
+        Some(Event::ModelConfigured { model, effort })
+    }
+    /// Keep the saved options in step with a `current_model_update`. A stale
+    /// value would make the next warm turn skip reselecting its model.
+    fn antigravity_model_changed(&mut self, id: &str) {
+        let setup = &mut self.acp.setup;
+        if !setup.is_object() {
+            *setup = json!({});
+        }
+        setup["models"] = json!({"currentModelId":id});
+        let Some(options) = setup["configOptions"].as_array_mut() else {
+            return;
+        };
+        // An id that doesn't match one advertised pair leaves both unknown.
+        let (model, effort) = split_model_id(options, id).unzip();
+        for (option, value) in [
+            (model_option(options).map(config_id), model),
+            (
+                setting_option(options, "effort").map(config_id),
+                effort.flatten(),
+            ),
+        ]
+        .map(|(option, value)| (option.map(str::to_owned), value))
+        {
+            if let Some(option) = option {
+                set_current_value(options, &option, json!(value));
+            }
         }
     }
     fn acp_options(&mut self, setup: &Value) -> Result<(), String> {
@@ -416,11 +482,7 @@ impl Protocol {
                     || setup["models"]["currentModelId"].as_str() != Some(model.as_str())
             })
         {
-            if let Some(option) = config.iter().find(|o| config_id(o) == "model").or_else(|| {
-                config
-                    .iter()
-                    .find(|o| o["category"] == "model" && config_id(o) != "provider")
-            }) {
+            if let Some(option) = model_option(&config) {
                 let mut choices = Vec::new();
                 config_choices(&option["options"], &mut choices);
                 if kind != Kind::Devin
@@ -747,7 +809,8 @@ impl Protocol {
             } else if matches!(
                 method,
                 "session/update" | "_x.ai/session_notification" | "x.ai/session_notification"
-            ) && matches!(self.acp.stage, Stage::Prompt | Stage::Background)
+            ) && (matches!(self.acp.stage, Stage::Prompt | Stage::Background)
+                || (self.request.kind == Kind::Antigravity && self.acp.stage == Stage::Configure))
             {
                 // session/load may replay the entire history. Only live prompt updates render.
                 if v["params"]["sessionId"]
@@ -757,7 +820,13 @@ impl Protocol {
                     return Ok(events);
                 }
                 let params = v["params"].get("notification").unwrap_or(&v["params"]);
-                self.acp_update(params.get("update").unwrap_or(params), &mut events);
+                let update = params.get("update").unwrap_or(params);
+                if self.acp.stage == Stage::Configure {
+                    // Keep the state for the report that precedes the prompt.
+                    self.antigravity_update(update);
+                } else {
+                    self.acp_update(update, &mut events);
+                }
             }
             return Ok(events);
         }
@@ -880,7 +949,12 @@ impl Protocol {
                 } else {
                     self.acp.setup = result.clone();
                     events.push(Event::SessionId(self.acp.session.clone()));
-                    if let Some(model) = result["models"]["currentModelId"].as_str() {
+                    // Antigravity starts on its own default, then switches to
+                    // the selection: acp_next reports what it ends up on.
+                    if let Some(model) = result["models"]["currentModelId"]
+                        .as_str()
+                        .filter(|_| self.request.kind != Kind::Antigravity)
+                    {
                         events.push(Event::Model(model.into()));
                     }
                     self.acp_options(result)?;
@@ -929,7 +1003,44 @@ impl Protocol {
         events.append(&mut self.acp.notices);
         Ok(events)
     }
+    /// Forget the value a selection replaces, so only what the server reports
+    /// from here on, in a notification or its response, can be shown. A
+    /// rejection ends the turn and its process.
+    fn antigravity_selecting(&mut self, params: &Value) {
+        let Some(id) = params["configId"].as_str() else {
+            return;
+        };
+        let Some(options) = self.acp.setup["configOptions"].as_array_mut() else {
+            return;
+        };
+        let model = model_option(options).is_some_and(|option| config_id(option) == id);
+        set_current_value(options, id, Value::Null);
+        if model {
+            self.acp.setup["models"] = Value::Null;
+        }
+    }
+    /// Apply a model or option notification. Returns whether it was one.
+    fn antigravity_update(&mut self, update: &Value) -> bool {
+        match update_kind(update) {
+            "current_model_update" => {
+                if let Some(id) = update["currentModelId"].as_str() {
+                    self.antigravity_model_changed(id);
+                }
+            }
+            "config_option_update" | "config_options_update" => {
+                if update["configOptions"].is_array() {
+                    self.acp.setup["configOptions"] = update["configOptions"].clone();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
     fn acp_update(&mut self, update: &Value, events: &mut Vec<Event>) {
+        if self.request.kind == Kind::Antigravity && self.antigravity_update(update) {
+            events.extend(self.antigravity_running());
+            return;
+        }
         if self.request.kind == Kind::Hermes {
             if let Some(dispatch) = background_dispatch(update) {
                 self.acp
@@ -937,11 +1048,7 @@ impl Protocol {
                     .insert(dispatch.delegation_id.clone(), dispatch);
             }
         }
-        let kind = update["sessionUpdate"]
-            .as_str()
-            .or_else(|| update["session_update"].as_str())
-            .or_else(|| update["type"].as_str())
-            .unwrap_or("");
+        let kind = update_kind(update);
         match kind {
             "agent_message_chunk" | "agent_message" => self.text(
                 &format!("acp-{}", self.acp.message),
@@ -1144,6 +1251,54 @@ fn config_id(option: &Value) -> &str {
         .as_str()
         .or_else(|| option["configId"].as_str())
         .unwrap_or("")
+}
+fn update_kind(update: &Value) -> &str {
+    update["sessionUpdate"]
+        .as_str()
+        .or_else(|| update["session_update"].as_str())
+        .or_else(|| update["type"].as_str())
+        .unwrap_or("")
+}
+fn model_option(options: &[Value]) -> Option<&Value> {
+    options
+        .iter()
+        .find(|option| config_id(option) == "model")
+        .or_else(|| {
+            options
+                .iter()
+                .find(|option| option["category"] == "model" && config_id(option) != "provider")
+        })
+}
+fn set_current_value(options: &mut [Value], id: &str, value: Value) {
+    if let Some(option) = options.iter_mut().find(|option| config_id(option) == id) {
+        option["currentValue"] = value;
+    }
+}
+/// Read `model-effort` against the advertised choices, never by its suffix
+/// alone: a model's own id may end like an effort. `None` if no model, or
+/// more than one pair, fits.
+fn split_model_id(options: &[Value], id: &str) -> Option<(String, Option<String>)> {
+    let choices = |option: Option<&Value>| {
+        let mut choices = Vec::new();
+        if let Some(option) = option {
+            config_choices(&option["options"], &mut choices);
+        }
+        choices
+    };
+    let models = choices(model_option(options));
+    if models.iter().any(|model| model == id) {
+        return Some((id.to_owned(), None));
+    }
+    let efforts = choices(setting_option(options, "effort"));
+    let mut pairs = models.iter().filter_map(|model| {
+        let rest = id.strip_prefix(model.as_str())?.strip_prefix('-')?;
+        efforts
+            .iter()
+            .any(|effort| effort == rest)
+            .then(|| (model.clone(), Some(rest.to_owned())))
+    });
+    let pair = pairs.next()?;
+    pairs.all(|other| other == pair).then_some(pair)
 }
 fn setting_option<'a>(options: &'a [Value], setting: &str) -> Option<&'a Value> {
     let setting = setting.trim().to_lowercase();
@@ -1699,6 +1854,405 @@ mod tests {
             let events = p.frame(json!({"id":"permission","method":"session/request_permission","params":{"toolCall":{"kind":"execute"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}), &mut out).unwrap();
             assert!(events.is_empty());
             assert_eq!(last(&mut out)["result"]["outcome"]["optionId"], "no");
+        }
+    }
+    fn antigravity_options(model: &str, effort: &str) -> Value {
+        json!([
+            {"id":"model","category":"model","type":"select","currentValue":model,"options":[
+                {"value":"gemini-3.8-flash","name":"Gemini 3.8 Flash"},
+                {"value":"gemini-4-neon","name":"Gemini 4 Neon"},
+                {"value":"tuned-medium","name":"Tuned Medium"}]},
+            {"id":"thinking_level","category":"thought_level","type":"select","currentValue":effort,"options":[
+                {"value":"medium"},{"value":"high"}]}
+        ])
+    }
+    fn antigravity_setup(model: &str, effort: &str) -> Value {
+        json!({"sessionId":"s","models":{"currentModelId":format!("{model}-{effort}")},
+            "configOptions":antigravity_options(model, effort)})
+    }
+    fn antigravity(model: Option<&str>, effort: Option<&str>) -> Protocol {
+        let mut p = protocol(Kind::Antigravity);
+        p.request.model = model.map(str::to_owned);
+        p.request.settings.effort = effort.map(str::to_owned);
+        p
+    }
+    fn running(model: &str, effort: Option<&str>) -> Event {
+        Event::ModelConfigured {
+            model: model.into(),
+            effort: effort.map(str::to_owned),
+        }
+    }
+    fn models(events: &[Event]) -> Vec<Event> {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Model(_) | Event::ModelConfigured { .. }))
+            .cloned()
+            .collect()
+    }
+    /// Answers requests as the server does until the prompt is sent. Returns
+    /// the config values it was asked for and every model event, which may
+    /// only arrive once the prompt goes out.
+    fn serve(
+        p: &mut Protocol,
+        out: &mut Vec<u8>,
+        setup: &Value,
+    ) -> (Vec<(String, String)>, Vec<Event>) {
+        let mut options = setup["configOptions"].clone();
+        let mut sent = Vec::new();
+        loop {
+            let request = last(out);
+            let result = match request["method"].as_str().unwrap() {
+                "session/prompt" => {
+                    let events = p.acp_tick(out).unwrap();
+                    return (sent, models(&events));
+                }
+                "session/set_config_option" => {
+                    let id = request["params"]["configId"].as_str().unwrap();
+                    let value = request["params"]["value"].as_str().unwrap();
+                    sent.push((id.to_owned(), value.to_owned()));
+                    for option in options.as_array_mut().unwrap() {
+                        if option["id"] == id {
+                            option["currentValue"] = value.into();
+                        }
+                    }
+                    json!({"configOptions":options})
+                }
+                "session/set_mode" => json!({}),
+                _ => setup.clone(),
+            };
+            let events = p
+                .frame(json!({"id":request["id"],"result":result}), out)
+                .unwrap();
+            let events = models(&events);
+            let pending = String::from_utf8(out.clone()).unwrap();
+            if pending.contains("session/prompt") {
+                return (sent, events);
+            }
+            assert!(
+                events.is_empty(),
+                "reported before configuration: {events:?}"
+            );
+        }
+    }
+    fn update(p: &mut Protocol, update: Value) -> Vec<Event> {
+        let events = p
+            .frame(
+                json!({"method":"session/update","params":{"sessionId":"s","update":update}}),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        models(&events)
+    }
+    fn neon_and_high() -> Vec<(String, String)> {
+        vec![
+            ("model".into(), "gemini-4-neon".into()),
+            ("thinking_level".into(), "high".into()),
+        ]
+    }
+
+    #[test]
+    fn antigravity_reports_the_confirmed_model_not_the_starting_one() {
+        for resume in [None, Some("s")] {
+            let mut p = antigravity(Some("gemini-4-neon"), Some("high"));
+            p.request.provider_id = resume.map(str::to_owned);
+            let mut out = Vec::new();
+            p.acp_session(&mut out).unwrap();
+            let (sent, events) = serve(
+                &mut p,
+                &mut out,
+                &antigravity_setup("gemini-3.8-flash", "medium"),
+            );
+            assert_eq!(sent, neon_and_high(), "resume={resume:?}");
+            assert_eq!(events, vec![running("gemini-4-neon", Some("high"))]);
+        }
+    }
+    #[test]
+    fn antigravity_reports_the_model_after_falling_back_from_resume_to_load() {
+        let mut p = antigravity(Some("gemini-4-neon"), Some("high"));
+        p.request.provider_id = Some("s".into());
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let resume = last(&mut out);
+        p.frame(
+            json!({"id":resume["id"],"error":{"message":"unsupported"}}),
+            &mut out,
+        )
+        .unwrap();
+        let (sent, events) = serve(
+            &mut p,
+            &mut out,
+            &antigravity_setup("gemini-3.8-flash", "high"),
+        );
+        assert_eq!(sent, neon_and_high()[..1]);
+        assert_eq!(events, vec![running("gemini-4-neon", Some("high"))]);
+    }
+    #[test]
+    fn antigravity_without_a_requested_model_reports_the_servers_own() {
+        let mut p = antigravity(None, None);
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let (sent, events) = serve(
+            &mut p,
+            &mut out,
+            &antigravity_setup("gemini-3.8-flash", "high"),
+        );
+        assert!(sent.is_empty(), "the provider default sends no selection");
+        assert_eq!(events, vec![running("gemini-3.8-flash", Some("high"))]);
+    }
+    #[test]
+    fn antigravity_warm_turns_report_again_and_reapply_a_model_the_server_changed() {
+        let mut p = antigravity(Some("gemini-4-neon"), Some("high"));
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let setup = antigravity_setup("gemini-3.8-flash", "medium");
+        serve(&mut p, &mut out, &setup);
+        out.clear();
+        p.acp_resume_warm(&mut out).unwrap();
+        let (sent, events) = serve(&mut p, &mut out, &setup);
+        assert!(sent.is_empty(), "already selected");
+        assert_eq!(events, vec![running("gemini-4-neon", Some("high"))]);
+
+        for changed in [
+            json!({"sessionUpdate":"current_model_update","currentModelId":"gemini-3.8-flash-medium"}),
+            json!({"sessionUpdate":"current_model_update","currentModelId":"unadvertised-model"}),
+            json!({"sessionUpdate":"config_option_update","configOptions":antigravity_options("gemini-3.8-flash", "medium")}),
+        ] {
+            assert_eq!(update(&mut p, changed.clone()).len(), 1);
+            out.clear();
+            p.acp_resume_warm(&mut out).unwrap();
+            let (sent, events) = serve(&mut p, &mut out, &setup);
+            assert_eq!(sent, neon_and_high(), "after {changed}");
+            assert_eq!(events, vec![running("gemini-4-neon", Some("high"))]);
+        }
+    }
+    #[test]
+    fn antigravity_keeps_changes_reported_while_it_is_still_configuring() {
+        let mut p = antigravity(Some("gemini-4-neon"), None);
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let new = last(&mut out);
+        p.frame(
+            json!({"id":new["id"],"result":antigravity_setup("gemini-3.8-flash", "high")}),
+            &mut out,
+        )
+        .unwrap();
+        let select = last(&mut out);
+        p.frame(
+            json!({"id":select["id"],"result":{"configOptions":antigravity_options("gemini-4-neon", "high")}}),
+            &mut out,
+        )
+        .unwrap();
+        let mode = last(&mut out);
+        assert_eq!(mode["method"], "session/set_mode");
+        let changed = json!({"sessionUpdate":"current_model_update","currentModelId":"gemini-3.8-flash-medium"});
+        assert!(update(&mut p, changed).is_empty());
+        let events = p
+            .frame(json!({"id":mode["id"],"result":{}}), &mut out)
+            .unwrap();
+        assert_eq!(
+            models(&events),
+            vec![running("gemini-3.8-flash", Some("medium"))]
+        );
+    }
+    #[test]
+    fn antigravity_rejected_selections_fail_without_a_model_or_prompt() {
+        for reject in ["model", "thinking_level"] {
+            let mut p = antigravity(Some("gemini-4-neon"), Some("high"));
+            let mut out = Vec::new();
+            p.acp_session(&mut out).unwrap();
+            let new = last(&mut out);
+            let mut events = p
+                .frame(
+                    json!({"id":new["id"],"result":antigravity_setup("gemini-3.8-flash", "medium")}),
+                    &mut out,
+                )
+                .unwrap();
+            let mut request = last(&mut out);
+            if reject == "thinking_level" {
+                events.extend(p.frame(
+                    json!({"id":request["id"],"result":{"configOptions":antigravity_options("gemini-4-neon", "medium")}}),
+                    &mut out,
+                ).unwrap());
+                request = last(&mut out);
+            }
+            assert_eq!(request["params"]["configId"], reject);
+            let error = p
+                .frame(
+                    json!({"id":request["id"],"error":{"message":"not available"}}),
+                    &mut out,
+                )
+                .unwrap_err();
+            assert_eq!(error, "Antigravity: not available");
+            assert!(out.is_empty(), "nothing is sent after a rejection");
+            events.extend(p.acp_tick(&mut out).unwrap());
+            assert!(models(&events).is_empty());
+        }
+    }
+    #[test]
+    fn antigravity_without_a_model_option_reports_the_model_it_could_not_change() {
+        let mut p = antigravity(Some("gemini-4-neon"), None);
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let (sent, events) = serve(
+            &mut p,
+            &mut out,
+            &json!({"sessionId":"s","models":{"currentModelId":"gemini-3.8-flash-high"},"configOptions":[]}),
+        );
+        assert!(sent.is_empty());
+        assert_eq!(events, vec![running("gemini-3.8-flash-high", None)]);
+    }
+    #[test]
+    fn antigravity_never_reports_a_starting_model_replaced_by_a_bare_acknowledgement() {
+        let mut p = antigravity(Some("gemini-4-neon"), None);
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let new = last(&mut out);
+        let mut events = p
+            .frame(
+                json!({"id":new["id"],"result":antigravity_setup("gemini-3.8-flash", "high")}),
+                &mut out,
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let request = last(&mut out);
+            events.extend(
+                p.frame(json!({"id":request["id"],"result":{}}), &mut out)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(last(&mut out)["method"], "session/prompt");
+        assert!(models(&events).is_empty());
+        // The old value is unknown now, so choosing it again must be sent.
+        p.request.model = Some("gemini-3.8-flash".into());
+        p.acp_resume_warm(&mut out).unwrap();
+        assert_eq!(last(&mut out)["params"]["value"], "gemini-3.8-flash");
+    }
+    #[test]
+    fn antigravity_keeps_a_confirmation_notified_before_a_bare_acknowledgement() {
+        for confirmed in [
+            json!({"sessionUpdate":"config_option_update","configOptions":antigravity_options("gemini-4-neon", "high")}),
+            json!({"sessionUpdate":"current_model_update","currentModelId":"gemini-4-neon-high"}),
+        ] {
+            let mut p = antigravity(Some("gemini-4-neon"), None);
+            let mut out = Vec::new();
+            p.acp_session(&mut out).unwrap();
+            let new = last(&mut out);
+            p.frame(
+                json!({"id":new["id"],"result":antigravity_setup("gemini-3.8-flash", "high")}),
+                &mut out,
+            )
+            .unwrap();
+            let select = last(&mut out);
+            assert!(update(&mut p, confirmed).is_empty());
+            p.frame(json!({"id":select["id"],"result":{}}), &mut out)
+                .unwrap();
+            let mode = last(&mut out);
+            let events = p
+                .frame(json!({"id":mode["id"],"result":{}}), &mut out)
+                .unwrap();
+            assert_eq!(
+                models(&events),
+                vec![running("gemini-4-neon", Some("high"))]
+            );
+        }
+    }
+    #[test]
+    fn antigravity_live_model_changes_are_reported_once() {
+        let mut p = antigravity(Some("gemini-4-neon"), Some("high"));
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        serve(
+            &mut p,
+            &mut out,
+            &antigravity_setup("gemini-3.8-flash", "high"),
+        );
+        let config = |kind: &str, model: &str, effort: &str| json!({"sessionUpdate":kind,"configOptions":antigravity_options(model, effort)});
+        assert!(update(
+            &mut p,
+            config("config_option_update", "gemini-4-neon", "high")
+        )
+        .is_empty());
+        assert_eq!(
+            update(
+                &mut p,
+                config("config_option_update", "gemini-3.8-flash", "high")
+            ),
+            vec![running("gemini-3.8-flash", Some("high"))]
+        );
+        assert_eq!(
+            update(
+                &mut p,
+                config("config_options_update", "gemini-3.8-flash", "medium")
+            ),
+            vec![running("gemini-3.8-flash", Some("medium"))]
+        );
+        let current =
+            |id: &str| json!({"sessionUpdate":"current_model_update","currentModelId":id});
+        assert_eq!(
+            update(&mut p, current("gemini-4-neon-high")),
+            vec![running("gemini-4-neon", Some("high"))]
+        );
+        assert!(update(&mut p, current("gemini-4-neon-high")).is_empty());
+    }
+    #[test]
+    fn combined_model_ids_split_only_into_one_advertised_pair() {
+        let options = antigravity_options("gemini-4-neon", "high");
+        let options = options.as_array().unwrap();
+        let split = |id| split_model_id(options, id);
+        let pair = |model: &str, effort: &str| Some((model.to_owned(), Some(effort.to_owned())));
+        assert_eq!(split("gemini-4-neon-high"), pair("gemini-4-neon", "high"));
+        assert_eq!(split("tuned-medium"), Some(("tuned-medium".into(), None)));
+        assert_eq!(split("tuned-medium-high"), pair("tuned-medium", "high"));
+        assert_eq!(split("unknown-high"), None);
+        assert_eq!(split("gemini-4-neon-max"), None);
+        let ambiguous = json!([
+            {"id":"model","options":[{"value":"a"},{"value":"a-b"}]},
+            {"id":"thinking_level","options":[{"value":"b-c"},{"value":"c"}]}
+        ]);
+        assert_eq!(split_model_id(ambiguous.as_array().unwrap(), "a-b-c"), None);
+    }
+    #[test]
+    fn other_acp_providers_still_report_current_model_ids_unchanged() {
+        for kind in Kind::ALL
+            .into_iter()
+            .filter(|k| k.is_acp() && *k != Kind::Antigravity)
+        {
+            let mut p = protocol(kind);
+            let mut out = Vec::new();
+            p.acp_session(&mut out).unwrap();
+            let new = last(&mut out);
+            let mut events = p
+                .frame(
+                    json!({"id":new["id"],"result":antigravity_setup("gemini-3.8-flash", "high")}),
+                    &mut out,
+                )
+                .unwrap();
+            let first = vec![Event::Model("gemini-3.8-flash-high".into())];
+            assert_eq!(models(&events), first, "{kind:?}");
+            loop {
+                let request = last(&mut out);
+                if request["method"] == "session/prompt" {
+                    break;
+                }
+                events.extend(
+                    p.frame(json!({"id":request["id"],"result":{}}), &mut out)
+                        .unwrap(),
+                );
+            }
+            events.extend(p.acp_tick(&mut out).unwrap());
+            assert_eq!(models(&events), first, "{kind:?}");
+            let config = json!({"sessionUpdate":"config_option_update","configOptions":antigravity_options("gemini-4-neon", "high")});
+            assert!(update(&mut p, config).is_empty(), "{kind:?}");
+            let current = json!({"sessionUpdate":"current_model_update","currentModelId":"gemini-4-neon-high"});
+            assert_eq!(
+                update(&mut p, current),
+                vec![Event::Model("gemini-4-neon-high".into())],
+                "{kind:?}"
+            );
+            assert_eq!(
+                p.acp.setup["configOptions"],
+                antigravity_options("gemini-4-neon", "high")
+            );
         }
     }
 }
