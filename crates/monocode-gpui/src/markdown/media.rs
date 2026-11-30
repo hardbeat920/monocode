@@ -367,6 +367,9 @@ fn trim_cache(cx: &mut App) {
                 dropped.push(decoded.render);
             }
         }
+        if !dropped.is_empty() {
+            cache.generation = cache.generation.wrapping_add(1);
+        }
         let next_delay = if cache.bytes > CACHE_BYTES {
             earliest_recent.map(|used| {
                 cache.trimming = true;
@@ -570,7 +573,11 @@ impl RenderOnce for MarkdownImage {
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let cache = cx.default_global::<MarkdownImageCache>();
-                        if cache.entries.remove(&retry_key).is_some() {
+                        if matches!(
+                            cache.entries.get(&retry_key),
+                            Some(CacheEntry::Ready { result: Err(_), .. })
+                        ) {
+                            cache.entries.remove(&retry_key);
                             cache.generation = cache.generation.wrapping_add(1);
                         }
                         cx.notify(view_id);

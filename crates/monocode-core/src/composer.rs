@@ -186,16 +186,70 @@ pub fn image_data(path: &Path) -> Result<String, String> {
     }
     Ok(base64::engine::general_purpose::STANDARD.encode(data))
 }
-/// Decode a saved desktop image attachment off the UI thread.
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
+    fn hex(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let raw = input.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let (Some(hi), Some(lo)) = (hex(raw[i + 1]), hex(raw[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(raw[i]);
+        i += 1;
+    }
+    out
+}
+/// Decode a saved desktop image attachment or RFC 2397 `data:` URI off the UI thread.
 pub fn decode_image_data(data: &str) -> Result<Vec<u8>, String> {
     if crate::remote::attachments::is_attachment_source(data) {
         return crate::remote::attachments::read_attachment_source(data);
     }
     use base64::Engine;
-    let data = data
-        .strip_prefix("data:")
-        .and_then(|data| data.split_once(',').map(|(_, data)| data))
-        .unwrap_or(data);
+    if let Some(rest) = data
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        .and_then(|_| data.get(5..))
+    {
+        let (meta, payload) = rest
+            .split_once(',')
+            .ok_or_else(|| "Invalid data URI".to_string())?;
+        let is_base64 = meta
+            .split(';')
+            .skip(1)
+            .any(|param| param.trim().eq_ignore_ascii_case("base64"));
+        if !is_base64 {
+            if payload.len() as u64 > MAX_EMBED_BYTES.saturating_mul(3) {
+                return Err("Image is larger than 20 MB.".into());
+            }
+            let bytes = percent_decode_bytes(payload);
+            if bytes.len() as u64 > MAX_EMBED_BYTES {
+                return Err("Image is larger than 20 MB.".into());
+            }
+            return Ok(bytes);
+        }
+        if payload.len() as u64 > MAX_EMBED_BYTES.div_ceil(3) * 4 {
+            return Err("Image is larger than 20 MB.".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > MAX_EMBED_BYTES {
+            return Err("Image is larger than 20 MB.".into());
+        }
+        return Ok(bytes);
+    }
     if data.len() as u64 > MAX_EMBED_BYTES.div_ceil(3) * 4 {
         return Err("Image is larger than 20 MB.".into());
     }
@@ -453,6 +507,21 @@ mod tests {
         let err = validate_image_dimensions(&png).unwrap_err();
         assert!(err.contains("20000x20000"), "unexpected error: {err}");
         assert!(fit_bgra(&png, 1600).is_err());
+    }
+    #[test]
+    fn decode_image_data_supports_percent_encoded_and_base64_data_uris() {
+        let svg_uri =
+            "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'%3E%3C/svg%3E";
+        let decoded = decode_image_data(svg_uri).unwrap();
+        assert_eq!(
+            decoded,
+            b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'></svg>"
+        );
+        assert_eq!(
+            decode_image_data("data:image/png;base64,YWJj").unwrap(),
+            b"abc"
+        );
+        assert_eq!(decode_image_data("YWJj").unwrap(), b"abc");
     }
     #[test]
     fn token_boundaries_and_unicode() {
