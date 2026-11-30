@@ -178,13 +178,11 @@ mod tests {
         assert!(validate("sessions.start", &json!({"prompt":"x","draft":"false"})).is_err());
         assert!(validate("sessions.delete", &json!({"sessionId":1,"force":true})).is_err());
         assert!(validate("sessions.start", &json!({"runtimeMode":"unsafe"})).is_err());
-        assert!(
-            validate(
-                "sessions.start",
-                &json!({"prompt":"x","project":"/code","draft":true})
-            )
-            .is_ok()
-        );
+        assert!(validate(
+            "sessions.start",
+            &json!({"prompt":"x","project":"/code","draft":true})
+        )
+        .is_ok());
     }
 
     #[test]
@@ -200,31 +198,25 @@ mod tests {
         .is_ok());
         assert!(validate("monos.propose", &json!({"template":"unknown"})).is_err());
         assert!(validate("monos.propose", &json!({"projects":"not-array"})).is_err());
-        assert!(
-            validate(
-                "monos.ask",
-                &json!({"to":"Release","subject":"CI","body":"Red?"})
-            )
-            .is_ok()
-        );
-        assert!(
-            validate(
-                "monos.handoff",
-                &json!({"to":"Release","subject":"Cut","body":"Ship it","notifyOnComplete":true})
-            )
-            .is_ok()
-        );
+        assert!(validate(
+            "monos.ask",
+            &json!({"to":"Release","subject":"CI","body":"Red?"})
+        )
+        .is_ok());
+        assert!(validate(
+            "monos.handoff",
+            &json!({"to":"Release","subject":"Cut","body":"Ship it","notifyOnComplete":true})
+        )
+        .is_ok());
         assert!(validate(
             "chat.card",
             &json!({"type":"choices","question":"How?","multi":true,"options":[{"label":"A","recommended":true}]})
         )
         .is_ok());
-        assert!(
-            validate(
-                "chat.card",
-                &json!({"type":"choices","multi":"yes","options":["A"]})
-            )
-            .is_err()
-        );
+        assert!(validate(
+            "chat.card",
+            &json!({"type":"choices","multi":"yes","options":["A"]})
+        )
+        .is_err());
     }
 }

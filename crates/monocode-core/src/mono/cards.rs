@@ -1,5 +1,5 @@
 use crate::project_appearance::MASCOTS;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn text(v: &Value, key: &str, max: usize) -> Result<String, String> {
     v.get(key)
@@ -363,13 +363,11 @@ mod tests {
         assert_eq!(card["options"][0]["label"], "Run tests");
         assert_eq!(card["options"][0]["recommended"], true);
         assert_eq!(card["options"][1], "Merge now");
-        assert!(
-            parse(&json!({
-                "type": "choices",
-                "options": [{"label": "Bad", "exec": "rm -rf /"}]
-            }))
-            .is_err()
-        );
+        assert!(parse(&json!({
+            "type": "choices",
+            "options": [{"label": "Bad", "exec": "rm -rf /"}]
+        }))
+        .is_err());
     }
 
     #[test]
