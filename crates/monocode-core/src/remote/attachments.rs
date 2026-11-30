@@ -148,7 +148,7 @@ fn download(
     Ok(bytes)
 }
 
-fn percent_decode_path(input: &str) -> String {
+pub fn percent_decode_path(input: &str) -> String {
     fn hex(byte: u8) -> Option<u8> {
         match byte {
             b'0'..=b'9' => Some(byte - b'0'),
@@ -203,7 +203,10 @@ pub fn decode_file_url_or_path(raw: &str) -> Option<String> {
             }
         }
         let rest = trimmed.get(5..).unwrap_or("").trim_start_matches("//");
-        let rest = if rest.len() >= 10 && rest[..10].eq_ignore_ascii_case("localhost/") {
+        let rest = if rest
+            .get(..10)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("localhost/"))
+        {
             &rest[9..]
         } else {
             rest
@@ -327,11 +330,7 @@ pub fn read_http_image(url: &str) -> Result<(Vec<u8>, String), String> {
             .call()
         {
             Ok(response) => response,
-            Err(ureq::Error::Status(status, response))
-                if matches!(status, 301 | 302 | 303 | 307 | 308) =>
-            {
-                response
-            }
+            Err(ureq::Error::Status(301 | 302 | 303 | 307 | 308, response)) => response,
             Err(ureq::Error::Status(status, _)) => {
                 return Err(format!("Image request failed ({status})"));
             }
@@ -474,6 +473,10 @@ mod tests {
         assert_eq!(
             decode_file_url_or_path("./relative/pic.webp").as_deref(),
             Some("./relative/pic.webp")
+        );
+        assert_eq!(
+            decode_file_url_or_path("file://[ééééé]/shot.png").as_deref(),
+            Some("[ééééé]/shot.png")
         );
     }
 

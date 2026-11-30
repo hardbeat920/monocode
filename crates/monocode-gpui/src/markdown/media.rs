@@ -125,18 +125,18 @@ fn decoded_bytes(image: &RenderImage) -> usize {
 }
 
 fn expand_home(path: &str) -> PathBuf {
-    if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            let suffix = path
-                .strip_prefix("~/")
-                .or_else(|| path.strip_prefix("~\\"))
-                .unwrap_or("");
-            return if suffix.is_empty() {
-                PathBuf::from(home)
-            } else {
-                PathBuf::from(home).join(suffix)
-            };
-        }
+    if (path == "~" || path.starts_with("~/") || path.starts_with("~\\"))
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        let suffix = path
+            .strip_prefix("~/")
+            .or_else(|| path.strip_prefix("~\\"))
+            .unwrap_or("");
+        return if suffix.is_empty() {
+            PathBuf::from(home)
+        } else {
+            PathBuf::from(home).join(suffix)
+        };
     }
     PathBuf::from(path)
 }
@@ -153,9 +153,15 @@ fn normalize_local_path(raw: &str, source_cwd: Option<&str>) -> PathBuf {
     let mut clean = PathBuf::new();
     for component in joined.components() {
         match component {
-            std::path::Component::ParentDir => {
-                clean.pop();
-            }
+            std::path::Component::ParentDir => match clean.components().next_back() {
+                Some(std::path::Component::Normal(_)) => {
+                    clean.pop();
+                }
+                Some(std::path::Component::RootDir | std::path::Component::Prefix(_)) => {}
+                None | Some(std::path::Component::ParentDir | std::path::Component::CurDir) => {
+                    clean.push(component);
+                }
+            },
             std::path::Component::CurDir => {}
             other => clean.push(other),
         }
@@ -186,7 +192,14 @@ fn resolve_target(url: &str, source_cwd: Option<&str>) -> Option<ImageTarget> {
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return Some(ImageTarget::Http(SharedString::from(trimmed.to_owned())));
     }
-    let decoded = monocode_core::remote::attachments::decode_file_url_or_path(trimmed)?;
+    let decoded = if lower.starts_with("file:") {
+        monocode_core::remote::attachments::decode_file_url_or_path(trimmed)?
+    } else {
+        monocode_core::remote::attachments::percent_decode_path(trimmed)
+    };
+    if decoded.is_empty() {
+        return None;
+    }
     if let Some(remote) = source_cwd.and_then(monocode_core::remote::parse_remote_path) {
         return Some(ImageTarget::Remote {
             environment: remote.environment_id.into(),
@@ -247,16 +260,17 @@ fn decode_target(
     renderer: &gpui::SvgRenderer,
 ) -> Result<DecodedImage, String> {
     let (bytes, mime) = load_target_bytes(target)?;
-    if mime != "image/svg+xml"
-        && let Ok(pixels) = monocode_core::composer::fit_bgra(&bytes, MAX_DECODE_SIDE)
-    {
-        let (width, height) = pixels.dimensions();
-        let render = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
-        return Ok(DecodedImage {
-            render,
-            width,
-            height,
-        });
+    if mime != "image/svg+xml" {
+        monocode_core::composer::validate_image_dimensions(&bytes)?;
+        if let Ok(pixels) = monocode_core::composer::fit_bgra(&bytes, MAX_DECODE_SIDE) {
+            let (width, height) = pixels.dimensions();
+            let render = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+            return Ok(DecodedImage {
+                render,
+                width,
+                height,
+            });
+        }
     }
     let format = ImageFormat::from_mime_type(&mime).unwrap_or(ImageFormat::Png);
     let render = Image::from_bytes(format, bytes)
@@ -309,27 +323,34 @@ fn finish_load(key: u64, result: Result<DecodedImage, String>, cx: &mut App) {
         cx.notify(view);
     }
     if should_trim {
-        cx.defer(|cx| trim_cache(cx));
+        cx.defer(trim_cache);
     }
 }
 
 fn trim_cache(cx: &mut App) {
-    let dropped: Vec<Arc<RenderImage>> = {
+    let (dropped, next_delay): (Vec<Arc<RenderImage>>, Option<Duration>) = {
         let cache = cx.default_global::<MarkdownImageCache>();
         cache.trimming = false;
         let now = Instant::now();
-        let mut idle: Vec<(Instant, u64)> = cache
-            .entries
-            .iter()
-            .filter_map(|(&key, entry)| match entry {
-                CacheEntry::Ready {
-                    result: Ok(_),
-                    used,
-                    ..
-                } if now.duration_since(*used) >= KEEP_RECENT => Some((*used, key)),
-                _ => None,
-            })
-            .collect();
+        let mut idle: Vec<(Instant, u64)> = Vec::new();
+        let mut earliest_recent: Option<Instant> = None;
+        for (&key, entry) in &cache.entries {
+            if let CacheEntry::Ready {
+                result: Ok(_),
+                used,
+                ..
+            } = entry
+            {
+                if now.duration_since(*used) >= KEEP_RECENT {
+                    idle.push((*used, key));
+                } else {
+                    earliest_recent = Some(match earliest_recent {
+                        Some(prev) => prev.min(*used),
+                        None => *used,
+                    });
+                }
+            }
+        }
         idle.sort_unstable();
         let mut dropped = Vec::new();
         for (_, key) in idle {
@@ -346,13 +367,30 @@ fn trim_cache(cx: &mut App) {
                 dropped.push(decoded.render);
             }
         }
-        dropped
+        let next_delay = if cache.bytes > CACHE_BYTES {
+            earliest_recent.map(|used| {
+                cache.trimming = true;
+                KEEP_RECENT
+                    .saturating_sub(now.duration_since(used))
+                    .max(Duration::from_millis(50))
+            })
+        } else {
+            None
+        };
+        (dropped, next_delay)
     };
     if !dropped.is_empty() {
         for image in dropped {
             cx.drop_image(image, None);
         }
         cx.refresh_windows();
+    }
+    if let Some(delay) = next_delay {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(delay).await;
+            cx.update(trim_cache);
+        })
+        .detach();
     }
 }
 
@@ -374,6 +412,7 @@ fn request_image(
         );
         if expired_error {
             cache.entries.remove(&key);
+            cache.generation = cache.generation.wrapping_add(1);
         }
         match cache.entries.get_mut(&key) {
             Some(CacheEntry::Ready { result, used, .. }) => {
@@ -394,7 +433,7 @@ fn request_image(
         .spawn(async move { decode_target(&target_clone, &renderer) });
     let task = cx.spawn(async move |cx| {
         let result = work.await;
-        let _ = cx.update(|cx| finish_load(key, result, cx));
+        cx.update(|cx| finish_load(key, result, cx));
     });
     cx.default_global::<MarkdownImageCache>().entries.insert(
         key,
@@ -530,9 +569,10 @@ impl RenderOnce for MarkdownImage {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        cx.default_global::<MarkdownImageCache>()
-                            .entries
-                            .remove(&retry_key);
+                        let cache = cx.default_global::<MarkdownImageCache>();
+                        if cache.entries.remove(&retry_key).is_some() {
+                            cache.generation = cache.generation.wrapping_add(1);
+                        }
                         cx.notify(view_id);
                     })
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -591,6 +631,22 @@ mod tests {
             Some(ImageTarget::Local(PathBuf::from(
                 "/Users/me/repo/out/a.png"
             )))
+        );
+        assert_eq!(
+            resolve_target("../shot.png", None),
+            Some(ImageTarget::Local(PathBuf::from("../shot.png")))
+        );
+        assert_eq!(
+            resolve_target("/../../../etc.png", None),
+            Some(ImageTarget::Local(PathBuf::from("/etc.png")))
+        );
+        assert_eq!(
+            resolve_target("./my%20shot+1.png", Some("/project")),
+            Some(ImageTarget::Local(PathBuf::from("/project/my shot+1.png")))
+        );
+        assert_eq!(
+            resolve_target("file:///project/a%2520b.png", None),
+            Some(ImageTarget::Local(PathBuf::from("/project/a%20b.png")))
         );
         assert_eq!(
             resolve_target("https://example.com/a.png", Some("remote://env/repo")),

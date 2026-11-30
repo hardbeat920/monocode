@@ -214,10 +214,48 @@ pub fn thumbnail_bgra(bytes: &[u8], side: u32) -> Result<image::RgbaImage, Strin
     let short = image.width().min(image.height()).max(1);
     Ok(scaled_bgra(image, f64::from(side) / f64::from(short)))
 }
+pub const MAX_DECODE_DIMENSION: u32 = 16_384;
+pub const MAX_DECODE_PIXELS: u64 = 64_000_000;
+
+/// Checks an encoded raster image's header dimensions before allocating full
+/// pixel buffers. Returns `Ok(None)` when the format is unrecognized.
+pub fn validate_image_dimensions(bytes: &[u8]) -> Result<Option<(u32, u32)>, String> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    if reader.format().is_none() {
+        return Ok(None);
+    }
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    if width == 0 || height == 0 {
+        return Err("Image has zero dimensions".into());
+    }
+    if width > MAX_DECODE_DIMENSION
+        || height > MAX_DECODE_DIMENSION
+        || u64::from(width).saturating_mul(u64::from(height)) > MAX_DECODE_PIXELS
+    {
+        return Err(format!(
+            "Image dimensions ({width}x{height}) exceed maximum allowed size"
+        ));
+    }
+    Ok(Some((width, height)))
+}
+
 /// Shrink an image until its longer side fits `side` pixels, keeping its
 /// shape, for photos shown whole rather than cropped into a chip. BGRA.
 pub fn fit_bgra(bytes: &[u8], side: u32) -> Result<image::RgbaImage, String> {
-    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    validate_image_dimensions(bytes)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_DIMENSION);
+    limits.max_image_height = Some(MAX_DECODE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_PIXELS.saturating_mul(4));
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    reader.limits(limits);
+    let image = reader.decode().map_err(|error| error.to_string())?;
     let long = image.width().max(image.height()).max(1);
     Ok(scaled_bgra(image, f64::from(side) / f64::from(long)))
 }
@@ -401,6 +439,20 @@ mod tests {
         let small = thumbnail_bgra(&png, 4000).unwrap();
         assert_eq!(small.dimensions(), (2738, 1864));
         assert!(thumbnail_bgra(b"not an image", 108).is_err());
+    }
+    #[test]
+    fn oversized_image_header_is_rejected_before_decoding() {
+        // Build a valid 1x1 PNG, then rewrite IHDR dimensions to 20000x20000 with matching CRC32.
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png[16..20].copy_from_slice(&20_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&20_000u32.to_be_bytes());
+        png[29..33].copy_from_slice(&0xe370_4639u32.to_be_bytes());
+        let err = validate_image_dimensions(&png).unwrap_err();
+        assert!(err.contains("20000x20000"), "unexpected error: {err}");
+        assert!(fit_bgra(&png, 1600).is_err());
     }
     #[test]
     fn token_boundaries_and_unicode() {

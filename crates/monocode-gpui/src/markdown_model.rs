@@ -743,6 +743,60 @@ fn trim_boundary_breaks(runs: &mut Vec<InlineRun>) {
         runs.pop();
     }
 }
+fn push_paragraph_image(
+    events: &mut Events<'_>,
+    dest_url: pulldown_cmark::CowStr<'_>,
+    style: InlineStyle,
+    runs: &mut Vec<InlineRun>,
+    out: &mut Vec<Block>,
+    saw_image: &mut bool,
+) {
+    let alt = collect_image_alt(events);
+    let url = dest_url.into_string();
+    if !url.trim().is_empty() && !url.starts_with("visual:") {
+        if runs_have_visible_text(runs) {
+            trim_boundary_breaks(runs);
+            out.push(Block::Paragraph {
+                runs: std::mem::take(runs),
+            });
+        } else {
+            runs.clear();
+        }
+        out.push(Block::Image { url, alt });
+        *saw_image = true;
+    } else if !alt.is_empty() {
+        runs.push(InlineRun { text: alt, style });
+    }
+}
+fn paragraph_inline_span(
+    events: &mut Events<'_>,
+    tag: Tag<'_>,
+    mut style: InlineStyle,
+    runs: &mut Vec<InlineRun>,
+    out: &mut Vec<Block>,
+    saw_image: &mut bool,
+) {
+    let end = tag.to_end();
+    match tag {
+        Tag::Strong => style.bold = true,
+        Tag::Emphasis => style.italic = true,
+        Tag::Strikethrough => style.strikethrough = true,
+        _ => {}
+    }
+    while let Some(event) = events.next() {
+        match event {
+            Event::End(tag) if tag == end => break,
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                push_paragraph_image(events, dest_url, style.clone(), runs, out, saw_image);
+            }
+            Event::Start(inner @ (Tag::Strong | Tag::Emphasis | Tag::Strikethrough)) => {
+                paragraph_inline_span(events, inner, style.clone(), runs, out, saw_image);
+            }
+            Event::Start(inner) => inline_span(events, inner, style.clone(), runs),
+            event => append_run(runs, event, style.clone()),
+        }
+    }
+}
 fn paragraph_blocks(events: &mut Events<'_>, end: TagEnd, out: &mut Vec<Block>) {
     let mut runs = Vec::new();
     let mut saw_image = false;
@@ -750,25 +804,24 @@ fn paragraph_blocks(events: &mut Events<'_>, end: TagEnd, out: &mut Vec<Block>) 
         match event {
             Event::End(tag) if tag == end => break,
             Event::Start(Tag::Image { dest_url, .. }) => {
-                let alt = collect_image_alt(events);
-                let url = dest_url.into_string();
-                if !url.trim().is_empty() && !url.starts_with("visual:") {
-                    if runs_have_visible_text(&runs) {
-                        trim_boundary_breaks(&mut runs);
-                        out.push(Block::Paragraph {
-                            runs: std::mem::take(&mut runs),
-                        });
-                    } else {
-                        runs.clear();
-                    }
-                    out.push(Block::Image { url, alt });
-                    saw_image = true;
-                } else if !alt.is_empty() {
-                    runs.push(InlineRun {
-                        text: alt,
-                        style: InlineStyle::default(),
-                    });
-                }
+                push_paragraph_image(
+                    events,
+                    dest_url,
+                    InlineStyle::default(),
+                    &mut runs,
+                    out,
+                    &mut saw_image,
+                );
+            }
+            Event::Start(tag @ (Tag::Strong | Tag::Emphasis | Tag::Strikethrough)) => {
+                paragraph_inline_span(
+                    events,
+                    tag,
+                    InlineStyle::default(),
+                    &mut runs,
+                    out,
+                    &mut saw_image,
+                );
             }
             Event::Start(tag) => inline_span(events, tag, InlineStyle::default(), &mut runs),
             event => append_run(&mut runs, event, InlineStyle::default()),
@@ -906,6 +959,26 @@ mod note_break_tests {
 
         let badge = parse_full("[![CI](https://img.shields.io/badge.svg)](https://example.com)");
         assert!(matches!(badge.blocks[0].block, Block::Paragraph { .. }));
+
+        let bold_image = parse_full("**![Preview](shot.png)**");
+        assert_eq!(bold_image.blocks.len(), 1);
+        assert_eq!(
+            bold_image.blocks[0].block,
+            Block::Image {
+                url: "shot.png".into(),
+                alt: "Preview".into(),
+            }
+        );
+
+        let wrapped = parse_full("before **bold ![Preview](shot.png) tail**");
+        assert_eq!(wrapped.blocks.len(), 3);
+        assert_eq!(
+            wrapped.blocks[1].block,
+            Block::Image {
+                url: "shot.png".into(),
+                alt: "Preview".into(),
+            }
+        );
 
         let list = parse_full("- ![Item](file:///item.png)");
         let Block::List { items, .. } = &list.blocks[0].block else {
