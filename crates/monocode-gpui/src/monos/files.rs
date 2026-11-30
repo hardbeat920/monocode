@@ -67,6 +67,7 @@ impl Monos {
         self.field(&field_key, "Markdown", text, true, cx)
     }
     pub(super) fn soul_page(&mut self, mono: &Mono, cx: &mut Context<Self>) -> AnyElement {
+        let mut templates_bar = None;
         let body = if let Some(files) = self.files.clone() {
             let editor = self.file_editor(
                 "SOUL.md",
@@ -77,6 +78,67 @@ impl Monos {
             editor.update(cx, |v, cx| {
                 v.set_placeholder("Who it is, and what it should always keep in mind", cx)
             });
+            let current_soul = editor.read(cx).content.trim().to_string();
+            let mut strip = div()
+                .id("mono-soul-templates")
+                .debug_selector(|| "mono-soul-templates".into())
+                .flex_shrink_0()
+                .border_b_1()
+                .border_color(content(0.08))
+                .px_4()
+                .py_2()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(content(0.68))
+                        .mr_1()
+                        .child("Templates"),
+                );
+            for tpl in monocode_core::mono::templates::TEMPLATES {
+                let rendered =
+                    monocode_core::mono::templates::render_soul(tpl.purpose, None, Some(tpl));
+                let active = current_soul == rendered.trim();
+                let editor_for_click = editor.clone();
+                let tpl_id = tpl.id;
+                let tpl_name = tpl.name;
+                strip = strip.child(
+                    div()
+                        .id(SharedString::from(format!("mono-soul-tpl-{tpl_id}")))
+                        .debug_selector(move || format!("mono-soul-template-{tpl_id}"))
+                        .role(Role::Button)
+                        .aria_label(format!("Apply {tpl_name} template"))
+                        .cursor_pointer()
+                        .h(px(26.))
+                        .px_2p5()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(if active { content(0.28) } else { content(0.12) })
+                        .bg(if active { content(0.1) } else { content(0.04) })
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(if active { content(1.) } else { content(0.8) })
+                        .hover(|s| {
+                            s.bg(content(0.1))
+                                .border_color(content(0.24))
+                                .text_color(content(1.))
+                        })
+                        .child(tpl_name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let next = rendered.clone();
+                            editor_for_click.update(cx, |f, cx| f.set_text(next, cx));
+                            this.save_open_file(cx);
+                            cx.notify();
+                        })),
+                );
+            }
+            templates_bar = Some(strip);
             let focus = editor.focus_handle(cx);
             div()
                 .id("mono-soul-editor")
@@ -112,6 +174,7 @@ impl Monos {
             .flex()
             .flex_col()
             .child(Self::settings_page_header("Soul"))
+            .when_some(templates_bar, |d, bar| d.child(bar))
             .child(body)
             .into_any_element()
     }

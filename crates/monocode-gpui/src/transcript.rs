@@ -712,6 +712,7 @@ pub(crate) struct TranscriptView {
     taken: Vec<TakenMessage>,
     pending_entrances: HashMap<String, Instant>,
     launches: HashMap<i64, LaunchView>,
+    pub(crate) mono_cards: crate::monos::cards::CardUiState,
     /// A clock for the tool and task shimmers.
     started_at: Instant,
     /// One clock per frame for row motion. The list measures rows and the
@@ -807,6 +808,12 @@ pub(crate) struct TranscriptView {
 impl TranscriptView {
     pub(crate) fn side_question(&mut self) {
         self.side_question = true;
+    }
+    pub(crate) fn remeasure_mono_card(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.rows.len() {
+            self.list.remeasure_items(ix..ix + 1);
+        }
+        cx.notify();
     }
     pub(crate) fn activity(rows: Vec<Row>, cx: &mut Context<Self>) -> Self {
         let mut view = Self::new();
@@ -2492,6 +2499,7 @@ impl TranscriptView {
             taken: Vec::new(),
             pending_entrances: HashMap::new(),
             launches: HashMap::new(),
+            mono_cards: Default::default(),
             started_at: Instant::now(),
             frame_now: Instant::now(),
             measurements: Default::default(),
@@ -4869,7 +4877,7 @@ impl TranscriptView {
             }
             Body::MonoCard(ref value) => {
                 let chosen = self.reply_after(row.message);
-                crate::monos::cards::render(value, chosen.as_deref(), cx)
+                crate::monos::cards::render(value, chosen.as_deref(), ix, &mut self.mono_cards, cx)
             }
             Body::MonoDivider => mono_divider::render(),
             Body::Pending(_) | Body::Launch(_) | Body::SavedDraft => div().into_any_element(),

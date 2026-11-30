@@ -658,6 +658,18 @@ impl Monos {
                 self.save(cx);
                 Ok(card)
             }
+            "monos.list" => Ok(self.list_monos(&mono.id, cx)),
+            "monos.propose" => self.propose_mono(call.session, &mono, &input, cx),
+            "monos.ask" => {
+                self.peer_request(call.session, &mono, mono::PeerPurpose::Question, &input, cx)
+            }
+            "monos.handoff" => {
+                self.peer_request(call.session, &mono, mono::PeerPurpose::Handoff, &input, cx)
+            }
+            "monos.create" => Err(
+                "Only the user can create a Mono. Use monos.propose to show a proposal card in chat."
+                    .into(),
+            ),
             "artifacts.write" => {
                 let kind = input
                     .get("kind")

@@ -45,6 +45,7 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
                 internal: false,
                 error: None,
                 attachments: vec!["/tmp/image.png".into()],
+                ..Default::default()
             };
             assert!(
                 !view.mono_dispatch(&message, cx),
