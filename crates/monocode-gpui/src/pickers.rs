@@ -532,9 +532,10 @@ impl ModelList {
             && let Some((catalog, stale)) =
                 monocode_core::catalog::cached_full_remote_catalog(&project)
         {
+            let has_errors = !catalog.errors.is_empty();
             list.apply_remote_catalog(catalog);
             should_discover = false;
-            silent_refresh = stale;
+            silent_refresh = stale || has_errors;
         }
         list.highlighted = list.current_index(cx);
         list.probe_installed(cx);

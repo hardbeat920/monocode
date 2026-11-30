@@ -1925,6 +1925,8 @@ impl Conversation {
         if self.is_remote()
             && let Some((cached, false)) =
                 monocode_core::catalog::cached_full_remote_catalog(&self.summary.cwd)
+            && cached.providers.contains(&kind)
+            && !cached.errors.contains_key(&kind)
             && let Some(models) = cached.models.get(&kind).filter(|m| !m.is_empty())
         {
             self.catalog_epoch += 1;
