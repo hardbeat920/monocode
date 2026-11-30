@@ -144,11 +144,21 @@ for (const target of targets) {
   const filename = `monocode-host-${target}.${extension}`;
   await rm(join(output, filename), { force: true });
   if (windows) {
-    if (process.platform === "win32")
-      ps(
-        `Compress-Archive -Path ${psQuote(join(folder, "*"))} -DestinationPath ${psQuote(join(output, filename))}`,
-      );
-    else
+    if (process.platform === "win32") {
+      // Windows Defender or handle teardown after the smoke test can briefly lock node.exe.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await rm(join(output, filename), { force: true });
+          ps(
+            `Compress-Archive -Path ${psQuote(join(folder, "*"))} -DestinationPath ${psQuote(join(output, filename))}`,
+          );
+          break;
+        } catch (error) {
+          if (attempt >= 5) throw error;
+          await new Promise((done) => setTimeout(done, attempt * 500));
+        }
+      }
+    } else
       execFileSync("zip", ["-q", "-r", join(output, filename), "."], {
         cwd: folder,
       });
