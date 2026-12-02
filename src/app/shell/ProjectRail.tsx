@@ -1211,7 +1211,15 @@ function projectCardAriaLabel(
 }
 
 /** Creates a project folder, or adds a folder on this computer or on a connected machine. */
-function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
+export function AddProjectButton({
+  onOpenFolder,
+  title = "Open project",
+  triggerClassName = "grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content aria-expanded:bg-content/8 aria-expanded:text-content",
+}: {
+  onOpenFolder: () => void;
+  title?: string;
+  triggerClassName?: string;
+}) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const item =
@@ -1221,12 +1229,13 @@ function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
       <button
         ref={anchor}
         type="button"
-        title="Open project"
-        aria-label="Open project"
+        title={title}
+        aria-label={title}
         aria-haspopup="menu"
         aria-expanded={open}
+        data-tauri-drag-region="false"
         onClick={() => setOpen((value) => !value)}
-        className="grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content aria-expanded:bg-content/8 aria-expanded:text-content"
+        className={triggerClassName}
       >
         <Plus className="size-3.5" strokeWidth={1.75} />
       </button>

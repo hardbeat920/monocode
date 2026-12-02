@@ -9,7 +9,8 @@ import {
 } from "../../features/projects/model/recents";
 import { resolveTabGroupLabel } from "../../features/workspace/model/tabGroups";
 import { projectKey, projectName } from "../../shared/lib/paths";
-import { Plus, Settings } from "../../shared/ui/icons";
+import { Settings } from "../../shared/ui/icons";
+import { AddProjectButton } from "./ProjectRail";
 import { IconButton } from "./TitleBar";
 
 /** How far a switched-in project slides, and for how long. */
@@ -143,9 +144,11 @@ export function ProjectSpacesBar({
       </nav>
       <div className="flex w-7 justify-end">
         {onOpenProject ? (
-          <IconButton label={`Open project (${MOD}O)`} onClick={onOpenProject}>
-            <Plus className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
+          <AddProjectButton
+            onOpenFolder={onOpenProject}
+            title={`Open project (${MOD}O)`}
+            triggerClassName="grid size-6 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content aria-expanded:bg-content/10 aria-expanded:text-content"
+          />
         ) : null}
       </div>
     </div>
