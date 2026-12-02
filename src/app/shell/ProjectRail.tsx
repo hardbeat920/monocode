@@ -2,6 +2,7 @@ import {
   BellOff,
   ChevronDown,
   ChevronRight,
+  FilePlus,
   FolderPlus,
   Internet,
   Inbox,
@@ -89,6 +90,7 @@ import { useNotificationProjects } from "../../features/notifications/hooks/useN
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import { Popover } from "../../shared/ui/Popover";
 import { OPEN_REMOTE_PROJECT_EVENT } from "../../features/connections/model/connections";
+import { OPEN_NEW_PROJECT_EVENT } from "../../features/projects/model/projectInstructions";
 import {
   useRemoteMachineOnline,
   useRemoteMachines,
@@ -1208,7 +1210,7 @@ function projectCardAriaLabel(
   return parts.join(", ");
 }
 
-/** Adds a folder on this computer, or one on a connected machine. */
+/** Creates a project folder, or adds a folder on this computer or on a connected machine. */
 function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -1238,6 +1240,18 @@ function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
           aria-label="Open project"
           className="p-1"
         >
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              window.dispatchEvent(new Event(OPEN_NEW_PROJECT_EVENT));
+            }}
+          >
+            <FilePlus className="size-3.5 shrink-0" strokeWidth={1.75} />
+            New project…
+          </button>
           <button
             type="button"
             role="menuitem"
