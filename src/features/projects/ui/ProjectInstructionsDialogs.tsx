@@ -125,7 +125,7 @@ export function NewProjectDialog({
             ref={nameInput}
             aria-label="Project name"
             className={`${FIELD} h-8`}
-            placeholder="vai-card"
+            placeholder="my-project"
             value={name}
             spellCheck={false}
             autoCorrect="off"

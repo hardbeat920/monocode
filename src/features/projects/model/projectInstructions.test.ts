@@ -11,8 +11,8 @@ import {
 
 describe("projectNameError", () => {
   it("accepts ordinary folder names", () => {
-    expect(projectNameError("vai-card")).toBeNull();
-    expect(projectNameError("Preventivo Rossi 2026")).toBeNull();
+    expect(projectNameError("my-project")).toBeNull();
+    expect(projectNameError("Client brief 2026")).toBeNull();
   });
 
   it("rejects empty, dot and separator names", () => {
