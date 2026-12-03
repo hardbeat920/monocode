@@ -183,6 +183,10 @@ import {
   type ConfigurableBinaryProvider,
 } from "../../providers/model/providerBinaryPaths";
 import {
+  loadProviderLaunchArgs,
+  saveProviderLaunchArgs,
+} from "../../providers/model/providerLaunchArgs";
+import {
   compareSemver,
   MINIMUM_OPENCODE_VERSION,
   parseOpenCodeVersion,
@@ -3068,6 +3072,10 @@ function ProviderBinaryControl({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [argsDraft, setArgsDraft] = useState(() =>
+    loadProviderLaunchArgs(provider),
+  );
+  const [argsStatus, setArgsStatus] = useState<"saved" | "error" | null>(null);
 
   const inspect = useCallback(
     async (binaryPath?: string | null) => {
@@ -3312,6 +3320,53 @@ function ProviderBinaryControl({
                   Could not open the CLI location: {revealError}
                 </span>
               ) : null}
+              <form
+                className="mt-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setArgsStatus(
+                    saveProviderLaunchArgs(provider, argsDraft)
+                      ? "saved"
+                      : "error",
+                  );
+                }}
+              >
+                <label
+                  htmlFor={`${provider}-launch-args`}
+                  className="text-[11px] text-content/50"
+                >
+                  Extra launch arguments
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    id={`${provider}-launch-args`}
+                    type="text"
+                    value={argsDraft}
+                    placeholder={provider === "claude" ? "--chrome" : "--flag"}
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    onChange={(event) => {
+                      setArgsDraft(event.target.value);
+                      setArgsStatus(null);
+                    }}
+                    className="h-8 min-w-0 flex-1 rounded-md border border-content/10 bg-content/[0.04] px-2 font-mono text-[11px] text-content outline-none placeholder:font-sans placeholder:text-content/35 focus:border-accent/45"
+                  />
+                  <SecondaryButton type="submit">Save args</SecondaryButton>
+                </div>
+                <p
+                  role={argsStatus === "error" ? "alert" : undefined}
+                  className={`mt-1.5 text-[10px] ${
+                    argsStatus === "error" ? "text-red-400" : "text-content/40"
+                  }`}
+                >
+                  {argsStatus === "error"
+                    ? "Could not save the launch arguments."
+                    : argsStatus === "saved"
+                      ? "Saved. New chats will use these arguments."
+                      : "Added after MonoCode's own arguments when a new chat starts. Quote values with spaces."}
+                </p>
+              </form>
               <div className="mt-3 flex justify-end gap-2">
                 {error ? (
                   <SecondaryButton

@@ -450,6 +450,9 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       input.cwd,
       undefined,
       "opencode",
+      undefined,
+      undefined,
+      true,
     );
   }
 

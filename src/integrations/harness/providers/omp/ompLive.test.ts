@@ -455,6 +455,9 @@ describe("OMP command lifecycle over the real RPC multiplexer", () => {
       "/repo",
       undefined,
       "omp",
+      undefined,
+      undefined,
+      true,
     );
   });
 
