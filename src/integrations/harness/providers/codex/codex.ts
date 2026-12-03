@@ -655,6 +655,8 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     },
     "codex",
     codexStore,
+    undefined,
+    true,
   );
 
   try {

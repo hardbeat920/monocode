@@ -300,6 +300,9 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.cwd,
     undefined,
     "grok",
+    undefined,
+    undefined,
+    true,
   );
 
   try {

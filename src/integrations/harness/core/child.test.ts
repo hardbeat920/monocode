@@ -140,6 +140,30 @@ describe("child bridge", () => {
     release();
   });
 
+  it("appends the user's launch args to chat sessions only, never to helper spawns", async () => {
+    installResolvedListeners();
+    const store = new Map([
+      ["monocode.providerLaunchArgs.v1", JSON.stringify({ claude: "--chrome" })],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+    });
+    mocks.invoke.mockResolvedValue(0);
+    const child = await loadChild();
+
+    await child.spawnChild("chat", "claude", ["-p"], "/repo", undefined, "claude", undefined, undefined, true);
+    await child.spawnChild("helper", "claude", ["-p"], "/repo", undefined, "claude");
+    await child.spawnChild("other", "codex", ["app-server"], "/repo", undefined, "codex", undefined, undefined, true);
+
+    const spawnArgs = (id: string) =>
+      mocks.invoke.mock.calls.find(
+        ([name, payload]) => name === "harness_spawn" && payload.sessionId === id,
+      )?.[1].args;
+    expect(spawnArgs("chat")).toEqual(["-p", "--chrome"]);
+    expect(spawnArgs("helper")).toEqual(["-p"]);
+    expect(spawnArgs("other")).toEqual(["app-server"]);
+  });
+
   it("passes stored overrides through resolution and command validation", async () => {
     vi.stubGlobal("localStorage", {
       getItem: (key: string) =>

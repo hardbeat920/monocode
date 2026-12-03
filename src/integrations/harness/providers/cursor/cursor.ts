@@ -309,6 +309,9 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
     input.cwd,
     undefined,
     "cursor",
+    undefined,
+    undefined,
+    true,
   );
 
   try {

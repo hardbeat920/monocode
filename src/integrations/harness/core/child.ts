@@ -4,6 +4,7 @@ import {
   runtimeProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths";
+import { providerLaunchArgs } from "../../../features/providers/model/providerLaunchArgs";
 
 /** Process I/O is supplied by the desktop or a headless host. Provider
  * protocols never need to know which process owns their children. */
@@ -332,6 +333,8 @@ export async function spawnChild(
   codexStore?: "mono",
   /** `devin acp` only: start with an approval rule for every edit. */
   devinAskEdits?: boolean,
+  /** Real chat sessions only: appends the user's extra launch args. Never set for helper/probe spawns. */
+  userSession?: boolean,
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
@@ -342,7 +345,10 @@ export async function spawnChild(
   const pid = await invoke<number>("harness_spawn", {
     sessionId,
     command,
-    args,
+    args:
+      userSession && binaryProvider
+        ? [...args, ...providerLaunchArgs(binaryProvider)]
+        : args,
     cwd,
     account,
     binaryProvider,

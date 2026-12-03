@@ -567,6 +567,9 @@ async function startLive(
     input.cwd,
     undefined,
     flavor.id,
+    undefined,
+    undefined,
+    true,
   );
 
   liveByThread.set(input.sessionId, live);

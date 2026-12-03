@@ -258,6 +258,9 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.cwd,
     undefined,
     "hermes",
+    undefined,
+    undefined,
+    true,
   );
 
   try {
