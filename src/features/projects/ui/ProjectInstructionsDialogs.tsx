@@ -35,10 +35,12 @@ function InstructionsField({
   value,
   onChange,
   hint,
+  disabled,
 }: {
   value: string;
   onChange: (value: string) => void;
   hint: string;
+  disabled?: boolean;
 }) {
   return (
     <label className="flex flex-col gap-1.5">
@@ -48,6 +50,7 @@ function InstructionsField({
         className={`${FIELD} min-h-48 resize-y py-2 font-mono leading-relaxed`}
         placeholder={PLACEHOLDER}
         value={value}
+        disabled={disabled}
         spellCheck={false}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -75,8 +78,14 @@ export function NewProjectDialog({
   const [error, setError] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
 
+  const alive = useRef(true);
+
   useEffect(() => {
     nameInput.current?.focus();
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
   }, []);
 
   const nameError = name.trim() ? projectNameError(name) : null;
@@ -97,9 +106,11 @@ export function NewProjectDialog({
     setError("");
     try {
       const path = await createProjectFolder(root, name, instructions);
+      if (!alive.current) return;
       saveProjectsRoot(root);
       onCreated(path);
     } catch (reason) {
+      if (!alive.current) return;
       setError(message(reason));
       setCreating(false);
     }
@@ -199,6 +210,14 @@ export function ProjectInstructionsDialog({
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -222,8 +241,9 @@ export function ProjectInstructionsDialog({
     setError("");
     try {
       await saveProjectInstructions(path, target, text);
-      onClose();
+      if (alive.current) onClose();
     } catch (reason) {
+      if (!alive.current) return;
       setError(message(reason));
       setSaving(false);
     }
@@ -251,7 +271,12 @@ export function ProjectInstructionsDialog({
           void save();
         }}
       >
-        <InstructionsField value={text} onChange={setText} hint={hint} />
+        <InstructionsField
+          value={text}
+          onChange={setText}
+          hint={hint}
+          disabled={!target || saving}
+        />
         {error ? (
           <p
             role="alert"

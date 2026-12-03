@@ -128,7 +128,13 @@ export async function saveProjectInstructions(
   text: string,
 ): Promise<void> {
   for (const file of instructionFiles(target, text)) {
-    await writeTextFile(joinPath(cwd, file.name), file.content);
+    const path = joinPath(cwd, file.name);
+    if (file.name !== target.file) {
+      // The import was only wanted because CLAUDE.md was missing at load time.
+      const [existing] = await statFiles([path]);
+      if (existing?.mtimeMs != null) continue;
+    }
+    await writeTextFile(path, file.content);
   }
 }
 

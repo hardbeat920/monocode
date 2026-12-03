@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { statFiles, writeTextFile } from "../../../platform/tauri/fs";
 import {
   AGENTS_FILE,
   CLAUDE_FILE,
@@ -7,7 +8,15 @@ import {
   instructionsTarget,
   isAgentsImport,
   projectNameError,
+  saveProjectInstructions,
 } from "./projectInstructions";
+
+vi.mock("../../../platform/tauri/fs", () => ({
+  createPath: vi.fn(),
+  readTextFile: vi.fn(),
+  statFiles: vi.fn(),
+  writeTextFile: vi.fn(),
+}));
 
 describe("projectNameError", () => {
   it("accepts ordinary folder names", () => {
@@ -81,5 +90,20 @@ describe("isAgentsImport", () => {
   it("ignores surrounding whitespace", () => {
     expect(isAgentsImport("  @AGENTS.md  \n")).toBe(true);
     expect(isAgentsImport("@AGENTS.md\nmore")).toBe(false);
+  });
+});
+
+describe("saveProjectInstructions", () => {
+  it("does not overwrite a CLAUDE.md created after loading", async () => {
+    vi.mocked(statFiles).mockResolvedValue([{ mtimeMs: 1 }] as never);
+    vi.mocked(writeTextFile).mockClear();
+    await saveProjectInstructions(
+      "/p",
+      { file: AGENTS_FILE, addClaudeImport: true },
+      "rules",
+    );
+    expect(vi.mocked(writeTextFile).mock.calls.map((c) => c[0])).toEqual([
+      "/p/AGENTS.md",
+    ]);
   });
 });
