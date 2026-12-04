@@ -1660,6 +1660,11 @@ impl Element for InputElement {
         } else {
             i.scroll_y
         };
+        let content_height = lines
+            .iter()
+            .map(|line| line.size(line_height).height)
+            .fold(px(0.), |a, b| a + b);
+        let scroll_y = scroll_y.min((content_height - bounds.size.height).max(px(0.)));
         let scroll_x = if !i.single_line || placeholder {
             px(0.)
         } else if caret.x < i.scroll_x {
@@ -2543,5 +2548,24 @@ mod native_input_tests {
                 assert_eq!(input.take(cx).as_deref(), Some("line one\nline two"));
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn backspacing_overflowed_newlines_scrolls_the_draft_back_into_view(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        let input = window.root(cx).unwrap();
+        replace(window, "one\ntwo\nthree", cx);
+        for _ in 0..10 {
+            cx.simulate_keystrokes(window.into(), "shift-enter");
+        }
+        assert!(input.read_with(cx, |i, _| i.scroll_y) > px(0.));
+        for _ in 0..10 {
+            cx.simulate_keystrokes(window.into(), "backspace");
+        }
+        assert_eq!(
+            input.read_with(cx, |i, _| i.content.to_string()),
+            "one\ntwo\nthree"
+        );
+        assert_eq!(input.read_with(cx, |i, _| i.scroll_y), px(0.));
     }
 }
