@@ -2206,6 +2206,34 @@ mod native_input_tests {
         }
     }
     #[gpui::test]
+    fn spaces_typed_after_a_row_filling_word_leave_the_word_on_its_row(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        replace(window, &"a".repeat(200), cx);
+        let first_row_len = window
+            .update(cx, |i, _, _| {
+                (1..200).find(|at| i.position(*at).y > px(0.)).unwrap() - 1
+            })
+            .unwrap();
+        let row = format!("{} {}", "a".repeat(10), "a".repeat(first_row_len - 11));
+        let inside_second_word = 12;
+        replace(window, &format!("{row}   "), cx);
+        window
+            .update(cx, |i, _, _| {
+                let caret = i.position(i.cursor());
+                assert_eq!(i.position(inside_second_word).y, px(0.));
+                assert_eq!(caret.y, px(0.));
+                assert!(caret.x + CARET_WIDTH <= i.bounds.unwrap().size.width);
+            })
+            .unwrap();
+        replace(window, &format!("{row}   b"), cx);
+        window
+            .update(cx, |i, _, _| {
+                assert_eq!(i.position(inside_second_word).y, px(0.));
+                assert_eq!(i.position(i.cursor()).y, i.line_height());
+            })
+            .unwrap();
+    }
+    #[gpui::test]
     fn field_limits_and_disabled_editing_preserve_text(cx: &mut TestAppContext) {
         let window = field(cx, true);
         window
