@@ -53,6 +53,7 @@ pub(super) struct State {
     drain_deadline: Option<Instant>,
     drain_finish: Option<Instant>,
     last_text: bool,
+    planning_denied: bool,
     question_calls: std::collections::HashSet<String>,
     question_answer: Option<String>,
     spent_effort: bool,
@@ -63,11 +64,115 @@ pub(super) struct State {
     mode: Option<&'static str>,
 }
 
+/// `agy` is the unified Antigravity CLI and serves ACP through its `acp`
+/// subcommand. The older standalone `agy_acp_server.par` speaks ACP directly.
+pub(super) fn antigravity_uses_acp_subcommand(binary: &std::path::Path) -> bool {
+    binary
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "agy")
+}
+
+/// Diagnostic frame trace for long Antigravity turns. Gated by an environment
+/// variable so normal sessions pay nothing; records metadata only, never text.
+fn acp_trace(value: &Value) {
+    if std::env::var_os("MONOCODE_ACP_TRACE").is_none() {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(home).join("Library/Logs/Monocode Native/acp-trace.log");
+    let update = &value["params"]["update"];
+    let summary = json!({
+        "method": value["method"],
+        "id": value["id"],
+        "stopReason": value["result"]["stopReason"],
+        "metaKeys": value["result"]["_meta"].as_object().map(|m| m.keys().collect::<Vec<_>>()),
+        "sessionUpdate": update["sessionUpdate"],
+        "toolCallId": update["toolCallId"],
+        "name": update["name"],
+        "status": update["status"],
+        "textBytes": update["content"]["text"].as_str().map(str::len),
+        "used": update["used"],
+    });
+    let line = format!("{} {}\n", crate::time::now_ms(), summary);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// A narrow set of file inspection utilities, not a general shell policy.
+/// Refuse shell composition even inside quotes, and all find actions except
+/// printing. Unknown commands/options remain denied in planning mode.
+fn planning_inspection(input: &str) -> bool {
+    let Ok(input) = serde_json::from_str::<Value>(input) else {
+        return false;
+    };
+    let Some(command) = input
+        .get("CommandLine")
+        .or_else(|| input.get("command"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    if command.len() > 8192
+        || command.chars().any(|c| {
+            c.is_control() || matches!(c, '$' | '`' | ';' | '|' | '&' | '<' | '>' | '(' | ')')
+        })
+    {
+        return false;
+    }
+    let Some(words) = shlex::split(command) else {
+        return false;
+    };
+    let Some(program) = words.first() else {
+        return false;
+    };
+    let program = program
+        .strip_prefix("/usr/bin/")
+        .or_else(|| program.strip_prefix("/bin/"))
+        .unwrap_or(program);
+    match program {
+        "pwd" | "ls" | "cat" | "head" | "tail" | "wc" | "grep" => true,
+        "find" => words[1..].iter().all(|word| {
+            !word.starts_with('-')
+                || matches!(
+                    word.as_str(),
+                    "-H" | "-L"
+                        | "-P"
+                        | "-maxdepth"
+                        | "-mindepth"
+                        | "-name"
+                        | "-iname"
+                        | "-path"
+                        | "-ipath"
+                        | "-type"
+                        | "-not"
+                        | "-and"
+                        | "-or"
+                        | "-a"
+                        | "-o"
+                        | "-print"
+                        | "-print0"
+                )
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn configure(command: &mut Command, request: &Request) -> Result<(), String> {
     let settings = &request.settings;
     match request.kind {
         Kind::Antigravity => {
-            if cfg!(target_os = "linux") {
+            if antigravity_uses_acp_subcommand(&request.binary) {
+                command.arg("acp");
+            } else if cfg!(target_os = "linux") {
                 command.arg("--uid=");
             }
         }
@@ -129,8 +234,10 @@ impl Protocol {
         self.acp.question_answer = None;
         self.acp.deadline = None;
         self.acp.drain_deadline = None;
+
         self.acp.drain_finish = None;
         self.acp.last_text = false;
+
         self.acp.background.clear();
         if matches!(self.request.kind, Kind::Antigravity | Kind::Devin) {
             for (_, (wire, _, _)) in self.approvals.drain() {
@@ -193,6 +300,9 @@ impl Protocol {
             }
             let quiet = self.acp.drain_finish.is_some_and(|finish| now >= finish);
             if quiet {
+                if self.acp.planning_denied && !self.acp.last_text {
+                    return Err("Antigravity ended planning after a tool was denied, without returning a plan. Use read/search tools or simple file inspection commands, then retry.".into());
+                }
                 let mut events = std::mem::take(&mut self.acp.notices);
                 self.acp.drain_deadline = None;
                 self.acp.drain_finish = None;
@@ -399,8 +509,10 @@ impl Protocol {
         self.acp.settings_applied = false;
         self.acp.spent_effort = false;
         self.acp.drain_deadline = None;
+
         self.acp.drain_finish = None;
         self.acp.last_text = false;
+
         let setup = self.acp.setup.clone();
         self.acp_options(&setup)?;
         self.acp_next(stdin)
@@ -483,6 +595,8 @@ impl Protocol {
             )
         } else {
             self.acp.last_text = false;
+            self.acp.planning_denied = false;
+
             self.acp_send(
                 Stage::Prompt,
                 "session/prompt",
@@ -549,13 +663,15 @@ impl Protocol {
             _ => "",
         };
         let modes = setup["modes"]["availableModes"].as_array();
-        if !mode.is_empty()
-            && (modes.is_some_and(|modes| modes.iter().any(|m| m["id"] == mode))
-                || matches!(
-                    kind,
-                    Kind::Antigravity | Kind::Hermes | Kind::Devin | Kind::Fx
-                ))
-        {
+        // The unified `agy acp` server has no `session/set_mode`; access modes
+        // are enforced by request_permission handling instead. The legacy
+        // `agy_acp_server.par` still accepts the session mode.
+        let session_mode_supported = match kind {
+            Kind::Antigravity => !antigravity_uses_acp_subcommand(&self.request.binary),
+            Kind::Hermes | Kind::Devin | Kind::Fx => true,
+            _ => modes.is_some_and(|modes| modes.iter().any(|m| m["id"] == mode)),
+        };
+        if !mode.is_empty() && session_mode_supported {
             self.acp.mode = Some(mode);
         }
         let config = setup["configOptions"]
@@ -627,9 +743,19 @@ impl Protocol {
         let settings = &self.request.settings;
         let mut selected = settings.model_settings.clone();
         if let Some(effort) = &settings.effort {
-            selected
-                .entry("effort".into())
-                .or_insert_with(|| effort.clone());
+            // Explicit composer choices outrank imported/provider-specific aliases.
+            selected.retain(|id, _| {
+                !matches!(
+                    id.as_str(),
+                    "effort"
+                        | "reasoning"
+                        | "reasoningEffort"
+                        | "reasoning_effort"
+                        | "thought_level"
+                        | "thinking_level"
+                )
+            });
+            selected.insert("effort".into(), effort.clone());
         }
         selected
             .entry("fast".into())
@@ -794,6 +920,9 @@ impl Protocol {
         v: Value,
         stdin: &mut impl Write,
     ) -> Result<Vec<Event>, String> {
+        if self.request.kind == Kind::Antigravity {
+            acp_trace(&v);
+        }
         let mut events = Vec::new();
         if let Some(method) = v["method"].as_str() {
             if v.get("id").is_some() {
@@ -853,7 +982,10 @@ impl Protocol {
                     }
                     self.approvals
                         .insert(id.clone(), (v["id"].clone(), "acp".into(), permission));
-                    let read = matches!(kind, Some("read" | "search"));
+                    let read = matches!(kind, Some("read" | "search"))
+                        || (self.request.kind == Kind::Antigravity
+                            && kind == Some("execute")
+                            && known.is_some_and(|call| planning_inspection(&call.input)));
                     let planning = self.probe
                         || self.request.settings.plan
                         || self.request.settings.access == AccessMode::ReadOnly;
@@ -881,6 +1013,7 @@ impl Protocol {
                         return Ok(events);
                     }
                     if planning || auto {
+                        self.acp.planning_denied |= planning && !read;
                         self.respond(
                             Control {
                                 id,
@@ -1045,6 +1178,18 @@ impl Protocol {
                             self.acp.probe_budget = Some(Instant::now() + Duration::from_secs(20));
                         }
                         self.acp_probe_next(stdin)?;
+                    } else if self.request.kind == Kind::Antigravity {
+                        if let Some(option) =
+                            result["configOptions"].as_array().and_then(|options| {
+                                options.iter().find(|option| config_id(option) == "model")
+                            })
+                        {
+                            let mut models = Vec::new();
+                            config_choices(&option["options"], &mut models);
+                            self.acp.probe_models = models.into();
+                            self.acp.probe_budget = Some(Instant::now() + Duration::from_secs(20));
+                        }
+                        self.acp_probe_next(stdin)?;
                     } else {
                         self.done = true;
                     }
@@ -1059,8 +1204,45 @@ impl Protocol {
                 }
             }
             Stage::Configure => {
+                if self.request.kind == Kind::Antigravity
+                    && self.acp.pending_method == "session/set_config_option"
+                    && self.acp.pending_params["configId"]
+                        .as_str()
+                        .is_some_and(|id| {
+                            matches!(
+                                id,
+                                "effort"
+                                    | "reasoning"
+                                    | "reasoning_effort"
+                                    | "thought_level"
+                                    | "thinking_level"
+                            )
+                        })
+                {
+                    let requested = &self.acp.pending_params;
+                    if let Some(actual) = result["configOptions"].as_array().and_then(|options| {
+                        options.iter().find(|option| {
+                            config_id(option) == requested["configId"].as_str().unwrap_or("")
+                        })
+                    }) {
+                        if actual
+                            .get("currentValue")
+                            .is_some_and(|value| value != &requested["value"])
+                        {
+                            return Err(format!(
+                                "Antigravity did not apply {} = {}; it reported {}. Pick a supported setting and retry.",
+                                requested["configId"], requested["value"], actual["currentValue"]
+                            ));
+                        }
+                    }
+                }
                 if result["configOptions"].is_array() {
                     self.acp.setup["configOptions"] = result["configOptions"].clone();
+                    if self.request.kind == Kind::Antigravity {
+                        if let Some(model) = antigravity_current_model(&self.acp.setup) {
+                            events.push(Event::Model(model));
+                        }
+                    }
                 }
                 self.acp_next(stdin)?;
             }
@@ -1095,8 +1277,9 @@ impl Protocol {
                         return Ok(events);
                     }
                     self.acp.drain_deadline = Some(now + DRAIN_LIMIT);
-                    self.acp.drain_finish =
-                        (self.acp.last_text && !running).then_some(now + DRAIN_QUIET);
+                    self.acp.drain_finish = ((self.acp.last_text || self.acp.planning_denied)
+                        && !running)
+                        .then_some(now + DRAIN_QUIET);
                     events.append(&mut self.acp.notices);
                     return Ok(events);
                 }
@@ -1296,6 +1479,16 @@ impl Protocol {
             | "tool_call_update"
             | "tool_call_content_chunk" => {
                 self.acp.drain_finish = None;
+                if self.acp.planning_denied
+                    && !self.acp.last_text
+                    && matches!(kind, "tool_call_update" | "tool_call_content_chunk")
+                    && !self
+                        .tools
+                        .values()
+                        .any(|tool| tool.state == ToolState::Running)
+                {
+                    self.acp.drain_finish = Some(Instant::now() + DRAIN_QUIET);
+                }
             }
             _ => {}
         }
@@ -1371,6 +1564,23 @@ impl Protocol {
             )
         }
     }
+}
+
+/// Keep reported turn metadata aligned with the acknowledged model variant,
+/// rather than session/new's default (often Medium).
+fn antigravity_current_model(setup: &Value) -> Option<String> {
+    let options = setup["configOptions"].as_array()?;
+    let model =
+        options.iter().find(|option| config_id(option) == "model")?["currentValue"].as_str()?;
+    let effort =
+        setting_option(options, "effort").and_then(|option| option["currentValue"].as_str());
+    let variant = effort.map(|effort| format!("{model}-{effort}"));
+    setup["models"]["availableModels"]
+        .as_array()?
+        .iter()
+        .filter_map(|row| row["modelId"].as_str())
+        .find(|id| Some(*id) == variant.as_deref() || *id == model)
+        .map(str::to_owned)
 }
 
 fn config_id(option: &Value) -> &str {
@@ -1666,6 +1876,52 @@ mod tests {
         serde_json::from_str(text.lines().last().unwrap()).unwrap()
     }
     #[test]
+    fn antigravity_planning_allows_basic_inspection_but_rejects_shell_side_effects() {
+        for (command, expected) in [
+            ("find . -maxdepth 3 -not -path '*/.*'", "yes"),
+            ("cat src/lib.rs", "yes"),
+            ("git status --short", "no"),
+            ("find . -delete", "no"),
+            ("find . -exec rm {} +", "no"),
+            ("cat src/lib.rs > result.txt", "no"),
+            ("cat $(touch changed)", "no"),
+            ("cat src/lib.rs; touch changed", "no"),
+            ("python3 -c 'open(\"changed\",\"w\")'", "no"),
+            ("rg --pre=touch src", "no"),
+        ] {
+            let mut p = protocol(Kind::Antigravity);
+            p.request.settings.plan = true;
+            p.acp.stage = Stage::Prompt;
+            p.acp_update(&json!({"sessionUpdate":"tool_call","toolCallId":"inspect","kind":"execute","title":command,"rawInput":{"CommandLine":command}}), &mut Vec::new());
+            let mut out = Vec::new();
+            p.frame(json!({"id":"permission","method":"session/request_permission","params":{"toolCall":{"toolCallId":"inspect","kind":"execute"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}),&mut out).unwrap();
+            assert_eq!(
+                last(&mut out)["result"]["outcome"]["optionId"],
+                expected,
+                "{command}"
+            );
+            assert_eq!(p.acp.planning_denied, expected == "no");
+        }
+    }
+    #[test]
+    fn denied_planning_without_an_answer_fails_instead_of_waiting_an_hour() {
+        let mut p = protocol(Kind::Antigravity);
+        p.acp.stage = Stage::Prompt;
+        p.acp.sequence = 4;
+        p.acp.planning_denied = true;
+        let mut out = Vec::new();
+        p.frame(json!({"id":4,"result":{"stopReason":"end_turn"}}), &mut out)
+            .unwrap();
+        assert!(p.acp.drain_finish.is_some());
+        p.acp.drain_finish = Some(Instant::now());
+        let error = p.acp_tick(&mut out).unwrap_err();
+        assert!(error.contains("tool was denied"));
+        assert!(
+            !p.done,
+            "a denied, unanswered plan is not a successful turn"
+        );
+    }
+    #[test]
     fn antigravity_ask_question_opens_a_form_and_answers_after_the_yield() {
         let mut p = protocol(Kind::Antigravity);
         p.acp.stage = Stage::Prompt;
@@ -1723,12 +1979,11 @@ mod tests {
         let mut out = Vec::new();
         let update = |value: Value| json!({"method":"session/update","params":{"sessionId":"s","update":value}});
         let mut tool = json!({"sessionUpdate":"tool_call","toolCallId":"ask","name":"ask_question","status":"in_progress"});
-        assert!(
-            !p.frame(update(tool.clone()), &mut out)
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::Question(_)))
-        );
+        assert!(!p
+            .frame(update(tool.clone()), &mut out)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, Event::Question(_))));
         tool["sessionUpdate"] = json!("tool_call_update");
         tool["rawInput"] = json!({"questions":[{"question":"Choose","options":["A","B"]}]});
         let events = p.frame(update(tool.clone()), &mut out).unwrap();
@@ -1739,12 +1994,11 @@ mod tests {
                 .count(),
             1
         );
-        assert!(
-            !p.frame(update(tool), &mut out)
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::Question(_)))
-        );
+        assert!(!p
+            .frame(update(tool), &mut out)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, Event::Question(_))));
         p.frame(json!({"id":7,"result":{"stopReason":"end_turn"}}), &mut out)
             .unwrap();
         p.acp.drain_deadline = Some(Instant::now());
@@ -1782,13 +2036,63 @@ mod tests {
         .unwrap();
         let answer = last(&mut out);
         assert_eq!(answer["method"], "session/prompt");
-        assert!(
-            answer["params"]["prompt"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("user skipped")
-        );
+        assert!(answer["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("user skipped"));
         assert!(!p.done);
+    }
+
+    #[test]
+    #[ignore = "requires MONOCODE_TEST_AGY and a live Antigravity model"]
+    fn antigravity_live_question_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = protocol(Kind::Antigravity).request;
+        request.binary = std::env::var_os("MONOCODE_TEST_AGY")
+            .expect("set MONOCODE_TEST_AGY to the agy executable")
+            .into();
+        request.cwd = dir.path().into();
+        request.model = Some("gemini-3.8-flash-low".into());
+        request.prompt = "This is an isolated UI test. Use ask_question to ask exactly one question: Choose a color, options Red and Blue. After I answer, reply only with the chosen color. Do not use other tools.".into();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let watchdog_cancel = cancel.clone();
+        let (finished, wait) = mpsc::channel();
+        let watchdog = thread::spawn(move || {
+            if matches!(
+                wait.recv_timeout(Duration::from_secs(90)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                watchdog_cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        let (controls, incoming) = mpsc::channel();
+        let (mut asked, mut text, mut done) = (0, String::new(), false);
+        let result = run_with_controls(request, cancel, Some(incoming), |events| {
+            for event in events {
+                match event {
+                    Event::Question(question) => {
+                        asked += 1;
+                        assert!(question.items[0].options.iter().any(|o| o.label == "Blue"));
+                        controls
+                            .send(Control {
+                                id: question.id,
+                                decision: Decision::Answer(vec![vec!["Blue".into()]]),
+                            })
+                            .unwrap();
+                    }
+                    Event::Text(chunk) => text.push_str(&chunk),
+                    Event::Done => done = true,
+                    _ => {}
+                }
+            }
+            Ok(())
+        });
+        let _ = finished.send(());
+        watchdog.join().unwrap();
+        result.unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(text.trim(), "Blue");
+        assert!(done);
     }
 
     #[test]
@@ -1820,11 +2124,10 @@ mod tests {
         let mut p = protocol(Kind::Antigravity);
         p.acp.stage = Stage::Drain;
         p.acp.drain_deadline = Some(Instant::now());
-        assert!(
-            p.acp_tick(&mut Vec::new())
-                .unwrap_err()
-                .contains("did not settle")
-        );
+        assert!(p
+            .acp_tick(&mut Vec::new())
+            .unwrap_err()
+            .contains("did not settle"));
         assert!(!p.done);
         p.acp_cancel(&mut Vec::new()).unwrap();
         assert!(p.done);
@@ -1870,6 +2173,37 @@ mod tests {
         assert!(p.acp.drain_finish.is_some());
         p.acp.drain_finish = Some(Instant::now());
         assert_eq!(p.acp_tick(&mut Vec::new()).unwrap(), vec![Event::Done]);
+    }
+
+    #[test]
+    fn antigravity_probes_each_models_thinking_levels_before_finishing_catalog() {
+        let mut p = protocol(Kind::Antigravity);
+        p.probe = true;
+        let mut out = Vec::new();
+        p.acp_session(&mut out).unwrap();
+        let new = last(&mut out);
+        let setup = json!({"sessionId":"s", "configOptions":[{"id":"model","options":[{"value":"argon"},{"value":"hydrogen"}]}]});
+        p.frame(json!({"id":new["id"],"result":setup}), &mut out)
+            .unwrap();
+        assert!(!p.done);
+        for model in ["argon", "hydrogen"] {
+            let select = last(&mut out);
+            assert_eq!(select["method"], "session/set_config_option");
+            assert_eq!(select["params"]["value"], model);
+            let result = json!({"configOptions":[{"id":"thought_level", "options":[{"value":"high"},{"value":if model == "hydrogen" { "xhigh" } else { "medium" }}]}]});
+            p.frame(json!({"id":select["id"],"result":result}), &mut out)
+                .unwrap();
+        }
+        let delete = last(&mut out);
+        assert_eq!(delete["method"], "session/delete");
+        p.frame(json!({"id":delete["id"],"result":{}}), &mut out)
+            .unwrap();
+        assert!(p.done);
+        assert_eq!(
+            p.catalog_result.as_ref().unwrap()["_monocodeThoughtLevels"]["hydrogen"]
+                ["configOptions"][0]["options"][1]["value"],
+            "xhigh"
+        );
     }
 
     #[test]
@@ -2061,6 +2395,61 @@ mod tests {
         p.acp.drain_finish = Some(Instant::now());
         assert_eq!(p.acp_tick(&mut out).unwrap(), vec![Event::Done]);
         assert!(p.done);
+    }
+
+    #[test]
+    fn antigravity_reports_acknowledged_effort_and_rejects_silent_downgrades() {
+        for effort in ["high", "xhigh"] {
+            let mut p = protocol(Kind::Antigravity);
+            p.request.binary = "agy".into();
+            p.request.model = Some("hydrogen".into());
+            p.request.settings.effort = Some(effort.into());
+            let mut out = Vec::new();
+            p.acp_session(&mut out).unwrap();
+            let new = last(&mut out);
+            let setup = json!({"sessionId":"s", "models":{"currentModelId":"hydrogen-medium","availableModels":[{"modelId":"hydrogen-medium"},{"modelId":"hydrogen-high"},{"modelId":"hydrogen-xhigh"}]},"configOptions":[{"id":"model","currentValue":"hydrogen"},{"id":"thought_level","category":"thought_level","currentValue":"medium"}]});
+            p.frame(json!({"id":new["id"],"result":setup}), &mut out)
+                .unwrap();
+            let request = last(&mut out);
+            assert_eq!(request["params"]["configId"], "thought_level");
+            assert_eq!(request["params"]["value"], effort);
+            let acknowledged = json!({"configOptions":[{"id":"model","currentValue":"hydrogen"},{"id":"thought_level","category":"thought_level","currentValue":effort}]});
+            let events = p
+                .frame(json!({"id":request["id"],"result":acknowledged}), &mut out)
+                .unwrap();
+            assert!(events.contains(&Event::Model(format!("hydrogen-{effort}"))));
+            assert_eq!(last(&mut out)["method"], "session/prompt");
+
+            p.acp.stage = Stage::Configure;
+            p.acp.pending_method = "session/set_config_option";
+            p.acp.pending_params = request["params"].clone();
+            let err = p.frame(json!({"id":p.acp.sequence,"result":{"configOptions":[{"id":"thought_level","currentValue":"medium"}]}}), &mut out).unwrap_err();
+            assert!(err.contains("did not apply"));
+            assert!(
+                out.is_empty(),
+                "must not submit a prompt after a thinking-level mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_explicit_effort_overrides_stale_saved_settings() {
+        let mut p = protocol(Kind::Antigravity);
+        p.request.settings.effort = Some("high".into());
+        p.request
+            .settings
+            .model_settings
+            .insert("effort".into(), "medium".into());
+        p.request
+            .settings
+            .model_settings
+            .insert("thought_level".into(), "medium".into());
+        p.acp_settings(&json!({"configOptions":[{"id":"thought_level", "category":"thought_level", "type":"select", "currentValue":"medium", "options":[{"value":"medium"},{"value":"high"}]}]}));
+        assert_eq!(p.acp.options.len(), 1);
+        assert_eq!(
+            p.acp.options[0].1["value"], "high",
+            "saved Medium must not override the explicit High selection"
+        );
     }
 
     #[test]
@@ -2295,21 +2684,27 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(choices.len(), 3);
-        assert!(
-            choices
-                .iter()
-                .any(|p| p["configId"] == "context" && p["value"] == "1m")
-        );
-        assert!(
-            choices
-                .iter()
-                .any(|p| p["configId"] == "effort" && p["value"] == "high")
-        );
-        assert!(
-            choices
-                .iter()
-                .any(|p| p["configId"] == "fast" && p["type"].is_null() && p["value"] == "false")
-        );
+        assert!(choices
+            .iter()
+            .any(|p| p["configId"] == "context" && p["value"] == "1m"));
+        assert!(choices
+            .iter()
+            .any(|p| p["configId"] == "effort" && p["value"] == "high"));
+        assert!(choices
+            .iter()
+            .any(|p| p["configId"] == "fast" && p["type"].is_null() && p["value"] == "false"));
+    }
+    #[test]
+    fn unified_agy_skips_the_unsupported_session_mode() {
+        let mut p = protocol(Kind::Antigravity);
+        p.request.binary = "/home/user/.local/bin/agy".into();
+        p.acp.session = "saved".into();
+        p.acp_options(&json!({"configOptions":[]})).unwrap();
+        assert!(p.acp.mode.is_none());
+
+        p.request.binary = "/home/user/.local/share/agy-acp/agy_acp_server.par".into();
+        p.acp_options(&json!({})).unwrap();
+        assert_eq!(p.acp.mode, Some("default"));
     }
     #[test]
     fn cursor_planning_denies_execution_without_requiring_a_session_mode() {
@@ -2331,12 +2726,11 @@ mod tests {
             p.acp_options(&json!({})).unwrap();
             p.acp_options(&json!({"modes":{"availableModes":[{"id":"agent"},{"id":"plan"}]}}))
                 .unwrap();
-            assert!(
-                p.acp
-                    .options
-                    .iter()
-                    .all(|(method, _)| *method != "session/set_mode")
-            );
+            assert!(p
+                .acp
+                .options
+                .iter()
+                .all(|(method, _)| *method != "session/set_mode"));
             p.acp.stage = Stage::Prompt;
             let mut out = Vec::new();
             let events = p.frame(json!({"id":"permission","method":"session/request_permission","params":{"toolCall":{"kind":"execute"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}), &mut out).unwrap();

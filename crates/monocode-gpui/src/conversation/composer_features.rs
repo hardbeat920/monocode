@@ -4,6 +4,22 @@ pub(crate) struct StartOrchestration(pub monocode_core::orchestration::Plan);
 pub(crate) struct StopOrchestration;
 
 impl Conversation {
+    pub(super) fn apply_orchestration_worker(
+        &mut self,
+        picked: &ModelPicked,
+        cx: &mut Context<Self>,
+    ) {
+        if self.orchestration_progress.is_some() {
+            return;
+        }
+        self.settings.orchestration_worker = Some(monocode_core::orchestration::Worker {
+            provider: picked.0.id().into(),
+            model: picked.1.clone(),
+        });
+        self.save_settings(cx);
+        cx.notify();
+    }
+
     pub(crate) fn request_folder(&mut self, cx: &mut Context<Self>) {
         if self.settings.mono.is_none() {
             self.completion
@@ -568,6 +584,26 @@ impl Conversation {
                         })),
                 );
             if self.orchestration_progress.is_none() {
+                let worker_label = self.settings.orchestration_worker.as_ref().map_or_else(
+                    || "Workers · Use lead model".to_owned(),
+                    |worker| {
+                        let kind = Kind::from_id(&worker.provider);
+                        format!(
+                            "Workers · {} · {}",
+                            kind.label(),
+                            cached_model_name(kind, worker.model.as_deref())
+                        )
+                    },
+                );
+                card = card.child(
+                    tool_pill("orchestration-worker-model", "Choose swarm worker model")
+                        .child(self.orchestration_anchor.probe())
+                        .child(worker_label)
+                        .child(icon("chevron-down", 12.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_menu(ComposerMenu::Workers, window, cx)
+                        })),
+                );
                 card = card.child(
                     div()
                         .flex()

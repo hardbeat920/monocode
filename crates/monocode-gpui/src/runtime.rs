@@ -544,8 +544,13 @@ fn run_turn_using(
             }
         }
         if !raw_native_command && settings.orchestrator {
+            let inspection = if kind == Kind::Antigravity {
+                "\nFor shell inspection during planning, use simple pwd, ls, find (without actions), cat, head, tail, wc or grep commands. Shell scripts, pipelines, substitutions and other execution are denied; prefer native file/search tools."
+            } else {
+                ""
+            };
             prompt = format!(
-                "{}\n\nUser request:\n{prompt}",
+                "{}{inspection}\n\nUser request:\n{prompt}",
                 monocode_core::orchestration::INSTRUCTIONS
             );
         }

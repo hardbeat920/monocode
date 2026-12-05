@@ -107,6 +107,7 @@ fn tint(color: u32, alpha: f32) -> gpui::Hsla {
 enum ComposerMenu {
     Add,
     Model,
+    Workers,
     /// ModelPicker's recent models, on right-click or `App: Switch Model`.
     Recent,
     Access,
@@ -215,6 +216,7 @@ pub(crate) struct Conversation {
     menu: Option<OpenMenu>,
     add_anchor: AnchorSlot,
     model_anchor: AnchorSlot,
+    orchestration_anchor: AnchorSlot,
     access_anchor: AnchorSlot,
     account_anchor: AnchorSlot,
     workspace_anchor: AnchorSlot,
@@ -672,6 +674,7 @@ impl Conversation {
             menu: None,
             add_anchor: AnchorSlot::default(),
             model_anchor: AnchorSlot::default(),
+            orchestration_anchor: AnchorSlot::default(),
             access_anchor: AnchorSlot::default(),
             account_anchor: AnchorSlot::default(),
             workspace_anchor: AnchorSlot::default(),
@@ -2012,6 +2015,12 @@ impl Conversation {
             .detach();
     }
     fn menu_choice(&mut self, id: &str, cx: &mut Context<Self>) {
+        if id == "inherit-worker-model" {
+            self.settings.orchestration_worker = None;
+            self.save_settings(cx);
+            cx.notify();
+            return;
+        }
         if self.git_action_choice(id, cx) {
             return;
         }
@@ -2133,6 +2142,8 @@ impl Conversation {
                     "reasoning",
                     "reasoningEffort",
                     "reasoning_effort",
+                    "thought_level",
+                    "thinking_level",
                     "variant",
                 ]
                 .into_iter()
@@ -2370,6 +2381,7 @@ impl Conversation {
     fn anchor(&self, kind: ComposerMenu) -> &AnchorSlot {
         match kind {
             ComposerMenu::Add => &self.add_anchor,
+            ComposerMenu::Workers => &self.orchestration_anchor,
             ComposerMenu::Model | ComposerMenu::Recent => &self.model_anchor,
             ComposerMenu::Access => &self.access_anchor,
             ComposerMenu::Account => &self.account_anchor,
@@ -2588,33 +2600,52 @@ impl Conversation {
                 MenuStyle::Composer,
             ),
             // ModelPicker: a "Model" row whose flyout lists the models.
-            ComposerMenu::Model => {
+            ComposerMenu::Model | ComposerMenu::Workers => {
+                let workers = kind == ComposerMenu::Workers;
+                let selected = workers
+                    .then_some(self.settings.orchestration_worker.as_ref())
+                    .flatten();
+                let provider = selected
+                    .and_then(|worker| Kind::parse(&worker.provider))
+                    .unwrap_or(provider);
+                let model =
+                    selected.map_or_else(|| self.model.clone(), |worker| worker.model.clone());
+                let account = if workers {
+                    crate::accounts::get(cx)
+                        .map(|center| center.read(cx).selected(provider, &self.summary.cwd))
+                        .unwrap_or_default()
+                } else {
+                    self.settings.account.clone()
+                };
                 let list = cx.new(|cx| {
                     let hidden = cx
                         .try_global::<crate::settings::Preferences>()
                         .map(|p| p.hidden_for(&self.summary.cwd))
                         .unwrap_or_default();
-                    ModelList::new_for(
-                        provider,
-                        self.model.clone(),
-                        &self.summary.cwd,
-                        self.settings.account.clone(),
-                        cx,
-                    )
-                    .hide_providers(hidden)
-                    .allow_provider_switch(true)
+                    ModelList::new_for(provider, model.clone(), &self.summary.cwd, account, cx)
+                        .hide_providers(hidden)
+                        .allow_provider_switch(true)
                 });
                 events.push(cx.subscribe_in(
                     &list,
                     window,
-                    |this, _, picked: &ModelPicked, window, cx| {
-                        if this.apply_model_pick(picked, cx) {
+                    move |this, _, picked: &ModelPicked, window, cx| {
+                        if workers {
+                            this.apply_orchestration_worker(picked, cx);
+                            this.close_menu(window, cx);
+                        } else if this.apply_model_pick(picked, cx) {
                             this.close_menu(window, cx);
                         }
                     },
                 ));
                 let focus = list.read(cx).search_focus(cx);
-                let mut items = if cx
+                let mut items = if workers {
+                    vec![
+                        MenuAction::new("inherit-worker-model", "Use lead model")
+                            .checked(self.settings.orchestration_worker.is_none())
+                            .into(),
+                    ]
+                } else if cx
                     .try_global::<crate::settings::Preferences>()
                     .is_none_or(|p| p.model_controls != "beside")
                 {
@@ -2640,7 +2671,16 @@ impl Conversation {
                         })
                         .into(),
                 );
-                ("Model and settings", items, 250., MenuStyle::Settings)
+                (
+                    if workers {
+                        "Swarm worker model"
+                    } else {
+                        "Model and settings"
+                    },
+                    items,
+                    250.,
+                    MenuStyle::Settings,
+                )
             }
             ComposerMenu::Recent => (
                 "Recently used models",
@@ -4113,6 +4153,60 @@ mod menu_tests {
     use gpui::{TestAppContext, WindowHandle, point};
     use monocode_core::store::Store;
     use std::sync::Mutex;
+    #[gpui::test]
+    fn swarm_worker_picker_preserves_agy_lead_and_persists_its_own_model(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        let selected = Some("opencode-go/deepseek-v4.1-flash".to_owned());
+        window
+            .update(cx, |c, _, cx| {
+                c.summary.provider = "antigravity".into();
+                c.model = Some("gemini-pro-orchestrator".into());
+                c.apply_orchestration_worker(&ModelPicked(Kind::OpenCode, selected.clone()), cx);
+                assert_eq!(c.summary.provider, "antigravity");
+                assert_eq!(c.model.as_deref(), Some("gemini-pro-orchestrator"));
+                c.orchestration_plan = Some(monocode_core::orchestration::Plan {
+                    title: "Review".into(),
+                    summary: String::new(),
+                    tasks: vec![],
+                });
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        window
+            .update(cx, |c, _, _| {
+                assert!(c.orchestration_anchor.get().is_some())
+            })
+            .unwrap();
+        open(window, ComposerMenu::Workers, cx);
+        window
+            .update(cx, |c, _, cx| {
+                assert!(c.menu_is(ComposerMenu::Workers));
+                let saved = locked(&c.store)
+                    .unwrap()
+                    .agent_settings(c.summary.id)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    saved.orchestration_worker.unwrap(),
+                    monocode_core::orchestration::Worker {
+                        provider: "opencode".into(),
+                        model: selected
+                    }
+                );
+                c.orchestration_progress = Some("Working".into());
+                c.apply_orchestration_worker(&ModelPicked(Kind::Claude, None), cx);
+                assert_eq!(
+                    c.settings.orchestration_worker.as_ref().unwrap().provider,
+                    "opencode"
+                );
+                c.orchestration_progress = None;
+                c.menu_choice("inherit-worker-model", cx);
+                assert!(c.settings.orchestration_worker.is_none());
+            })
+            .unwrap();
+    }
     #[gpui::test]
     fn combined_picker_paints_effort_and_beside_mode_moves_it_to_its_own_control(
         cx: &mut TestAppContext,
