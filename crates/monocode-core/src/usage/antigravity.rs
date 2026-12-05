@@ -1,7 +1,10 @@
 //! Read the CLI's documented status-line JSON, without reading OAuth secrets or
 //! changing saved settings or sending a model prompt.
 //! https://antigravity.google/docs/cli/statusline
-use super::{FetchError, QuotaGroup, Snapshot, Window};
+use super::{FetchError, Snapshot};
+#[cfg(any(unix, test))]
+use super::{QuotaGroup, Window};
+#[cfg(any(unix, test))]
 use serde_json::Value;
 
 /// The CLI reports independent Gemini and third-party subscription buckets.
@@ -14,6 +17,7 @@ pub fn quota_group(model: Option<&str>) -> &'static str {
     }
 }
 
+#[cfg(any(unix, test))]
 fn parse(value: &Value, model: Option<&str>, now: i64) -> Option<Snapshot> {
     let windows = |group: &str| -> Vec<Window> {
         [("5h", 300), ("weekly", 10_080)]

@@ -418,11 +418,9 @@ mod tests {
             let mut out = Vec::new();
             let events = p.frame(json!({"id":1,"method":"item/tool/requestUserInput","params":{"questions":rows}}), &mut out).unwrap();
             assert!(events.iter().any(|event| matches!(event, Event::Status(_))));
-            assert!(
-                !events
-                    .iter()
-                    .any(|event| matches!(event, Event::Question(_) | Event::Done))
-            );
+            assert!(!events
+                .iter()
+                .any(|event| matches!(event, Event::Question(_) | Event::Done)));
             let response: Value = serde_json::from_slice(&out).unwrap();
             assert_eq!(response["id"], 1);
             assert_eq!(response["result"]["answers"], json!({}));
