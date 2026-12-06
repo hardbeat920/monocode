@@ -61,10 +61,16 @@ pub struct Plan {
     pub tasks: Vec<Task>,
 }
 /// Chosen by the user independently of the planner's harness and model.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Worker {
     pub provider: String,
     pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<bool>,
+    #[serde(default)]
+    pub model_settings: std::collections::HashMap<String, String>,
 }
 pub const INSTRUCTIONS: &str = r#"Prepare an orchestration plan for the user's request. Inspect the project with read-only tools. Do not edit or launch workers yet. The user will review and start the plan in MonoCode.
 Return a short explanation followed by exactly one JSON block between <monocode_orchestration> and </monocode_orchestration>.
@@ -192,6 +198,18 @@ mod tests {
             files: vec![file.into()],
             depends_on: deps.iter().map(|s| (*s).into()).collect(),
         }
+    }
+    #[test]
+    fn saved_worker_without_thinking_fields_remains_compatible() {
+        let worker: Worker = serde_json::from_value(
+            serde_json::json!({"provider":"opencode","model":"vendor/model"}),
+        )
+        .unwrap();
+        assert!(
+            worker.effort.is_none()
+                && worker.thinking.is_none()
+                && worker.model_settings.is_empty()
+        );
     }
     #[test]
     fn rejects_cycles_unknown_dependencies_and_scope_escapes() {

@@ -98,6 +98,9 @@ impl Shell {
         let mut settings = match selection {
             Some(worker) => Settings {
                 model: worker.model,
+                effort: worker.effort,
+                thinking: worker.thinking,
+                model_settings: worker.model_settings,
                 access: conversation.settings.access,
                 account: crate::accounts::get(cx)
                     .map(|center| center.read(cx).selected(kind, &conversation.summary.cwd))
@@ -561,10 +564,16 @@ mod tests {
                     v.summary.provider = "antigravity".into();
                     v.settings.model = Some("gemini-pro-orchestrator".into());
                     v.settings.effort = Some("high".into());
-                    v.settings.orchestration_worker = Some(orchestration::Worker {
-                        provider: "opencode".into(),
-                        model: Some("opencode-go/deepseek-v4.1-flash".into()),
-                    });
+                    v.settings.orchestration_worker = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "provider":"opencode",
+                            "model":"opencode-go/deepseek-v4.1-flash",
+                            "effort":"low",
+                            "thinking":true,
+                            "model_settings":{"variant":"high"}
+                        }))
+                        .unwrap(),
+                    );
                 });
                 shell.start_orchestration(
                     lead,
@@ -587,9 +596,18 @@ mod tests {
                     run.settings.model.as_deref(),
                     Some("opencode-go/deepseek-v4.1-flash")
                 );
-                assert!(
-                    run.settings.effort.is_none(),
-                    "AGY controls must not leak to OpenCode"
+                assert_eq!(run.settings.effort.as_deref(), Some("low"));
+                assert_eq!(run.settings.thinking, Some(true));
+                assert_eq!(
+                    run.settings
+                        .model_settings
+                        .get("variant")
+                        .map(String::as_str),
+                    Some("high")
+                );
+                assert_eq!(
+                    shell.sessions[&lead].read(cx).settings.effort.as_deref(),
+                    Some("high")
                 );
                 assert!(run.settings.orchestration_worker.is_none());
                 assert_eq!(

@@ -87,8 +87,277 @@ impl Conversation {
                             }
                         })),
                 );
+            row = row.child(
+                tool_pill("orchestration-worker-thinking", "Choose sub-agent thinking")
+                    .debug_selector(|| "orchestration-worker-thinking".into())
+                    .child(self.worker_thinking_anchor.probe())
+                    .aria_expanded(self.menu_is(ComposerMenu::WorkerThinking))
+                    .opacity(if running { 0.5 } else { 1. })
+                    .child("Thinking")
+                    .child(self.worker_thinking_label())
+                    .child(icon("chevron-down", 12.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.orchestration_progress.is_none() {
+                            this.toggle_menu(ComposerMenu::WorkerThinking, window, cx);
+                        }
+                    })),
+            );
         }
         Some(row.into_any_element())
+    }
+
+    pub(super) fn refresh_worker_catalog(&mut self, cx: &mut Context<Self>) {
+        self.worker_catalog_epoch += 1;
+        self.worker_catalog = None;
+        self.worker_catalog_error = None;
+        let Some(worker) = self.settings.orchestration_worker.clone() else {
+            return;
+        };
+        let kind = Kind::from_id(&worker.provider);
+        let account = crate::accounts::get(cx)
+            .map(|center| center.read(cx).selected(kind, &self.summary.cwd))
+            .unwrap_or_default();
+        let select = |models: Vec<Model>| match worker.model.as_deref() {
+            Some(id) => models.into_iter().find(|model| model.id == id),
+            None => models
+                .iter()
+                .find(|model| model.default)
+                .cloned()
+                .or_else(|| models.into_iter().next()),
+        };
+        if let Some(models) = catalog::cached_models_for(kind, &account) {
+            self.worker_catalog = select(models);
+        }
+        if cfg!(test) || self.is_remote() {
+            return;
+        }
+        let epoch = self.worker_catalog_epoch;
+        let work = cx
+            .background_executor()
+            .spawn(async move { catalog::models_for(kind, &account) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.worker_catalog_epoch != epoch {
+                    return;
+                }
+                match result {
+                    Ok(models) => {
+                        this.worker_catalog = match worker.model.as_deref() {
+                            Some(id) => models.into_iter().find(|model| model.id == id),
+                            None => models
+                                .iter()
+                                .find(|model| model.default)
+                                .cloned()
+                                .or_else(|| models.into_iter().next()),
+                        };
+                        if this.worker_catalog.is_none() {
+                            this.worker_catalog_error = Some(
+                                "Choose an available sub-agent model to load its thinking options."
+                                    .into(),
+                            );
+                        }
+                    }
+                    Err(error) => this.worker_catalog_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn worker_model_info(&self) -> Option<&Model> {
+        if self.settings.orchestration_worker.is_none() {
+            self.model_info()
+        } else {
+            self.worker_catalog.as_ref()
+        }
+    }
+
+    fn worker_thinking_label(&self) -> SharedString {
+        let Some(worker) = &self.settings.orchestration_worker else {
+            return "Same as lead".into();
+        };
+        if let Some(value) = &worker.effort {
+            return effort_name(value).into();
+        }
+        if let Some(model) = self.worker_model_info() {
+            for control in model
+                .controls
+                .iter()
+                .filter(|control| worker_thinking_key(&control.id))
+            {
+                if let Some(value) = worker.model_settings.get(&control.id) {
+                    return control
+                        .choices
+                        .iter()
+                        .find(|(id, _)| id == value)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_else(|| value.clone())
+                        .into();
+                }
+            }
+        }
+        if let Some(thinking) = worker.thinking {
+            return if thinking { "On" } else { "Off" }.into();
+        }
+        if self.worker_catalog_error.is_some() {
+            return "Unavailable".into();
+        }
+        if self.worker_model_info().is_none() {
+            return "Loading…".into();
+        }
+        "Model default".into()
+    }
+
+    pub(super) fn worker_thinking_items(&self) -> Vec<MenuItem> {
+        let action = |key: &str, value: &str, label: String, checked: bool| {
+            MenuAction::new(
+                format!(
+                    "worker-thinking:{}",
+                    serde_json::to_string(&(key, value)).unwrap()
+                ),
+                label,
+            )
+            .checked(checked)
+            .into()
+        };
+        let worker = self.settings.orchestration_worker.as_ref();
+        let mut items = vec![action(
+            "default",
+            "",
+            "Use model default".into(),
+            worker.is_some_and(|w| {
+                w.effort.is_none() && w.thinking.is_none() && w.model_settings.is_empty()
+            }),
+        )];
+        let Some(model) = self.worker_model_info() else {
+            items.push(MenuItem::Header(
+                self.worker_catalog_error
+                    .clone()
+                    .unwrap_or_else(|| "Load the sub-agent model to see thinking options".into())
+                    .into(),
+            ));
+            items.push(MenuAction::new("worker-thinking:reload", "Reload thinking options").into());
+            return items;
+        };
+        let controls: Vec<_> = model
+            .controls
+            .iter()
+            .filter(|control| worker_thinking_key(&control.id))
+            .collect();
+        if controls.is_empty() {
+            for effort in &model.efforts {
+                items.push(action(
+                    "effort",
+                    effort,
+                    effort_name(effort),
+                    worker.and_then(|w| w.effort.as_deref()) == Some(effort.as_str()),
+                ));
+            }
+        } else {
+            for control in &controls {
+                items.push(MenuItem::Header(control.name.clone().into()));
+                for (value, name) in &control.choices {
+                    items.push(action(
+                        &control.id,
+                        value,
+                        name.clone(),
+                        worker.and_then(|w| w.model_settings.get(&control.id)) == Some(value),
+                    ));
+                }
+            }
+        }
+        if model.thinking {
+            items.push(MenuItem::Header("Thinking".into()));
+            for (value, label) in [("true", "On"), ("false", "Off")] {
+                items.push(action(
+                    "thinking-toggle",
+                    value,
+                    label.into(),
+                    worker.and_then(|w| w.thinking) == Some(value == "true"),
+                ));
+            }
+        }
+        if controls.is_empty() && model.efforts.is_empty() && !model.thinking {
+            items.push(MenuItem::Header(
+                "This model exposes no thinking settings".into(),
+            ));
+        }
+        items
+    }
+
+    pub(super) fn apply_worker_thinking(&mut self, choice: &str, cx: &mut Context<Self>) {
+        if self.orchestration_progress.is_some() {
+            return;
+        }
+        if choice == "reload" {
+            self.refresh_worker_catalog(cx);
+            cx.notify();
+            return;
+        }
+        let Ok((key, value)) = serde_json::from_str::<(String, String)>(choice) else {
+            return;
+        };
+        let valid = key == "default"
+            || self
+                .worker_model_info()
+                .is_some_and(|model| match key.as_str() {
+                    "effort" if !model.controls.iter().any(|control| control.id == key) => {
+                        model.efforts.contains(&value)
+                    }
+                    "thinking-toggle" => {
+                        model.thinking && matches!(value.as_str(), "true" | "false")
+                    }
+                    _ => {
+                        worker_thinking_key(&key)
+                            && model.controls.iter().any(|control| {
+                                control.id == key
+                                    && control.choices.iter().any(|(id, _)| id == &value)
+                            })
+                    }
+                });
+        if !valid {
+            return;
+        }
+        let info = self.worker_model_info().cloned();
+        let effort_only = key == "effort"
+            && info.as_ref().is_some_and(|model| {
+                !model.efforts.is_empty() && !model.controls.iter().any(|c| c.id == key)
+            });
+        if self.settings.orchestration_worker.is_none() {
+            self.worker_catalog = info;
+        }
+        let worker = self.settings.orchestration_worker.get_or_insert_with(|| {
+            monocode_core::orchestration::Worker {
+                provider: self.summary.provider.clone(),
+                model: self.model.clone(),
+                ..Default::default()
+            }
+        });
+        match key.as_str() {
+            "default" => {
+                worker.effort = None;
+                worker.thinking = None;
+                worker.model_settings.clear();
+            }
+            "thinking-toggle" => worker.thinking = Some(value == "true"),
+            _ => {
+                worker.effort = None;
+                worker
+                    .model_settings
+                    .retain(|key, _| !worker_thinking_key(key));
+                // OpenCode consumes its variant through model_settings, while
+                // providers with an effort-only catalog use Settings::effort.
+                if effort_only {
+                    worker.effort = Some(value);
+                } else {
+                    worker.model_settings.insert(key, value);
+                }
+            }
+        }
+        self.save_settings(cx);
+        cx.notify();
     }
 
     pub(super) fn apply_orchestration_worker(
@@ -99,10 +368,19 @@ impl Conversation {
         if self.orchestration_progress.is_some() {
             return;
         }
-        self.settings.orchestration_worker = Some(monocode_core::orchestration::Worker {
-            provider: picked.0.id().into(),
-            model: picked.1.clone(),
-        });
+        if !self
+            .settings
+            .orchestration_worker
+            .as_ref()
+            .is_some_and(|worker| worker.provider == picked.0.id() && worker.model == picked.1)
+        {
+            self.settings.orchestration_worker = Some(monocode_core::orchestration::Worker {
+                provider: picked.0.id().into(),
+                model: picked.1.clone(),
+                ..Default::default()
+            });
+        }
+        self.refresh_worker_catalog(cx);
         self.save_settings(cx);
         cx.notify();
     }
@@ -719,4 +997,12 @@ impl Conversation {
         }
         Some(card.into_any_element())
     }
+}
+
+fn worker_thinking_key(key: &str) -> bool {
+    is_effort_key(key)
+        || matches!(
+            key,
+            "thought_level" | "thinking_level" | "thinking" | "variant"
+        )
 }
