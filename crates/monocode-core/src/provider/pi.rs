@@ -23,7 +23,11 @@ pub(super) struct State {
 }
 
 pub(super) fn configure(command: &mut Command, request: &Request, probe: bool) {
-    command.args(["--mode", "rpc"]);
+    // omp only registers its `ask` tool in `rpc-ui`, which keeps the RPC protocol
+    // and routes questions through `extension_ui_request`. Probes and isolated
+    // text jobs never ask, so they stay on plain RPC.
+    let ask = request.kind == Kind::Omp && !probe && !request.settings.text_only;
+    command.args(["--mode", if ask { "rpc-ui" } else { "rpc" }]);
     if probe || request.settings.text_only {
         command.arg("--no-session");
     }
@@ -596,16 +600,25 @@ impl Protocol {
                 let id = v["id"].to_string();
                 let method = v["method"].as_str().unwrap_or("");
                 if self.request.kind == Kind::Omp && method == "cancel" {
-                    if self.questions.contains_key(&id) {
-                        self.respond(
-                            Control {
-                                id: id.clone(),
-                                decision: Decision::Deny,
-                            },
-                            stdin,
-                        )?;
-                        events.push(Event::QuestionResolved(id));
-                    }
+                    // A cancel frame names the dialog it closes in `targetId`;
+                    // its own `id` is new. Older builds sent no `targetId`.
+                    let target = v.get("targetId").unwrap_or(&v["id"]).to_string();
+                    let resolved = if self.questions.contains_key(&target) {
+                        Event::QuestionResolved(target.clone())
+                    } else if self.approvals.contains_key(&target) {
+                        Event::ApprovalResolved(target.clone())
+                    } else {
+                        return Ok(events);
+                    };
+                    self.respond(
+                        Control {
+                            id: target,
+                            decision: Decision::Deny,
+                        },
+                        stdin,
+                    )?;
+                    events.push(resolved);
+                    events.extend(self.show_next_question());
                 } else if method == "confirm" {
                     self.approvals
                         .insert(id.clone(), (v["id"].clone(), "pi".into(), v.clone()));
@@ -628,8 +641,35 @@ impl Protocol {
                         detail: v["message"].as_str().unwrap_or("").into(),
                         can_remember: false,
                     }));
-                } else if matches!(method, "select" | "input" | "editor") {
-                    self.question(v["id"].clone(), "pi", v.clone(), &mut events, stdin)?;
+                } else if matches!(method, "select" | "input" | "editor" | "form") {
+                    // Since omp 19 the ask tool sends one HTML `form`; older
+                    // builds walk its questions through `select` and `editor`.
+                    let (kind, request) = if method == "form" {
+                        match ask_form::parse(v["html"].as_str().unwrap_or("")) {
+                            Some(form) => {
+                                let mut request = v.clone();
+                                request["title"] = form.title.into();
+                                request["questions"] = form.questions;
+                                request["hidden"] = form.hidden;
+                                ("pi-form", request)
+                            }
+                            None => {
+                                // An unanswered form blocks the turn.
+                                write_json(
+                                    stdin,
+                                    json!({"type":"extension_ui_response","id":v["id"],"cancelled":true}),
+                                )?;
+                                events.push(Event::Status(format!(
+                                    "{} sent a form with no questions this app can show",
+                                    self.request.kind.label()
+                                )));
+                                return Ok(events);
+                            }
+                        }
+                    } else {
+                        ("pi", v.clone())
+                    };
+                    self.question(v["id"].clone(), kind, request, &mut events, stdin)?;
                     if self.pi.cancelling {
                         self.respond(
                             Control {
@@ -770,6 +810,24 @@ mod tests {
             model: None,
             settings: Default::default(),
         })
+    }
+    fn mode(kind: Kind, probe: bool, text_only: bool) -> String {
+        let mut p = protocol(kind);
+        p.request.settings.text_only = text_only;
+        let mut command = Command::new("unused");
+        configure(&mut command, &p.request, probe);
+        let args: Vec<_> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        args[args.iter().position(|a| a == "--mode").unwrap() + 1].clone()
+    }
+    #[test]
+    fn only_interactive_omp_sessions_start_with_the_ask_tool() {
+        assert_eq!(mode(Kind::Omp, false, false), "rpc-ui");
+        assert_eq!(mode(Kind::Omp, true, false), "rpc");
+        assert_eq!(mode(Kind::Omp, false, true), "rpc");
+        assert_eq!(mode(Kind::Pi, false, false), "rpc");
     }
     #[test]
     fn prompt_acknowledgements_do_not_finish_a_turn_and_retries_are_kept_alive() {
