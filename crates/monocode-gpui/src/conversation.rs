@@ -107,6 +107,7 @@ fn tint(color: u32, alpha: f32) -> gpui::Hsla {
 enum ComposerMenu {
     Add,
     Model,
+    Lead,
     Workers,
     /// ModelPicker's recent models, on right-click or `App: Switch Model`.
     Recent,
@@ -217,6 +218,7 @@ pub(crate) struct Conversation {
     add_anchor: AnchorSlot,
     model_anchor: AnchorSlot,
     orchestration_anchor: AnchorSlot,
+    orchestration_lead_anchor: AnchorSlot,
     access_anchor: AnchorSlot,
     account_anchor: AnchorSlot,
     workspace_anchor: AnchorSlot,
@@ -675,6 +677,7 @@ impl Conversation {
             add_anchor: AnchorSlot::default(),
             model_anchor: AnchorSlot::default(),
             orchestration_anchor: AnchorSlot::default(),
+            orchestration_lead_anchor: AnchorSlot::default(),
             access_anchor: AnchorSlot::default(),
             account_anchor: AnchorSlot::default(),
             workspace_anchor: AnchorSlot::default(),
@@ -2016,6 +2019,9 @@ impl Conversation {
     }
     fn menu_choice(&mut self, id: &str, cx: &mut Context<Self>) {
         if id == "inherit-worker-model" {
+            if self.orchestration_progress.is_some() {
+                return;
+            }
             self.settings.orchestration_worker = None;
             self.save_settings(cx);
             cx.notify();
@@ -2382,6 +2388,7 @@ impl Conversation {
         match kind {
             ComposerMenu::Add => &self.add_anchor,
             ComposerMenu::Workers => &self.orchestration_anchor,
+            ComposerMenu::Lead => &self.orchestration_lead_anchor,
             ComposerMenu::Model | ComposerMenu::Recent => &self.model_anchor,
             ComposerMenu::Access => &self.access_anchor,
             ComposerMenu::Account => &self.account_anchor,
@@ -2600,7 +2607,7 @@ impl Conversation {
                 MenuStyle::Composer,
             ),
             // ModelPicker: a "Model" row whose flyout lists the models.
-            ComposerMenu::Model | ComposerMenu::Workers => {
+            ComposerMenu::Model | ComposerMenu::Lead | ComposerMenu::Workers => {
                 let workers = kind == ComposerMenu::Workers;
                 let selected = workers
                     .then_some(self.settings.orchestration_worker.as_ref())
@@ -2656,10 +2663,11 @@ impl Conversation {
                 items.push(
                     MenuAction::new("model", "Model")
                         .value_image(provider.id())
-                        .value(self.model_info().map_or_else(
-                            || model_name(provider, self.model.as_deref()),
-                            |model| model_display_name(provider, &model.id, &model.name),
-                        ))
+                        .value(if workers {
+                            cached_model_name(provider, model.as_deref())
+                        } else {
+                            self.model_label()
+                        })
                         .flyout(Flyout {
                             view: list.into(),
                             width: 310.,
@@ -2980,6 +2988,7 @@ impl Conversation {
                             .pb(px(14.))
                             .child(self.completion.clone()),
                     )
+                    .children(self.orchestration_setup(cx))
                     .child(
                         div()
                             .debug_selector(|| "composer-toolbar".into())
@@ -4153,6 +4162,54 @@ mod menu_tests {
     use gpui::{TestAppContext, WindowHandle, point};
     use monocode_core::store::Store;
     use std::sync::Mutex;
+    #[gpui::test]
+    fn orchestration_setup_is_available_before_a_plan_exists(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.refresh().unwrap();
+        let toggle = visual.debug_bounds("orchestration-toggle").unwrap();
+        assert!(visual.debug_bounds("orchestration-lead-model").is_none());
+        visual.simulate_click(toggle.center(), Default::default());
+        visual.run_until_parked();
+        window
+            .update(visual, |c, _, _| {
+                assert!(c.settings.orchestrator);
+                assert!(c.orchestration_plan.is_none());
+            })
+            .unwrap();
+        visual.refresh().unwrap();
+        assert!(visual.debug_bounds("orchestration-lead-model").is_some());
+        let lead = visual.debug_bounds("orchestration-lead-model").unwrap();
+        visual.simulate_click(lead.center(), Default::default());
+        visual.run_until_parked();
+        window
+            .update(visual, |c, window, cx| {
+                assert!(c.menu_is(ComposerMenu::Lead));
+                c.close_menu(window, cx);
+            })
+            .unwrap();
+        visual.refresh().unwrap();
+        let workers = visual.debug_bounds("orchestration-worker-model").unwrap();
+        visual.simulate_click(workers.center(), Default::default());
+        visual.run_until_parked();
+        window
+            .update(visual, |c, window, cx| {
+                assert!(c.menu_is(ComposerMenu::Workers));
+                c.close_menu(window, cx);
+            })
+            .unwrap();
+        // Submitting clears the one-shot composer mode, but setup stays visible
+        // while the plan is being prepared and reviewed.
+        window
+            .update(visual, |c, _, cx| {
+                c.settings.orchestrator = false;
+                c.planning_orchestration = true;
+                cx.notify();
+            })
+            .unwrap();
+        visual.refresh().unwrap();
+        assert!(visual.debug_bounds("orchestration-worker-model").is_some());
+    }
     #[gpui::test]
     fn swarm_worker_picker_preserves_agy_lead_and_persists_its_own_model(cx: &mut TestAppContext) {
         let window = conversation(cx);

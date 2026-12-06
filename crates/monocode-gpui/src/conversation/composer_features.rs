@@ -4,6 +4,93 @@ pub(crate) struct StartOrchestration(pub monocode_core::orchestration::Plan);
 pub(crate) struct StopOrchestration;
 
 impl Conversation {
+    /// Configure both roles before asking the lead to prepare a plan. Keep the
+    /// controls visible after the one-shot composer mode clears on submission.
+    pub(super) fn orchestration_setup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_remote() {
+            return None;
+        }
+        let configured = self.settings.orchestrator
+            || self.planning_orchestration
+            || self.orchestration_plan.is_some()
+            || self.orchestration_progress.is_some();
+        let running = self.orchestration_progress.is_some();
+        let lead_locked = self.busy || running;
+        let mut row = div()
+            .px_2()
+            .pb_2()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_size(px(12.))
+            .child(
+                tool_pill("orchestration-toggle", "Toggle Orchestrator")
+                    .debug_selector(|| "orchestration-toggle".into())
+                    .when(self.settings.orchestrator, |d| {
+                        d.bg(tint(FUCHSIA_300, 0.15))
+                    })
+                    .opacity(if lead_locked { 0.5 } else { 1. })
+                    .child(icon("share", 14.))
+                    .child("Orchestrator")
+                    .when(self.settings.orchestrator, |d| d.child(icon("check", 12.)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.busy && this.orchestration_progress.is_none() {
+                            this.toggle_mode("orchestrator", cx);
+                        }
+                    })),
+            );
+        if configured {
+            let worker = self.settings.orchestration_worker.as_ref();
+            let worker_label = worker.map_or_else(
+                || SharedString::from("Same as lead"),
+                |worker| {
+                    cached_model_name(Kind::from_id(&worker.provider), worker.model.as_deref())
+                },
+            );
+            row = row
+                .child(
+                    tool_pill("orchestration-lead-model", "Choose Orchestrator lead model")
+                        .debug_selector(|| "orchestration-lead-model".into())
+                        .child(self.orchestration_lead_anchor.probe())
+                        .aria_expanded(self.menu_is(ComposerMenu::Lead))
+                        .max_w(px(260.))
+                        .min_w_0()
+                        .opacity(if lead_locked { 0.5 } else { 1. })
+                        .child("Lead")
+                        .child(provider_icon(&self.summary.provider, 16.))
+                        .child(pill_label(self.model_label()))
+                        .child(icon("chevron-down", 12.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.busy && this.orchestration_progress.is_none() {
+                                this.toggle_menu(ComposerMenu::Lead, window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    tool_pill("orchestration-worker-model", "Choose sub-agent model")
+                        .debug_selector(|| "orchestration-worker-model".into())
+                        .child(self.orchestration_anchor.probe())
+                        .aria_expanded(self.menu_is(ComposerMenu::Workers))
+                        .max_w(px(300.))
+                        .min_w_0()
+                        .opacity(if running { 0.5 } else { 1. })
+                        .child("Sub-agents")
+                        .when_some(worker, |d, worker| {
+                            d.child(provider_icon(&worker.provider, 16.))
+                        })
+                        .child(pill_label(worker_label))
+                        .child(icon("chevron-down", 12.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.orchestration_progress.is_none() {
+                                this.toggle_menu(ComposerMenu::Workers, window, cx);
+                            }
+                        })),
+                );
+        }
+        Some(row.into_any_element())
+    }
+
     pub(super) fn apply_orchestration_worker(
         &mut self,
         picked: &ModelPicked,
@@ -584,26 +671,6 @@ impl Conversation {
                         })),
                 );
             if self.orchestration_progress.is_none() {
-                let worker_label = self.settings.orchestration_worker.as_ref().map_or_else(
-                    || "Workers · Use lead model".to_owned(),
-                    |worker| {
-                        let kind = Kind::from_id(&worker.provider);
-                        format!(
-                            "Workers · {} · {}",
-                            kind.label(),
-                            cached_model_name(kind, worker.model.as_deref())
-                        )
-                    },
-                );
-                card = card.child(
-                    tool_pill("orchestration-worker-model", "Choose swarm worker model")
-                        .child(self.orchestration_anchor.probe())
-                        .child(worker_label)
-                        .child(icon("chevron-down", 12.))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_menu(ComposerMenu::Workers, window, cx)
-                        })),
-                );
                 card = card.child(
                     div()
                         .flex()
