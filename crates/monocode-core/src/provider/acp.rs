@@ -54,6 +54,7 @@ pub(super) struct State {
     drain_finish: Option<Instant>,
     last_text: bool,
     planning_denied: bool,
+    planning_retried: bool,
     question_calls: std::collections::HashSet<String>,
     question_answer: Option<String>,
     spent_effort: bool,
@@ -108,7 +109,7 @@ fn acp_trace(value: &Value) {
 }
 
 /// A narrow set of file inspection utilities, not a general shell policy.
-/// Refuse shell composition even inside quotes, and all find actions except
+/// Refuse shell composition outside quotes, and all find actions except
 /// printing. Unknown commands/options remain denied in planning mode.
 fn planning_inspection(input: &str) -> bool {
     let Ok(input) = serde_json::from_str::<Value>(input) else {
@@ -121,11 +122,7 @@ fn planning_inspection(input: &str) -> bool {
     else {
         return false;
     };
-    if command.len() > 8192
-        || command.chars().any(|c| {
-            c.is_control() || matches!(c, '$' | '`' | ';' | '|' | '&' | '<' | '>' | '(' | ')')
-        })
-    {
+    if command.len() > 8192 || !planning_literal_arguments(command) {
         return false;
     }
     let Some(words) = shlex::split(command) else {
@@ -164,6 +161,37 @@ fn planning_inspection(input: &str) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Shell operators in a quoted grep pattern are literal arguments. Keep
+/// substitutions forbidden and track escapes so a quoted prefix cannot hide
+/// an actual pipeline, redirection or command after its closing quote.
+fn planning_literal_arguments(command: &str) -> bool {
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in command.chars() {
+        if ch.is_control() || matches!(ch, '$' | '`') {
+            return false;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if ch == delimiter {
+                quote = None;
+            }
+        } else if matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+        } else if matches!(ch, ';' | '|' | '&' | '<' | '>' | '(' | ')') {
+            return false;
+        }
+    }
+    quote.is_none() && !escaped
 }
 
 pub(super) fn configure(command: &mut Command, request: &Request) -> Result<(), String> {
@@ -301,6 +329,27 @@ impl Protocol {
             let quiet = self.acp.drain_finish.is_some_and(|finish| now >= finish);
             if quiet {
                 if self.acp.planning_denied && !self.acp.last_text {
+                    if !self.acp.planning_retried
+                        && !self.acp.cancelling
+                        && !self.probe
+                        && !self.acp.session.is_empty()
+                    {
+                        self.acp.planning_retried = true;
+                        self.acp.planning_denied = false;
+                        self.acp.drain_deadline = None;
+                        self.acp.drain_finish = None;
+                        self.acp.message += 1;
+                        self.text_key = None;
+                        self.acp_send(
+                            Stage::Prompt,
+                            "session/prompt",
+                            json!({"sessionId":self.acp.session,"prompt":[{"type":"text","text":"Continue the original planning request. A tool was denied by the read-only planning policy. Do not retry the denied operation or change files. Use native read/search tools or simple file inspection if needed, then return the requested plan directly in your final response, including the original required output format. Do not write a plan artifact or start workers."}]}),
+                            stdin,
+                        )?;
+                        let mut events = std::mem::take(&mut self.acp.notices);
+                        events.push(Event::Status("A planning tool was denied; asking Antigravity to finish the plan with read-only tools.".into()));
+                        return Ok(events);
+                    }
                     return Err("Antigravity ended planning after a tool was denied, without returning a plan. Use read/search tools or simple file inspection commands, then retry.".into());
                 }
                 let mut events = std::mem::take(&mut self.acp.notices);
@@ -1880,6 +1929,18 @@ mod tests {
         for (command, expected) in [
             ("find . -maxdepth 3 -not -path '*/.*'", "yes"),
             ("cat src/lib.rs", "yes"),
+            (
+                r#"grep -n "^def \|^class " patients/encounter_flow.py service_menu/checkout.py"#,
+                "yes",
+            ),
+            (r#"grep -n 'a|b' src/lib.rs"#, "yes"),
+            (r#"grep -n "a|b" src/lib.rs | head"#, "no"),
+            (r#"grep -n "$(touch changed)" src/lib.rs"#, "no"),
+            (r#"grep -n "a\"|b" src/lib.rs"#, "yes"),
+            (r#"grep -n "a\\"|touch changed"#, "no"),
+            (r#"grep -n 'a|b'; touch changed"#, "no"),
+            (r#"grep -n 'a|b' src/lib.rs > changed"#, "no"),
+            (r#"grep -n 'a|b' src/lib.rs && touch changed"#, "no"),
             ("git status --short", "no"),
             ("find . -delete", "no"),
             ("find . -exec rm {} +", "no"),
@@ -1920,6 +1981,80 @@ mod tests {
             !p.done,
             "a denied, unanswered plan is not a successful turn"
         );
+    }
+    #[test]
+    fn denied_planning_retries_once_in_the_same_session_before_failing() {
+        let mut p = protocol(Kind::Antigravity);
+        p.request.settings.plan = true;
+        p.acp.session = "s".into();
+        p.acp.stage = Stage::Prompt;
+        p.acp.sequence = 4;
+        let mut out = Vec::new();
+        p.acp_update(&json!({"sessionUpdate":"tool_call","toolCallId":"write-plan","kind":"edit","title":"Write plan artifact","status":"in_progress","rawInput":{"path":"plan.md"}}), &mut Vec::new());
+        p.frame(json!({"id":"permission","method":"session/request_permission","params":{"toolCall":{"toolCallId":"write-plan","kind":"edit"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}), &mut out).unwrap();
+        assert_eq!(last(&mut out)["result"]["outcome"]["optionId"], "no");
+        p.acp_update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"write-plan","status":"failed"}), &mut Vec::new());
+        p.frame(json!({"id":4,"result":{"stopReason":"end_turn"}}), &mut out)
+            .unwrap();
+        p.acp.drain_finish = Some(Instant::now());
+        let events = p
+            .acp_tick(&mut out)
+            .expect("recover a denied planning turn");
+        let retry = last(&mut out);
+        assert_eq!(retry["method"], "session/prompt");
+        assert_eq!(retry["params"]["sessionId"], "s");
+        assert!(retry["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("original planning request"));
+        assert!(events.iter().any(|e| matches!(e, Event::Status(_))));
+        assert!(!events.iter().any(|e| matches!(e, Event::Done)));
+        assert!(!p.done);
+        assert!(!p.acp.planning_denied);
+        // A second denial is explicit failure, never an unbounded retry loop.
+        p.acp.planning_denied = true;
+        p.frame(json!({"id":5,"result":{"stopReason":"end_turn"}}), &mut out)
+            .unwrap();
+        p.acp.drain_finish = Some(Instant::now());
+        assert!(p
+            .acp_tick(&mut out)
+            .unwrap_err()
+            .contains("tool was denied"));
+        assert!(out.is_empty());
+    }
+    #[test]
+    fn denied_planning_recovery_can_return_a_plan_without_changing_access() {
+        let mut p = protocol(Kind::Antigravity);
+        p.request.settings.plan = true;
+        p.request.settings.access = AccessMode::ReadOnly;
+        p.acp.session = "s".into();
+        p.acp.stage = Stage::Drain;
+        p.acp.planning_denied = true;
+        p.acp.drain_finish = Some(Instant::now());
+        let mut out = Vec::new();
+        p.acp_tick(&mut out).unwrap();
+        let retry = last(&mut out);
+        let plan = r#"<monocode_orchestration>{"title":"Fix","summary":"Inspect and fix","tasks":[{"id":"task-1","title":"Fix bug","prompt":"Fix and verify","files":["src"],"depends_on":[]}]}</monocode_orchestration>"#;
+        let mut events = Vec::new();
+        p.acp_update(
+            &json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":plan}}),
+            &mut events,
+        );
+        p.frame(
+            json!({"id":retry["id"],"result":{"stopReason":"end_turn"}}),
+            &mut out,
+        )
+        .unwrap();
+        p.acp.drain_finish = Some(Instant::now());
+        assert!(p
+            .acp_tick(&mut out)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, Event::Done)));
+        assert!(crate::orchestration::parse(plan).is_ok());
+        assert_eq!(p.request.settings.access, AccessMode::ReadOnly);
+        assert!(p.request.settings.plan);
+        assert!(p.done);
     }
     #[test]
     fn antigravity_ask_question_opens_a_form_and_answers_after_the_yield() {
