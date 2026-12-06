@@ -495,6 +495,19 @@ mod tests {
         assert!(p.questions.is_empty());
     }
     #[test]
+    fn omp_password_forms_are_refused_not_collected_as_chat_text() {
+        let mut p = protocol(Kind::Omp);
+        let mut out = Vec::new();
+        let events = p.frame(json!({"type":"extension_ui_request","id":"form-1","method":"form","html":"<form><label>Token <input type=password name=token></label></form>"}),&mut out).unwrap();
+        assert!(matches!(events.as_slice(), [Event::Status(_)]));
+        let response: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            response,
+            json!({"type":"extension_ui_response","id":"form-1","cancelled":true})
+        );
+        assert!(p.questions.is_empty());
+    }
+    #[test]
     fn omp_forms_without_questions_are_dismissed_instead_of_blocking_the_turn() {
         let mut p = protocol(Kind::Omp);
         let mut out = Vec::new();

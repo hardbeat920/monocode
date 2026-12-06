@@ -22,8 +22,14 @@ pub(super) struct Form {
 enum Control {
     Radio,
     Checkbox,
-    Select { multiple: bool },
-    Text { number: bool },
+    Select {
+        multiple: bool,
+    },
+    Text {
+        number: bool,
+    },
+    /// A password field: never collected as conversation text.
+    Secret,
     Card,
 }
 
@@ -33,6 +39,8 @@ struct Question {
     prompt: Option<String>,
     /// Form text shown before this question: findings, tradeoffs, drafts.
     context: Vec<String>,
+    /// A card's text after its question.
+    after: Vec<String>,
     /// `(value, label)` pairs.
     options: Vec<(String, String)>,
 }
@@ -125,7 +133,12 @@ fn tokens(html: &str) -> Vec<Token> {
                 .next()
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?');
         if !tag_start {
-            let end = rest[1..].find('<').map_or(rest.len(), |at| at + 1);
+            // Skip the first character, not byte: text may start with `é`.
+            let end = rest
+                .char_indices()
+                .skip(1)
+                .find(|&(_, c)| c == '<')
+                .map_or(rest.len(), |(at, _)| at);
             out.push(Token::Text(decode(&rest[..end])));
             rest = &rest[end..];
             continue;
@@ -272,7 +285,11 @@ fn tidy(text: &str) -> String {
 struct Label {
     text: String,
     targets: Vec<(usize, Option<usize>)>,
+    /// `for`: the id of a control outside the label.
+    control: Option<String>,
 }
+/// A question (`None`) or one of its options.
+type Target = (usize, Option<usize>);
 
 #[derive(Default)]
 struct Builder {
@@ -295,6 +312,12 @@ struct Builder {
     card: Option<usize>,
     /// Inside a `<textarea>`: its prefill is not label or context text.
     in_textarea: bool,
+    option_disabled: bool,
+    /// The open block is a `<pre class="mermaid">` diagram.
+    diagram: bool,
+    /// Controls by `id`, and `label[for]` text seen before its control.
+    ids: std::collections::HashMap<String, Target>,
+    labels_for: std::collections::HashMap<String, String>,
 }
 
 impl Builder {
@@ -336,6 +359,9 @@ impl Builder {
             "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "tr" | "pre" | "blockquote"
             | "dt" | "dd" => {
                 if self.block.is_none() {
+                    self.diagram = name == "pre"
+                        && attr("class")
+                            .is_some_and(|class| class.split_whitespace().any(|c| c == "mermaid"));
                     self.block = Some(if name == "li" {
                         "• ".into()
                     } else {
@@ -363,6 +389,7 @@ impl Builder {
                 self.label = Some(Label {
                     text: String::new(),
                     targets: Vec::new(),
+                    control: attr("for").filter(|id| !id.is_empty()).map(str::to_owned),
                 })
             }
             "booldeck" => {
@@ -372,8 +399,11 @@ impl Builder {
                 ));
             }
             "card" => {
-                if let (Some(name), Some((yes, no))) = (attr("name"), self.deck.clone()) {
-                    let at = self.question(name, Control::Card, false);
+                if let (Some(name), Some((yes, no))) = (
+                    attr("name").filter(|name| !name.is_empty()),
+                    self.deck.clone(),
+                ) {
+                    let at = self.question(name, Control::Card, false, None);
                     self.questions[at].options = vec![(yes.clone(), yes), (no.clone(), no)];
                     self.card = Some(at);
                     self.pending = None;
@@ -381,20 +411,22 @@ impl Builder {
             }
             "input" => self.input(attrs),
             "textarea" => {
-                if let Some(name) = attr("name") {
-                    let at = self.question(name, Control::Text { number: false }, true);
+                if let Some(name) = attr("name").filter(|name| !name.is_empty()) {
+                    let at = self.labelled(name, Control::Text { number: false }, attrs);
                     self.fallback_prompt(at, attr("placeholder"));
                 }
                 self.in_textarea = true;
             }
             "select" => {
-                if let Some(name) = attr("name") {
+                if let Some(name) = attr("name").filter(|name| !name.is_empty()) {
                     let multiple = attr("multiple").is_some();
-                    let at = self.question(name, Control::Select { multiple }, true);
+                    let at = self.labelled(name, Control::Select { multiple }, attrs);
                     self.select = Some(at);
                 }
             }
             "option" if self.select.is_some() => {
+                // A disabled option, often a placeholder, is not an answer.
+                self.option_disabled = attr("disabled").is_some();
                 self.option = Some((attr("value").map(str::to_owned), String::new()));
             }
             _ => {}
@@ -424,13 +456,19 @@ impl Builder {
                     return;
                 }
                 if let Some(card) = self.card {
-                    // A card's question is its first paragraph or heading;
-                    // its pictures and diagrams are not dialog context.
-                    if name != "pre" && self.questions[card].prompt.is_none() {
-                        self.questions[card].prompt = Some(text);
+                    // A card's question is its first paragraph or heading, and
+                    // later text is shown under it. Diagram source is not text.
+                    if !std::mem::take(&mut self.diagram) {
+                        let card = &mut self.questions[card];
+                        if card.prompt.is_none() {
+                            card.prompt = Some(text);
+                        } else {
+                            card.after.push(text);
+                        }
                     }
                     return;
                 }
+                self.diagram = false;
                 self.blocks.push((text, false));
                 self.pending = Some(self.blocks.len() - 1);
             }
@@ -444,26 +482,38 @@ impl Builder {
                 self.legends.pop();
             }
             "label" => {
-                let Some(Label { text, targets }) = self.label.take() else {
+                let Some(Label {
+                    text,
+                    targets,
+                    control,
+                }) = self.label.take()
+                else {
                     return;
                 };
                 let text = tidy(&text);
                 if text.is_empty() {
                     return;
                 }
-                for (question, option) in targets {
-                    match option {
-                        Some(option) => self.questions[question].options[option].1 = text.clone(),
-                        None => {
-                            self.questions[question]
-                                .prompt
-                                .get_or_insert_with(|| text.clone());
+                if targets.is_empty() {
+                    if let Some(id) = control {
+                        match self.ids.get(&id) {
+                            Some(&target) => self.name_target(target, text, true),
+                            None => {
+                                self.labels_for.insert(id, text);
+                            }
                         }
                     }
+                    return;
+                }
+                for target in targets {
+                    self.name_target(target, text.clone(), false);
                 }
             }
             "option" => {
-                if let (Some(select), Some((value, label))) = (self.select, self.option.take()) {
+                let disabled = std::mem::take(&mut self.option_disabled);
+                if let (Some(select), Some((value, label)), false) =
+                    (self.select, self.option.take(), disabled)
+                {
                     let label = tidy(&label);
                     let value = value.unwrap_or_else(|| label.clone());
                     if !label.is_empty() || !value.is_empty() {
@@ -500,13 +550,14 @@ impl Builder {
                 } else {
                     Control::Checkbox
                 };
-                let at = self.question(name, control, false);
+                let at = self.question(name, control, false, None);
                 let value = attr("value").unwrap_or("on").to_owned();
                 self.questions[at].options.push((value.clone(), value));
                 let option = self.questions[at].options.len() - 1;
                 if let Some(label) = &mut self.label {
                     label.targets.push((at, Some(option)));
                 }
+                self.link_id(attr("id"), (at, Some(option)));
             }
             "hidden" => {
                 self.hidden
@@ -514,8 +565,14 @@ impl Builder {
             }
             "submit" | "button" | "reset" | "image" | "file" => {}
             _ => {
-                let number = matches!(kind.as_str(), "number" | "range");
-                let at = self.question(name, Control::Text { number }, true);
+                let control = if kind == "password" {
+                    Control::Secret
+                } else {
+                    Control::Text {
+                        number: matches!(kind.as_str(), "number" | "range"),
+                    }
+                };
+                let at = self.labelled(name, control, attrs);
                 self.fallback_prompt(at, attr("placeholder"));
             }
         }
@@ -525,12 +582,20 @@ impl Builder {
     /// legend or the paragraph right before it; a `labelled` control takes
     /// its label text instead when it sits inside a `<label>`, and a card
     /// takes its own first paragraph. Earlier unused text becomes its context.
-    fn question(&mut self, name: &str, control: Control, labelled: bool) -> usize {
+    fn question(
+        &mut self,
+        name: &str,
+        control: Control,
+        labelled: bool,
+        explicit: Option<String>,
+    ) -> usize {
         if let Some(at) = self.questions.iter().position(|q| q.name == name) {
             return at;
         }
-        let in_label = labelled && self.label.is_some();
-        let prompt = if in_label || control == Control::Card {
+        let in_label = labelled && self.label.is_some() && explicit.is_none();
+        let prompt = if explicit.is_some() {
+            explicit
+        } else if in_label || control == Control::Card {
             None
         } else {
             self.legends.last().cloned().flatten().or_else(|| {
@@ -547,6 +612,7 @@ impl Builder {
             control,
             prompt,
             context,
+            after: Vec::new(),
             options: Vec::new(),
         });
         let at = self.questions.len() - 1;
@@ -556,6 +622,41 @@ impl Builder {
             }
         }
         at
+    }
+
+    /// A control prompted by its label: the `<label>` around it, or a
+    /// `label[for]` naming its `id`, which may come before or after it.
+    fn labelled(&mut self, name: &str, control: Control, attrs: &[(String, String)]) -> usize {
+        let id = Token::attr(attrs, "id");
+        let explicit = id.and_then(|id| self.labels_for.remove(id));
+        let at = self.question(name, control, true, explicit);
+        self.link_id(id, (at, None));
+        at
+    }
+
+    fn link_id(&mut self, id: Option<&str>, target: Target) {
+        let Some(id) = id.filter(|id| !id.is_empty()) else {
+            return;
+        };
+        match self.labels_for.remove(id) {
+            Some(text) => self.name_target(target, text, true),
+            None => {
+                self.ids.insert(id.into(), target);
+            }
+        }
+    }
+
+    /// Names an option, or prompts a question. An explicit `label[for]`
+    /// replaces a prompt taken from nearby text; a wrapping label does not.
+    fn name_target(&mut self, (question, option): Target, text: String, explicit: bool) {
+        let question = &mut self.questions[question];
+        match option {
+            Some(option) => question.options[option].1 = text,
+            None if explicit => question.prompt = Some(text),
+            None => {
+                question.prompt.get_or_insert(text);
+            }
+        }
     }
 
     fn take_context(&mut self) -> Vec<String> {
@@ -596,7 +697,7 @@ impl Builder {
                 Control::Select { multiple: true } => ("select-multiple", true, false),
                 Control::Select { multiple: false } => ("choice", false, false),
                 Control::Text { number: true } => ("number", false, true),
-                Control::Text { number: false } => ("text", false, true),
+                Control::Text { number: false } | Control::Secret => ("text", false, true),
                 Control::Card => ("card", false, false),
             };
             let prompt = q
@@ -605,12 +706,15 @@ impl Builder {
                 .unwrap_or_else(|| q.name.clone());
             title.get_or_insert_with(|| prompt.clone());
             carried.push(prompt);
+            carried.append(&mut q.after);
             rows.push(json!({
                 "id": q.name,
                 "question": std::mem::take(&mut carried).join("\n\n"),
                 "kind": kind,
                 "multiple": multiple,
                 "allowCustom": custom,
+                // Makes the shared question contract refuse the form.
+                "isSecret": q.control == Control::Secret,
                 "options": q.options.iter().map(|(value, label)| json!({"id": value, "label": label})).collect::<Vec<_>>(),
             }));
         }
@@ -796,5 +900,63 @@ mod tests {
     fn a_form_without_controls_is_not_a_question() {
         assert!(parse("<form><p>Nothing to answer</p><script>x()</script></form>").is_none());
         assert!(parse("").is_none());
+    }
+
+    #[test]
+    fn text_that_starts_with_a_multibyte_character_is_read_whole() {
+        let form = parse(
+            "<form><p>équipe</p><fieldset><legend>Équipe</legend>\
+             <label><input type=radio name=e value=a> 🚀 Lançar</label></fieldset></form>",
+        )
+        .unwrap();
+        assert_eq!(rows(&form)[0].2, "équipe\n\nÉquipe");
+        assert_eq!(rows(&form)[0].3, ["a=🚀 Lançar"]);
+    }
+
+    #[test]
+    fn label_for_names_its_control_before_or_after_it() {
+        let form = parse(
+            r#"<form><p>Pick carefully.</p>
+<label for="project">Project to modify</label><input id="project" name="q">
+<input type="radio" id="fast" name="speed" value="fast"><label for="fast">Fast lane</label>
+<select name="region" id="region"><option value="" disabled>Choose region</option><option value="eu">Europe</option></select>
+<label for="region">Region</label></form>"#,
+        )
+        .unwrap();
+        let rows = rows(&form);
+        assert_eq!(rows[0].2, "Pick carefully.\n\nProject to modify");
+        assert_eq!(rows[1].3, ["fast=Fast lane"]);
+        assert_eq!(
+            (rows[2].2.as_str(), rows[2].3.clone()),
+            ("Region", vec!["eu=Europe".into()])
+        );
+    }
+
+    #[test]
+    fn unnamed_controls_and_passwords_are_not_ordinary_questions() {
+        assert!(parse(r#"<form><textarea name=""></textarea><select name=""><option>a</option></select><booldeck><card name=""><p>Ok?</p></card></booldeck></form>"#).is_none());
+        let form =
+            parse(r#"<form><label>Token <input type="password" name="token"></label></form>"#)
+                .unwrap();
+        assert_eq!(form.questions[0]["isSecret"], true);
+        assert_eq!(
+            parse(r#"<form><label>Name <input name="n"></label></form>"#)
+                .unwrap()
+                .questions[0]["isSecret"],
+            false
+        );
+    }
+
+    #[test]
+    fn card_text_after_its_question_stays_with_it() {
+        let form = parse(
+            r#"<form><booldeck><card name="apply"><p>Apply this fix?</p><pre class="mermaid">flowchart LR
+  a --> b</pre><p>This removes backward compatibility.</p></card></booldeck></form>"#,
+        )
+        .unwrap();
+        assert_eq!(
+            rows(&form)[0].2,
+            "Apply this fix?\n\nThis removes backward compatibility."
+        );
     }
 }
