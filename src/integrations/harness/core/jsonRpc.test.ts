@@ -61,6 +61,37 @@ describe("JsonRpcClient", () => {
     }
   });
 
+  it("lets an idle deadline outlive a long, active request and hold while waiting on the person", async () => {
+    vi.useFakeTimers();
+    try {
+      let held = false;
+      const client = new JsonRpcClient("long", {});
+      const outcome = client
+        .request("session/prompt", undefined, 10_000, {
+          idle: true,
+          held: () => held,
+        })
+        .then(
+          () => "resolved",
+          (e: Error) => e.message,
+        );
+      let settled = false;
+      void outcome.then(() => (settled = true));
+      for (let i = 0; i < 5; i++) {
+        await vi.advanceTimersByTimeAsync(8_000);
+        client.pushLine(JSON.stringify({ method: "session/update", params: {} }));
+      }
+      held = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(settled).toBe(false);
+      held = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(outcome).resolves.toBe("session/prompt timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not let a slow request deadline report as unhandled while the write is pending", async () => {
     vi.useFakeTimers();
     const unhandled: unknown[] = [];
