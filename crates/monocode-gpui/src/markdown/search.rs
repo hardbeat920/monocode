@@ -23,7 +23,6 @@ pub(crate) fn row_text(row: &MarkdownRow) -> String {
             .map(|ix| fence.code[fence.lines[ix].clone()].to_owned())
             .collect::<Vec<_>>()
             .join("\n"),
-        Part::Math(text) => text.clone(),
         Part::Mermaid { fence } => fence.code.to_string(),
         Part::Visual { caption, .. } => caption.clone(),
         Part::Rule => String::new(),
