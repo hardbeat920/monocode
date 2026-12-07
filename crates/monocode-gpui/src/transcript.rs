@@ -3069,6 +3069,35 @@ impl TranscriptView {
         };
         self.rebuild(start, cx);
     }
+    /// Project assistant prose without changing source rows. Seeding from the
+    /// current turn also handles tags split by reasoning/tool message boundaries.
+    fn assistant_prose(&self, at: usize, end: usize) -> String {
+        let start = self.source[..at]
+            .iter()
+            .rposition(Row::is_prompt)
+            .map_or(0, |i| i + 1);
+        let mut filter = monocode_core::orchestration::PlanProse::default();
+        for row in &self.source[start..at] {
+            if row.role == "assistant" {
+                filter.push(&row.text);
+            }
+        }
+        let mut prose = String::new();
+        for row in &self.source[at..end] {
+            prose.push_str(&filter.push(&row.text));
+        }
+        let turn_end = (end..self.source.len())
+            .find(|&i| self.source[i].is_prompt())
+            .unwrap_or(self.source.len());
+        if (!self.streaming || turn_end < self.source.len())
+            && !self.source[end..turn_end]
+                .iter()
+                .any(|row| row.role == "assistant")
+        {
+            prose.push_str(&filter.finish());
+        }
+        prose
+    }
     fn rebuild(&mut self, start: usize, cx: &mut Context<Self>) {
         self.rebuild_rows(start, cx);
         cx.notify();
@@ -3107,10 +3136,7 @@ impl TranscriptView {
             let end = (at + 1..current_end)
                 .find(|&i| self.source[i].first)
                 .unwrap_or(current_end);
-            let text: String = self.source[at..end]
-                .iter()
-                .map(|r| r.text.as_str())
-                .collect();
+            let text = self.assistant_prose(at, end);
             self.prepare_reveal(at, end, &text, true, now, cx.reduce_motion());
         }
         let candidate = (current_turn..current_end).rev().find(|&i| {
@@ -3260,10 +3286,14 @@ impl TranscriptView {
             }
             let role = self.source[at].role.clone();
             let is_prompt = self.source[at].is_prompt();
-            let text: String = self.source[at..end]
-                .iter()
-                .map(|r| r.text.as_str())
-                .collect();
+            let text: String = if role == "assistant" {
+                self.assistant_prose(at, end)
+            } else {
+                self.source[at..end]
+                    .iter()
+                    .map(|r| r.text.as_str())
+                    .collect()
+            };
             // Older native versions saved user cancellation as an error row.
             let stopped_notice = role == "error" && text.trim() == "Stopped";
             let (display_text, attachments) = if role == "user" {
@@ -4086,7 +4116,10 @@ impl TranscriptView {
         paced.step(now, self.streaming && end == self.source.len());
     }
     fn answer_visible(&self, answer: usize) -> bool {
-        if self.source[answer].text.trim().is_empty() {
+        let end = (answer + 1..self.source.len())
+            .find(|&i| self.source[i].first)
+            .unwrap_or(self.source.len());
+        if self.assistant_prose(answer, end).trim().is_empty() {
             return false;
         }
         if answer < self.live_start || !self.visible || !self.smooth_reveal {
@@ -6180,6 +6213,53 @@ mod scroll_tests {
         view.rebuild(0, cx);
     }
 
+    #[gpui::test]
+    fn orchestration_payload_is_hidden_while_streaming_but_source_stays_intact(
+        cx: &mut TestAppContext,
+    ) {
+        let view = cx.new(|_| TranscriptView::new());
+        view.update(cx, |view, cx| {
+            view.smooth_reveal = false;
+            view.streaming(true, cx);
+            view.patch(0, vec![row("user", "Plan this"), row("assistant", "I will prepare the assignments.\n\n<monocode_orche")], cx);
+            let visible = |view: &TranscriptView| view.rows.iter().filter_map(|row| match &row.body { Body::Markdown(md) => Some(markdown::row_text(md)), _ => None }).collect::<String>();
+            assert!(!visible(view).contains("monocode_orche"));
+            view.patch(1, vec![row("assistant", "I will prepare the assignments.\n\n<monocode_orchestration>{\"title\":\"SecretPlanTitle\",\"tasks\":[]}\n\n")], cx);
+            assert!(!visible(view).contains("SecretPlanTitle"));
+            assert!(visible(view).contains("prepare the assignments"));
+            assert!(view.source_rows()[1].text.contains("SecretPlanTitle"));
+            view.smooth_reveal = true;
+            view.visible = true;
+            view.rebuild(0, cx);
+            settle(view, cx);
+            assert!(!visible(view).contains("SecretPlanTitle"));
+            view.stop_streaming(cx);
+            assert!(!visible(view).contains("SecretPlanTitle"));
+        });
+    }
+    #[gpui::test]
+    fn saved_plan_projection_survives_message_boundaries_and_resets_at_the_next_prompt(
+        cx: &mut TestAppContext,
+    ) {
+        let view = cx.new(|_| TranscriptView::new());
+        view.update(cx, |view, cx| {
+            let body = r#"{"title":"SecretPlanTitle","summary":"Review","tasks":[{"id":"review","title":"Review","prompt":"Check","files":["."],"depends_on":[]}]}"#;
+            view.patch(0, vec![
+                row("user", "Plan this"),
+                row("assistant", "Explanation.\n\n<monocode_orche"),
+                row("reasoning", "Preparing assignments"),
+                row("assistant", &format!("stration>{body}")),
+                row("assistant", "</monocode_orchestration>\n\nReady to review.\n\n"),
+                row("user", "Next question"), row("assistant", "An ordinary reply.\n\n"),
+            ], cx);
+            let visible: String = view.rows.iter().filter_map(|row| match &row.body { Body::Markdown(md) => Some(markdown::row_text(md)), _ => None }).collect();
+            assert!(!visible.contains("SecretPlanTitle") && !visible.contains("monocode_orchestration"));
+            assert!(visible.contains("Ready to review") && visible.contains("ordinary reply"));
+            let original: String = view.source_rows()[1..5].iter().filter(|row| row.role == "assistant").map(|row| row.text.as_str()).collect();
+            assert!(monocode_core::orchestration::parse(&original).is_ok());
+            assert!(!view.answer_visible(3), "internal JSON is not a visible final answer");
+        });
+    }
     #[gpui::test]
     fn expanded_user_chunks_paint_one_aligned_bubble(cx: &mut TestAppContext) {
         // Compare settled bubble geometry rather than per-row resize glides.
