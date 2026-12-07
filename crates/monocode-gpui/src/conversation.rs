@@ -221,6 +221,7 @@ pub(crate) struct Conversation {
     orchestration_anchor: AnchorSlot,
     orchestration_lead_anchor: AnchorSlot,
     worker_thinking_anchor: AnchorSlot,
+    orchestration_settings_focus: Option<gpui::FocusHandle>,
     worker_catalog: Option<Model>,
     worker_catalog_epoch: u64,
     worker_catalog_error: Option<String>,
@@ -684,6 +685,7 @@ impl Conversation {
             orchestration_anchor: AnchorSlot::default(),
             orchestration_lead_anchor: AnchorSlot::default(),
             worker_thinking_anchor: AnchorSlot::default(),
+            orchestration_settings_focus: None,
             worker_catalog: None,
             worker_catalog_epoch: 0,
             worker_catalog_error: None,
@@ -2419,7 +2421,11 @@ impl Conversation {
     }
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        window.focus(&self.input.focus_handle(cx), cx);
+        let focus = self
+            .orchestration_settings_focus
+            .clone()
+            .unwrap_or_else(|| self.input.focus_handle(cx));
+        window.focus(&focus, cx);
         cx.notify();
     }
     fn toggle_menu(&mut self, kind: ComposerMenu, window: &mut Window, cx: &mut Context<Self>) {
@@ -2668,9 +2674,10 @@ impl Conversation {
                             .checked(self.settings.orchestration_worker.is_none())
                             .into(),
                     ]
-                } else if cx
-                    .try_global::<crate::settings::Preferences>()
-                    .is_none_or(|p| p.model_controls != "beside")
+                } else if kind == ComposerMenu::Lead
+                    || cx
+                        .try_global::<crate::settings::Preferences>()
+                        .is_none_or(|p| p.model_controls != "beside")
                 {
                     self.mono_model_options()
                 } else {
@@ -2856,6 +2863,7 @@ impl Conversation {
         Some(runner)
     }
     fn composer(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        self.orchestration_settings_focus = None;
         let radius = COMPOSER_RADIUS;
         let command = if self.follow_ups.draft_selected {
             Some(input::Command::Draft)
@@ -4198,23 +4206,55 @@ mod menu_tests {
             controls: Vec::new(),
         }
     }
+    fn orchestration_settings_window(
+        conversation: WindowHandle<Conversation>,
+        cx: &mut TestAppContext,
+    ) -> WindowHandle<crate::settings::SettingsView> {
+        let conversation = conversation.update(cx, |_, _, cx| cx.entity()).unwrap();
+        cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                        point(px(0.), px(0.)),
+                        gpui::size(px(1200.), px(900.)),
+                    ))),
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|cx| {
+                        crate::settings::SettingsView::new(
+                            crate::settings::Section::Orchestrator,
+                            crate::settings::Preferences::default(),
+                            crate::settings::SettingsContext {
+                                orchestration: Some(conversation),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap()
+        })
+    }
     #[gpui::test]
-    fn orchestration_setup_is_available_before_a_plan_exists(cx: &mut TestAppContext) {
+    fn orchestration_setup_lives_in_settings_and_chat_stays_compact(cx: &mut TestAppContext) {
         let window = conversation(cx);
         let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
         visual.refresh().unwrap();
         let toggle = visual.debug_bounds("orchestration-toggle").unwrap();
-        assert!(visual.debug_bounds("orchestration-lead-model").is_none());
         visual.simulate_click(toggle.center(), Default::default());
         visual.run_until_parked();
-        window
-            .update(visual, |c, _, _| {
-                assert!(c.settings.orchestrator);
-                assert!(c.orchestration_plan.is_none());
-            })
-            .unwrap();
+        assert!(visual.debug_bounds("orchestration-lead-model").is_none());
+        assert!(visual.debug_bounds("orchestration-worker-model").is_none());
+        assert!(
+            visual
+                .debug_bounds("orchestration-worker-thinking")
+                .is_none()
+        );
+        let settings = orchestration_settings_window(window, visual);
+        let visual = &mut gpui::VisualTestContext::from_window(settings.into(), visual);
         visual.refresh().unwrap();
-        assert!(visual.debug_bounds("orchestration-lead-model").is_some());
         let lead = visual.debug_bounds("orchestration-lead-model").unwrap();
         visual.simulate_click(lead.center(), Default::default());
         visual.run_until_parked();
@@ -4229,22 +4269,13 @@ mod menu_tests {
         visual.simulate_click(workers.center(), Default::default());
         visual.run_until_parked();
         window
-            .update(visual, |c, window, cx| {
-                assert!(c.menu_is(ComposerMenu::Workers));
-                c.close_menu(window, cx);
-            })
+            .update(visual, |c, _, _| assert!(c.menu_is(ComposerMenu::Workers)))
             .unwrap();
-        // Submitting clears the one-shot composer mode, but setup stays visible
-        // while the plan is being prepared and reviewed.
-        window
-            .update(visual, |c, _, cx| {
-                c.settings.orchestrator = false;
-                c.planning_orchestration = true;
-                cx.notify();
-            })
-            .unwrap();
-        visual.refresh().unwrap();
-        assert!(visual.debug_bounds("orchestration-worker-model").is_some());
+        assert!(
+            visual
+                .debug_bounds("orchestration-worker-thinking")
+                .is_some()
+        );
     }
     #[gpui::test]
     fn sub_agent_thinking_is_independent_persisted_and_resets_for_a_new_model(
@@ -4274,7 +4305,8 @@ mod menu_tests {
                 cx.notify();
             })
             .unwrap();
-        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        let settings = orchestration_settings_window(window, cx);
+        let visual = &mut gpui::VisualTestContext::from_window(settings.into(), cx);
         visual.refresh().unwrap();
         let button = visual
             .debug_bounds("orchestration-worker-thinking")
@@ -4399,16 +4431,8 @@ mod menu_tests {
             })
             .unwrap();
         cx.run_until_parked();
-        cx.refresh().unwrap();
-        window
-            .update(cx, |c, _, _| {
-                assert!(c.orchestration_anchor.get().is_some())
-            })
-            .unwrap();
-        open(window, ComposerMenu::Workers, cx);
         window
             .update(cx, |c, _, cx| {
-                assert!(c.menu_is(ComposerMenu::Workers));
                 let saved = locked(&c.store)
                     .unwrap()
                     .agent_settings(c.summary.id)

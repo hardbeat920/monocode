@@ -7,13 +7,35 @@ impl Conversation {
     /// Configure both roles before asking the lead to prepare a plan. Keep the
     /// controls visible after the one-shot composer mode clears on submission.
     pub(super) fn orchestration_setup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.orchestration_controls(false, cx)
+    }
+
+    pub(crate) fn orchestration_settings(
+        &mut self,
+        focus: gpui::FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.orchestration_settings_focus = Some(focus);
+        let menus = self.menu.as_ref().map(|open| {
+            menu_popover(&open.menu, Anchor::Slot(self.anchor(open.kind).clone()), cx)
+                .side(Side::Bottom)
+        });
+        div().relative().flex().flex_col().gap_3()
+            .child(format!("Conversation: {}", self.summary.title))
+            .child(div().text_size(px(12.)).text_color(content(0.6)).child("Choose the lead and sub-agents for this conversation. Changes are saved automatically. Enable Orchestrator in chat to prepare a plan."))
+            .children(self.orchestration_controls(true, cx))
+            .children(menus)
+            .into_any_element()
+    }
+
+    fn orchestration_controls(
+        &self,
+        settings_page: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.is_remote() {
             return None;
         }
-        let configured = self.settings.orchestrator
-            || self.planning_orchestration
-            || self.orchestration_plan.is_some()
-            || self.orchestration_progress.is_some();
         let running = self.orchestration_progress.is_some();
         let lead_locked = self.busy || running;
         let mut row = div()
@@ -40,7 +62,7 @@ impl Conversation {
                         }
                     })),
             );
-        if configured {
+        if settings_page {
             let worker = self.settings.orchestration_worker.as_ref();
             let worker_label = worker.map_or_else(
                 || SharedString::from("Same as lead"),
