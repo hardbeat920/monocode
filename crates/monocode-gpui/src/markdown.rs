@@ -518,6 +518,7 @@ fn rich_inline(
                 }
             });
             let clicked_selection = selected.clone();
+            let hovered_selection = selected.clone();
             let child = styled.into_any_element();
             let child = if let Some(selected) = selected {
                 selected.wrap(text.clone().into(), layout, child)
@@ -542,6 +543,12 @@ fn rich_inline(
                     .text_size(px(font_size * 0.8))
                     .line_height(px(24.))
                     .text_color(content(1.))
+                    .when_some(hovered_selection, |d, selection| {
+                        let text = SharedString::from(text.clone());
+                        d.on_hover(move |hovered, window, cx| {
+                            selection.hover_span(text.clone(), *hovered, window, cx)
+                        })
+                    })
                     .when(file, |d| {
                         let path = style.link.clone().unwrap_or_else(|| text.clone());
                         let menu_path = path.clone();
