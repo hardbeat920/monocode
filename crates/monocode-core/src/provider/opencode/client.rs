@@ -71,12 +71,7 @@ impl Client {
             }
             Err(error) => return Err(format!("OpenCode HTTP request failed: {error}")),
         };
-        let text = response.into_string().map_err(|e| e.to_string())?;
-        if text.trim().is_empty() {
-            return Ok(Value::Null);
-        }
-        let mut value: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("OpenCode returned invalid JSON: {e}"))?;
+        let mut value = read_json_body(response, response_limit(method, path))?;
         if value.get("data").is_some() {
             value = value["data"].take();
         }
@@ -689,5 +684,81 @@ impl Read for HttpBody {
             self.separator = true;
         }
         Ok(bytes)
+    }
+}
+
+// Screenshot/tool messages can exceed ureq's 10 MiB into_string limit. Keep
+// other API responses at that limit and bound history explicitly at 64 MiB.
+fn response_limit(method: &str, path: &str) -> usize {
+    if method == "GET"
+        && path
+            .split('?')
+            .next()
+            .is_some_and(|path| path.ends_with("/message"))
+    {
+        64 * 1024 * 1024
+    } else {
+        10 * 1024 * 1024
+    }
+}
+fn read_json_body(response: ureq::Response, limit: usize) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err(format!(
+            "OpenCode JSON response exceeds the {limit}-byte limit"
+        ));
+    }
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("OpenCode returned invalid JSON: {e}"))
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_history_can_exceed_ten_mib_but_other_responses_remain_bounded() {
+        let body = serde_json::to_string(&json!({"data":"x".repeat(11 * 1024 * 1024)})).unwrap();
+        let response = ureq::Response::new(200, "OK", &body).unwrap();
+        let value = read_json_body(
+            response,
+            response_limit("GET", "/api/session/session/message?limit=50"),
+        )
+        .unwrap();
+        assert_eq!(value["data"].as_str().unwrap().len(), 11 * 1024 * 1024);
+        let response = ureq::Response::new(200, "OK", &body).unwrap();
+        assert!(
+            read_json_body(response, response_limit("GET", "/api/config"))
+                .unwrap_err()
+                .contains("limit")
+        );
+    }
+    #[test]
+    fn json_reader_enforces_its_exact_byte_boundary_and_validates_json() {
+        let body = r#"{"data":"🧭"}"#;
+        assert!(read_json_body(ureq::Response::new(200, "OK", body).unwrap(), body.len()).is_ok());
+        assert!(read_json_body(
+            ureq::Response::new(200, "OK", body).unwrap(),
+            body.len() - 1
+        )
+        .unwrap_err()
+        .contains("limit"));
+        assert!(
+            read_json_body(ureq::Response::new(200, "OK", "{").unwrap(), 100)
+                .unwrap_err()
+                .contains("invalid JSON")
+        );
+        assert!(
+            read_json_body(ureq::Response::new(200, "OK", " \n").unwrap(), 100)
+                .unwrap()
+                .is_null()
+        );
     }
 }
