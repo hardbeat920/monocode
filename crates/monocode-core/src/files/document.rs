@@ -50,6 +50,35 @@ impl Drop for TemporaryMedia {
     }
 }
 
+/// Resolve a response's file mention. This may consult the bounded project
+/// index, so callers must run it off the UI thread. Exact paths win; only a
+/// missing project-root basename may fall back to an unambiguous nested file.
+pub fn resolve_link_path(path: &Path, cwd: &Path) -> Result<PathBuf, String> {
+    let path = resolve_path(path, cwd);
+    if super::remote::is_remote(&path) || path.exists() {
+        return Ok(path);
+    }
+    let root = resolve_path(Path::new("."), cwd);
+    if path.parent() != Some(root.as_path()) {
+        return Ok(path);
+    }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(path);
+    };
+    let candidates: Vec<_> = super::list_project_files(&root.to_string_lossy())?
+        .into_iter()
+        .filter(|file| file.name == name && Path::new(&file.path).is_file())
+        .take(2)
+        .collect();
+    match candidates.as_slice() {
+        [] => Ok(path),
+        [file] => Ok(PathBuf::from(&file.path)),
+        _ => Err(format!(
+            "More than one project file is named {name}. Use its project-relative path."
+        )),
+    }
+}
+
 /// Resolve an editor link against its workspace without touching disk.
 pub fn resolve_path(path: &Path, cwd: &Path) -> PathBuf {
     if super::remote::is_remote(path) {
@@ -377,6 +406,37 @@ fn matches_disk(path: &Path, expected: &[u8]) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bare_link_lookup_prefers_exact_paths_and_rejects_ambiguous_names() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("static/img");
+        std::fs::create_dir_all(&nested).unwrap();
+        let target = nested.join("scene.jpg");
+        std::fs::write(&target, "fixture").unwrap();
+        assert_eq!(
+            resolve_link_path(Path::new("scene.jpg"), root.path()).unwrap(),
+            target
+        );
+        std::fs::create_dir_all(root.path().join("other")).unwrap();
+        std::fs::write(root.path().join("other/scene.jpg"), "other").unwrap();
+        assert!(resolve_link_path(Path::new("scene.jpg"), root.path())
+            .unwrap_err()
+            .contains("More than one"));
+        let exact = root.path().join("scene.jpg");
+        std::fs::write(&exact, "exact").unwrap();
+        assert_eq!(
+            resolve_link_path(Path::new("scene.jpg"), root.path()).unwrap(),
+            exact
+        );
+        assert_eq!(
+            resolve_link_path(Path::new("missing/scene.jpg"), root.path()).unwrap(),
+            root.path().join("missing/scene.jpg")
+        );
+        assert_eq!(
+            resolve_link_path(Path::new("remote://host/project/scene.jpg"), root.path()).unwrap(),
+            Path::new("remote://host/project/scene.jpg")
+        );
+    }
     #[test]
     fn remote_links_resolve_inside_the_host_and_text_keeps_host_limits() {
         let cwd = Path::new("remote://linux/home/code");
