@@ -413,21 +413,22 @@ impl Conversation {
         ) = previous;
     }
     fn resume_queue(&mut self, cx: &mut Context<Self>) {
-        if self.stopping {
+        if self.stopping || !self.history_ready() {
             self.defer_history_action(|this, cx| this.resume_queue(cx), cx);
             return;
         }
-        if self.busy || !self.follow_ups.state.paused || self.follow_ups.state.messages.is_empty() {
+        if !self.follow_ups.state.paused || self.follow_ups.state.messages.is_empty() {
             return;
         }
-        // Resume the interrupted provider turn before releasing its outbox,
-        // matching App.tsx's queueStatus = "resuming" continuation.
-        self.follow_ups.resuming = true;
-        self.launch_prompt("Continue from where you left off.".into(), cx);
-        if !self.busy {
-            self.follow_ups.resuming = false;
+        // Resume the saved outbox itself. A synthetic continuation restarts
+        // old work and holds these messages behind that new turn. Persist the
+        // release before the normal pump sends anything to the provider.
+        self.follow_ups.resuming = false;
+        self.follow_ups.state.paused = false;
+        for message in &mut self.follow_ups.state.messages {
+            message.error = None;
         }
-        cx.notify();
+        self.save_follow_ups(cx);
     }
     fn edit_queued(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.follow_ups.sending.as_ref() == Some(&id) {
@@ -519,7 +520,7 @@ impl Conversation {
             .when(self.follow_ups.state.paused && !self.follow_ups.resuming, |d| d.child(
                 div().h(px(28.)).flex().items_center().gap_2().border_b_1().border_color(content(0.1))
                     .child(icon("queue-pause", 14.))
-                    .child(div().flex_1().min_w_0().truncate().child(if failed { "A message couldn't be sent" } else { "Queue paused because you interrupted" }))
+                    .child(div().flex_1().min_w_0().truncate().child(if failed { "A message couldn't be sent" } else { "Queue paused" }))
                     .child(queue_button("queue-resume", if failed { "Retry queue" } else { "Resume queue" }, "queue-play").w_auto().px(px(6.)).gap(px(6.)).child(if failed { "Retry" } else { "Resume" }).on_click(cx.listener(|this, _, _, cx| this.resume_queue(cx))))
             ))
             .children(self.follow_ups.state.messages.iter().enumerate().map(|(index, message)| {
@@ -835,6 +836,155 @@ mod tests {
             .unwrap();
     }
 
+    #[gpui::test]
+    fn resume_queue_releases_saved_messages_instead_of_continuing_old_work(
+        cx: &mut TestAppContext,
+    ) {
+        let window = conversation(cx);
+        window
+            .update(cx, |view, _, cx| {
+                view.account_switching = true; // Hold transport while checking the durable resume action.
+                view.follow_ups.state.paused = true;
+                let mut message = view.message(
+                    "Create the return policy".into(),
+                    Vec::new(),
+                    Some("plan".into()),
+                    cx,
+                );
+                message.error = Some("Previous delivery failed".into());
+                view.follow_ups.state.messages.push(message);
+                view.input.update(cx, |input, cx| {
+                    input.set_text("Keep my unsent draft".into(), cx)
+                });
+                view.resume_queue(cx);
+                assert!(
+                    !view.follow_ups.state.paused,
+                    "Resume must release the saved queue, not run an unrelated continuation"
+                );
+                assert!(!view.follow_ups.resuming);
+                assert!(view.transcript.read(cx).source_rows().is_empty());
+                assert_eq!(view.input.read(cx).content.as_ref(), "Keep my unsent draft");
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, _, _| {
+                let store = locked(&view.store).unwrap();
+                let saved: State = serde_json::from_str(
+                    &store
+                        .setting(&format!("follow-up:{}", view.summary.id))
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert!(!saved.paused);
+                assert!(
+                    store.follow_ups(view.summary.id).unwrap().paused,
+                    "restoring after a restart still requires explicit Resume"
+                );
+                assert_eq!(saved.messages.len(), 1);
+                assert_eq!(saved.messages[0].text, "Create the return policy");
+                assert_eq!(saved.messages[0].mode.as_deref(), Some("plan"));
+                assert!(saved.messages[0].error.is_none());
+            })
+            .unwrap();
+    }
+    #[gpui::test]
+    fn resume_queue_waits_for_history_before_releasing_recovered_messages(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        window
+            .update(cx, |view, _, cx| {
+                view.account_switching = true;
+                view.follow_ups.state.paused = true;
+                let message = view.message("Saved queued request".into(), Vec::new(), None, cx);
+                view.follow_ups.state.messages.push(message);
+                view.save_follow_ups(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, _, cx| {
+                view.history_unloaded = true;
+                view.resume_queue(cx);
+                assert!(
+                    view.follow_ups.state.paused,
+                    "restoring history must not overwrite an early resume"
+                );
+                assert_eq!(view.history_actions.len(), 1);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, _, _| {
+                assert!(view.history_ready());
+                assert!(view.history_actions.is_empty());
+                assert!(!view.follow_ups.state.paused);
+                assert_eq!(
+                    view.follow_ups.state.messages[0].text,
+                    "Saved queued request"
+                );
+            })
+            .unwrap();
+    }
+    #[gpui::test]
+    fn resume_queue_delivers_the_saved_body_once_and_keeps_fifo_after_receipts(
+        cx: &mut TestAppContext,
+    ) {
+        let window = conversation(cx);
+        let (controls, received) = std::sync::mpsc::channel();
+        window
+            .update(cx, |view, _, cx| {
+                view.busy = true;
+                view.controls = Some(controls);
+                view.follow_ups.ready = true;
+                view.follow_ups.state.paused = true;
+                for text in ["Create the return policy", "Then review it"] {
+                    let mut message = view.message(text.into(), Vec::new(), None, cx);
+                    message.steer = true;
+                    view.follow_ups.state.messages.push(message);
+                }
+                view.resume_queue(cx);
+                assert!(
+                    received.try_recv().is_err(),
+                    "persist resume before delivery"
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let first = received
+            .try_recv()
+            .expect("Resume must send the saved message");
+        let Decision::Steer(message) = first.decision else {
+            panic!("expected saved message");
+        };
+        assert_eq!(message.text, "Create the return policy");
+        window
+            .update(cx, |view, _, cx| {
+                view.resume_queue(cx);
+                view.pump_follow_ups(cx);
+                assert!(
+                    received.try_recv().is_err(),
+                    "do not resend before acceptance"
+                );
+                view.follow_up_delivered(&message.id, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let Decision::Steer(message) = received.try_recv().unwrap().decision else {
+            panic!("expected second message");
+        };
+        assert_eq!(message.text, "Then review it");
+        window
+            .update(cx, |view, _, cx| view.follow_up_delivered(&message.id, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(received.try_recv().is_err());
+        window
+            .update(cx, |view, _, _| {
+                assert!(view.follow_ups.state.messages.is_empty())
+            })
+            .unwrap();
+    }
     #[gpui::test]
     fn stop_pauses_the_queue_and_retires_its_controls(cx: &mut TestAppContext) {
         let window = conversation(cx);
