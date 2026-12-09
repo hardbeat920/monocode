@@ -17,6 +17,7 @@ let availability: HarnessAvailability = {
   omp: false,
   fx: false,
   hermes: false,
+  kova: false,
   antigravity: false,
   devin: false,
 };

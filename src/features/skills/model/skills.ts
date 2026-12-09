@@ -75,6 +75,7 @@ export type SkillSource =
   | "hermes"
   | "antigravity"
   | "devin"
+  | "kova"
   | "monocode";
 
 type SkillCommon = {

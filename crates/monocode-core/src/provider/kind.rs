@@ -11,10 +11,11 @@ pub enum Kind {
     Omp,
     Fx,
     Hermes,
+    Kova,
     Devin,
 }
 impl Kind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Claude,
         Self::Codex,
         Self::Cursor,
@@ -24,6 +25,7 @@ impl Kind {
         Self::Omp,
         Self::Fx,
         Self::Hermes,
+        Self::Kova,
         Self::Antigravity,
         Self::Devin,
     ];
@@ -39,6 +41,7 @@ impl Kind {
             Self::Omp => "omp",
             Self::Fx => "fx",
             Self::Hermes => "hermes",
+            Self::Kova => "kova",
             Self::Devin => "devin",
         }
     }
@@ -54,6 +57,7 @@ impl Kind {
             Self::Omp => "omp",
             Self::Fx => "fx",
             Self::Hermes => "Hermes Agent",
+            Self::Kova => "Kova",
             Self::Devin => "Devin",
         }
     }
@@ -67,6 +71,7 @@ impl Kind {
         match self {
             Self::Cursor => "cursor-agent",
             Self::Antigravity => "agy_acp_server.par",
+            Self::Kova => "kova-worker",
             _ => self.id(),
         }
     }
@@ -105,6 +110,7 @@ impl Kind {
             Self::Omp => "omp CLI",
             Self::Fx => "fx CLI",
             Self::Hermes => "Hermes Agent CLI",
+            Self::Kova => "Kova worker",
             Self::Devin => "Devin CLI",
         }
     }
@@ -122,7 +128,8 @@ impl Kind {
             Self::Devin => Some("irm https://static.devin.ai/cli/setup.ps1 | iex"),
             #[cfg(not(windows))]
             Self::Devin => Some("curl -fsSL https://cli.devin.ai/install.sh | bash"),
-            Self::Codex | Self::Claude | Self::Cursor | Self::OpenCode | Self::Antigravity => None,
+            Self::Codex | Self::Claude | Self::Cursor | Self::OpenCode | Self::Antigravity
+            | Self::Kova => None,
         }
     }
     /// The same "not found" copy React uses. React only checks that a binary

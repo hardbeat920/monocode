@@ -14,6 +14,7 @@ export const REMOTE_PROVIDERS = [
   "omp",
   "fx",
   "hermes",
+  "kova",
   "antigravity",
   "devin",
 ] as const;

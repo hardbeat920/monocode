@@ -63,6 +63,7 @@ fn launch(value: &Value) -> Option<Value> {
             "omp",
             "fx",
             "hermes",
+            "kova",
             "antigravity",
             "devin",
             "grok",

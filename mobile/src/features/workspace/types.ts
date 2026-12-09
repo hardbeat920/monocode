@@ -15,7 +15,8 @@ export type Harness =
   | "fx"
   | "hermes"
   | "antigravity"
-  | "devin";
+  | "devin"
+  | "kova";
 
 export type Project = {
   id: string;

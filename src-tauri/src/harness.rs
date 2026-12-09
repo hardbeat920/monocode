@@ -864,6 +864,19 @@ pub fn harness_resolve_hermes() -> Result<CursorBinary, String> {
         })
 }
 
+/// Resolve the Kova worker (`kova-worker --acp`).
+#[tauri::command(async)]
+pub fn harness_resolve_kova() -> Result<CursorBinary, String> {
+    resolve_kova()
+        .map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .ok_or_else(|| {
+            "Kova worker not found. Put kova-worker on PATH, or set its path in Settings."
+                .into()
+        })
+}
+
 /// Resolve Cognition's Devin CLI (`devin`).
 #[tauri::command(async)]
 pub fn harness_resolve_devin() -> Result<CursorBinary, String> {
@@ -2079,6 +2092,7 @@ fn resolve_harness_binary_default(provider: &str) -> Option<PathBuf> {
         "omp" => resolve_omp(),
         "fx" => resolve_fx(),
         "hermes" => resolve_hermes(),
+        "kova" => resolve_kova(),
         "antigravity" => resolve_antigravity(),
         "devin" => resolve_devin(),
         _ => None,
@@ -2125,6 +2139,7 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
         "omp" => &["omp"],
         "fx" => &["fx"],
         "hermes" => &["hermes"],
+        "kova" => &["kova-worker"],
         "antigravity" => &["agy_acp_server.par"],
         "devin" => &["devin"],
         _ => {
@@ -2189,7 +2204,9 @@ fn is_supported_harness_version(version: &str) -> bool {
 }
 
 fn validate_harness_binary_version(provider: &str, path: &Path) -> Result<(), String> {
-    if provider == "antigravity" {
+    if provider == "antigravity" || provider == "kova" {
+        // kova-worker is a bun-compiled ACP worker without a --version flag;
+        // like the Antigravity server, spawning is the only meaningful probe.
         return Ok(());
     }
     let version = exec_capture(&path.to_string_lossy(), &["--version".to_string()], None)?;
@@ -2489,6 +2506,28 @@ fn resolve_hermes() -> Option<PathBuf> {
     candidates.push(PathBuf::from("/usr/bin/hermes"));
     candidates.push(PathBuf::from("/snap/bin/hermes"));
     if let Some(from_shell) = which_via_login_shell("hermes") {
+        candidates.push(from_shell);
+    }
+
+    first_binary(candidates)
+}
+
+fn resolve_kova() -> Option<PathBuf> {
+    let home = dirs_home().map(PathBuf::from);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(home) = &home {
+        // Conventional per-user install locations for the Kova worker.
+        candidates.push(home.join(".kova/bin/kova-worker"));
+        candidates.push(home.join(".local/bin/kova-worker"));
+        candidates.push(home.join(".bun/bin/kova-worker"));
+    }
+    #[cfg(target_os = "macos")]
+    candidates.push(PathBuf::from("/opt/homebrew/bin/kova-worker"));
+    candidates.push(PathBuf::from("/usr/local/bin/kova-worker"));
+    candidates.push(PathBuf::from("/usr/bin/kova-worker"));
+    candidates.push(PathBuf::from("/snap/bin/kova-worker"));
+    if let Some(from_shell) = which_via_login_shell("kova-worker") {
         candidates.push(from_shell);
     }
 

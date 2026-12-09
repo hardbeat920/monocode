@@ -25,6 +25,7 @@ export type HarnessId =
   | "omp"
   | "fx"
   | "hermes"
+  | "kova"
   | "antigravity"
   | "devin";
 
@@ -38,6 +39,7 @@ export const HARNESSES: HarnessId[] = [
   "omp",
   "fx",
   "hermes",
+  "kova",
   "antigravity",
   "devin",
 ];
@@ -548,6 +550,7 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   omp: "omp",
   fx: "fx",
   hermes: "hermes",
+  kova: "kova",
   antigravity: "antigravity",
   devin: "devin",
 };
@@ -562,6 +565,7 @@ export const HARNESS_TITLE: Record<HarnessId, string> = {
   omp: "omp",
   fx: "fx",
   hermes: "Hermes Agent",
+  kova: "Kova",
   antigravity: "Antigravity",
   devin: "Devin",
 };

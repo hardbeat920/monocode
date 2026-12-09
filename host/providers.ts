@@ -7,6 +7,7 @@ import * as pi from "../src/integrations/harness/providers/pi/pi";
 import * as omp from "../src/integrations/harness/providers/omp/omp";
 import * as fx from "../src/integrations/harness/providers/fx/fx";
 import * as hermes from "../src/integrations/harness/providers/hermes/hermes";
+import * as kova from "../src/integrations/harness/providers/kova/kova";
 import * as antigravity from "../src/integrations/harness/providers/antigravity/antigravity";
 import * as devin from "../src/integrations/harness/providers/devin/devin";
 import type {
@@ -138,6 +139,14 @@ export const hostProviders: Record<RemoteProvider, HostProvider> = {
     stop: hermes.forgetHermesSession,
     bind: hermes.bindHermesSession,
     approve: hermes.respondHermesApproval,
+    answer: unsupportedQuestion,
+  },
+  kova: {
+    send: kova.sendKovaTurn,
+    cancel: kova.cancelKovaTurn,
+    stop: kova.forgetKovaSession,
+    bind: kova.bindKovaSession,
+    approve: kova.respondKovaApproval,
     answer: unsupportedQuestion,
   },
   antigravity: {

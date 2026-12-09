@@ -371,6 +371,13 @@ impl Protocol {
                     "code"
                 }
             }
+            Kind::Kova => {
+                if planning {
+                    "plan"
+                } else {
+                    "agent"
+                }
+            }
             Kind::OpenCode => {
                 if planning {
                     "plan"
@@ -388,7 +395,7 @@ impl Protocol {
             && (modes.is_some_and(|modes| modes.iter().any(|m| m["id"] == mode))
                 || matches!(
                     kind,
-                    Kind::Antigravity | Kind::Hermes | Kind::Devin | Kind::Fx
+                    Kind::Antigravity | Kind::Hermes | Kind::Devin | Kind::Fx | Kind::Kova
                 ))
         {
             self.acp.mode = Some(mode);
@@ -409,10 +416,11 @@ impl Protocol {
         if let Some(model) = selected_model
             .as_ref()
             .filter(|model| {
-                !matches!(kind, Kind::Hermes | Kind::Devin) || model.as_str() != "default"
+                !matches!(kind, Kind::Hermes | Kind::Devin | Kind::Kova)
+                    || model.as_str() != "default"
             })
             .filter(|model| {
-                !matches!(kind, Kind::Hermes | Kind::Grok)
+                !matches!(kind, Kind::Hermes | Kind::Grok | Kind::Kova)
                     || setup["models"]["currentModelId"].as_str() != Some(model.as_str())
             })
         {
@@ -576,7 +584,7 @@ impl Protocol {
                     || lower.contains("no such session")
                     || (lower.contains("session") && lower.contains("not found"));
                 let replace = match kind {
-                    Kind::Cursor | Kind::Grok | Kind::Fx | Kind::Hermes => true,
+                    Kind::Cursor | Kind::Grok | Kind::Fx | Kind::Hermes | Kind::Kova => true,
                     Kind::Antigravity => !timed_out,
                     Kind::Devin => !timed_out && devin_missing,
                     _ => false,

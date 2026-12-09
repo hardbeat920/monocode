@@ -16,6 +16,7 @@ pub fn supported_providers() -> &'static [&'static str] {
         "omp",
         "fx",
         "hermes",
+        "kova",
         "antigravity",
         "devin",
     ]

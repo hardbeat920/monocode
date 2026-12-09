@@ -163,6 +163,7 @@ pub(crate) fn list_skills_from(
         (".fx/skills", "fx"),
         (".grok/skills", "grok"),
         (".hermes/skills", "hermes"),
+        (".kova/skills", "kova"),
     ] {
         add_root(project.join(dir), "project", source);
         if let Some(home) = home {

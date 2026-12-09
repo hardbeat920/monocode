@@ -446,6 +446,8 @@ pub(crate) fn provider_tile(provider: &str) -> Option<(Hsla, Hsla)> {
         "cursor" | "grok" | "pi" | "fx" => (0x343434, 0x161616),
         "opencode" => (0x3B3636, 0x1F1C1C),
         "hermes" | "devin" => (0x3A3A3E, 0x1E1E22),
+        // Multicolour badge that carries its own tile: sits on a neutral one.
+        "kova" => return None,
         // Codex: the blue of its mark's gradient.
         _ => (0x7A8CFF, 0x4048FF),
     };
@@ -462,6 +464,13 @@ pub(crate) fn provider_glyph(provider: &str, side: f32) -> AnyElement {
                 .path("antigravity.svg")
                 .size(px(side))
                 .text_color(crate::tab_tile::tile_ink())
+                .flex_shrink_0()
+                .into_any_element();
+        }
+        // A full-colour PNG badge with its own tile; svg() loads no bitmaps.
+        "kova" => {
+            return img("kova.png")
+                .size(px(side))
                 .flex_shrink_0()
                 .into_any_element();
         }
@@ -499,6 +508,7 @@ pub(crate) fn provider_icon(provider: &str, side: f32) -> Div {
         "fx" => ("fx.svg", true, 1.),
         "hermes" => ("hermes.svg", true, 0.72),
         "devin" => ("devin.svg", true, 0.88),
+        "kova" => ("kova.png", false, 1.),
         _ => ("codex.svg", false, 1.),
     };
     // Like React's currentColor / CSS masks, GPUI's SVG mask follows the theme.

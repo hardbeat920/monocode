@@ -156,6 +156,7 @@ export type DiscoveredSkill = {
     | "hermes"
     | "antigravity"
     | "devin"
+    | "kova"
     | "monocode";
 };
 
