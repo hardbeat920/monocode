@@ -527,6 +527,9 @@ fn rich_inline(
             children.push(
                 div()
                     .id(SharedString::from(format!("{id}-code-{run_ix}")))
+                    .debug_selector(move || format!("rich-code-{run_ix}"))
+                    .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -556,9 +559,20 @@ fn rich_inline(
                                 link_menu(&menu_path, event.position, window, cx);
                                 cx.stop_propagation();
                             })
-                            .child(crate::activity::file_icon(&text, 14.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(crate::activity::file_icon(&text, 14.)),
+                            )
                     })
-                    .child(child)
+                    .child(
+                        div()
+                            .debug_selector(move || format!("rich-code-label-{run_ix}"))
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .truncate()
+                            .child(child),
+                    )
                     .into_any_element(),
             );
             offset += run.text.len();
@@ -1144,6 +1158,62 @@ mod rich_wrap_tests {
                     14.,
                     None,
                 ))
+        }
+    }
+    struct FileFixture;
+    impl gpui::Render for FileFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let runs = vec![
+                InlineRun {
+                    text: "/Users/person/Documents/CodeRepo/CareCenterPortal/tmp/statement-layout-multi-sample-20261211.pdf".into(),
+                    style: InlineStyle { code: true, link: Some("/project/report.pdf".into()), ..Default::default() },
+                },
+                InlineRun { text: " next preview".into(), style: InlineStyle::default() },
+                InlineRun { text: "very_long_code_token_".repeat(20), style: InlineStyle { code: true, ..Default::default() } },
+            ];
+            div()
+                .w_full()
+                .debug_selector(|| "file-column".into())
+                .child(rich_inline(
+                    &runs,
+                    "files".into(),
+                    Tone::Normal,
+                    None,
+                    Instant::now(),
+                    0,
+                    14.,
+                    None,
+                ))
+        }
+    }
+    #[gpui::test]
+    fn long_file_and_code_labels_stay_inside_their_chips_after_resize(cx: &mut TestAppContext) {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| cx.new(|_| FileFixture))
+                .unwrap()
+        });
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        for width in [900., 320., 220., 900.] {
+            visual.simulate_window_resize(window.into(), gpui::size(px(width), px(600.)));
+            visual.run_until_parked();
+            visual.refresh().unwrap();
+            let column = visual.debug_bounds("file-column").unwrap();
+            for (chip_id, label_id) in [
+                ("rich-code-0", "rich-code-label-0"),
+                ("rich-code-2", "rich-code-label-2"),
+            ] {
+                let chip = visual.debug_bounds(chip_id).unwrap();
+                let label = visual.debug_bounds(label_id).unwrap();
+                assert!(
+                    chip.right() <= column.right(),
+                    "chip must fit the column: {chip:?} {column:?}"
+                );
+                assert!(
+                    label.right() <= chip.right(),
+                    "label must fit the chip: {label:?} {chip:?}"
+                );
+                assert_eq!(chip.size.height, px(24.), "inline chips stay on one line");
+            }
         }
     }
     #[gpui::test]
