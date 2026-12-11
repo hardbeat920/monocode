@@ -4620,7 +4620,7 @@ impl TranscriptView {
             .child(
                 div()
                     .id(("code-scroll", ix))
-                    .overflow_x_scroll()
+                    .when(fence.language != "text", |d| d.overflow_x_scroll())
                     .w_full()
                     .py(px(10.))
                     .pr_2()
