@@ -18,6 +18,9 @@ pub struct TextDocument {
 #[derive(Debug)]
 pub enum Document {
     Text(TextDocument),
+    Pdf {
+        bytes: Vec<u8>,
+    },
     Image {
         bytes: Vec<u8>,
         format: &'static str,
@@ -209,6 +212,13 @@ fn document_from_bytes(
     bytes: Vec<u8>,
     max_text_bytes: usize,
 ) -> Result<Document, String> {
+    if bytes.starts_with(b"%PDF-")
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    {
+        return Ok(Document::Pdf { bytes });
+    }
     let format = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -406,6 +416,21 @@ fn matches_disk(path: &Path, expected: &[u8]) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pdf_is_previewed_as_a_document_before_binary_and_text_checks() {
+        assert!(matches!(
+            document_from_bytes(Path::new("report.pdf"), b"%PDF-1.4\n".to_vec(), 1).unwrap(),
+            Document::Pdf { .. }
+        ));
+        assert!(matches!(
+            document_from_bytes(Path::new("download"), b"%PDF-1.7\n".to_vec(), 1).unwrap(),
+            Document::Pdf { .. }
+        ));
+        assert!(matches!(
+            document_from_bytes(Path::new("REPORT.PDF"), b"invalid".to_vec(), 1).unwrap(),
+            Document::Pdf { .. }
+        ));
+    }
     #[test]
     fn bare_link_lookup_prefers_exact_paths_and_rejects_ambiguous_names() {
         let root = tempfile::tempdir().unwrap();
