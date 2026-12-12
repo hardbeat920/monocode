@@ -12,6 +12,7 @@ pub(crate) enum Section {
     Keybindings,
     Chat,
     Providers,
+    Orchestrator,
     Mcp,
     Skills,
     Monos,
@@ -35,6 +36,7 @@ pub(crate) const GROUPS: [(&str, &[Section]); 3] = [
         &[
             Section::Chat,
             Section::Providers,
+            Section::Orchestrator,
             Section::Mcp,
             Section::Skills,
             Section::Monos,
@@ -47,13 +49,14 @@ pub(crate) const GROUPS: [(&str, &[Section]); 3] = [
 ];
 
 impl Section {
-    pub(crate) const ALL: [Section; 12] = [
+    pub(crate) const ALL: [Section; 13] = [
         Section::General,
         Section::Connections,
         Section::Appearance,
         Section::Keybindings,
         Section::Chat,
         Section::Providers,
+        Section::Orchestrator,
         Section::Mcp,
         Section::Skills,
         Section::Monos,
@@ -69,6 +72,7 @@ impl Section {
             Section::Keybindings => "keybindings",
             Section::Chat => "chat",
             Section::Providers => "providers",
+            Section::Orchestrator => "orchestrator",
             Section::Mcp => "mcp",
             Section::Skills => "skills",
             Section::Monos => "monos",
@@ -85,6 +89,7 @@ impl Section {
             Section::Keybindings => "Keybindings",
             Section::Chat => "Chat",
             Section::Providers => "Providers",
+            Section::Orchestrator => "Orchestrator",
             Section::Mcp => "MCP",
             Section::Skills => "Skills",
             Section::Monos => "Monos",
@@ -110,6 +115,9 @@ impl Section {
             }
             Section::Providers => {
                 "Provider accounts, agent CLIs MonoCode can drive, and the model new sessions start with."
+            }
+            Section::Orchestrator => {
+                "Choose the lead, sub-agent model and thinking for the current conversation."
             }
             Section::Mcp => "Find MCP servers across providers and manage their connections.",
             Section::Skills => {
@@ -137,6 +145,9 @@ impl Section {
             Section::Providers => {
                 "account sign in login model harness claude codex gemini cli default hooks"
             }
+            Section::Orchestrator => {
+                "swarm lead worker sub agent model thinking effort reasoning antigravity opencode"
+            }
             Section::Mcp => {
                 "tools servers connections oauth authenticate login claude codex cursor opencode"
             }
@@ -158,6 +169,7 @@ impl Section {
             Section::Keybindings => "keyboard",
             Section::Chat => "message-square",
             Section::Providers => "bot",
+            Section::Orchestrator => "share",
             Section::Mcp => "globe",
             Section::Skills => "sparkles",
             Section::Monos => "ghost",
@@ -170,6 +182,12 @@ impl Section {
 
 /// SETTINGS_INDEX: (id, section, label, keywords).
 pub(crate) const INDEX: &[(&str, Section, &str, &str)] = &[
+    (
+        "orchestrator",
+        Section::Orchestrator,
+        "Orchestrator setup",
+        "lead sub agents thinking effort swarm models",
+    ),
     (
         "remote-machines",
         Section::Connections,

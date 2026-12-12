@@ -60,7 +60,9 @@ pub(crate) struct Key {
 }
 impl Key {
     pub(crate) fn new(kind: Kind, profile: Profile, model: Option<&str>) -> Self {
-        let billing = if kind == Kind::Pi {
+        let billing = if kind == Kind::Antigravity {
+            monocode_core::usage::antigravity::quota_group(model).into()
+        } else if kind == Kind::Pi {
             model
                 .unwrap_or("")
                 .trim_start_matches("pi:")
@@ -78,7 +80,11 @@ impl Key {
         }
     }
     fn model(&self) -> Option<String> {
-        (!self.billing.is_empty()).then(|| format!("{}/", self.billing))
+        if self.kind == Kind::Antigravity {
+            Some(self.billing.clone())
+        } else {
+            (!self.billing.is_empty()).then(|| format!("{}/", self.billing))
+        }
     }
 }
 #[derive(Clone, Default)]
@@ -875,6 +881,18 @@ impl Drop for Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn antigravity_usage_cache_separates_gemini_from_third_party_models() {
+        let key = |model: &str| Key::new(Kind::Antigravity, Profile::default(), Some(model));
+        assert_eq!(
+            key("gemini-4-hydrogen-high"),
+            key("gemini-pro-orchestrator")
+        );
+        assert_eq!(key("claude-opus-5-5-high"), key("gpt-oss-120b-medium"));
+        assert_ne!(key("gemini-4-hydrogen-high"), key("claude-opus-5-5-high"));
+        assert_eq!(key("claude-opus-5-5-high").model().as_deref(), Some("3p"));
+    }
+
     #[test]
     fn usage_cache_preserves_stale_data_on_errors_and_separates_accounts_and_pi_billing() {
         let snapshot = Snapshot {

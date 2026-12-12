@@ -106,6 +106,7 @@ impl Shell {
                 })
                 .unwrap_or_default(),
             catalogs,
+            orchestration: active,
             classic: self.workspace.classic_layout,
             new_layout_boxy: self.workspace.new_layout_boxy,
             cwd: self.workspace.project.clone(),
