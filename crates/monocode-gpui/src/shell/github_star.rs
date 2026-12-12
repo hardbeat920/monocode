@@ -2,7 +2,7 @@
 //! appears once `gh` confirms the active account hasn't starred it yet, and
 //! goes away for good when they star it or dismiss it.
 use super::*;
-use monocode_core::github_star::{self, StarStatus};
+use monocode_core::github_star;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
@@ -25,41 +25,10 @@ fn orange(alpha: f32) -> gpui::Hsla {
 }
 
 impl Shell {
-    /// Checks once at launch, and again on each window focus when `force`,
-    /// so starring in the browser hides the prompt on return.
-    pub(super) fn check_github_star(&mut self, force: bool, cx: &mut Context<Self>) {
-        if cfg!(test) {
-            return;
-        }
-        let state = &mut self.github_star;
-        if self.workspace.github_star_prompt_dismissed {
-            state.phase = Phase::Hidden;
-            return;
-        }
-        if state.task.is_some() || (!force && state.phase != Phase::Loading) {
-            return;
-        }
-        let initial = state.phase == Phase::Loading;
-        let work = cx
-            .background_executor()
-            .spawn(async move { github_star::status() });
-        state.task = Some(cx.spawn(async move |this, cx| {
-            let status = work.await;
-            let _ = this.update(cx, |this, cx| {
-                let state = &mut this.github_star;
-                state.task = None;
-                let next = match status {
-                    StarStatus::Starred => Phase::Hidden,
-                    StarStatus::NotStarred => Phase::Visible,
-                    StarStatus::Unavailable if initial => Phase::Hidden,
-                    StarStatus::Unavailable => state.phase,
-                };
-                if !this.workspace.github_star_prompt_dismissed && next != state.phase {
-                    state.phase = next;
-                    cx.notify();
-                }
-            });
-        }));
+    /// Star prompt is retired for closed-source builds.
+    pub(super) fn check_github_star(&mut self, _force: bool, _cx: &mut Context<Self>) {
+        self.github_star.phase = Phase::Hidden;
+        self.github_star.task = None;
     }
 
     fn star_github(&mut self, cx: &mut Context<Self>) {

@@ -184,15 +184,42 @@ impl DaemonRelayHost {
                 }
                 connected_flag.store(true, Ordering::Relaxed);
 
-                let mut active_key = session_key;
+                let mut peer_keys: HashMap<String, [u8; 32]> = HashMap::new();
                 let mut replay_guard = ReplayGuard::new();
                 let mut events_rx = state.events.subscribe();
+                let (rpc_out_tx, mut rpc_out_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<(Option<[u8; 32]>, serde_json::Value)>();
 
                 loop {
                     tokio::select! {
                         biased;
                         _ = shutdown_rx.changed() => {
                             if *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        rpc_reply = rpc_out_rx.recv() => {
+                            let Some((peer_key, response)) = rpc_reply else { break };
+                            let Ok(resp_json) = serde_json::to_vec(&response) else {
+                                continue;
+                            };
+                            let reply_key = peer_key.as_ref().unwrap_or(&session_key);
+                            let Ok(resp_env) = encrypt_envelope(
+                                reply_key,
+                                &task_room_id,
+                                &task_device_id,
+                                seq,
+                                &resp_json,
+                            ) else {
+                                continue;
+                            };
+                            seq = seq.wrapping_add(1);
+                            let Ok(out_text) = serde_json::to_string(&RelayWireMessage::Envelope {
+                                envelope: resp_env,
+                            }) else {
+                                continue;
+                            };
+                            if sink.send(Message::Text(out_text.into())).await.is_err() {
                                 break;
                             }
                         }
@@ -210,7 +237,8 @@ impl DaemonRelayHost {
                                         RelayWireMessage::PeerJoined { .. } => {
                                             peer_counter.fetch_add(1, Ordering::Relaxed);
                                         }
-                                        RelayWireMessage::PeerLeft { .. } => {
+                                        RelayWireMessage::PeerLeft { device_id: left_id, .. } => {
+                                            peer_keys.remove(&left_id);
                                             let _ = peer_counter.try_update(
                                                 Ordering::Relaxed,
                                                 Ordering::Relaxed,
@@ -221,20 +249,26 @@ impl DaemonRelayHost {
                                             if envelope.room_id != task_room_id {
                                                 continue;
                                             }
-                                            if replay_guard.check_and_record(&envelope.sender_id, envelope.seq).is_err() {
+                                            // Read-only replay check first: only record after AEAD auth succeeds.
+                                            if replay_guard.check(&envelope.sender_id, envelope.seq).is_err() {
                                                 continue;
                                             }
+                                            let peer_key = peer_keys.get(&envelope.sender_id).copied();
                                             let (plain_bytes, reply_with_session_key) =
-                                                if let Ok(bytes) = decrypt_envelope(&active_key, &envelope) {
-                                                    (bytes, false)
-                                                } else if active_key != session_key {
-                                                    let Ok(bytes) = decrypt_envelope(&session_key, &envelope) else {
+                                                if let Some(ref k) = peer_key {
+                                                    if let Ok(bytes) = decrypt_envelope(k, &envelope) {
+                                                        (bytes, false)
+                                                    } else if let Ok(bytes) = decrypt_envelope(&session_key, &envelope) {
+                                                        (bytes, true)
+                                                    } else {
                                                         continue;
-                                                    };
+                                                    }
+                                                } else if let Ok(bytes) = decrypt_envelope(&session_key, &envelope) {
                                                     (bytes, true)
                                                 } else {
                                                     continue;
                                                 };
+                                            replay_guard.record(&envelope.sender_id, envelope.seq);
                                             let Ok(plain_text) = String::from_utf8(plain_bytes) else {
                                                 continue;
                                             };
@@ -242,7 +276,7 @@ impl DaemonRelayHost {
                                                 continue;
                                             };
                                             let method = rpc_req.get("method").and_then(|v| v.as_str()).unwrap_or("");
-                                            let (response, next_ratchet_key) = if method == "companion.ecdhHello" {
+                                            if method == "companion.ecdhHello" {
                                                 let req_id = rpc_req.get("id").cloned().unwrap_or(serde_json::Value::Null);
                                                 let hello_res = rpc_req
                                                     .get("params")
@@ -258,7 +292,7 @@ impl DaemonRelayHost {
                                                         let agreed = host_pair.derive_key(&peer_pub, &task_room_id)?;
                                                         Ok((host_pub_b64, agreed))
                                                     });
-                                                match hello_res {
+                                                let (response, next_ratchet_key) = match hello_res {
                                                     Ok((host_pub_b64, agreed)) => (
                                                         json!({
                                                             "jsonrpc": "2.0",
@@ -275,38 +309,49 @@ impl DaemonRelayHost {
                                                         }),
                                                         None,
                                                     ),
+                                                };
+                                                let Ok(resp_json) = serde_json::to_vec(&response) else {
+                                                    continue;
+                                                };
+                                                let reply_key = if reply_with_session_key {
+                                                    &session_key
+                                                } else {
+                                                    peer_key.as_ref().unwrap_or(&session_key)
+                                                };
+                                                let Ok(resp_env) = encrypt_envelope(
+                                                    reply_key,
+                                                    &task_room_id,
+                                                    &task_device_id,
+                                                    seq,
+                                                    &resp_json,
+                                                ) else {
+                                                    continue;
+                                                };
+                                                seq = seq.wrapping_add(1);
+                                                let Ok(out_text) = serde_json::to_string(&RelayWireMessage::Envelope {
+                                                    envelope: resp_env,
+                                                }) else {
+                                                    continue;
+                                                };
+                                                if sink.send(Message::Text(out_text.into())).await.is_err() {
+                                                    break;
+                                                }
+                                                if let Some(next_key) = next_ratchet_key {
+                                                    if peer_keys.len() >= 64 && !peer_keys.contains_key(&envelope.sender_id) {
+                                                        if let Some(old_id) = peer_keys.keys().next().cloned() {
+                                                            peer_keys.remove(&old_id);
+                                                        }
+                                                    }
+                                                    peer_keys.insert(envelope.sender_id, next_key);
                                                 }
                                             } else {
-                                                (dispatch_relay_rpc(&state, &plain_text).await, None)
-                                            };
-                                            let Ok(resp_json) = serde_json::to_vec(&response) else {
-                                                continue;
-                                            };
-                                            let reply_key = if reply_with_session_key {
-                                                &session_key
-                                            } else {
-                                                &active_key
-                                            };
-                                            let Ok(resp_env) = encrypt_envelope(
-                                                reply_key,
-                                                &task_room_id,
-                                                &task_device_id,
-                                                seq,
-                                                &resp_json,
-                                            ) else {
-                                                continue;
-                                            };
-                                            seq = seq.wrapping_add(1);
-                                            let Ok(out_text) = serde_json::to_string(&RelayWireMessage::Envelope {
-                                                envelope: resp_env,
-                                            }) else {
-                                                continue;
-                                            };
-                                            if sink.send(Message::Text(out_text.into())).await.is_err() {
-                                                break;
-                                            }
-                                            if let Some(next_key) = next_ratchet_key {
-                                                active_key = next_key;
+                                                let rpc_state = Arc::clone(&state);
+                                                let rpc_tx = rpc_out_tx.clone();
+                                                let reply_k = if reply_with_session_key { None } else { peer_key };
+                                                tokio::spawn(async move {
+                                                    let response = dispatch_relay_rpc(&rpc_state, &plain_text).await;
+                                                    let _ = rpc_tx.send((reply_k, response));
+                                                });
                                             }
                                         }
                                         _ => {}
@@ -326,23 +371,30 @@ impl DaemonRelayHost {
                                     })) else {
                                         continue;
                                     };
-                                    let Ok(env) = encrypt_envelope(
-                                        &active_key,
-                                        &task_room_id,
-                                        &task_device_id,
-                                        seq,
-                                        &notif_bytes,
-                                    ) else {
-                                        continue;
+                                    let target_keys: Vec<[u8; 32]> = if peer_keys.is_empty() {
+                                        vec![session_key]
+                                    } else {
+                                        peer_keys.values().copied().collect()
                                     };
-                                    seq = seq.wrapping_add(1);
-                                    let Ok(out_text) = serde_json::to_string(&RelayWireMessage::Envelope {
-                                        envelope: env,
-                                    }) else {
-                                        continue;
-                                    };
-                                    if sink.send(Message::Text(out_text.into())).await.is_err() {
-                                        break;
+                                    for key in target_keys {
+                                        let Ok(env) = encrypt_envelope(
+                                            &key,
+                                            &task_room_id,
+                                            &task_device_id,
+                                            seq,
+                                            &notif_bytes,
+                                        ) else {
+                                            continue;
+                                        };
+                                        seq = seq.wrapping_add(1);
+                                        let Ok(out_text) = serde_json::to_string(&RelayWireMessage::Envelope {
+                                            envelope: env,
+                                        }) else {
+                                            continue;
+                                        };
+                                        if sink.send(Message::Text(out_text.into())).await.is_err() {
+                                            break;
+                                        }
                                     }
                                 }
                                 Err(broadcast::error::RecvError::Lagged(_)) => continue,

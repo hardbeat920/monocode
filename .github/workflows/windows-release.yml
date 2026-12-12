@@ -1,9 +1,6 @@
 name: PulseCode Windows & Android Auto-Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -220,7 +217,7 @@ jobs:
 
   publish-release:
     needs: [build-windows, build-android, build-host]
-    if: always() && needs.build-windows.result == 'success'
+    if: needs.build-windows.result == 'success' && needs.build-android.result == 'success'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -253,9 +250,21 @@ jobs:
           $signature = "${{ needs.build-windows.outputs.signature }}"
           $repo = "${{ github.repository }}"
 
-          gh release view $tag --repo $repo 2>$null
+          $notes = "PulseCode $tag release"
+          if (Test-Path "CHANGELOG.md") {
+            $changelogText = Get-Content "CHANGELOG.md" -Raw
+            $escapedVer = [regex]::Escape($version)
+            $m = [regex]::Match($changelogText, "(?ms)^## \[$escapedVer\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
+            if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) {
+              $notes = $m.Groups[1].Value.Trim()
+            }
+          }
+
+          $existing = gh release view $tag --repo $repo --json isDraft 2>$null | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --repo $repo --title "PulseCode $tag" --notes "PulseCode $tag automated release"
+            gh release create $tag --repo $repo --draft --title "PulseCode $tag" --notes $notes
+          } elseif ($existing.isDraft -eq $false) {
+            throw "Release $tag is already published; refusing to overwrite."
           }
 
           $uploadFiles = @(
@@ -280,7 +289,7 @@ jobs:
 
           $manifest = [ordered]@{
             version = $version
-            notes = "PulseCode $version automated release"
+            notes = $notes
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             platforms = [ordered]@{
               "windows-x86_64" = [ordered]@{
@@ -304,4 +313,7 @@ jobs:
           $json = $manifest | ConvertTo-Json -Depth 5
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "release-artifacts") "latest.json"), $json, [System.Text.UTF8Encoding]::new($false))
           gh release upload $tag "release-artifacts/latest.json" --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh release edit $tag --repo $repo --draft=false --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -32,7 +32,7 @@ const binaryNames: Record<RemoteProvider, string[]> = {
   kiro: ["kiro-cli", "kiro"],
   roo: ["roo"],
   crush: ["crush"],
-  vibe: ["vibe-acp", "vibe"],
+  vibe: ["vibe-acp"],
   kimi: ["kimi"],
   junie: ["junie"],
   auggie: ["auggie"],
@@ -65,7 +65,12 @@ const providerDirectories = (provider: RemoteProvider): string[] => {
           ]
         : []),
     ],
-    antigravity: [join(home, ".local", "share", "agy-acp")],
+    antigravity: [
+      join(home, ".local", "share", "agy-acp"),
+      ...(process.platform === "win32"
+        ? [join(process.env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "agy", "bin")]
+        : []),
+    ],
     devin: [
       process.platform === "win32"
         ? join(

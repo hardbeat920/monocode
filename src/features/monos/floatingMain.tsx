@@ -23,6 +23,7 @@ import {
 import { FloatingMonoChat } from "./ui/FloatingMonoChat";
 import { homeDir } from "../../platform/tauri/fs";
 import { setHomeDir } from "../../shared/lib/paths";
+import { IS_MAC } from "../../platform/tauri/platform";
 import { installNativeContextMenuGuard } from "../../shared/lib/nativeContextMenu";
 import "../../styles/index.css";
 
@@ -40,7 +41,7 @@ function applyFloatingAppearance() {
   ]);
   if (nextKey === appearanceKey) return;
   appearanceKey = nextKey;
-  document.documentElement.classList.add("is-mac");
+  document.documentElement.classList.toggle("is-mac", IS_MAC);
   applyAccentColor(loadAccentColor());
   applyThemeTint(loadThemeHue(), loadThemeSaturation());
   applyThemeDarkLightness(loadThemeDarkLightness());

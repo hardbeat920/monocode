@@ -33,7 +33,7 @@ pub fn resolve_endpoint(data_dir: Option<PathBuf>) -> Result<DaemonEndpoint, Str
     let dir = data_dir.unwrap_or_else(default_data_dir);
     let lock = read_live_daemon_lock(&dir).ok_or_else(|| {
         format!(
-            "No live monocode-daemon found in {} (and PULSECODE_DAEMON_URL/TOKEN not set)",
+            "No live PulseCode daemon found in {} (and PULSECODE_DAEMON_URL/TOKEN not set)",
             dir.display()
         )
     })?;
@@ -64,8 +64,8 @@ pub async fn call_async(
         tokio_tungstenite::connect_async(req),
     )
     .await
-    .map_err(|_| "Timed out connecting to monocode-daemon".to_string())?
-    .map_err(|e| format!("Failed connecting to monocode-daemon: {e}"))?;
+    .map_err(|_| "Timed out connecting to PulseCode daemon".to_string())?
+    .map_err(|e| format!("Failed connecting to PulseCode daemon: {e}"))?;
 
     let rpc_req = json!({
         "jsonrpc": "2.0",

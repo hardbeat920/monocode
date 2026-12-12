@@ -220,7 +220,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
         .catch(() => undefined);
       return;
     }
-    void handleRequest(live, id, method, params);
+    void handleRequest(live, id, method, params).catch(() => undefined);
   };
 
   const emit = (event: HarnessEvent) => {
@@ -233,6 +233,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       const live = liveRef.current;
       if (live) {
         live.cancelled = true;
+        resolveApprovals(live);
         live.background.clear();
       }
       acp.close(new Error("Hermes Agent exited"));
@@ -619,9 +620,11 @@ async function respondPermission(
   id: number,
   optionId: string,
 ): Promise<void> {
-  await live.acp.respond(id, {
-    outcome: { outcome: "selected", optionId },
-  });
+  await live.acp
+    .respond(id, {
+      outcome: { outcome: "selected", optionId },
+    })
+    .catch(() => undefined);
 }
 
 function resolveApprovals(live: Live): void {

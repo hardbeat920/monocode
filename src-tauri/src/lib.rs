@@ -406,8 +406,6 @@ pub fn run() {
             fs::git_pr_status,
             fs::git_pr_create,
             fs::git_github_status,
-            fs::github_monocode_star_status,
-            fs::github_star_monocode,
             fs::git_github_repo,
             fs::git_github_repositories,
             fs::git_github_work_item,
@@ -763,6 +761,7 @@ pub fn run() {
 
 fn reap_harness_children(handle: &tauri::AppHandle) {
     preview::close_all(handle);
+    voice_dictation::shutdown(handle);
     if let Some(host) = handle.try_state::<harness::HarnessHost>() {
         host.kill_all();
     }

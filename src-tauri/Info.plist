@@ -5,11 +5,11 @@
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>MonoCode opens project folders you choose, including Desktop.</string>
+	<string>PulseCode opens project folders you choose, including Desktop.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>MonoCode opens project folders you choose, including Documents.</string>
+	<string>PulseCode opens project folders you choose, including Documents.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>MonoCode opens project folders you choose, including Downloads.</string>
+	<string>PulseCode opens project folders you choose, including Downloads.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>PulseCode uses your microphone for voice dictation.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

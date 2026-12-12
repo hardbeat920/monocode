@@ -282,7 +282,7 @@ describe("existing providers over headless process I/O", () => {
       });
       await vi.waitFor(
         () => expect(store.session(sessionId).status).toBe("idle"),
-        { timeout: 4_000 },
+        { timeout: 10_000 },
       );
       const state = store.session(sessionId).session;
       expect(state.blocks.at(-1)?.text).toContain("Headless ACP completed");

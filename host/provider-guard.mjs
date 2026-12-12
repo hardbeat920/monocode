@@ -43,6 +43,10 @@ function stopTree() {
   if (stopping) return;
   stopping = true;
   if (process.platform === "win32") {
+    if (!child.pid) {
+      finish();
+      return;
+    }
     const killer = spawn(
       join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
       ["/PID", String(child.pid), "/T", "/F"],
@@ -51,7 +55,10 @@ function stopTree() {
         windowsHide: true,
       },
     );
-    killer.on("error", () => child.kill());
+    killer.on("error", () => {
+      try { child.kill(); } catch { /* exited */ }
+      finish();
+    });
     killer.on("close", finish);
   } else {
     // The provider leads its own process group, so the guard survives long

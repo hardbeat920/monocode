@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { mobileQuestionReply } from "./mobileWorkspace";
+import { mobileChoice, mobileQuestionReply } from "./mobileWorkspace";
+
+describe("mobile choice validation", () => {
+  it("accepts built-in and custom harnesses", () => {
+    expect(mobileChoice({ harness: "claude", model: "claude-sonnet-4-5" })).toEqual({
+      harness: "claude",
+      model: "claude-sonnet-4-5",
+    });
+    expect(mobileChoice({ harness: "custom", model: "custom:my-cli:default" })).toEqual({
+      harness: "custom",
+      model: "custom:my-cli:default",
+    });
+    expect(mobileChoice({ harness: "unknown", model: "x" })).toEqual({});
+  });
+});
 
 const prompt = {
   requestId: 1,

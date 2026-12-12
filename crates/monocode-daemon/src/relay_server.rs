@@ -127,6 +127,10 @@ pub async fn start_relay_server(bind_addr: &str) -> Result<RunningRelay, String>
     })
 }
 
+const MAX_RELAY_FRAME_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RELAY_ROOMS: usize = 256;
+const MAX_PEERS_PER_ROOM: usize = 32;
+
 async fn handle_relay_conn(stream: TcpStream, rooms: Arc<Mutex<RelayRooms>>) -> Result<(), String> {
     let ws = tokio_tungstenite::accept_async(stream)
         .await
@@ -156,6 +160,10 @@ async fn handle_relay_conn(stream: TcpStream, rooms: Arc<Mutex<RelayRooms>>) -> 
                 let msg = msg.map_err(|e| e.to_string())?;
                 match msg {
                     Message::Text(text) => {
+                        if text.len() > MAX_RELAY_FRAME_BYTES {
+                            let _ = tx.send(json!({ "type": "error", "message": "Relay frame exceeds size limit" }).to_string());
+                            continue;
+                        }
                         let parsed = serde_json::from_str::<RelayWireMessage>(&text);
                         match parsed {
                             Ok(RelayWireMessage::Register { room_id, role, device_id }) => {
@@ -164,6 +172,16 @@ async fn handle_relay_conn(stream: TcpStream, rooms: Arc<Mutex<RelayRooms>>) -> 
                                     continue;
                                 }
                                 let mut guard = rooms.lock().await;
+                                if !guard.rooms.contains_key(&room_id) && guard.rooms.len() >= MAX_RELAY_ROOMS {
+                                    let _ = tx.send(json!({ "type": "error", "message": "Relay room capacity reached" }).to_string());
+                                    continue;
+                                }
+                                if let Some(existing) = guard.rooms.get(&room_id) {
+                                    if existing.len() >= MAX_PEERS_PER_ROOM {
+                                        let _ = tx.send(json!({ "type": "error", "message": "Room peer limit reached" }).to_string());
+                                        continue;
+                                    }
+                                }
                                 if let Some((old_room, old_role, old_dev)) = joined.take() {
                                     remove_peer(&mut guard, &old_room, conn_id, old_role, &old_dev);
                                 }

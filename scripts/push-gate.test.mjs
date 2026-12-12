@@ -41,8 +41,13 @@ test("version parity flags drift and missing", () => {
 });
 
 test("changelog heading", () => {
-  assert.deepEqual(checkChangelog("## [0.1.5] - x", "0.1.5"), []);
-  assert.equal(checkChangelog("## [0.1.4]", "0.1.5").length, 1);
+  assert.deepEqual(checkChangelog("## [0.1.5] - x\n- change", "0.1.5"), []);
+  assert.equal(checkChangelog("## [0.1.5]\n\n## [0.1.4]\n- old", "0.1.5").length, 1);
+  assert.equal(checkChangelog("## [0.1.4]\n- old", "0.1.5").length, 1);
+  assert.equal(
+    checkChangelog("## [0.1.5] - x\n- Built closed-source release on Xenonesis/monocode", "0.1.5").length,
+    1,
+  );
 });
 
 test("latest.json accepts a valid manifest", () => {
@@ -57,6 +62,8 @@ test("latest.json rejects BOM, bad sig, wrong urls, missing android", () => {
   const noAndroid = good("0.1.5");
   delete noAndroid.android;
   assert.ok(checkLatestJson(Buffer.from(JSON.stringify(noAndroid)), "0.1.5", sig).length >= 1);
+  const leaked = { ...good("0.1.5"), notes: "Closed-source portal for Xenonesis/monocode" };
+  assert.ok(checkLatestJson(Buffer.from(JSON.stringify(leaked)), "0.1.5", sig).length >= 1);
   assert.equal(checkLatestJson(Buffer.from("{nope"), "0.1.5", sig).length, 1);
 });
 

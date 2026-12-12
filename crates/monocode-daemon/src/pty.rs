@@ -343,11 +343,7 @@ impl DaemonPtyHost {
         let Some(session) = self.sessions().remove(id) else {
             return Ok(false);
         };
-        let _ = session
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .kill();
+        kill_pty_session(&session);
         let mut ring = session
             .replay
             .lock()
@@ -363,13 +359,30 @@ impl DaemonPtyHost {
             .map(|(_, session)| session)
             .collect();
         for session in drained {
-            let _ = session
-                .child
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .kill();
+            kill_pty_session(&session);
         }
     }
+}
+
+fn kill_pty_session(session: &LivePtySession) {
+    let mut child = session.child.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(pid) = child.process_id() {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Drop for DaemonPtyHost {

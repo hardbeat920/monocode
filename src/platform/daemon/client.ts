@@ -122,7 +122,7 @@ export class DaemonRpcClient {
 
       socket.onerror = () => {
         this.connectPromise = null;
-        reject(new Error("Failed to connect to monocode-daemon WebSocket"));
+        reject(new Error("Failed to connect to PulseCode daemon WebSocket"));
       };
 
       socket.onclose = () => {

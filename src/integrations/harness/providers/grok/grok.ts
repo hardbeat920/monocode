@@ -262,7 +262,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
         .catch(() => undefined);
       return;
     }
-    void handleRequest(live, id, method, params);
+    void handleRequest(live, id, method, params).catch(() => undefined);
   };
 
   const emit = (event: HarnessEvent) => {
@@ -570,9 +570,11 @@ async function handlePermission(live: Live, id: number, params: unknown) {
       readOnly ? "allow" : "deny",
       request.optionIds,
     );
-    await live.acp.respond(id, {
-      outcome: { outcome: "selected", optionId },
-    });
+    await live.acp
+      .respond(id, {
+        outcome: { outcome: "selected", optionId },
+      })
+      .catch(() => undefined);
     return;
   }
 
@@ -582,9 +584,11 @@ async function handlePermission(live: Live, id: number, params: unknown) {
     request.optionIds,
   );
   if (auto) {
-    await live.acp.respond(id, {
-      outcome: { outcome: "selected", optionId: auto },
-    });
+    await live.acp
+      .respond(id, {
+        outcome: { outcome: "selected", optionId: auto },
+      })
+      .catch(() => undefined);
     return;
   }
 
@@ -603,12 +607,14 @@ async function handlePermission(live: Live, id: number, params: unknown) {
   live.approvals.delete(id);
   live.onEvent({ type: "approval.resolved", requestId: id, decision });
 
-  await live.acp.respond(id, {
-    outcome: {
-      outcome: "selected",
-      optionId: permissionOptionId(decision, request.optionIds),
-    },
-  });
+  await live.acp
+    .respond(id, {
+      outcome: {
+        outcome: "selected",
+        optionId: permissionOptionId(decision, request.optionIds),
+      },
+    })
+    .catch(() => undefined);
 }
 
 async function handleAskQuestion(live: Live, id: number, params: unknown) {

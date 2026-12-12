@@ -3,7 +3,7 @@ use monocode_core::remote::{Connections, Machine};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::AtomicUsize,
     thread,
     time::Instant,

@@ -303,9 +303,13 @@ Connect another computer using an SSH forward to the loopback port.`);
       `Providers: ${available.join(", ") || "none found; install and authenticate a supported provider on this host"}`,
     );
     cleanup = () => {
-      rmSync(statePath, { force: true });
-      store.close();
+      try {
+        store.close();
+      } catch {
+        /* already closed */
+      }
       releaseOwner();
+      rmSync(statePath, { force: true });
     };
   } catch (error) {
     await backend.close();

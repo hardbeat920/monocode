@@ -48,8 +48,8 @@ export default function SettingsLayout() {
       <Stack.Screen
         name="workspace"
         options={{
-          title: MONOS_ENABLED ? "Projects and monos" : "Projects",
-          ...androidBackHeader(MONOS_ENABLED ? "Projects and monos" : "Projects"),
+          title: MONOS_ENABLED ? "Projects and pulses" : "Projects",
+          ...androidBackHeader(MONOS_ENABLED ? "Projects and pulses" : "Projects"),
         }}
       />
     </Stack>

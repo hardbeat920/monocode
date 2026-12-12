@@ -158,7 +158,7 @@ export default function NewMonoScreen() {
           with close on the left. */}
       <Stack.Screen
         options={{
-          title: "New Mono",
+          title: "New Pulse",
           headerLeft: () => (
             <HeaderButton icon="close" label="Close" onPress={() => router.back()} />
           ),

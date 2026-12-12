@@ -62,7 +62,7 @@ pub(super) fn matches(kind: Kind, path: &Path) -> bool {
 }
 
 fn read_help_output(path: &Path, args: &[&str]) -> String {
-    let mut command = Command::new(path);
+    let mut command = super::command_for_binary(path);
     command
         .args(args)
         .stdin(Stdio::null())

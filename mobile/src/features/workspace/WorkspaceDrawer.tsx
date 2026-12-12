@@ -218,7 +218,7 @@ export function WorkspaceDrawer() {
             <CircleButton icon="terminal" label="Pulses" onPress={() => setPulsesOpen(true)} />
             <FilterMenu filter={filter} onFilter={setFilter} show={show} onShow={setShow} />
             {/* The older desktop app can't make a Mono from the phone. */}
-            {tools ? <CircleButton icon="add" label="New Mono" onPress={createMono} /> : null}
+            {tools ? <CircleButton icon="add" label="New Pulse" onPress={createMono} /> : null}
           </View>
         </View>
         <PulsesSheet isPresented={pulsesOpen} onDismiss={() => setPulsesOpen(false)} />

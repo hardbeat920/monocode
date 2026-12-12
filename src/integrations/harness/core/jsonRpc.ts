@@ -210,7 +210,9 @@ export class JsonRpcClient {
     }
 
     if (msg.method && msg.id != null) {
-      void this.handlers.onRequest?.(msg.id, msg.method, msg.params);
+      Promise.resolve(
+        this.handlers.onRequest?.(msg.id, msg.method, msg.params),
+      ).catch(() => undefined);
       return;
     }
 

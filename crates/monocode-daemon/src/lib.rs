@@ -30,8 +30,9 @@ use monocode_core::store::notes::{
     upsert_note_in_conn,
 };
 use monocode_core::worktree_hooks::{
-    discover_hooks_for_repo, ensure_trusted_worktree_hooks_table, revoke_trusted_hook_sha,
-    run_trusted_hook, set_trusted_hook_sha, HookPhase,
+    discover_hooks_for_repo, ensure_trusted_worktree_hooks_table, execute_hook_command,
+    resolve_trusted_hook_command, revoke_trusted_hook_sha, run_trusted_hook, set_trusted_hook_sha,
+    HookPhase,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -116,6 +117,7 @@ const SUPPORTED_METHODS: &[&str] = &[
     "companion.publishCatalog",
     "companion.status",
     "companion.webInfo",
+    "companion.setWebEnabled",
     "workspace.list",
     "conversation.read",
     "conversation.older",
@@ -128,6 +130,8 @@ const SUPPORTED_METHODS: &[&str] = &[
     "session.rename",
     "session.delete",
     "session.archive",
+    "session.resumeUsage",
+    "session.resumeUsageAtReset",
     "models.list",
     "accounts.usage",
     "project.changes",
@@ -138,6 +142,14 @@ const SUPPORTED_METHODS: &[&str] = &[
     "project.fileHighlight",
     "project.git",
     "project.gitAction",
+    "mono.document",
+    "mono.profile",
+    "mono.update",
+    "mono.reset",
+    "mono.delete",
+    "mono.create",
+    "mono.file",
+    "mono.saveFile",
 ];
 
 #[derive(Debug, Clone)]
@@ -150,6 +162,7 @@ pub struct DaemonConfig {
     pub service_mode: bool,
     pub companion_dist: Option<PathBuf>,
     pub web_bind: String,
+    pub web_auto_start: bool,
 }
 
 impl Default for DaemonConfig {
@@ -163,6 +176,7 @@ impl Default for DaemonConfig {
             service_mode: false,
             companion_dist: None,
             web_bind: "127.0.0.1:0".to_string(),
+            web_auto_start: true,
         }
     }
 }
@@ -175,13 +189,34 @@ pub fn default_data_dir() -> PathBuf {
         }
     }
     #[cfg(windows)]
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("MonoCode");
+    {
+        if let Ok(app_data) = std::env::var("APPDATA") {
+            let tauri_dir = PathBuf::from(&app_data).join("com.pulsecode.desktop");
+            if daemon_lock_path(&tauri_dir).is_file() || tauri_dir.join("pulsecode.db").is_file() {
+                return tauri_dir;
+            }
+            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                let legacy = PathBuf::from(local_app_data).join("MonoCode");
+                if daemon_lock_path(&legacy).is_file() || legacy.join("pulsecode.db").is_file() {
+                    return legacy;
+                }
+            }
+            return tauri_dir;
+        }
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            return PathBuf::from(local_app_data).join("PulseCode");
+        }
     }
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join(".pulsecode");
     }
-    std::env::temp_dir().join("monocode-daemon")
+    std::env::temp_dir().join("pulsecode-daemon")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthScope {
+    Master,
+    Pulse(String),
 }
 
 pub struct DaemonState {
@@ -193,6 +228,8 @@ pub struct DaemonState {
     pulses: PulseSupervisor,
     relay: DaemonRelayHost,
     pub companion: Arc<companion_router::CompanionRouter>,
+    companion_web: tokio::sync::Mutex<Option<companion_router::CompanionWebHandle>>,
+    pulse_tokens: Mutex<std::collections::HashMap<String, String>>,
     events: broadcast::Sender<DaemonNotification>,
 }
 
@@ -205,6 +242,67 @@ impl DaemonState {
             self.config.port
         }
     }
+
+    pub fn issue_pulse_token(&self, pulse_id: &str) -> String {
+        let token = format!("pulse_{}", uuid::Uuid::new_v4().simple());
+        if let Ok(mut guard) = self.pulse_tokens.lock() {
+            guard.insert(token.clone(), pulse_id.to_string());
+        }
+        token
+    }
+
+    pub fn revoke_pulse_token(&self, token: &str) {
+        if let Ok(mut guard) = self.pulse_tokens.lock() {
+            guard.remove(token);
+        }
+    }
+
+    pub fn authorize_token(&self, candidate: &str) -> Option<AuthScope> {
+        if constant_time_eq(candidate, &self.config.auth_token) {
+            return Some(AuthScope::Master);
+        }
+        let guard = self.pulse_tokens.lock().ok()?;
+        guard
+            .iter()
+            .find(|(tok, _)| constant_time_eq(candidate, tok))
+            .map(|(_, pulse_id)| AuthScope::Pulse(pulse_id.clone()))
+    }
+
+    pub async fn set_web_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<companion_router::CompanionWebInfo, String> {
+        let mut guard = self.companion_web.lock().await;
+        if enabled {
+            if guard.is_none() {
+                let Some(dist) = self.config.companion_dist.clone() else {
+                    return Ok(self.companion.web_info());
+                };
+                let bind = if self.config.web_bind.trim().is_empty() {
+                    "0.0.0.0:0"
+                } else {
+                    self.config.web_bind.trim()
+                };
+                let handle = companion_router::start_companion_http_server(
+                    dist,
+                    bind,
+                    Arc::clone(&self.companion),
+                )
+                .await?;
+                *guard = Some(handle);
+            }
+        } else if let Some(handle) = guard.take() {
+            handle.shutdown().await;
+        }
+        Ok(self.companion.web_info())
+    }
+
+    pub async fn stop_web_server(&self) {
+        if let Some(handle) = self.companion_web.lock().await.take() {
+            handle.shutdown().await;
+        }
+    }
+
     pub fn open(config: DaemonConfig) -> Result<Self, String> {
         std::fs::create_dir_all(&config.data_dir).map_err(|e| e.to_string())?;
         let db_path = config.data_dir.join("pulsecode.db");
@@ -239,6 +337,8 @@ impl DaemonState {
             pulses: PulseSupervisor::default(),
             relay: DaemonRelayHost::default(),
             companion: Arc::new(companion_router::CompanionRouter::default()),
+            companion_web: tokio::sync::Mutex::new(None),
+            pulse_tokens: Mutex::new(std::collections::HashMap::new()),
             events,
         })
     }
@@ -295,6 +395,7 @@ impl JsonRpcResponse {
 
 pub struct RunningDaemon {
     pub addr: SocketAddr,
+    state: Arc<DaemonState>,
     shutdown_tx: watch::Sender<bool>,
     join: tokio::task::JoinHandle<()>,
 }
@@ -304,13 +405,29 @@ impl RunningDaemon {
         format!("ws://{}", self.addr)
     }
 
+    pub async fn wait_shutdown(&self) {
+        let mut rx = self.shutdown_tx.subscribe();
+        while !*rx.borrow() {
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+
     pub async fn shutdown(self) {
+        self.state.pulses.cancel_all();
+        self.state.relay.disconnect_all();
+        self.state.pty.kill_all();
+        self.state.stop_web_server().await;
         let _ = self.shutdown_tx.send(true);
         let _ = self.join.await;
     }
 }
 
 pub async fn start_daemon(state: Arc<DaemonState>) -> Result<RunningDaemon, String> {
+    if state.config.companion_dist.is_some() && state.config.web_auto_start {
+        state.set_web_enabled(true).await?;
+    }
     let bind_addr = format!("{}:{}", state.config.bind, state.config.port);
     let listener = TcpListener::bind(&bind_addr)
         .await
@@ -332,6 +449,7 @@ pub async fn start_daemon(state: Arc<DaemonState>) -> Result<RunningDaemon, Stri
         });
     }
 
+    let join_state = Arc::clone(&state);
     let join = tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -343,7 +461,7 @@ pub async fn start_daemon(state: Arc<DaemonState>) -> Result<RunningDaemon, Stri
                 accept_res = listener.accept() => {
                     match accept_res {
                         Ok((stream, _peer)) => {
-                            let conn_state = Arc::clone(&state);
+                            let conn_state = Arc::clone(&join_state);
                             tokio::spawn(async move {
                                 let _ = handle_connection(stream, conn_state).await;
                             });
@@ -357,6 +475,7 @@ pub async fn start_daemon(state: Arc<DaemonState>) -> Result<RunningDaemon, Stri
 
     Ok(RunningDaemon {
         addr,
+        state,
         shutdown_tx,
         join,
     })
@@ -387,7 +506,9 @@ fn extract_query_token(uri: &str) -> Option<&str> {
 
 #[allow(clippy::result_large_err)]
 async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) -> Result<(), String> {
-    let expected = state.config.auth_token.clone();
+    let auth_state = Arc::clone(&state);
+    let auth_scope = Arc::new(Mutex::new(None::<AuthScope>));
+    let capture_scope = Arc::clone(&auth_scope);
     let ws = tokio_tungstenite::accept_hdr_async(stream, move |req: &Request, resp: Response| {
         let header_token = req
             .headers()
@@ -396,14 +517,13 @@ async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) -> Result
             .and_then(|s| s.strip_prefix("Bearer "))
             .map(str::trim);
         let query_token = req.uri().to_string();
-        let authorized = header_token
-            .map(|tok| constant_time_eq(tok, &expected))
-            .unwrap_or(false)
-            || extract_query_token(&query_token)
-                .map(|tok| constant_time_eq(tok, &expected))
-                .unwrap_or(false);
+        let candidate = header_token.or_else(|| extract_query_token(&query_token));
+        let scope = candidate.and_then(|tok| auth_state.authorize_token(tok));
 
-        if authorized {
+        if let Some(scope) = scope {
+            if let Ok(mut guard) = capture_scope.lock() {
+                *guard = Some(scope);
+            }
             Ok(resp)
         } else {
             let mut err = ErrorResponse::new(Some("Unauthorized".to_string()));
@@ -413,6 +533,12 @@ async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) -> Result
     })
     .await
     .map_err(|e| e.to_string())?;
+
+    let scope = auth_scope
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or(AuthScope::Master);
 
     let (mut sink, mut source) = ws.split();
     let mut events_rx = state.events.subscribe();
@@ -435,9 +561,10 @@ async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) -> Result
                         let req_state = Arc::clone(&state);
                         let tx = reply_tx.clone();
                         let req_conn = conn_id.clone();
+                        let req_scope = scope.clone();
                         tokio::spawn(async move {
                             let response =
-                                dispatch_rpc_text_async_conn(&req_state, &text, Some((&req_conn, &tx)))
+                                dispatch_rpc_text_async_conn(&req_state, &text, Some((&req_conn, &tx)), &req_scope)
                                     .await;
                             if let Ok(payload) = serde_json::to_string(&response) {
                                 let _ = tx.send(payload);
@@ -486,13 +613,33 @@ async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) -> Result
 }
 
 pub async fn dispatch_rpc_text_async(state: &Arc<DaemonState>, raw: &str) -> Value {
-    dispatch_rpc_text_async_conn(state, raw, None).await
+    dispatch_rpc_text_async_conn(state, raw, None, &AuthScope::Master).await
+}
+
+fn pulse_scope_allows(method: &str) -> bool {
+    matches!(
+        method,
+        "system.health"
+            | "system.capabilities"
+            | "pulses.list"
+            | "pulses.get"
+            | "pulses.gate"
+            | "pulses.ask"
+            | "pulses.reply"
+            | "pulses.inbox"
+            | "worktrees.leasePort"
+            | "notes.list"
+            | "notes.get"
+            | "sessions.list"
+            | "sessions.get"
+    )
 }
 
 async fn dispatch_rpc_text_async_conn(
     state: &Arc<DaemonState>,
     raw: &str,
     conn_ctx: Option<(&str, &tokio_mpsc::UnboundedSender<String>)>,
+    scope: &AuthScope,
 ) -> Value {
     let req: JsonRpcRequest = match serde_json::from_str(raw) {
         Ok(req) => req,
@@ -506,6 +653,17 @@ async fn dispatch_rpc_text_async_conn(
         }
     };
     let id = req.id.clone().unwrap_or(Value::Null);
+    if matches!(scope, AuthScope::Pulse(_)) && !pulse_scope_allows(&req.method) {
+        return serde_json::to_value(JsonRpcResponse::err(
+            id,
+            -32001,
+            format!(
+                "Scoped pulse token is not permitted to call '{}'",
+                req.method
+            ),
+        ))
+        .unwrap_or(Value::Null);
+    }
     let res = match req.method.as_str() {
         "pulses.gate" => handle_pulses_gate(state, req.params).await,
         "pulses.ask" => handle_pulses_ask(state, req.params).await,
@@ -567,6 +725,83 @@ async fn dispatch_rpc_text_async_conn(
             let info = state.companion.web_info();
             serde_json::to_value(info).map_err(|e| (-32000, e.to_string()))
         }
+        "companion.setWebEnabled" => {
+            match req
+                .params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or((-32602, "Missing boolean 'enabled'".to_string()))
+            {
+                Ok(flag) => state
+                    .set_web_enabled(flag)
+                    .await
+                    .map_err(|e| (-32000, e))
+                    .and_then(|info| {
+                        serde_json::to_value(info).map_err(|e| (-32000, e.to_string()))
+                    }),
+                Err(err) => Err(err),
+            }
+        }
+        "worktreeHooks.run" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Params {
+                repo_root: String,
+                worktree_root: Option<String>,
+                phase: HookPhase,
+            }
+            match serde_json::from_value::<Params>(req.params) {
+                Ok(p) => {
+                    let resolved = {
+                        let conn = state
+                            .conn
+                            .lock()
+                            .map_err(|_| (-32000, "Daemon store is locked".to_string()));
+                        match conn {
+                            Ok(conn) => resolve_trusted_hook_command(
+                                &conn,
+                                Path::new(&p.repo_root),
+                                p.repo_root.clone(),
+                                &p.repo_root,
+                                p.phase,
+                            )
+                            .map_err(|e| (-32000, e)),
+                            Err(err) => Err(err),
+                        }
+                    };
+                    match resolved {
+                        Ok(command) => {
+                            let repo_root = PathBuf::from(&p.repo_root);
+                            let worktree_root = p.worktree_root.map(PathBuf::from);
+                            let phase = p.phase;
+                            let exec_res = tokio::task::spawn_blocking(move || {
+                                execute_hook_command(
+                                    &repo_root,
+                                    worktree_root.as_deref(),
+                                    phase,
+                                    command,
+                                )
+                            })
+                            .await
+                            .map_err(|e| (-32000, e.to_string()))
+                            .and_then(|r| r.map_err(|e| (-32000, e)));
+                            exec_res.and_then(|res| {
+                                serde_json::to_value(res).map_err(|e| (-32000, e.to_string()))
+                            })
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+                Err(e) => Err((-32602, e.to_string())),
+            }
+        }
+        "sessions.list"
+            if req.params.get("projectId").is_some()
+                || req.params.get("offset").is_some()
+                || req.params.get("limit").is_some() =>
+        {
+            companion_router::dispatch_companion_rpc(state, "sessions.list", req.params).await
+        }
         "workspace.list"
         | "conversation.read"
         | "conversation.older"
@@ -579,6 +814,8 @@ async fn dispatch_rpc_text_async_conn(
         | "session.rename"
         | "session.delete"
         | "session.archive"
+        | "session.resumeUsage"
+        | "session.resumeUsageAtReset"
         | "models.list"
         | "accounts.usage"
         | "project.changes"
@@ -589,6 +826,14 @@ async fn dispatch_rpc_text_async_conn(
         | "project.fileHighlight"
         | "project.git"
         | "project.gitAction"
+        | "mono.document"
+        | "mono.profile"
+        | "mono.update"
+        | "mono.reset"
+        | "mono.delete"
+        | "mono.create"
+        | "mono.file"
+        | "mono.saveFile"
         | "preview.snapshot" => {
             companion_router::dispatch_companion_rpc(state, &req.method, req.params).await
         }
@@ -1510,10 +1755,36 @@ pub fn daemon_lock_path(data_dir: &Path) -> PathBuf {
     data_dir.join("daemon-lock.json")
 }
 
+pub fn write_secret_file(path: &Path, content: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4().simple()));
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(content).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
 pub fn write_daemon_lock(data_dir: &Path, info: &DaemonLockInfo) -> Result<(), String> {
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     let body = serde_json::to_string_pretty(info).map_err(|e| e.to_string())?;
-    std::fs::write(daemon_lock_path(data_dir), body).map_err(|e| e.to_string())
+    write_secret_file(&daemon_lock_path(data_dir), body.as_bytes())
 }
 
 pub fn read_live_daemon_lock(data_dir: &Path) -> Option<DaemonLockInfo> {

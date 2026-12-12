@@ -16,7 +16,7 @@ actions!(application, [Hide, HideOthers, ShowAll]);
 #[action(namespace = application, no_json)]
 pub(crate) struct OpenUrl(pub &'static str);
 
-const REPO: &str = "https://github.com/Xenonesis/monocode";
+const REPO: &str = "https://pulsecode-one.vercel.app";
 
 pub(crate) fn bind(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -141,25 +141,23 @@ pub(crate) fn install(prefs: &crate::settings::Preferences, cx: &mut App) {
             MenuItem::action("Zoom", ZoomWindow),
         ]),
         Menu::new("Help").items([
+            MenuItem::action("PulseCode Website", OpenUrl(REPO)),
             MenuItem::action(
-                "PulseCode Website",
-                OpenUrl("https://github.com/Xenonesis/monocode#readme"),
+                "Documentation",
+                OpenUrl("https://pulsecode-one.vercel.app/docs"),
             ),
-            MenuItem::action("View on GitHub", OpenUrl(REPO)),
+            MenuItem::action(
+                "Release Notes",
+                OpenUrl("https://pulsecode-one.vercel.app/changelog"),
+            ),
             MenuItem::separator(),
             MenuItem::action(
                 "Report a Bug…",
-                OpenUrl(concat!(
-                    "https://github.com/Xenonesis/monocode",
-                    "/issues/new?template=bug_report.yml"
-                )),
+                OpenUrl("mailto:itisaddy7@gmail.com?subject=PulseCode%20Bug%20Report"),
             ),
             MenuItem::action(
                 "Request a Feature…",
-                OpenUrl(concat!(
-                    "https://github.com/Xenonesis/monocode",
-                    "/issues/new?template=feature_request.yml"
-                )),
+                OpenUrl("mailto:itisaddy7@gmail.com?subject=PulseCode%20Feature%20Request"),
             ),
         ]),
     ]);

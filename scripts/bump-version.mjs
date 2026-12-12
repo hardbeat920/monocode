@@ -50,14 +50,31 @@ replaceFirst(
   /("version": ")[^"]+(")/,
   `$1${version}$2`,
 );
-replaceFirst(
-  join(root, "Cargo.lock"),
-  /(name = "monocode"\r?\nversion = ")[^"]+(")/,
-  `$1${version}$2`,
-);
+for (const crateName of [
+  "monocode",
+  "monocode-core",
+  "monocode-daemon",
+  "monocode-gpui",
+]) {
+  replaceFirst(
+    join(root, "Cargo.lock"),
+    new RegExp(`(name = "${crateName}"\\r?\\nversion = ")[^"]+(")`),
+    `$1${version}$2`,
+  );
+}
 replaceFirst(
   join(root, "mobile/package.json"),
   /("version": ")[^"]+(")/,
+  `$1${version}$2`,
+);
+replaceFirst(
+  join(root, "mobile/package-lock.json"),
+  /^(\{\r?\n\s*"name": "monocode-mobile",\r?\n\s*"version": ")[^"]+(")/,
+  `$1${version}$2`,
+);
+replaceFirst(
+  join(root, "mobile/package-lock.json"),
+  /("packages": \{\r?\n\s*"": \{\r?\n\s*"name": "monocode-mobile",\r?\n\s*"version": ")[^"]+(")/,
   `$1${version}$2`,
 );
 
@@ -78,6 +95,18 @@ if (mobileVerMatch[2] !== version) {
     (_, prefix, code) => `${prefix}${Number(code) + 1}`,
   );
   if (nextMobileApp !== mobileAppText) writeFileSync(mobileAppPath, nextMobileApp);
+
+  const gradlePath = join(root, "mobile/android/app/build.gradle");
+  const gradleText = readFileSync(gradlePath, "utf8");
+  let nextGradle = gradleText.replace(
+    /(versionCode\s+)(\d+)/,
+    (_, prefix, code) => `${prefix}${Number(code) + 1}`,
+  );
+  nextGradle = nextGradle.replace(
+    /(versionName\s+")[^"]+(")/,
+    `$1${version}$2`,
+  );
+  if (nextGradle !== gradleText) writeFileSync(gradlePath, nextGradle);
 }
 
 replaceFirst(

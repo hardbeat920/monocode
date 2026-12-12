@@ -189,9 +189,15 @@ pub fn resolve_auto(kind: Kind) -> Option<PathBuf> {
         candidates.push(home.join("AppData/Roaming/npm").join(kind.binary_name()));
     }
     #[cfg(windows)]
-    if kind == Kind::Antigravity {
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-            candidates.push(local_app_data.join("agy/bin/agy"));
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        match kind {
+            Kind::Antigravity => candidates.push(local_app_data.join("agy/bin/agy")),
+            Kind::Devin => candidates.push(local_app_data.join("devin/cli/bin/devin")),
+            Kind::Hermes => {
+                candidates.push(local_app_data.join("hermes/bin/hermes"));
+                candidates.push(local_app_data.join("hermes/hermes-agent/venv/Scripts/hermes"));
+            }
+            _ => {}
         }
     }
     for dir in [
@@ -234,10 +240,76 @@ fn executable(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        meta.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "exe" | "cmd" | "bat" | "com"
+                    )
+                })
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         meta.is_file()
     }
+}
+
+/// On Windows, npm `.cmd`/`.bat` shims invoke `cmd.exe`, which fails in Rust `Command::spawn`
+/// when arguments contain newlines (`CR`/`LF`). Unwrap npm shims to run `node.exe <entry.js>` directly.
+pub(super) fn command_for_binary(binary: &Path) -> Command {
+    #[cfg(windows)]
+    {
+        if binary
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+        {
+            if let Some((node, script)) = resolve_npm_cmd_node_entrypoint(binary) {
+                let mut cmd = Command::new(node);
+                cmd.arg(script);
+                return cmd;
+            }
+        }
+    }
+    Command::new(binary)
+}
+
+#[cfg(windows)]
+fn resolve_npm_cmd_node_entrypoint(cmd_path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let raw = std::fs::read_to_string(cmd_path).ok()?;
+    let dir = cmd_path.parent()?;
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(pos) = lower
+            .find("node_modules\\")
+            .or_else(|| lower.find("node_modules/"))
+        else {
+            continue;
+        };
+        let rest = &line[pos..];
+        let rel = rest
+            .split(&['"', '\'', ' '][..])
+            .next()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())?;
+        let candidate = dir.join(rel.replace('\\', "/"));
+        if !candidate.is_file() {
+            continue;
+        }
+        let sibling_node = dir.join("node.exe");
+        let node = if sibling_node.is_file() {
+            sibling_node
+        } else {
+            PathBuf::from("node.exe")
+        };
+        return Some((node, candidate));
+    }
+    None
 }
 
 /// On resume, Claude Code replays a background-task notification from the
@@ -1408,7 +1480,7 @@ fn run_operation(
             );
         }
     }
-    let mut command = Command::new(&request.binary);
+    let mut command = command_for_binary(&request.binary);
     crate::scm::shell::apply_gui_env(&mut command);
     command.envs(&request.settings.environment);
     request.settings.account.apply(request.kind, &mut command)?;

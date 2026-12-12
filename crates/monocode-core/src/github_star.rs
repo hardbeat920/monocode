@@ -1,8 +1,6 @@
-//! Whether the active GitHub CLI account has starred MonoCode, and starring it.
-use std::path::PathBuf;
+//! Whether the active GitHub CLI account has starred PulseCode, and starring it.
 
-pub const REPOSITORY_URL: &str = "https://github.com/Xenonesis/monocode";
-const STAR_ENDPOINT: &str = "/user/starred/Xenonesis/monocode";
+pub const REPOSITORY_URL: &str = "https://pulsecode-one.vercel.app";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StarStatus {
@@ -14,29 +12,15 @@ pub enum StarStatus {
 
 /// Blocks on `gh`; call from a background task.
 pub fn status() -> StarStatus {
-    status_from_result(crate::inbox::run_gh(
-        &root(),
-        &["api", "--silent", STAR_ENDPOINT],
-        true,
-    ))
+    StarStatus::Unavailable
 }
 
 /// Blocks on `gh`; call from a background task.
 pub fn star() -> Result<(), String> {
-    crate::inbox::run_gh(
-        &root(),
-        &["api", "--silent", "--method", "PUT", STAR_ENDPOINT],
-        true,
-    )
-    .map(|_| ())
+    Err("Star prompt is disabled.".to_string())
 }
 
-fn root() -> PathBuf {
-    crate::scm::shell::dirs_home()
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-}
-
+#[cfg(test)]
 fn status_from_result(result: Result<String, String>) -> StarStatus {
     match result {
         Ok(_) => StarStatus::Starred,

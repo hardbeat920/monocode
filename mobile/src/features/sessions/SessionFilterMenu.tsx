@@ -52,6 +52,7 @@ const HARNESS_NAMES: Record<Harness, string> = {
   junie: "Junie",
   auggie: "Auggie",
   qoder: "Qoder",
+  custom: "Custom CLIs",
 };
 
 export function filterSessions(sessions: SessionSummary[], filter: SessionFilter) {

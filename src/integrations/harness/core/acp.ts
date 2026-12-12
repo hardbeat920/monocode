@@ -19,6 +19,8 @@ export type AcpHandlers = {
 /** ACP JSON-RPC client — thin wrapper preserving the Cursor numeric-id API. */
 export class AcpClient {
   private readonly rpc: JsonRpcClient;
+  private readonly wireIds = new Map<number, JsonRpcId>();
+  private nextSyntheticId = -1;
 
   constructor(
     sessionId: string,
@@ -28,9 +30,16 @@ export class AcpClient {
       onNotification: (method, params) =>
         this.handlers.onNotification?.(method, params),
       onRequest: (id, method, params) => {
-        const numeric =
-          typeof id === "number" ? id : Number(id);
-        void this.handlers.onRequest?.(numeric, method, params);
+        let numeric: number;
+        if (typeof id === "number" && Number.isFinite(id)) {
+          numeric = id;
+        } else {
+          numeric = this.nextSyntheticId--;
+          this.wireIds.set(numeric, id);
+        }
+        Promise.resolve(
+          this.handlers.onRequest?.(numeric, method, params),
+        ).catch(() => undefined);
       },
     };
     this.rpc = new JsonRpcClient(sessionId, rpcHandlers, {
@@ -44,10 +53,12 @@ export class AcpClient {
   }
 
   close(error?: Error) {
+    this.wireIds.clear();
     this.rpc.close(error);
   }
 
   rejectPending(error?: Error) {
+    this.wireIds.clear();
     this.rpc.rejectPending(error);
   }
 
@@ -60,13 +71,17 @@ export class AcpClient {
   }
 
   respond(id: number, result: unknown): Promise<void> {
-    return this.rpc.respond(id as JsonRpcId, result);
+    const wireId = this.wireIds.get(id) ?? id;
+    this.wireIds.delete(id);
+    return this.rpc.respond(wireId as JsonRpcId, result);
   }
 
   respondError(
     id: number,
     error: { code: number; message: string; data?: unknown },
   ): Promise<void> {
-    return this.rpc.respondError(id as JsonRpcId, error);
+    const wireId = this.wireIds.get(id) ?? id;
+    this.wireIds.delete(id);
+    return this.rpc.respondError(wireId as JsonRpcId, error);
   }
 }

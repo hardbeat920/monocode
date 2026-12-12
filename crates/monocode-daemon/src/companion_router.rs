@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -370,8 +370,23 @@ pub async fn dispatch_companion_rpc(
         "workspace.list" => headless_workspace_list(state),
         "sessions.list" => headless_sessions_list(state, &params),
         "conversation.read" => headless_conversation_read(state, &params),
-        "project.files" => headless_project_files(&params),
-        "project.file" => headless_project_file(&params),
+        "project.files" => headless_project_files(state, &params),
+        "project.file" => headless_project_file(state, &params),
+        "pulses.list" => {
+            let mut adjusted = if params.is_object() {
+                params
+            } else {
+                json!({})
+            };
+            if let Some(obj) = adjusted.as_object_mut() {
+                obj.entry("includeCompleted".to_string())
+                    .or_insert_with(|| json!(true));
+            }
+            crate::handle_rpc_method(state, "pulses.list", adjusted)
+        }
+        "pulses.get" | "pulses.respond" | "pulses.answer" | "pulses.steer" | "pulses.stop" => {
+            crate::handle_rpc_method(state, method, params)
+        }
         "preview.snapshot" => Err((
             -32000,
             "Preview snapshot requires an attached PulseCode desktop GUI window.".to_string(),
@@ -549,29 +564,82 @@ fn headless_conversation_read(
     }))
 }
 
-fn safe_project_path(root: &str, rel: Option<&str>) -> Result<PathBuf, (i64, String)> {
-    let base = Path::new(root)
+fn validate_registered_project(
+    state: &Arc<DaemonState>,
+    project_id: &str,
+) -> Result<PathBuf, (i64, String)> {
+    let trimmed = project_id.trim();
+    if trimmed.is_empty() {
+        return Err((-32602, "Missing projectId".to_string()));
+    }
+    let requested = Path::new(trimmed)
         .canonicalize()
         .map_err(|e| (-32000, format!("Project root unavailable: {e}")))?;
+
+    let mut allowed = Vec::new();
+    {
+        let conn = state
+            .conn
+            .lock()
+            .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT cwd, worktree_cwd FROM sessions WHERE archived = 0")
+            .map_err(|e| (-32000, e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let cwd: String = row.get(0)?;
+                let worktree_cwd: Option<String> = row.get(1)?;
+                Ok((cwd, worktree_cwd))
+            })
+            .map_err(|e| (-32000, e.to_string()))?;
+        for row in rows.flatten() {
+            if !row.0.trim().is_empty() && row.0 != "~" {
+                allowed.push(row.0);
+            }
+            if let Some(wt) = row.1.filter(|s| !s.trim().is_empty()) {
+                allowed.push(wt);
+            }
+        }
+    }
+
+    let is_registered = allowed.into_iter().any(|candidate| {
+        Path::new(candidate.trim())
+            .canonicalize()
+            .is_ok_and(|canon| canon == requested)
+    });
+    if !is_registered {
+        return Err((
+            -32602,
+            "Project root is not a registered PulseCode project.".to_string(),
+        ));
+    }
+    Ok(requested)
+}
+
+fn safe_project_path(base: &Path, rel: Option<&str>) -> Result<PathBuf, (i64, String)> {
     let Some(rel_path) = rel.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(base);
+        return Ok(base.to_path_buf());
     };
     let target = base
         .join(rel_path)
         .canonicalize()
         .map_err(|e| (-32000, format!("Path unavailable: {e}")))?;
-    if !target.starts_with(&base) {
+    if !target.starts_with(base) || target.components().any(|c| c.as_os_str() == ".git") {
         return Err((-32602, "Path escapes project root.".to_string()));
     }
     Ok(target)
 }
 
-fn headless_project_files(params: &Value) -> Result<Value, (i64, String)> {
+fn headless_project_files(
+    state: &Arc<DaemonState>,
+    params: &Value,
+) -> Result<Value, (i64, String)> {
     let project_id = params
         .get("projectId")
         .and_then(Value::as_str)
         .ok_or((-32602, "Missing projectId".to_string()))?;
-    let dir = safe_project_path(project_id, params.get("path").and_then(Value::as_str))?;
+    let base = validate_registered_project(state, project_id)?;
+    let dir = safe_project_path(&base, params.get("path").and_then(Value::as_str))?;
     let entries = std::fs::read_dir(&dir).map_err(|e| (-32000, e.to_string()))?;
     let mut out = Vec::new();
     for entry in entries.flatten().take(250) {
@@ -588,7 +656,7 @@ fn headless_project_files(params: &Value) -> Result<Value, (i64, String)> {
     Ok(json!({ "entries": out }))
 }
 
-fn headless_project_file(params: &Value) -> Result<Value, (i64, String)> {
+fn headless_project_file(state: &Arc<DaemonState>, params: &Value) -> Result<Value, (i64, String)> {
     let project_id = params
         .get("projectId")
         .and_then(Value::as_str)
@@ -597,7 +665,8 @@ fn headless_project_file(params: &Value) -> Result<Value, (i64, String)> {
         .get("path")
         .and_then(Value::as_str)
         .ok_or((-32602, "Missing path".to_string()))?;
-    let target = safe_project_path(project_id, Some(rel))?;
+    let base = validate_registered_project(state, project_id)?;
+    let target = safe_project_path(&base, Some(rel))?;
     let bytes = std::fs::read(&target).map_err(|e| (-32000, e.to_string()))?;
     if bytes.len() > 256 * 1024 {
         return Err((-32000, "File too large to preview headless.".to_string()));
@@ -717,18 +786,84 @@ Connection: close\r\n\r\n",
     stream.flush().await
 }
 
-async fn serve_static_http(mut stream: TcpStream, canon_dist: PathBuf) -> Result<(), String> {
-    let mut reader = BufReader::new(&mut stream);
-    let mut request_line = String::new();
+fn percent_decode_path(raw: &str) -> Result<String, ()> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err(());
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16).ok_or(())?;
+            let lo = (bytes[i + 2] as char).to_digit(16).ok_or(())?;
+            let byte = ((hi << 4) | lo) as u8;
+            if byte == 0 {
+                return Err(());
+            }
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| ())
+}
+
+async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, String> {
+    let mut buf = Vec::new();
     let n = reader
-        .read_line(&mut request_line)
+        .take(max_bytes as u64 + 1)
+        .read_until(b'\n', &mut buf)
         .await
         .map_err(|e| e.to_string())?;
     if n == 0 {
-        return Ok(());
+        return Ok(None);
     }
-    let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 {
+    if buf.len() > max_bytes {
+        return Err("HTTP line exceeds maximum allowed size".to_string());
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| format!("Invalid HTTP header UTF-8: {e}"))
+}
+
+async fn serve_static_http(mut stream: TcpStream, canon_dist: PathBuf) -> Result<(), String> {
+    let parsed_head = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut reader = BufReader::new(&mut stream);
+        let Some(request_line) = read_bounded_line(&mut reader, 8192).await? else {
+            return Ok::<Option<(String, String)>, String>(None);
+        };
+        let parts: Vec<&str> = request_line.split_whitespace().collect();
+        let method = parts.first().copied().unwrap_or("").to_string();
+        let target = parts.get(1).copied().unwrap_or("").to_string();
+        // Drain request headers before responding so closing the socket avoids TCP RST.
+        let mut header_bytes = 0usize;
+        for _ in 0..64 {
+            let Some(line) = read_bounded_line(&mut reader, 8192).await? else {
+                break;
+            };
+            header_bytes += line.len();
+            if header_bytes > 32 * 1024 {
+                return Err("HTTP headers exceed size limit".to_string());
+            }
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+        }
+        Ok(Some((method, target)))
+    })
+    .await
+    .map_err(|_| "Timed out reading companion HTTP request".to_string())??;
+
+    let Some((http_method, raw_full_target)) = parsed_head else {
+        return Ok(());
+    };
+    if http_method.is_empty() || raw_full_target.is_empty() {
         return write_http_response(
             &mut stream,
             "400 Bad Request",
@@ -739,7 +874,6 @@ async fn serve_static_http(mut stream: TcpStream, canon_dist: PathBuf) -> Result
         .await
         .map_err(|e| e.to_string());
     }
-    let http_method = parts[0];
     if http_method != "GET" && http_method != "HEAD" {
         return write_http_response(
             &mut stream,
@@ -752,10 +886,25 @@ async fn serve_static_http(mut stream: TcpStream, canon_dist: PathBuf) -> Result
         .map_err(|e| e.to_string());
     }
     let head_only = http_method == "HEAD";
-    let raw_target = parts[1].split('?').next().unwrap_or("/");
-    let clean_rel = raw_target.trim_start_matches('/');
+    let raw_target = raw_full_target.split('?').next().unwrap_or("/");
+    let Ok(decoded_target) = percent_decode_path(raw_target) else {
+        return write_http_response(
+            &mut stream,
+            "400 Bad Request",
+            "text/plain",
+            b"Bad Request",
+            head_only,
+        )
+        .await
+        .map_err(|e| e.to_string());
+    };
+    let clean_rel = decoded_target.trim_start_matches('/');
 
-    if clean_rel.contains("..") || clean_rel.contains('\\') || clean_rel.contains('\0') {
+    if raw_target.contains("..")
+        || clean_rel.contains("..")
+        || clean_rel.contains('\\')
+        || clean_rel.contains('\0')
+    {
         return write_http_response(
             &mut stream,
             "403 Forbidden",
@@ -851,6 +1000,23 @@ mod tests {
             &state,
             "project.file",
             json!({ "projectId": dir.path().to_str().unwrap(), "path": "../secret" }),
+        )
+        .await
+        .is_err());
+
+        let unregistered = tempfile::tempdir().unwrap();
+        std::fs::write(unregistered.path().join("secret.txt"), "top-secret").unwrap();
+        assert!(dispatch_companion_rpc(
+            &state,
+            "project.file",
+            json!({ "projectId": unregistered.path().to_str().unwrap(), "path": "secret.txt" }),
+        )
+        .await
+        .is_err());
+        assert!(dispatch_companion_rpc(
+            &state,
+            "project.files",
+            json!({ "projectId": unregistered.path().to_str().unwrap() }),
         )
         .await
         .is_err());

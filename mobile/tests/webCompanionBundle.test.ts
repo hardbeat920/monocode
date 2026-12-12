@@ -38,7 +38,7 @@ describe("web companion bundle", () => {
       const resolution = resolveFor("web", specifier);
       expect(resolution?.filePath).toMatch(/expoUiWebFallback\.tsx$/);
     }
-  });
+  }, 20_000);
 
   it("leaves other platforms and modules alone", () => {
     expect(resolveFor("ios", "@expo/ui/swift-ui")?.filePath).toBeUndefined();

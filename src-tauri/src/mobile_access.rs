@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -135,7 +135,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
         tauri::async_runtime::spawn(async move {
             if enabled {
                 if let Err(error) = start(&app, &host_clone).await {
-                    host_clone.inner.lock().unwrap().router_status = error;
+                    lock_unpoisoned(&host_clone.inner).router_status = error;
                 }
             }
             let _ = sync_daemon_companion(&app, &host_clone).await;
@@ -361,7 +361,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
     let Some((ws_url, token)) = crate::daemon::active_credentials(app) else {
         return Ok(());
     };
-    let (want_bridge, relay_enabled, relay_url, prev_room) = {
+    let (want_bridge, relay_enabled, relay_url, web_companion_enabled, prev_room) = {
         let mut inner = host
             .inner
             .lock()
@@ -375,6 +375,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
                 || inner.config.web_companion_enabled,
             inner.config.relay_enabled,
             inner.config.relay_url.clone(),
+            inner.config.web_companion_enabled,
             inner.relay_room_id.take(),
         )
     };
@@ -382,6 +383,16 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
         ws_url: ws_url.clone(),
         token: token.clone(),
     };
+    let web_toggle_req_id = uuid::Uuid::new_v4().to_string();
+    let web_toggle_params = json!({ "enabled": web_companion_enabled });
+    let _ = monocode_daemon::ctl::call_async(
+        &endpoint,
+        "companion.setWebEnabled",
+        &web_toggle_params,
+        &web_toggle_req_id,
+        std::time::Duration::from_secs(10),
+    )
+    .await;
     if let Some(room_id) = prev_room {
         let req_id = uuid::Uuid::new_v4().to_string();
         let params = json!({ "roomId": room_id });
@@ -399,6 +410,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
             .inner
             .lock()
             .map_err(|_| "Mobile service unavailable")?;
+        inner.web_port = None;
         inner.relay_pairing_uri = None;
         inner.relay_secret = None;
         return Ok(());
@@ -647,7 +659,7 @@ pub fn mobile_invite(host: State<'_, MobileHost>) -> Result<Value, String> {
 }
 #[tauri::command]
 pub fn mobile_cancel_invite(host: State<'_, MobileHost>) {
-    let mut inner = host.inner.lock().unwrap();
+    let mut inner = lock_unpoisoned(&host.inner);
     for key in inner.invitations.keys() {
         host.gate.remove(key);
     }
@@ -699,7 +711,7 @@ pub fn mobile_reply(
     id: String,
     response: Value,
 ) {
-    let mut inner = host.inner.lock().unwrap();
+    let mut inner = lock_unpoisoned(&host.inner);
     if inner
         .pending
         .get(&id)
@@ -1117,7 +1129,7 @@ async fn handle(
         (id, receive)
     };
     let response = tokio::time::timeout(Duration::from_secs(25), receiver.1).await;
-    host.inner.lock().unwrap().pending.remove(&receiver.0);
+    lock_unpoisoned(&host.inner).pending.remove(&receiver.0);
     let response = response
         .map_err(|_| "Desktop window did not answer")?
         .map_err(|_| "Desktop window closed")?;
@@ -1200,7 +1212,7 @@ async fn handle_forwarded(
         (id, receive)
     };
     let response = tokio::time::timeout(Duration::from_secs(20), receiver.1).await;
-    host.inner.lock().unwrap().pending.remove(&receiver.0);
+    lock_unpoisoned(&host.inner).pending.remove(&receiver.0);
     let response = response
         .map_err(|_| "Desktop window did not answer")?
         .map_err(|_| "Desktop window closed")?;
@@ -1214,17 +1226,21 @@ async fn handle_forwarded(
     }
 }
 
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(super) fn router_config(host: &MobileHost) -> bool {
-    let inner = host.inner.lock().unwrap();
+    let inner = lock_unpoisoned(&host.inner);
     inner.config.enabled && inner.config.open_router && inner.endpoint.is_some()
 }
 pub(super) fn router_result(host: &MobileHost, address: Option<Address>, status: String) {
-    let mut inner = host.inner.lock().unwrap();
+    let mut inner = lock_unpoisoned(&host.inner);
     inner.router_address = address;
     inner.router_status = status;
 }
 pub(super) fn router_claim(host: &MobileHost) -> bool {
-    let mut inner = host.inner.lock().unwrap();
+    let mut inner = lock_unpoisoned(&host.inner);
     if inner.router_started {
         false
     } else {

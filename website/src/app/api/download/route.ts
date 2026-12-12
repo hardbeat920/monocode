@@ -9,6 +9,8 @@ import {
 
 const PLATFORMS: Platform[] = ["windows", "android", "macos", "linux"];
 
+const MAX_PROXY_BYTES = 250 * 1024 * 1024;
+
 export async function GET(request: NextRequest) {
   const requested = request.nextUrl.searchParams.get("platform") ?? "windows";
   const platform: Platform = PLATFORMS.includes(requested as Platform)
@@ -26,17 +28,25 @@ export async function GET(request: NextRequest) {
     }
 
     // Never expose the backing repository URL in a browser redirect if CDN
-    // resolution failed: proxy-stream the asset directly when small/reachable.
+    // resolution failed: proxy-stream only when within serverless size limits.
     try {
       const upstream = await fetch(asset.url, { cache: "no-store" });
       if (upstream.ok && upstream.body) {
+        const contentLengthHeader = upstream.headers.get("content-length");
+        const contentLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+        if (Number.isFinite(contentLength) && contentLength > MAX_PROXY_BYTES) {
+          await upstream.body.cancel().catch(() => undefined);
+          return NextResponse.json(
+            { error: "Download temporarily unavailable; please try again shortly." },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
         const headers = new Headers();
         headers.set(
           "Content-Type",
           upstream.headers.get("content-type") ?? "application/octet-stream",
         );
-        const contentLength = upstream.headers.get("content-length");
-        if (contentLength) headers.set("Content-Length", contentLength);
+        if (contentLengthHeader) headers.set("Content-Length", contentLengthHeader);
         headers.set(
           "Content-Disposition",
           `attachment; filename="${asset.name.replace(/["\\]/g, "_")}"`,
@@ -45,7 +55,10 @@ export async function GET(request: NextRequest) {
         return new NextResponse(upstream.body, { status: 200, headers });
       }
     } catch {
-      // Fall through to the internal downloads section.
+      return NextResponse.json(
+        { error: "Download temporarily unavailable; please try again shortly." },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
     }
   }
 

@@ -11,19 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **PulseCode Mobile Branding**: Added the full-color PulseCode icon badge and wordmark across Android Home, Drawer, Sidebar, Connect, and Settings screens, and refreshed Android launcher icons across clean builds.
-- **Redesigned What's New Experience**: Improved dialog contrast, comparison card hierarchy, typography spacing, and user-facing release summaries with zero technical filename clutter.
+- **PulseCode Mobile Branding**: Added the full-color PulseCode icon badge and wordmark across Android Home, Drawer, Sidebar, Connect, and Settings screens, and refreshed Android launcher icons.
+- **Redesigned What's New Experience**: Improved dialog contrast, comparison card hierarchy, typography spacing, and clearer release summaries.
 
 ### Fixed
 
-- **Closed-Source Distribution Links**: Routed desktop QR download links, Help menu actions, updater portal links, and download redirects cleanly through `https://pulsecode-one.vercel.app` without exposing repository links, and retired the sidebar star prompt.
+- **Unified Download & Help Portal**: Routed desktop QR downloads, Help links, and app update redirects seamlessly through `https://pulsecode-one.vercel.app`.
 
 ## [0.1.5] - 2026-12-12
 
 ### Added
 
 - **26+ Agent CLIs & ACP Harnesses**: Expanded agent discovery and native ACP support across Gemini CLI, GitHub Copilot, Aider, Goose, Qwen Code, Amp, Cline, Kiro, Roo Code, Crush, Mistral Vibe, Kimi, Junie, Auggie, Qoder, Hermes Agent, and Devin.
-- **Verified Signed Releases**: Enforced automated pre-release verification and cryptographic signature checks across desktop installers, Android packages, and release update feeds.
+- **Signed Release Verification**: Added cryptographic signature verification across desktop installers, Android packages, and update feeds.
 
 ### Fixed
 
@@ -669,7 +669,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Jira Cloud joins the Inbox with site, email, and API-token connection settings; issue browsing; descriptions and comment threads; comment posting; and shared project filters. **Ask** and **Start work** include the ticket's description and Jira identifier, and Start work lets you choose a local project. This integration uses API tokens without scopes; scoped tokens and Jira Data Center are not supported. See [Jira setup](https://github.com/hardbeat920/monocode/blob/v0.1.55/docs/jira.md).
+- Jira Cloud joins the Inbox with site, email, and API-token connection settings; issue browsing; descriptions and comment threads; comment posting; and shared project filters. **Ask** and **Start work** include the ticket's description and Jira identifier, and Start work lets you choose a local project. This integration uses API tokens without scopes; scoped tokens and Jira Data Center are not supported.
 - Jira issues support background activity notifications, project-level mute controls scoped to each Jira site, and **Issue appeared** automation triggers that run in the automation's selected workspace. Project lists follow pagination, connection failures remain isolated from other Inbox providers, and disconnecting clears saved credentials and cached Jira content.
 - Conversations have in-transcript Find with match highlighting, previous/next navigation, and Command/Ctrl+F, F3, and Command/Ctrl+G shortcuts. Global conversation-search results now jump to the matching transcript block.
 - Command/Ctrl+Up and Command/Ctrl+Down switch to the previous or next session inside the focused tab. Sessions already visible elsewhere swap panes instead of mounting twice.
@@ -1648,80 +1648,3 @@ First public release. macOS (Apple Silicon) only.
 - Agent markdown does not load remote images (`data:` images still work).
 - Updater endpoint and minisign public key are injected at release time rather than committed, so forks do not inherit the maintainer's update channel.
 - macOS release builds sign with `APPLE_SIGNING_IDENTITY` via a config overlay; the committed default remains ad-hoc `-` for community builds.
-
-[Unreleased]: https://github.com/hardbeat920/monocode/compare/v0.16.0...HEAD
-[0.16.0]: https://github.com/hardbeat920/monocode/compare/v0.15.0...v0.16.0
-[0.15.0]: https://github.com/hardbeat920/monocode/compare/v0.14.0...v0.15.0
-[0.14.0]: https://github.com/hardbeat920/monocode/compare/v0.13.0...v0.14.0
-[0.13.0]: https://github.com/hardbeat920/monocode/compare/v0.12.0...v0.13.0
-[0.12.0]: https://github.com/hardbeat920/monocode/compare/v0.11.0...v0.12.0
-[0.11.0]: https://github.com/hardbeat920/monocode/compare/v0.10.0...v0.11.0
-[0.10.0]: https://github.com/hardbeat920/monocode/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/hardbeat920/monocode/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/hardbeat920/monocode/compare/v0.7.1...v0.8.0
-[0.7.1]: https://github.com/hardbeat920/monocode/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/hardbeat920/monocode/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/hardbeat920/monocode/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/hardbeat920/monocode/compare/v0.4.3...v0.5.0
-[0.4.3]: https://github.com/hardbeat920/monocode/compare/v0.4.2...v0.4.3
-[0.4.1]: https://github.com/hardbeat920/monocode/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/hardbeat920/monocode/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/hardbeat920/monocode/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/hardbeat920/monocode/compare/v0.1.56...v0.2.0
-[0.1.56]: https://github.com/hardbeat920/monocode/compare/v0.1.55...v0.1.56
-[0.1.55]: https://github.com/hardbeat920/monocode/compare/v0.1.54...v0.1.55
-[0.1.54]: https://github.com/hardbeat920/monocode/compare/v0.1.53...v0.1.54
-[0.1.53]: https://github.com/hardbeat920/monocode/compare/v0.1.52...v0.1.53
-[0.1.52]: https://github.com/hardbeat920/monocode/compare/v0.1.51...v0.1.52
-[0.1.51]: https://github.com/hardbeat920/monocode/compare/v0.1.50...v0.1.51
-[0.1.50]: https://github.com/hardbeat920/monocode/compare/v0.1.49...v0.1.50
-[0.1.49]: https://github.com/hardbeat920/monocode/compare/v0.1.48...v0.1.49
-[0.1.48]: https://github.com/hardbeat920/monocode/compare/v0.1.47...v0.1.48
-[0.1.47]: https://github.com/hardbeat920/monocode/compare/v0.1.46...v0.1.47
-[0.1.46]: https://github.com/hardbeat920/monocode/compare/v0.1.45...v0.1.46
-[0.1.45]: https://github.com/hardbeat920/monocode/compare/v0.1.44...v0.1.45
-[0.1.44]: https://github.com/hardbeat920/monocode/compare/v0.1.43...v0.1.44
-[0.1.43]: https://github.com/hardbeat920/monocode/compare/v0.1.42...v0.1.43
-[0.1.42]: https://github.com/hardbeat920/monocode/compare/v0.1.41...v0.1.42
-[0.1.41]: https://github.com/hardbeat920/monocode/compare/v0.1.40...v0.1.41
-[0.1.40]: https://github.com/hardbeat920/monocode/compare/v0.1.39...v0.1.40
-[0.1.39]: https://github.com/hardbeat920/monocode/compare/v0.1.38...v0.1.39
-[0.1.38]: https://github.com/hardbeat920/monocode/compare/v0.1.37...v0.1.38
-[0.1.37]: https://github.com/hardbeat920/monocode/compare/v0.1.36...v0.1.37
-[0.1.36]: https://github.com/hardbeat920/monocode/compare/v0.1.35...v0.1.36
-[0.1.35]: https://github.com/hardbeat920/monocode/compare/v0.1.34...v0.1.35
-[0.1.34]: https://github.com/hardbeat920/monocode/compare/v0.1.33...v0.1.34
-[0.1.33]: https://github.com/hardbeat920/monocode/compare/v0.1.32...v0.1.33
-[0.1.32]: https://github.com/hardbeat920/monocode/compare/v0.1.31...v0.1.32
-[0.1.31]: https://github.com/hardbeat920/monocode/compare/v0.1.30...v0.1.31
-[0.1.30]: https://github.com/hardbeat920/monocode/compare/v0.1.29...v0.1.30
-[0.1.29]: https://github.com/hardbeat920/monocode/compare/v0.1.28...v0.1.29
-[0.1.28]: https://github.com/hardbeat920/monocode/compare/v0.1.27...v0.1.28
-[0.1.27]: https://github.com/hardbeat920/monocode/compare/v0.1.26...v0.1.27
-[0.1.26]: https://github.com/hardbeat920/monocode/compare/v0.1.25...v0.1.26
-[0.1.25]: https://github.com/hardbeat920/monocode/compare/v0.1.24...v0.1.25
-[0.1.24]: https://github.com/hardbeat920/monocode/compare/v0.1.23...v0.1.24
-[0.1.23]: https://github.com/hardbeat920/monocode/compare/v0.1.22...v0.1.23
-[0.1.22]: https://github.com/hardbeat920/monocode/compare/v0.1.21...v0.1.22
-[0.1.21]: https://github.com/hardbeat920/monocode/compare/v0.1.20...v0.1.21
-[0.1.20]: https://github.com/hardbeat920/monocode/compare/v0.1.19...v0.1.20
-[0.1.19]: https://github.com/hardbeat920/monocode/compare/v0.1.18...v0.1.19
-[0.1.18]: https://github.com/hardbeat920/monocode/compare/v0.1.17...v0.1.18
-[0.1.17]: https://github.com/hardbeat920/monocode/compare/v0.1.16...v0.1.17
-[0.1.16]: https://github.com/hardbeat920/monocode/compare/v0.1.15...v0.1.16
-[0.1.15]: https://github.com/hardbeat920/monocode/compare/v0.1.14...v0.1.15
-[0.1.14]: https://github.com/hardbeat920/monocode/compare/v0.1.13...v0.1.14
-[0.1.13]: https://github.com/hardbeat920/monocode/compare/v0.1.12...v0.1.13
-[0.1.12]: https://github.com/hardbeat920/monocode/compare/v0.1.11...v0.1.12
-[0.1.11]: https://github.com/hardbeat920/monocode/compare/v0.1.10...v0.1.11
-[0.1.10]: https://github.com/hardbeat920/monocode/compare/v0.1.9...v0.1.10
-[0.1.9]: https://github.com/hardbeat920/monocode/compare/v0.1.8...v0.1.9
-[0.1.8]: https://github.com/hardbeat920/monocode/compare/v0.1.7...v0.1.8
-[0.1.7]: https://github.com/hardbeat920/monocode/compare/v0.1.6...v0.1.7
-[0.1.6]: https://github.com/hardbeat920/monocode/compare/v0.1.5...v0.1.6
-[0.1.5]: https://github.com/hardbeat920/monocode/compare/v0.1.4...v0.1.5
-[0.1.4]: https://github.com/hardbeat920/monocode/compare/v0.1.3...v0.1.4
-[0.1.3]: https://github.com/hardbeat920/monocode/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/hardbeat920/monocode/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/hardbeat920/monocode/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/hardbeat920/monocode/releases/tag/v0.1.0

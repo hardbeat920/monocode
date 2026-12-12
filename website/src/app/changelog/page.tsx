@@ -19,13 +19,13 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.1.6 — Android Branding, UI Polish & Closed-Source Portal",
+    version: "v0.1.6 — Android Branding, What's New Redesign & Portal Polish",
     tag: "Latest",
     date: "2026-12-12",
     highlights: [
-      "Refreshed Android launcher icons across clean builds and added the PulseCode icon badge and wordmark across Android Home, Drawer, Sidebar, Connect, and Settings screens.",
-      "Upgraded the in-app What's New dialog with crisp dark-mode contrast, cleaner version-comparison cards, and user-facing release notes free of internal filenames.",
-      "Routed all desktop QR/APK links, Help links, updater portal hints, docs, and downloads cleanly through https://pulsecode-one.vercel.app with zero repository URL exposure.",
+      "Refreshed Android launcher icons and added the PulseCode icon badge and wordmark across Android Home, Drawer, Sidebar, Connect, and Settings screens.",
+      "Upgraded the in-app What's New dialog with crisp dark-mode contrast, cleaner version-comparison cards, and clearer, more readable release notes.",
+      "Unified desktop QR/APK downloads, Help links, and app update redirects seamlessly through https://pulsecode-one.vercel.app.",
     ],
     links: [
       {
@@ -44,7 +44,7 @@ const RELEASES: Release[] = [
     date: "2026-12-12",
     highlights: [
       "Expanded Agent CLI & ACP harness coverage across 26+ coding agents including Gemini CLI, GitHub Copilot, Aider, Goose, Qwen Code, Amp, Cline, Kiro, Roo Code, Crush, Mistral Vibe, Kimi, Junie, Auggie, Qoder, Hermes Agent, and Devin.",
-      "Hardened closed-source distribution channels via pulsecode-one.vercel.app, refreshed PulseCode Android companion branding, and enforced release signing & verification gates.",
+      "Unified downloads via pulsecode-one.vercel.app, refreshed PulseCode Android companion branding, and added signed release verification.",
     ],
   },
   {
@@ -103,7 +103,7 @@ const RELEASES: Release[] = [
     ],
   },
   {
-    version: "v0.16.0 — Upstream MonoCode Legacy Base (iPhone Beta & Sidebar)",
+    version: "v0.16.0 — Legacy Foundation (iPhone Beta & Sidebar)",
     tag: "Legacy",
     date: "2026-10-19",
     highlights: [
@@ -118,8 +118,8 @@ const RELEASES: Release[] = [
     date: "Pre-release",
     highlights: [
       "Experimental Rust + GPUI native preview builds; macOS is the primary verified preview target, while Linux and Windows packages still need broader runtime testing.",
-      "React/Tauri remains the production app. The native preview uses the existing MonoCode database and stores its own preferences separately.",
-      "Eleven providers have discovery, model selection, and native transports in source; live coverage varies by provider and platform — see the preview limitations.",
+      "React/Tauri remains the production app. The native preview uses the unified workspace database and stores its own preferences separately.",
+      "Core providers have discovery, model selection, and native transports in source; live coverage varies by provider and platform during experimental preview.",
     ],
   },
 ];

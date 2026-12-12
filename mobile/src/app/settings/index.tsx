@@ -200,11 +200,11 @@ export default function SettingsScreen() {
           <View style={styles.card}>
             <SettingsRow
               icon="chat"
-              label="Monos only"
+              label="Pulses only"
               onPress={() => changeLayout(!(picked ?? monoOnly))}
               accessory={
                 <Switch
-                  accessibilityLabel="Monos only"
+                  accessibilityLabel="Pulses only"
                   value={picked ?? monoOnly}
                   onValueChange={changeLayout}
                   trackColor={{ true: colors.accent }}
@@ -213,7 +213,7 @@ export default function SettingsScreen() {
             />
           </View>
           <Text style={styles.note}>
-            A list of your Monos and their chats, with no sidebar or projects.
+            A list of your Pulses and their chats, with no sidebar or projects.
           </Text>
         </>
       ) : null}
@@ -222,7 +222,7 @@ export default function SettingsScreen() {
       <View style={styles.card}>
         <SettingsRow
           icon="folder"
-          label={MONOS_ENABLED ? "Projects and monos" : "Projects"}
+          label={MONOS_ENABLED ? "Projects and pulses" : "Projects"}
           value={String(
             (selected?.projectIds.length ?? 0) +
               (MONOS_ENABLED ? (selected?.monoIds.length ?? 0) : 0),

@@ -3,7 +3,7 @@ import { IBM_Plex_Sans, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { SiteBackground } from "@/components/SiteBackground";
 import { SiteLoader } from "@/components/SiteLoader";
-import { PROVIDER_LABELS } from "@/lib/site";
+import { PROVIDER_LABELS, WEBSITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const providerList = new Intl.ListFormat("en", {
@@ -33,6 +33,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(WEBSITE_URL),
   title: "PulseCode — A GUI for Your Coding Agents",
   description: `Run ${providerList.format([...PROVIDER_LABELS])} side by side (plus custom ACP/CLI agents), with voice dictation, effort control, and live UI preview. Built with a Rust daemon, Git worktree hooks, experimental SSH remote hosts, E2EE web pairing, Android APK companion, and direct QUIC/mTLS phone pairing.`,
   keywords: [
@@ -49,12 +50,21 @@ export const metadata: Metadata = {
     description:
       "Multi-agent tabs, parallel Git worktrees, experimental SSH remote hosts, an E2EE web companion, and Android + iPhone pairing over QUIC/mTLS. Zero token markup.",
     type: "website",
+    images: [
+      {
+        url: "/images/pulsecode-workspace.jpg",
+        width: 1680,
+        height: 1050,
+        alt: "PulseCode multi-agent workspace",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "PulseCode — A GUI for Your Coding Agents",
     description:
       "Run 26+ coding agents side by side with parallel Git worktrees, experimental SSH remote mode, an E2EE web relay, and Android + iPhone companion pairing.",
+    images: ["/images/pulsecode-workspace.jpg"],
   },
 };
 

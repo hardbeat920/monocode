@@ -232,7 +232,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
         .catch(() => undefined);
       return;
     }
-    void handleRequest(live, id, method, params);
+    void handleRequest(live, id, method, params).catch(() => undefined);
   };
 
   // ensureLive runs once per session, so these handlers outlive the turn that
@@ -525,7 +525,9 @@ async function handlePermission(live: Live, id: number, params: unknown) {
       )
     : (autoPermissionOption(live.runtimeMode, request.optionIds) ??
       permissionOptionId("allow", request.optionIds));
-  await live.acp.respond(id, {
-    outcome: { outcome: "selected", optionId },
-  });
+  await live.acp
+    .respond(id, {
+      outcome: { outcome: "selected", optionId },
+    })
+    .catch(() => undefined);
 }

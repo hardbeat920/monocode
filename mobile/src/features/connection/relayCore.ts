@@ -44,10 +44,12 @@ export interface RelayCryptoBackend {
   ): Promise<string>;
 }
 
+const MAX_REPLAY_SENDERS = 256;
+
 export class RelayReplayGuard {
   private readonly lastSeq = new Map<string, number>();
 
-  checkAndRecord(senderId: string, seq: number): void {
+  check(senderId: string, seq: number): void {
     if (!Number.isInteger(seq) || seq < 1) {
       throw new Error(`Invalid relay envelope seq: ${seq}`);
     }
@@ -55,7 +57,21 @@ export class RelayReplayGuard {
     if (prev !== undefined && seq <= prev) {
       throw new Error(`Replayed or out-of-order relay envelope seq ${seq} <= ${prev} for ${senderId}`);
     }
+  }
+
+  record(senderId: string, seq: number): void {
+    if (!this.lastSeq.has(senderId) && this.lastSeq.size >= MAX_REPLAY_SENDERS) {
+      const oldest = this.lastSeq.keys().next().value;
+      if (oldest !== undefined) {
+        this.lastSeq.delete(oldest);
+      }
+    }
     this.lastSeq.set(senderId, seq);
+  }
+
+  checkAndRecord(senderId: string, seq: number): void {
+    this.check(senderId, seq);
+    this.record(senderId, seq);
   }
 
   reset(): void {
@@ -295,7 +311,7 @@ export class RelaySession {
   private async handleEnvelope(envelope: RelayEnvelope): Promise<void> {
     if (envelope.roomId !== this.config.room) return;
     try {
-      this.replayGuard.checkAndRecord(envelope.senderId, envelope.seq);
+      this.replayGuard.check(envelope.senderId, envelope.seq);
     } catch {
       return;
     }
@@ -316,6 +332,7 @@ export class RelaySession {
       }
     }
     if (plaintext === null) return;
+    this.replayGuard.record(envelope.senderId, envelope.seq);
 
     let payload: {
       id?: string;

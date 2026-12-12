@@ -9,6 +9,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { SITE_VERSION, WEBSITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Docs — PulseCode",
@@ -58,8 +59,9 @@ monocode-daemon --service --bind 127.0.0.1 --port 8787`,
     Icon: Terminal,
     summary:
       "Experimental: run agent sessions on another machine over SSH. The remote host owns the provider processes and session database - closing the desktop or losing the SSH tunnel does not stop a host session.",
-    code: `# Settings → Connections → Add machine (automatic path, packaged hosts only — see notes)
-# Manual / development host (docs/remote-access.md):
+    code: `# Settings → Connections → Add machine (when a packaged host archive is published)
+# Manual / development host:
+# On the remote machine (Node.js 24+), build & launch the companion host daemon:
 npm ci
 npm run host:build
 node build/host/monocode-host.mjs start
@@ -70,8 +72,8 @@ ssh -N -L 3774:127.0.0.1:3774 user@your-host
 # Settings → Connections → Connect to an existing host by URL:
 # http://127.0.0.1:3774  + the device token printed by pair`,
     notes: [
-      "Automatic path (requires a packaged host archive + .sha256 for the exact desktop version and remote architecture; packaged hosts ship from release v0.5.0 onward): Add machine downloads the matching host package, verifies its checksum, installs a background service, pairs this desktop, and opens a private SSH forward on a temporary loopback port. The current v0.1.4 release publishes no packaged host archives, so use the manual setup below instead.",
-      "Manual setup (docs/remote-access.md:42-69): on the host, use Node.js 24 or newer, run npm ci and npm run host:build from a PulseCode checkout, then start the host and pair (the commands above). pair prints a device ID and token — create a separate credential per desktop; tokens grant control of the host as its OS user.",
+      `Automatic provisioning requires a packaged host archive and SHA-256 manifest for the remote architecture. In v${SITE_VERSION}, connect using manual SSH forwarding below unless a packaged host archive is provided.`,
+      "On the remote machine, use Node.js 24 or newer to build and start the host runtime, then run pair to print a device ID and token (create a separate credential per desktop; tokens grant control of the host as its OS user).",
       "Then open the SSH tunnel from your laptop (ssh -N -L 3774:127.0.0.1:3774 user@your-host) and, in Settings → Connections → Connect to an existing host by URL, enter http://127.0.0.1:3774 and the device token. The host binds only to 127.0.0.1:3774.",
       "Not available in remote projects yet: @ file mentions, operator mode, terminals, worktree deletion, and skills or slash commands other than /plan and /compact.",
     ],
@@ -85,9 +87,9 @@ ssh -N -L 3774:127.0.0.1:3774 user@your-host
     code: `# Start the standalone zero-knowledge WebSocket relay
 monocode-daemon relay --bind 127.0.0.1:8787`,
     notes: [
-      "Both endpoints derive the session key from the pairing secret with HKDF-SHA256 (info monocode-relay-e2ee-v1) and encrypt with AES-256-GCM — matching Web Crypto SubtleCrypto and native RelayCrypto.",
-      "The companion client (src/platform/daemon/relayClient.ts) and mobile Android APK / iOS app connect seamlessly over direct QUIC/mTLS or the E2EE relay.",
-      "Grab the latest Android APK directly from the Download selector at https://pulsecode-one.vercel.app/#download or scan the QR code inside Desktop Settings → Phones.",
+      "Both endpoints derive the session key from the pairing secret with HKDF-SHA256 and encrypt every frame end-to-end with AES-256-GCM before crossing the relay.",
+      "The browser Web Companion, Android APK, and iPhone app connect seamlessly over direct QUIC/mTLS LAN or the E2EE relay.",
+      `Grab the latest Android APK directly from the Download selector at ${WEBSITE_URL}/#download or scan the QR code inside Desktop Settings → Connections (Your phones).`,
     ],
   },
   {
@@ -103,8 +105,8 @@ monocode-daemon relay --bind 127.0.0.1:8787`,
 }`,
     notes: [
       "Budget caps shown at their defaults: maxTurns 24, timeoutSecs 900, maxTokens 500000.",
-      "Queued tasks record an isolateCredentials flag (default on). The flag is recorded only and is not yet enforced — no env-removal call sites use it, so worker environments are not stripped of credentials.",
-      "Live status updates stream over orchestrator.taskUpdated notifications.",
+      "Spawned Pulse workers run with credential stripping (isolateCredentials) and a scoped worker token limited to coordination RPCs.",
+      "Live status updates stream in real time as each worker advances or requests input.",
     ],
   },
   {

@@ -302,13 +302,17 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
     if (live.planning) {
       const readOnly = request.kind === "read" || request.kind === "search";
       const optionId = permissionOptionId(readOnly ? "allow" : "deny", request.optionIds);
-      await live.acp.respond(id, { outcome: { outcome: "selected", optionId } });
+      await live.acp
+        .respond(id, { outcome: { outcome: "selected", optionId } })
+        .catch(() => undefined);
       return;
     }
 
     const auto = pickAutoOption(live.runtimeMode, request.kind, request.optionIds);
     if (auto) {
-      await live.acp.respond(id, { outcome: { outcome: "selected", optionId: auto } });
+      await live.acp
+        .respond(id, { outcome: { outcome: "selected", optionId: auto } })
+        .catch(() => undefined);
       return;
     }
 
@@ -327,12 +331,14 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
     live.approvals.delete(id);
     live.onEvent({ type: "approval.resolved", requestId: id, decision });
 
-    await live.acp.respond(id, {
-      outcome: {
-        outcome: "selected",
-        optionId: permissionOptionId(decision, request.optionIds),
-      },
-    });
+    await live.acp
+      .respond(id, {
+        outcome: {
+          outcome: "selected",
+          optionId: permissionOptionId(decision, request.optionIds),
+        },
+      })
+      .catch(() => undefined);
   };
 
   const ensureLive = async (
@@ -398,7 +404,7 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
         return;
       }
       if (method === "session/request_permission") {
-        void handlePermission(live, id, params);
+        void handlePermission(live, id, params).catch(() => undefined);
         return;
       }
       void acp
@@ -414,6 +420,11 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
       input.sessionId,
       (line) => acp.pushLine(line),
       (code) => {
+        const live = liveRef.current;
+        if (live) {
+          live.cancelled = true;
+          resolveApprovals(live);
+        }
         const tail = stderrLines.slice(-4).join("\n").trim();
         acp.close(new Error(tail || `${launch.title} exited (${code ?? "unknown"})`));
         liveByThread.delete(input.sessionId);
@@ -680,9 +691,15 @@ export function createAcpHarnessAdapter(config: AcpHarnessConfig): HarnessAdapte
               cwd: input.cwd,
             })
           : [...config.acpArgs, promptText];
-        if (config.id === "aider" && input.attachments?.length) {
-          for (const att of input.attachments) {
-            if (att.path) args.push("--file", att.path);
+        if (config.id === "aider") {
+          const modelId = nativeModelId(input.model).trim();
+          if (modelId && modelId !== "default") {
+            args.push("--model", modelId);
+          }
+          if (input.attachments?.length) {
+            for (const att of input.attachments) {
+              if (att.path) args.push("--file", att.path);
+            }
           }
         }
         await runGenericCliTurn({

@@ -7,10 +7,12 @@
 const RELAY_HKDF_INFO = new TextEncoder().encode("monocode-relay-e2ee-v1");
 const RELAY_ENVELOPE_VERSION = 1;
 
+const MAX_REPLAY_SENDERS = 256;
+
 export class RelayReplayGuard {
   private lastSeq = new Map<string, number>();
 
-  checkAndRecord(senderId: string, seq: number): void {
+  check(senderId: string, seq: number): void {
     if (!Number.isInteger(seq) || seq <= 0) {
       throw new Error(`Invalid relay envelope seq: ${seq}`);
     }
@@ -20,7 +22,21 @@ export class RelayReplayGuard {
         `Replayed or out-of-order relay seq ${seq} <= ${prev} for ${senderId}`,
       );
     }
+  }
+
+  record(senderId: string, seq: number): void {
+    if (!this.lastSeq.has(senderId) && this.lastSeq.size >= MAX_REPLAY_SENDERS) {
+      const oldest = this.lastSeq.keys().next().value;
+      if (oldest !== undefined) {
+        this.lastSeq.delete(oldest);
+      }
+    }
     this.lastSeq.set(senderId, seq);
+  }
+
+  checkAndRecord(senderId: string, seq: number): void {
+    this.check(senderId, seq);
+    this.record(senderId, seq);
   }
 
   reset(): void {
@@ -308,12 +324,16 @@ export class CompanionRelayClient {
           const wire = JSON.parse(String(event.data)) as RelayWireMessage;
           if (wire.type !== "envelope" || !wire.envelope) return;
           if (wire.envelope.roomId !== this.roomId) return;
-          this.replayGuard.checkAndRecord(
+          this.replayGuard.check(
             wire.envelope.senderId,
             wire.envelope.seq,
           );
           const key = await this.keyPromise;
           const plain = await decryptRelayEnvelope(key, wire.envelope);
+          this.replayGuard.record(
+            wire.envelope.senderId,
+            wire.envelope.seq,
+          );
           const rpc = JSON.parse(plain) as {
             id?: number;
             method?: string;

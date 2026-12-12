@@ -82,13 +82,13 @@ impl Job {
         })
     }
     pub fn view(&self) -> JobView {
-        self.inner.lock().unwrap().view.clone()
+        lock_unpoisoned(&self.inner).view.clone()
     }
     pub fn message(&self, text: &str) {
-        self.inner.lock().unwrap().view.message = text.into();
+        lock_unpoisoned(&self.inner).view.message = text.into();
     }
     pub fn complete(&self, action: impl FnOnce() -> Result<crate::remote::Machine, String>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock_unpoisoned(&self.inner);
         let result = if self.cancelled.load(Ordering::Relaxed) {
             Err("Connection cancelled".into())
         } else {
@@ -106,7 +106,7 @@ impl Job {
         }
     }
     pub fn cancel(&self) {
-        let inner = self.inner.lock().unwrap();
+        let inner = lock_unpoisoned(&self.inner);
         if !inner.view.done {
             self.cancelled.store(true, Ordering::Relaxed);
         }
@@ -131,7 +131,7 @@ impl Job {
     fn prompt(&self, message: String, confirm: bool) -> Option<String> {
         let deadline = Instant::now() + Duration::from_secs(120);
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_unpoisoned(&self.inner);
             inner.answer = None;
             inner.view.prompt = Some(Prompt {
                 id: uuid::Uuid::new_v4().to_string(),
@@ -140,7 +140,7 @@ impl Job {
             });
         }
         loop {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_unpoisoned(&self.inner);
             if self.cancelled.load(Ordering::Relaxed)
                 || Instant::now() >= deadline
                 || inner.view.done
@@ -375,10 +375,43 @@ fn run_remote_command(
     if !result? {
         return Err(format!(
             "SSH setup failed: {}",
-            errors.trim().chars().take(4000).collect::<String>()
+            sanitize_ssh_errors(&errors)
         ));
     }
     Ok(output)
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn replace_release_urls(input: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut slice = input;
+    while let Some(idx) = slice.find(prefix) {
+        out.push_str(&slice[..idx]);
+        out.push_str("https://pulsecode-one.vercel.app/#download");
+        let after = &slice[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ')' | ']' | '>'))
+            .unwrap_or(after.len());
+        slice = &after[end..];
+    }
+    out.push_str(slice);
+    out
+}
+
+fn sanitize_ssh_errors(raw: &str) -> String {
+    let step1 = replace_release_urls(raw, "https://github.com/Xenonesis/monocode/releases/");
+    let step2 = replace_release_urls(&step1, "http://github.com/Xenonesis/monocode/releases/");
+    let cleaned = step2
+        .replace(
+            "https://github.com/Xenonesis/monocode",
+            "https://pulsecode-one.vercel.app",
+        )
+        .replace("github.com/Xenonesis/monocode", "pulsecode-one.vercel.app")
+        .replace("Xenonesis/monocode", "PulseCode");
+    cleaned.trim().chars().take(4000).collect()
 }
 
 pub fn shell_quote(value: &str) -> String {
@@ -490,7 +523,7 @@ impl Tunnel {
                 if count == 0 {
                     break;
                 }
-                let mut errors = errors.lock().unwrap();
+                let mut errors = lock_unpoisoned(&errors);
                 if errors.len() < 8192 {
                     errors.push_str(&String::from_utf8_lossy(&buffer[..count]));
                 }
@@ -509,7 +542,7 @@ impl Tunnel {
             if !tunnel.alive() {
                 return Err(format!(
                     "SSH connection failed: {}. Open Settings → Connections and reconnect to check access.",
-                    tunnel.stderr.lock().unwrap().trim()
+                    lock_unpoisoned(&tunnel.stderr).trim()
                 ));
             }
             if TcpStream::connect_timeout(
@@ -911,5 +944,13 @@ mod tests {
         job.answer(&prompt.id, "yes".into()).unwrap();
         assert_eq!(thread.join().unwrap(), Some("yes".into()));
         assert!(job.answer(&prompt.id, "yes".into()).is_err());
+    }
+    #[test]
+    fn ssh_errors_sanitize_release_urls_without_dead_paths() {
+        let raw = "Download failed from 'https://github.com/Xenonesis/monocode/releases/download/v0.1.6/monocode-host-win32-x64.zip' on Xenonesis/monocode";
+        let clean = sanitize_ssh_errors(raw);
+        assert!(!clean.contains("Xenonesis/monocode"));
+        assert!(!clean.contains("/releases/download/"));
+        assert!(clean.contains("https://pulsecode-one.vercel.app/#download"));
     }
 }

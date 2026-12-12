@@ -285,7 +285,7 @@ export function ProjectScreen({
   );
   const menuButton = (
     <ProjectHeaderButton
-      label={unread ? "Projects and monos, new replies" : "Projects and monos"}
+      label={unread ? "Projects and pulses, new replies" : "Projects and pulses"}
       onPress={drawer.open}
     >
       {/* The drawer's button, as on every screen it opens from. */}

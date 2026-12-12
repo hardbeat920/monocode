@@ -322,6 +322,146 @@ pub struct HookExecutionResult {
     pub ok: bool,
 }
 
+/// Resolves and verifies trust for a worktree hook command using `conn`.
+pub fn resolve_trusted_hook_command(
+    conn: &Connection,
+    repo_root: &Path,
+    repo_root_display: String,
+    repo_key: &str,
+    phase: HookPhase,
+) -> Result<String, String> {
+    let hooks = discover_hooks_for_repo(repo_root, repo_root_display, repo_key, conn)?
+        .ok_or_else(|| "No worktree hooks found in this repository".to_string())?;
+    if let Some(err) = hooks.config_error {
+        return Err(err);
+    }
+    if !hooks.trusted {
+        return Err("Worktree hooks are not trusted for this repository".to_string());
+    }
+    match phase {
+        HookPhase::Setup => hooks.setup_command,
+        HookPhase::Teardown => hooks.teardown_command,
+        HookPhase::PreTurn => hooks.pre_turn_command,
+        HookPhase::PostTurn => hooks.post_turn_command,
+    }
+    .ok_or_else(|| "No command configured for requested worktree hook phase".to_string())
+}
+
+const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Executes an already-trusted worktree hook command without holding any database lock.
+pub fn execute_hook_command(
+    repo_root: &Path,
+    worktree_root: Option<&Path>,
+    phase: HookPhase,
+    command: String,
+) -> Result<HookExecutionResult, String> {
+    let cwd = worktree_root.unwrap_or(repo_root);
+    let trimmed = command.trim();
+    let mut cmd = if cfg!(windows) {
+        if trimmed.eq_ignore_ascii_case(WIN_SETUP_PATH)
+            || trimmed.eq_ignore_ascii_case(WIN_TEARDOWN_PATH)
+        {
+            let script = repo_root.join(trimmed);
+            let mut c = std::process::Command::new("powershell.exe");
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script);
+            c
+        } else if trimmed.eq_ignore_ascii_case(UNIX_SETUP_PATH)
+            || trimmed.eq_ignore_ascii_case(UNIX_TEARDOWN_PATH)
+        {
+            let script = repo_root.join(trimmed);
+            let mut c = std::process::Command::new("sh");
+            c.arg(script);
+            c
+        } else {
+            let mut c = std::process::Command::new("powershell.exe");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", trimmed]);
+            c
+        }
+    } else if trimmed == UNIX_SETUP_PATH || trimmed == UNIX_TEARDOWN_PATH {
+        let script = repo_root.join(trimmed);
+        let mut c = std::process::Command::new("sh");
+        c.arg(script);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", trimmed]);
+        c
+    };
+
+    cmd.current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    crate::process::isolate(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to execute worktree hook command: {e}"))?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+        }
+        buf
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+        }
+        buf
+    });
+
+    let started = std::time::Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if started.elapsed() >= HOOK_TIMEOUT {
+                    timed_out = true;
+                    crate::process::terminate(&mut child);
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(err) => {
+                crate::process::terminate(&mut child);
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(format!("Failed waiting for worktree hook command: {err}"));
+            }
+        }
+    };
+
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    if timed_out {
+        return Err("Worktree hook command timed out after 120s".to_string());
+    }
+    let exit_code = status.and_then(|s| s.code());
+    let ok = status.is_some_and(|s| s.success());
+
+    Ok(HookExecutionResult {
+        phase,
+        command,
+        exit_code,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        ok,
+    })
+}
+
 /// Executes a trusted setup or teardown hook command in `worktree_root` (or `repo_root`).
 pub fn run_trusted_hook(
     conn: &Connection,
@@ -331,44 +471,9 @@ pub fn run_trusted_hook(
     worktree_root: Option<&Path>,
     phase: HookPhase,
 ) -> Result<HookExecutionResult, String> {
-    let hooks = discover_hooks_for_repo(repo_root, repo_root_display, repo_key, conn)?
-        .ok_or_else(|| "No worktree hooks found in this repository".to_string())?;
-    if let Some(err) = hooks.config_error {
-        return Err(err);
-    }
-    if !hooks.trusted {
-        return Err("Worktree hooks are not trusted for this repository".to_string());
-    }
-    let command = match phase {
-        HookPhase::Setup => hooks.setup_command,
-        HookPhase::Teardown => hooks.teardown_command,
-        HookPhase::PreTurn => hooks.pre_turn_command,
-        HookPhase::PostTurn => hooks.post_turn_command,
-    }
-    .ok_or_else(|| "No command configured for requested worktree hook phase".to_string())?;
-
-    let cwd = worktree_root.unwrap_or(repo_root);
-    let output = if cfg!(windows) {
-        std::process::Command::new("cmd")
-            .args(["/C", &command])
-            .current_dir(cwd)
-            .output()
-    } else {
-        std::process::Command::new("sh")
-            .args(["-c", &command])
-            .current_dir(cwd)
-            .output()
-    }
-    .map_err(|e| format!("Failed to execute worktree hook command: {e}"))?;
-
-    Ok(HookExecutionResult {
-        phase,
-        command,
-        exit_code: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        ok: output.status.success(),
-    })
+    let command =
+        resolve_trusted_hook_command(conn, repo_root, repo_root_display, repo_key, phase)?;
+    execute_hook_command(repo_root, worktree_root, phase, command)
 }
 
 #[cfg(test)]

@@ -31,6 +31,8 @@ impl Default for ReplayGuard {
     }
 }
 
+const MAX_REPLAY_SENDERS: usize = 256;
+
 impl ReplayGuard {
     pub fn new() -> Self {
         Self {
@@ -38,7 +40,7 @@ impl ReplayGuard {
         }
     }
 
-    pub fn check_and_record(&mut self, sender_id: &str, seq: u64) -> Result<(), String> {
+    pub fn check(&self, sender_id: &str, seq: u64) -> Result<(), String> {
         if seq == 0 {
             return Err("Envelope sequence number must be >= 1".to_string());
         }
@@ -49,7 +51,27 @@ impl ReplayGuard {
                 ));
             }
         }
+        Ok(())
+    }
+
+    pub fn record(&mut self, sender_id: &str, seq: u64) {
+        if !self.last_seq.contains_key(sender_id) && self.last_seq.len() >= MAX_REPLAY_SENDERS {
+            // Evict an entry with the smallest last_seq when a bounded sender table fills.
+            if let Some(evict_key) = self
+                .last_seq
+                .iter()
+                .min_by_key(|(_, v)| *v)
+                .map(|(k, _)| k.clone())
+            {
+                self.last_seq.remove(&evict_key);
+            }
+        }
         self.last_seq.insert(sender_id.to_string(), seq);
+    }
+
+    pub fn check_and_record(&mut self, sender_id: &str, seq: u64) -> Result<(), String> {
+        self.check(sender_id, seq)?;
+        self.record(sender_id, seq);
         Ok(())
     }
 
@@ -226,6 +248,9 @@ mod tests {
     fn replay_guard_rejects_zero_replays_and_stale_sequences() {
         let mut guard = ReplayGuard::new();
         assert!(guard.check_and_record("peer-1", 0).is_err());
+        assert!(guard.check("peer-1", 1).is_ok());
+        // Read-only check must not poison sequence state before auth succeeds.
+        assert!(guard.check("peer-1", u64::MAX).is_ok());
         assert!(guard.check_and_record("peer-1", 1).is_ok());
         assert!(guard.check_and_record("peer-1", 1).is_err());
         assert!(guard.check_and_record("peer-1", 5).is_ok());

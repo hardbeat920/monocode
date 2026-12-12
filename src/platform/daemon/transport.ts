@@ -108,7 +108,7 @@ export function requireDaemonClient(): DaemonRpcTransport {
   const client = getActiveDaemonClient();
   if (!client) {
     throw new Error(
-      "Daemon transport is not configured. Connect to monocode-daemon or an E2EE relay first.",
+      "Daemon transport is not configured. Connect to PulseCode daemon or an E2EE relay first.",
     );
   }
   return client;

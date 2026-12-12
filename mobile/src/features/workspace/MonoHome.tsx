@@ -283,7 +283,7 @@ export function MonoHome() {
                   ? () => (
                       <CircleButton
                         icon="add"
-                        label="New Mono"
+                        label="New Pulse"
                         onPress={() => router.push("/mono-new")}
                         size={38}
                       />
@@ -311,7 +311,7 @@ export function MonoHome() {
             <Stack.Toolbar placement="right">
               <Stack.Toolbar.Button
                 icon="plus"
-                accessibilityLabel="New Mono"
+                accessibilityLabel="New Pulse"
                 onPress={() => router.push("/mono-new")}
               />
             </Stack.Toolbar>

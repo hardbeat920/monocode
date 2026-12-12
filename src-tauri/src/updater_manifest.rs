@@ -37,13 +37,22 @@ pub fn public_android_download_url(raw_url: &str) -> String {
     trimmed.to_string()
 }
 
+fn is_valid_https_url(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|parsed| {
+        parsed.scheme() == "https"
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.host_str().is_some_and(|host| !host.is_empty())
+    })
+}
+
 /// Parses the optional `android` companion APK entry from Tauri's `latest.json`.
 pub fn parse_android_manifest(raw_json: &str) -> Option<AndroidManifestInfo> {
     let trimmed = raw_json.trim_start_matches('\u{feff}').trim();
     let root: Value = serde_json::from_str(trimmed).ok()?;
     let android = root.get("android")?.as_object()?;
     let url = android.get("url")?.as_str()?.trim();
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !is_valid_https_url(url) {
         return None;
     }
 
@@ -75,7 +84,7 @@ fn configured_updater_endpoint(app: &tauri::AppHandle) -> String {
         .and_then(|items| {
             items.iter().find_map(|item| {
                 let candidate = item.as_str()?.trim();
-                if candidate.starts_with("https://") || candidate.starts_with("http://") {
+                if is_valid_https_url(candidate) {
                     Some(candidate.to_string())
                 } else {
                     None

@@ -160,6 +160,12 @@ pub struct PulseSupervisor {
     active: Mutex<HashMap<String, ActivePulseHandle>>,
 }
 
+impl Drop for PulseSupervisor {
+    fn drop(&mut self) {
+        self.cancel_all();
+    }
+}
+
 impl PulseSupervisor {
     pub fn cancel_all(&self) {
         let mut guard = self.active.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1014,14 +1020,29 @@ async fn run_pulse_loop(
                 env.insert((*stripped).to_string(), String::new());
             }
         }
+        let connect_host = match state.config.bind.trim() {
+            "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
+            other => other,
+        };
+        let pulse_token = state.issue_pulse_token(&pulse_id);
+        struct PulseTokenGuard {
+            state: Arc<DaemonState>,
+            token: String,
+        }
+        impl Drop for PulseTokenGuard {
+            fn drop(&mut self) {
+                self.state.revoke_pulse_token(&self.token);
+            }
+        }
+        let _token_guard = PulseTokenGuard {
+            state: Arc::clone(&state),
+            token: pulse_token.clone(),
+        };
         env.insert(
             "PULSECODE_DAEMON_URL".to_string(),
-            format!("ws://{}:{}", state.config.bind, state.bound_port()),
+            format!("ws://{connect_host}:{}", state.bound_port()),
         );
-        env.insert(
-            "PULSECODE_DAEMON_TOKEN".to_string(),
-            state.config.auth_token.clone(),
-        );
+        env.insert("PULSECODE_DAEMON_TOKEN".to_string(), pulse_token);
         env.insert("PULSECODE_PULSE_ID".to_string(), pulse_id.clone());
 
         let (ctrl_tx, ctrl_rx) = std_mpsc::channel();
@@ -1054,11 +1075,34 @@ async fn run_pulse_loop(
         let turn_state = Arc::clone(&state);
         let turn_pulse_id = pulse_id.clone();
         let turn_cancel = Arc::clone(&cancel);
+        let timed_out = Arc::new(AtomicBool::new(false));
         let loop_detector = Arc::new(Mutex::new(LoopDetector::default()));
         let detector_ref = Arc::clone(&loop_detector);
         let text_acc = Arc::new(Mutex::new(String::new()));
         let text_ref = Arc::clone(&text_acc);
         let mut hit_guardrail = false;
+
+        let remaining_timeout_secs = timeout_secs.saturating_sub(started.elapsed().as_secs());
+        let timeout_cancel = Arc::clone(&turn_cancel);
+        let timeout_flag = Arc::clone(&timed_out);
+        let turn_done = Arc::new(AtomicBool::new(false));
+        let timer_done = Arc::clone(&turn_done);
+        let timeout_task = tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now()
+                + tokio::time::Duration::from_secs(remaining_timeout_secs.max(1));
+            loop {
+                if timer_done.load(Ordering::Relaxed) {
+                    return;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    timeout_flag.store(true, Ordering::Relaxed);
+                    timeout_cancel.store(true, Ordering::Relaxed);
+                    return;
+                }
+                tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
+            }
+        });
+
         let run_result = tokio::task::spawn_blocking(move || {
             let mut next_tokens = 0u64;
             let mut observed_sid: Option<String> = None;
@@ -1182,6 +1226,8 @@ async fn run_pulse_loop(
             (res, next_tokens, observed_sid)
         })
         .await;
+        turn_done.store(true, Ordering::Relaxed);
+        timeout_task.abort();
 
         let text_out = text_acc.lock().map(|s| s.clone()).unwrap_or_default();
         match run_result {
@@ -1237,10 +1283,18 @@ async fn run_pulse_loop(
                 tokens_used = tokens_used.saturating_add(delta_tokens);
                 if err != "Loop detected" {
                     if let Ok(conn) = state.conn.lock() {
-                        let target_status = if cancel.load(Ordering::Relaxed) {
+                        let is_timeout = timed_out.load(Ordering::Relaxed);
+                        let target_status = if is_timeout {
+                            PulseStatus::Failed
+                        } else if cancel.load(Ordering::Relaxed) {
                             PulseStatus::Cancelled
                         } else {
                             PulseStatus::Failed
+                        };
+                        let error_msg = if is_timeout {
+                            "Pulse execution timed out".to_string()
+                        } else {
+                            err
                         };
                         if let Ok(updated) = update_pulse_node(
                             &conn,
@@ -1249,7 +1303,7 @@ async fn run_pulse_loop(
                                 status: Some(target_status),
                                 turns_used: Some(turns_used),
                                 tokens_used: Some(tokens_used),
-                                error_text: Some(Some(err)),
+                                error_text: Some(Some(error_msg)),
                                 ..Default::default()
                             },
                         ) {

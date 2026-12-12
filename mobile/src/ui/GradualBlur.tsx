@@ -2,7 +2,7 @@ import MaskedView from "@react-native-masked-view/masked-view";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { memo } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 
 import { useScheme, withAlpha } from "./theme";
 
@@ -33,6 +33,25 @@ export const GradualBlur = memo(function GradualBlur({
   const fromTop = edge === "top";
   const tint = withAlpha(color, 0.5);
   const scheme = useScheme();
+
+  if (Platform.OS === "android") {
+    return (
+      <View
+        pointerEvents="none"
+        style={[styles.container, { height }, fromTop ? styles.top : styles.bottom]}
+      >
+        <LinearGradient
+          colors={
+            fromTop
+              ? [color, withAlpha(color, 0.94), "transparent"]
+              : ["transparent", withAlpha(color, 0.94), color]
+          }
+          locations={fromTop ? [0, 0.65, 1] : [0, 0.35, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
+    );
+  }
 
   return (
     <View

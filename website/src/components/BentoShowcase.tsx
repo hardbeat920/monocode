@@ -54,7 +54,7 @@ const BENTO_CARDS = [
     title: "Sub-Agent DAG Orchestrator",
     badge: "Budget Capped",
     description:
-      "Enqueue multi-step background agent plans with dependency DAGs, credential-isolation flag, and strict maxTurns, timeoutSecs, and maxTokens limits.",
+      "Enqueue multi-step background agent plans with dependency DAGs, credential isolation, scoped worker tokens, and strict maxTurns, timeoutSecs, and maxTokens limits.",
     Icon: Network,
     span: "lg:col-span-2",
     snippet: "orchestrator.enqueue(plan) · live status stream",

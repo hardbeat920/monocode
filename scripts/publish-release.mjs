@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Safe publish: verify locally -> draft release -> upload 4 assets -> verify remote -> publish.
 //   node scripts/publish-release.mjs X.Y.Z
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { artifactPaths, REPO, ROOT, verifyRelease } from "./push-gate.mjs";
 
 const version = process.argv[2];
@@ -14,10 +16,20 @@ const tag = `v${version}`;
 function gh(args, { allowFail = false } = {}) {
   const r = spawnSync("gh", args, { cwd: ROOT, encoding: "utf8" });
   if (r.status !== 0 && !allowFail) {
-    console.error(`gh ${args.join(" ")} failed:\n${r.stderr}`);
+    const detail = r.error?.message || r.stderr || "unknown error";
+    console.error(`gh ${args.join(" ")} failed:\n${detail}`);
     process.exit(1);
   }
   return r;
+}
+
+function sanitizedReleaseNotes(v) {
+  const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+  const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|$)`, "m").exec(
+    changelog,
+  );
+  return match?.[1]?.trim() || `PulseCode ${tag} release`;
 }
 
 const errors = verifyRelease(version, { requireClean: false });
@@ -28,25 +40,66 @@ if (errors.length) {
 
 const p = artifactPaths(version);
 const files = [p.exe, p.sig, p.apk, p.latest];
+const hostPkgDir = join(ROOT, "build", "host-packages");
+if (existsSync(hostPkgDir)) {
+  for (const name of readdirSync(hostPkgDir)) {
+    if (/\.(zip|tar\.gz|sha256)$/.test(name)) files.push(join(hostPkgDir, name));
+  }
+}
 
-if (gh(["release", "view", tag, "--repo", REPO], { allowFail: true }).status !== 0) {
-  gh(["release", "create", tag, "--repo", REPO, "--draft", "--title", `PulseCode ${tag}`, "--generate-notes"]);
+const existing = gh(["release", "view", tag, "--repo", REPO, "--json", "isDraft"], { allowFail: true });
+if (existing.status !== 0) {
+  gh([
+    "release",
+    "create",
+    tag,
+    "--repo",
+    REPO,
+    "--draft",
+    "--title",
+    `PulseCode ${tag}`,
+    "--notes",
+    sanitizedReleaseNotes(version),
+  ]);
+} else {
+  const meta = JSON.parse(existing.stdout);
+  if (meta.isDraft === false) {
+    console.error(`publish-release: release ${tag} is already published; refusing to overwrite.`);
+    process.exit(1);
+  }
 }
 gh(["release", "upload", tag, ...files, "--repo", REPO, "--clobber"]);
 
 const view = JSON.parse(gh(["release", "view", tag, "--repo", REPO, "--json", "assets"]).stdout);
-const names = new Set(view.assets.map((a) => a.name));
+const remoteByName = new Map(view.assets.map((a) => [a.name, a.size]));
 const expected = [
-  `PulseCode_${version}_x64-setup.exe`,
-  `PulseCode_${version}_x64-setup.exe.sig`,
-  `PulseCode-${version}-android.apk`,
-  "latest.json",
+  [`PulseCode_${version}_x64-setup.exe`, statSync(p.exe).size],
+  [`PulseCode_${version}_x64-setup.exe.sig`, statSync(p.sig).size],
+  [`PulseCode-${version}-android.apk`, statSync(p.apk).size],
+  ["latest.json", statSync(p.latest).size],
 ];
-const missing = expected.filter((n) => !names.has(n));
-if (missing.length) {
-  console.error(`publish-release: remote draft missing assets: ${missing.join(", ")}`);
+const problems = [];
+for (const [name, localSize] of expected) {
+  const remoteSize = remoteByName.get(name);
+  if (remoteSize === undefined) problems.push(`missing ${name}`);
+  else if (remoteSize !== localSize) problems.push(`size mismatch for ${name}: ${remoteSize} != ${localSize}`);
+}
+if (problems.length) {
+  console.error(`publish-release: remote draft asset check failed: ${problems.join(", ")}`);
   process.exit(1);
 }
 
 gh(["release", "edit", tag, "--repo", REPO, "--draft=false", "--latest"]);
+const feedRes = await fetch(`https://github.com/${REPO}/releases/latest/download/latest.json`, {
+  headers: { Accept: "application/json", "User-Agent": "PulseCode-Release" },
+});
+if (!feedRes.ok) {
+  console.error(`publish-release: post-publish feed returned HTTP ${feedRes.status}`);
+  process.exit(1);
+}
+const feedJson = JSON.parse((await feedRes.text()).replace(/^\uFEFF/, ""));
+if (feedJson.version !== version) {
+  console.error(`publish-release: post-publish latest.json version '${feedJson.version}' != '${version}'`);
+  process.exit(1);
+}
 console.error(`publish-release: ${tag} published`);

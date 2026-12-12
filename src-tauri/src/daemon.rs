@@ -40,7 +40,6 @@ enum DaemonBackend {
     Child(Child),
     InProcess {
         daemon: RunningDaemon,
-        web_server: Option<monocode_daemon::companion_router::CompanionWebHandle>,
         data_dir: PathBuf,
     },
 }
@@ -168,12 +167,21 @@ fn resolve_companion_dist() -> Option<PathBuf> {
         .find(|dir| dir.join("index.html").is_file())
 }
 
+fn read_web_companion_enabled(data_dir: &Path) -> bool {
+    std::fs::read_to_string(data_dir.join("mobile-access.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("webCompanionEnabled").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 fn spawn_external_daemon(
     bin: &Path,
     data_dir: &Path,
     service_mode: bool,
 ) -> Result<(Child, DaemonStatus), String> {
     let token = uuid::Uuid::new_v4().to_string();
+    let web_enabled = read_web_companion_enabled(data_dir);
     let mut cmd = Command::new(bin);
     cmd.arg("--data-dir")
         .arg(data_dir)
@@ -187,6 +195,9 @@ fn spawn_external_daemon(
             .arg(dist)
             .arg("--web-bind")
             .arg("0.0.0.0:0");
+        if !web_enabled {
+            cmd.arg("--no-web-autostart");
+        }
     }
     if service_mode {
         cmd.arg("--service");
@@ -202,26 +213,26 @@ fn spawn_external_daemon(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn monocode-daemon: {e}"))?;
+        .map_err(|e| format!("Failed to spawn PulseCode daemon: {e}"))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "monocode-daemon stdout unavailable".to_string())?;
+        .ok_or_else(|| "PulseCode daemon stdout unavailable".to_string())?;
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
     let n = reader
         .read_line(&mut line)
-        .map_err(|e| format!("Failed to read monocode-daemon ready line: {e}"))?;
+        .map_err(|e| format!("Failed to read PulseCode daemon ready line: {e}"))?;
     if n == 0 {
         let _ = child.kill();
-        return Err("monocode-daemon exited before becoming ready".into());
+        return Err("PulseCode daemon exited before becoming ready".into());
     }
     let ready: Value = serde_json::from_str(line.trim())
-        .map_err(|e| format!("Invalid monocode-daemon ready JSON: {e}"))?;
+        .map_err(|e| format!("Invalid PulseCode daemon ready JSON: {e}"))?;
     let ws_url = ready
         .get("url")
         .and_then(Value::as_str)
-        .ok_or_else(|| "Missing ws url in monocode-daemon ready output".to_string())?
+        .ok_or_else(|| "Missing ws url in PulseCode daemon ready output".to_string())?
         .to_string();
     let pid = ready
         .get("pid")
@@ -245,36 +256,21 @@ fn spawn_external_daemon(
 fn start_in_process_daemon(
     data_dir: &Path,
     service_mode: bool,
-) -> Result<
-    (
-        RunningDaemon,
-        Option<monocode_daemon::companion_router::CompanionWebHandle>,
-        DaemonStatus,
-    ),
-    String,
-> {
+) -> Result<(RunningDaemon, DaemonStatus), String> {
     let token = uuid::Uuid::new_v4().to_string();
     let companion_dist = resolve_companion_dist();
+    let web_auto_start = read_web_companion_enabled(data_dir);
     let config = DaemonConfig {
         data_dir: data_dir.to_path_buf(),
         auth_token: token.clone(),
         gui_pid: None,
         service_mode,
-        companion_dist: companion_dist.clone(),
+        companion_dist,
         web_bind: "0.0.0.0:0".to_string(),
+        web_auto_start,
         ..Default::default()
     };
     let state = Arc::new(DaemonState::open(config)?);
-    let web_server = companion_dist.and_then(|dist| {
-        tauri::async_runtime::block_on(
-            monocode_daemon::companion_router::start_companion_http_server(
-                dist,
-                "0.0.0.0:0",
-                Arc::clone(&state.companion),
-            ),
-        )
-        .ok()
-    });
     let running = tauri::async_runtime::block_on(start_daemon(state))?;
     let ws_url = running.ws_url();
     let pid = std::process::id();
@@ -290,7 +286,6 @@ fn start_in_process_daemon(
     );
     Ok((
         running,
-        web_server,
         DaemonStatus {
             connected: true,
             ws_url: Some(ws_url),
@@ -323,11 +318,10 @@ fn launch_for_dir(
         let (child, status) = spawn_external_daemon(&bin, data_dir, service_mode)?;
         return Ok((DaemonBackend::Child(child), status));
     }
-    let (daemon, web_server, status) = start_in_process_daemon(data_dir, service_mode)?;
+    let (daemon, status) = start_in_process_daemon(data_dir, service_mode)?;
     Ok((
         DaemonBackend::InProcess {
             daemon,
-            web_server,
             data_dir: data_dir.to_path_buf(),
         },
         status,
@@ -382,15 +376,8 @@ pub fn shutdown(app: &AppHandle) {
                 remove_daemon_lock(dir);
             }
         }
-        DaemonBackend::InProcess {
-            daemon,
-            web_server,
-            data_dir,
-        } => {
+        DaemonBackend::InProcess { daemon, data_dir } => {
             remove_daemon_lock(&data_dir);
-            if let Some(web) = web_server {
-                tauri::async_runtime::block_on(web.shutdown());
-            }
             tauri::async_runtime::block_on(daemon.shutdown());
         }
     }
@@ -440,15 +427,8 @@ pub fn daemon_stop(host: State<'_, DaemonHost>) -> Result<(), String> {
                 remove_daemon_lock(dir);
             }
         }
-        DaemonBackend::InProcess {
-            daemon,
-            web_server,
-            data_dir,
-        } => {
+        DaemonBackend::InProcess { daemon, data_dir } => {
             remove_daemon_lock(&data_dir);
-            if let Some(web) = web_server {
-                tauri::async_runtime::block_on(web.shutdown());
-            }
             tauri::async_runtime::block_on(daemon.shutdown());
         }
     }

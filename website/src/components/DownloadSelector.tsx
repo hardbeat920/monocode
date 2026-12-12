@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Check, Copy, Download, Laptop, Monitor, Smartphone, Terminal } from "lucide-react";
-import { downloadLabels, type LatestRelease } from "@/lib/release";
+import type { DownloadLabels } from "@/lib/release";
 
 type PlatformKey = "windows" | "android" | "macos" | "linux";
 
@@ -18,7 +18,7 @@ interface PlatformRelease {
 }
 
 
-const releasesFor = (labels: ReturnType<typeof downloadLabels>): Record<PlatformKey, PlatformRelease> => ({
+const releasesFor = (labels: DownloadLabels): Record<PlatformKey, PlatformRelease> => ({
   windows: {
     label: "Windows (x64)",
     subtitle: "NSIS Installer + Auto-Updater",
@@ -35,8 +35,8 @@ const releasesFor = (labels: ReturnType<typeof downloadLabels>): Record<Platform
     primaryLabel: labels.android,
     primaryUrl: "/api/download?platform=android",
     secondaryLabel: "Release Notes",
-    secondaryUrl: "/api/release-notes",
-    command: "monocode-daemon --service --companion-dist ./mobile/dist",
+    secondaryUrl: "/changelog",
+    command: "monocode-daemon --service --port 8787",
     notes:
       "Android 8.0+ (arm64-v8a / armeabi-v7a / x86_64) · Direct QUIC/mTLS LAN or zero-knowledge E2EE relay pairing",
   },
@@ -46,10 +46,10 @@ const releasesFor = (labels: ReturnType<typeof downloadLabels>): Record<Platform
     primaryLabel: labels.macos,
     primaryUrl: "/api/download?platform=macos",
     secondaryLabel: "Release Notes",
-    secondaryUrl: "/api/release-notes",
+    secondaryUrl: "/changelog",
     command: "monocode-daemon relay --bind 127.0.0.1:8787",
     notes:
-      "macOS 13+ · Prebuilt package downloads here when published; build info in Docs",
+      "macOS 13+ · Prebuilt package downloads will appear here once published",
   },
   linux: {
     label: "Linux (x86_64)",
@@ -57,18 +57,18 @@ const releasesFor = (labels: ReturnType<typeof downloadLabels>): Record<Platform
     primaryLabel: labels.linux,
     primaryUrl: "/api/download?platform=linux",
     secondaryLabel: "Release Notes",
-    secondaryUrl: "/api/release-notes",
+    secondaryUrl: "/changelog",
     command: "monocode-daemon --service --bind 127.0.0.1 --port 8787",
     notes:
-      "Ubuntu / Debian / Fedora · Package downloads appear here when published; Wayland & X11 supported",
+      "Ubuntu / Debian / Fedora · Package downloads will appear here once published; Wayland & X11 supported",
   },
 });
 
-export function DownloadSelector({ release }: { release: LatestRelease | null }) {
+export function DownloadSelector({ labels }: { labels: DownloadLabels }) {
   const [platform, setPlatform] = useState<PlatformKey>("windows");
   const [copied, setCopied] = useState(false);
-  const labels = downloadLabels(release);
   const releases = releasesFor(labels);
+  const activeAvailable = labels.available[platform];
 
 
   const active = releases[platform];
@@ -130,20 +130,26 @@ export function DownloadSelector({ release }: { release: LatestRelease | null })
           <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">{active.notes}</p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <a
-              href={active.primaryUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[var(--color-accent)] px-5 py-2.5 text-sm font-semibold text-[var(--color-on-accent)] transition-colors duration-200 hover:bg-[var(--color-accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>{active.primaryLabel}</span>
-            </a>
+            {activeAvailable ? (
+              <a
+                href={active.primaryUrl}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[var(--color-accent)] px-5 py-2.5 text-sm font-semibold text-[var(--color-on-accent)] transition-colors duration-200 hover:bg-[var(--color-accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>{active.primaryLabel}</span>
+              </a>
+            ) : (
+              <span
+                aria-disabled="true"
+                className="inline-flex min-h-[44px] cursor-not-allowed items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-primary)]/60 px-5 py-2.5 text-sm font-medium text-[var(--color-muted-foreground)]"
+              >
+                <Download className="h-4 w-4 opacity-60" aria-hidden="true" />
+                <span>{active.primaryLabel}</span>
+              </span>
+            )}
 
             <a
               href={active.secondaryUrl}
-              target={active.secondaryUrl.startsWith("/") ? undefined : "_blank"}
-              rel={active.secondaryUrl.startsWith("/") ? undefined : "noreferrer"}
               className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-primary)] px-4 py-2.5 text-sm font-medium text-[var(--color-foreground)] transition-colors duration-200 hover:border-[var(--color-muted-foreground)] hover:bg-[var(--color-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
             >
               <span>{active.secondaryLabel}</span>

@@ -20,6 +20,22 @@ pub struct VoiceDictationState {
 }
 
 #[cfg(target_os = "windows")]
+impl Drop for VoiceDictationState {
+    fn drop(&mut self) {
+        stop_active_child(self);
+    }
+}
+
+pub(crate) fn shutdown(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    if let Some(state) = app.try_state::<VoiceDictationState>() {
+        stop_active_child(&state);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+#[cfg(target_os = "windows")]
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum VoiceDictationEvent {
@@ -160,7 +176,7 @@ pub fn voice_dictation_start(
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW);
 
         if let Some(lang) = lang.filter(|s| !s.trim().is_empty()) {

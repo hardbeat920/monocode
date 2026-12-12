@@ -68,7 +68,7 @@ export async function connectRemoteDaemonFromTauri(params: {
 export async function connectDaemonFromTauri(): Promise<DaemonRpcClient> {
   const status = await getDaemonStatus();
   if (!status.connected || !status.wsUrl || !status.token) {
-    throw new Error("monocode-daemon is not running");
+    throw new Error("PulseCode daemon is not running");
   }
   const client = new DaemonRpcClient(status.wsUrl, status.token);
   await client.connect();

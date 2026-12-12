@@ -1,8 +1,7 @@
-use monocode_daemon::companion_router::start_companion_http_server;
 use monocode_daemon::relay_server::start_relay_server;
 use monocode_daemon::{
-    default_data_dir, remove_daemon_lock, start_daemon, write_daemon_lock, DaemonConfig,
-    DaemonLockInfo, DaemonState,
+    default_data_dir, remove_daemon_lock, start_daemon, write_daemon_lock, write_secret_file,
+    DaemonConfig, DaemonLockInfo, DaemonState,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -76,9 +75,12 @@ fn parse_args() -> Result<CliMode, String> {
             "--web-bind" => {
                 cfg.web_bind = args.next().ok_or("Missing value for --web-bind")?;
             }
+            "--no-web-autostart" => {
+                cfg.web_auto_start = false;
+            }
             "--help" | "-h" => {
                 println!(
-                    "monocode-daemon [--bind 127.0.0.1] [--port 0] [--data-dir PATH] [--token TOKEN] [--token-file PATH] [--gui-pid PID] [--service] [--companion-dist PATH] [--web-bind 127.0.0.1:0]"
+                    "monocode-daemon [--bind 127.0.0.1] [--port 0] [--data-dir PATH] [--token TOKEN] [--token-file PATH] [--gui-pid PID] [--service] [--companion-dist PATH] [--web-bind 127.0.0.1:0] [--no-web-autostart]"
                 );
                 std::process::exit(0);
             }
@@ -90,10 +92,7 @@ fn parse_args() -> Result<CliMode, String> {
         cfg.data_dir = default_data_dir();
     }
     if let Some(path) = token_file {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&path, &cfg.auth_token).map_err(|e| e.to_string())?;
+        write_secret_file(&path, cfg.auth_token.as_bytes())?;
     }
     Ok(CliMode::Daemon(cfg))
 }
@@ -136,8 +135,6 @@ async fn main() {
     let data_dir = config.data_dir.clone();
     let auth_token = config.auth_token.clone();
     let service_mode = config.service_mode;
-    let companion_dist = config.companion_dist.clone();
-    let web_bind = config.web_bind.clone();
 
     let state = match DaemonState::open(config) {
         Ok(s) => Arc::new(s),
@@ -146,18 +143,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-
-    let web_server = if let Some(dist) = companion_dist {
-        match start_companion_http_server(dist, &web_bind, Arc::clone(&state.companion)).await {
-            Ok(srv) => Some(srv),
-            Err(err) => {
-                eprintln!("monocode-daemon companion web server failed: {err}");
-                std::process::exit(1);
-            }
-        }
-    } else {
-        None
-    };
+    let state_ref = Arc::clone(&state);
 
     let daemon = match start_daemon(state).await {
         Ok(d) => d,
@@ -166,6 +152,14 @@ async fn main() {
             std::process::exit(1);
         }
     };
+
+    let web_info = state_ref.companion.web_info();
+    let web_url = if web_info.enabled && web_info.port > 0 {
+        Some(format!("http://{}:{}/", web_info.bind, web_info.port))
+    } else {
+        None
+    };
+    let web_port = (web_info.enabled && web_info.port > 0).then_some(web_info.port);
 
     let lock_info = DaemonLockInfo {
         pid: std::process::id(),
@@ -184,15 +178,15 @@ async fn main() {
             "port": daemon.addr.port(),
             "pid": std::process::id(),
             "serviceMode": service_mode,
-            "webUrl": web_server.as_ref().map(|s| s.url()),
-            "webPort": web_server.as_ref().map(|s| s.addr.port()),
+            "webUrl": web_url,
+            "webPort": web_port,
         })
     );
 
-    let _ = tokio::signal::ctrl_c().await;
-    remove_daemon_lock(&data_dir);
-    if let Some(srv) = web_server {
-        srv.shutdown().await;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = daemon.wait_shutdown() => {}
     }
+    remove_daemon_lock(&data_dir);
     daemon.shutdown().await;
 }

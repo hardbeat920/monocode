@@ -30,7 +30,8 @@ export type Harness =
   | "kimi"
   | "junie"
   | "auggie"
-  | "qoder";
+  | "qoder"
+  | "custom";
 
 export type Project = {
   id: string;

@@ -326,7 +326,11 @@ export async function mobileModels(
   saved?: Map<string, Session>,
   runtimeMode?: RuntimeMode,
 ) {
-  const harnesses = HARNESSES.filter(
+  const candidates: HarnessId[] =
+    isHarnessAvailable("custom") && modelsFor("custom").length > 0
+      ? [...HARNESSES, "custom"]
+      : HARNESSES;
+  const harnesses = candidates.filter(
     (id) => isHarnessAvailable(id) && isPickerProviderVisible(id),
   );
   let current: Session | undefined;
@@ -383,7 +387,8 @@ export function mobileChoice(params: Record<string, unknown>): {
   modelSettings?: Record<string, string>;
   runtimeMode?: RuntimeMode;
 } {
-  const harness = HARNESSES.find((id) => id === params.harness);
+  const validHarnesses: readonly HarnessId[] = [...HARNESSES, "custom"];
+  const harness = validHarnesses.find((id) => id === params.harness);
   const model =
     typeof params.model === "string" && params.model.length <= 256
       ? params.model

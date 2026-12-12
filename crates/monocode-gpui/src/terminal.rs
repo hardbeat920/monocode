@@ -175,7 +175,7 @@ fn spawn(cwd: &str, size: GridSize, id: u64) -> Spawned {
         ("TERM", "xterm-256color".to_owned()),
         ("COLORTERM", "truecolor".to_owned()),
         ("COLORFGBG", "15;0".to_owned()),
-        ("TERM_PROGRAM", "MonoCode".to_owned()),
+        ("TERM_PROGRAM", "PulseCode".to_owned()),
         ("PATH", search_path),
         ("PWD", workdir.to_string_lossy().into_owned()),
     ] {
@@ -195,7 +195,9 @@ fn spawn(cwd: &str, size: GridSize, id: u64) -> Spawned {
         cell_width: 8,
         cell_height: 16,
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut master_fd = -1;
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut shell_pid = 0;
     let sender = match tty::new(&options, window, id) {
         Ok(pty) => {
@@ -1455,6 +1457,7 @@ impl Terminal {
         agent_cli(self.foreground.as_deref()?)
     }
 }
+#[cfg_attr(windows, allow(dead_code))]
 fn is_shell_name(name: &str) -> bool {
     matches!(
         name,

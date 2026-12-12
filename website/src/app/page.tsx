@@ -6,7 +6,7 @@ import { PulseCodeLogo } from "@/components/PulseCodeLogo";
 import { BentoShowcase } from "@/components/BentoShowcase";
 import { RecentUpdates } from "@/components/RecentUpdates";
 import { DownloadSelector } from "@/components/DownloadSelector";
-import { latestRelease } from "@/lib/release";
+import { downloadLabels, latestRelease } from "@/lib/release";
 import { PROVIDER_LABELS, SITE_VERSION, SUPPORT_EMAIL } from "@/lib/site";
 
 const SUPPORTED_AGENTS = PROVIDER_LABELS;
@@ -33,6 +33,7 @@ const ARCH_SPECS = [
 
 export default async function HomePage() {
   const release = await latestRelease();
+  const labels = downloadLabels(release);
   return (
     <div className="min-h-screen bg-transparent text-[var(--color-foreground)]">
       <Navbar />
@@ -176,7 +177,7 @@ export default async function HomePage() {
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-                <span>Credential-isolation flag on orchestrated turns</span>
+                <span>Credential isolation &amp; scoped worker tokens on Pulses</span>
               </div>
             </div>
           </div>
@@ -195,11 +196,11 @@ export default async function HomePage() {
               Install PulseCode on your machine
             </h2>
             <p className="mt-3 text-base text-[var(--color-muted-foreground)]">
-              Pick your OS to grab the latest release. For experimental SSH remote sessions, set up the separate monocode-host on the remote machine — see Docs for packaged-host requirements (v0.5.0+) and the manual host build.
+              Pick your platform to grab the latest release. For experimental SSH remote sessions, see Docs for manual host setup and pairing details.
             </p>
           </div>
 
-          <DownloadSelector release={release} />
+          <DownloadSelector labels={labels} />
         </section>
       </main>
 

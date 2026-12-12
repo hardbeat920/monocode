@@ -4,8 +4,8 @@
 //   node scripts/push-gate.mjs --verify-release X.Y.Z
 //   node scripts/push-gate.mjs --versions           (only manifest parity)
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,12 +27,30 @@ export function collectVersions(root = ROOT) {
   add("package-lock.json (packages[\"\"])", lock.packages?.[""]?.version);
   add("Cargo.toml", read(root, "Cargo.toml").match(/^version\s*=\s*"([^"]+)"/m)?.[1]);
   add("src-tauri/tauri.conf.json", json("src-tauri/tauri.conf.json").version);
-  add(
-    "Cargo.lock (monocode)",
-    read(root, "Cargo.lock").match(/name = "monocode"\r?\nversion = "([^"]+)"/)?.[1],
-  );
+  const cargoLock = read(root, "Cargo.lock");
+  for (const crateName of [
+    "monocode",
+    "monocode-core",
+    "monocode-daemon",
+    "monocode-gpui",
+  ]) {
+    add(
+      `Cargo.lock (${crateName})`,
+      cargoLock.match(new RegExp(`name = "${crateName}"\\r?\\nversion = "([^"]+)"`))?.[1],
+    );
+  }
   add("mobile/package.json", json("mobile/package.json").version);
+  const mobileLock = json("mobile/package-lock.json");
+  add("mobile/package-lock.json", mobileLock.version);
+  add("mobile/package-lock.json (packages[\"\"])", mobileLock.packages?.[""]?.version);
   add("mobile/app.json", json("mobile/app.json").expo?.version);
+  const gradlePath = join(root, "mobile/android/app/build.gradle");
+  if (existsSync(gradlePath)) {
+    add(
+      "mobile/android/app/build.gradle",
+      read(root, "mobile/android/app/build.gradle").match(/versionName\s+"([^"]+)"/)?.[1],
+    );
+  }
   add("website/package.json", json("website/package.json").version);
   add(
     "website/src/lib/site.ts",
@@ -52,8 +70,19 @@ export function checkVersionParity(versions, expected) {
   return errors;
 }
 
+const BANNED_RELEASE_TEXT = /\bclosed[- ]source\b|xenonesis\/monocode|github\.com\/xenonesis/i;
+
 export function checkChangelog(text, version) {
-  return text.includes(`## [${version}]`) ? [] : [`CHANGELOG.md: missing "## [${version}]" heading`];
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|$)`, "m").exec(
+    text,
+  );
+  if (!match) return [`CHANGELOG.md: missing "## [${version}]" heading`];
+  if (!match[1].trim()) return [`CHANGELOG.md: section "## [${version}]" is empty`];
+  if (BANNED_RELEASE_TEXT.test(match[1])) {
+    return [`CHANGELOG.md: section "## [${version}]" exposes internal phrasing or repository URL`];
+  }
+  return [];
 }
 
 /** Validates a latest.json buffer against the sig contents. */
@@ -67,6 +96,15 @@ export function checkLatestJson(buffer, version, signature) {
     data = JSON.parse(buffer.toString("utf8"));
   } catch (e) {
     return [`latest.json: invalid JSON (${e.message})`];
+  }
+  if (
+    typeof data.notes === "string" &&
+    BANNED_RELEASE_TEXT.test(data.notes)
+  ) {
+    errors.push("latest.json: notes expose internal phrasing or repository URL");
+  }
+  if (data.pub_date !== undefined && Number.isNaN(Date.parse(String(data.pub_date)))) {
+    errors.push(`latest.json: invalid pub_date '${data.pub_date}'`);
   }
   const base = `https://github.com/${REPO}/releases/download/v${version}`;
   const win = data.platforms?.["windows-x86_64"];
@@ -201,9 +239,17 @@ function fail(errors) {
 }
 
 export function verifyRelease(version, { requireClean = true } = {}) {
+  const changelogPage = read(ROOT, "website/src/app/changelog/page.tsx");
+  const websiteErrors = changelogPage.includes(`v${version}`)
+    ? []
+    : [`website/src/app/changelog/page.tsx: missing v${version} release entry`];
+  if (BANNED_RELEASE_TEXT.test(changelogPage)) {
+    websiteErrors.push("website/src/app/changelog/page.tsx: exposes internal phrasing or repository URL");
+  }
   const errors = [
     ...checkVersionParity(collectVersions(), version),
     ...checkChangelog(read(ROOT, "CHANGELOG.md"), version),
+    ...websiteErrors,
     ...checkArtifacts(version),
   ];
   if (requireClean) {
@@ -267,4 +313,13 @@ async function main() {
   console.error("push-gate: OK");
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+function isMainEntry() {
+  if (!process.argv[1]) return false;
+  const self = resolve(fileURLToPath(import.meta.url));
+  const invoked = resolve(process.argv[1]);
+  return process.platform === "win32"
+    ? self.toLowerCase() === invoked.toLowerCase()
+    : self === invoked;
+}
+
+if (isMainEntry()) await main();

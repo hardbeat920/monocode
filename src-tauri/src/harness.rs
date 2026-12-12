@@ -1080,8 +1080,23 @@ pub fn harness_spawn(
     let wait_store = codex_store.clone();
     let stdout_store = codex_store;
     thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            if buf.ends_with(b"\n") {
+                buf.pop();
+                if buf.ends_with(b"\r") {
+                    buf.pop();
+                }
+            }
+            let line = String::from_utf8_lossy(&buf).into_owned();
             if let Some(store) = &stdout_store {
                 if line.contains("\"turn/completed\"")
                     || line.contains("\"item/started\"")
@@ -1099,8 +1114,23 @@ pub fn harness_spawn(
     let stderr_app = app.clone();
     let stderr_id = session_id.clone();
     thread::spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            let Ok(line) = line else { break };
+        let mut reader = BufReader::new(stderr);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            if buf.ends_with(b"\n") {
+                buf.pop();
+                if buf.ends_with(b"\r") {
+                    buf.pop();
+                }
+            }
+            let line = String::from_utf8_lossy(&buf).into_owned();
             let _ = stderr_app.emit(
                 STDERR_EVENT,
                 HarnessLine {
@@ -1310,7 +1340,10 @@ pub async fn harness_http(
     tauri::async_runtime::spawn_blocking(move || {
         assert_loopback(&url)?;
         let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).max(1));
-        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        let agent = ureq::AgentBuilder::new()
+            .timeout(timeout)
+            .redirects(0)
+            .build();
         let mut request = agent.request(&method, &url);
         if let Some(headers) = &headers {
             for (key, value) in headers {
@@ -1357,6 +1390,7 @@ pub fn harness_sse_open(
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(60 * 60 * 6))
             .timeout_write(Duration::from_secs(30))
+            .redirects(0)
             .build();
         let mut request = agent.get(&url).set("Accept", "text/event-stream");
         if let Some(headers) = &headers {
@@ -1454,16 +1488,16 @@ fn emit_sse_end(app: &AppHandle, session_id: &str, error: Option<String>) {
     );
 }
 
-fn assert_loopback(url: &str) -> Result<(), String> {
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("http://127.0.0.1:")
-        || lower.starts_with("http://127.0.0.1/")
-        || lower.starts_with("http://localhost:")
-        || lower.starts_with("http://localhost/")
-    {
-        return Ok(());
+fn assert_loopback(raw: &str) -> Result<(), String> {
+    let parsed =
+        url::Url::parse(raw).map_err(|_| "OpenCode HTTP is limited to localhost".to_string())?;
+    if parsed.scheme() != "http" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("OpenCode HTTP is limited to localhost".into());
     }
-    Err("OpenCode HTTP is limited to localhost".into())
+    match parsed.host_str() {
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]") => Ok(()),
+        _ => Err("OpenCode HTTP is limited to localhost".into()),
+    }
 }
 
 const EXEC_ALLOWED_ARGS: &[&[&str]] = &[
@@ -2376,12 +2410,13 @@ fn resolve_configured_harness_binary(
     if binary_path.contains('\0') {
         return Err(format!("Invalid configured {provider} binary path."));
     }
-    if !Path::new(binary_path).is_absolute() {
+    let expanded = expand_home(binary_path);
+    if !expanded.is_absolute() {
         return Err(format!(
             "Configured {provider} binary path must be absolute."
         ));
     }
-    let path = existing_binary(expand_home(binary_path))
+    let path = existing_binary(expanded)
         .ok_or_else(|| format!("Configured {provider} binary is not executable: {binary_path}"))?;
     if !names
         .iter()

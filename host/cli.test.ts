@@ -97,7 +97,12 @@ it(
           expect(existsSync(join(directory, "running.json"))).toBe(false),
         );
       }
-      rmSync(directory, { recursive: true, force: true });
+      rmSync(directory, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
     }
   },
   process.platform === "win32" ? 60_000 : 20_000,
