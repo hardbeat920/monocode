@@ -46,8 +46,21 @@ impl Client {
         }
         request
     }
+    fn is_prompt_submission(&self, method: &str, path: &str) -> bool {
+        self.v2
+            && method == "POST"
+            && path.starts_with("/api/session/")
+            && path.ends_with("/prompt")
+    }
     pub fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
-        self.request_timeout(method, path, body, Duration::from_secs(30))
+        // Admission can lag while the local OpenCode 2 server is busy.
+        // Wait on the original POST: replaying it could run the prompt twice.
+        let timeout = if self.is_prompt_submission(method, path) {
+            Duration::from_secs(120)
+        } else {
+            Duration::from_secs(30)
+        };
+        self.request_timeout(method, path, body, timeout)
     }
     pub fn request_timeout(
         &self,
@@ -68,6 +81,14 @@ impl Client {
             Err(ureq::Error::Status(code, response)) => {
                 let body = response.into_string().unwrap_or_default();
                 return Err(format!("OpenCode HTTP {code}: {body}"));
+            }
+            Err(ureq::Error::Transport(error)) if self.is_prompt_submission(method, path) => {
+                let reason = if error.to_string().contains("timed out") {
+                    "timed out"
+                } else {
+                    "lost the connection"
+                };
+                return Err(format!("MonoCode {reason} waiting for OpenCode to confirm the prompt. Delivery is unknown. Check the session before resending."));
             }
             Err(error) => return Err(format!("OpenCode HTTP request failed: {error}")),
         };
@@ -760,5 +781,74 @@ mod response_tests {
                 .unwrap()
                 .is_null()
         );
+    }
+}
+#[cfg(test)]
+mod prompt_timeout_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn missing_prompt_acknowledgement_reports_uncertain_delivery_without_paths() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client::new(
+            format!("http://{}", listener.local_addr().unwrap()),
+            "/private/project".into(),
+            true,
+            None,
+        );
+        let error = client
+            .request_timeout(
+                "POST",
+                "/api/session/test/prompt",
+                Some(json!({})),
+                Duration::from_millis(150),
+            )
+            .unwrap_err();
+        assert!(
+            error.contains("timed out") && error.contains("Delivery is unknown"),
+            "{error}"
+        );
+        assert!(!error.contains("private") && !error.contains("/api/"));
+    }
+    #[test]
+    #[ignore = "exercises the real 30-second HTTP deadline"]
+    fn delayed_v2_prompt_acknowledgement_is_accepted_once() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client::new(
+            format!("http://{}", listener.local_addr().unwrap()),
+            "/private/project".into(),
+            true,
+            None,
+        );
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /api/session/test/prompt?"));
+            while !line.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+            }
+            let mut payload = [0; 2];
+            reader.read_exact(&mut payload).unwrap();
+            assert_eq!(&payload, b"{}");
+            std::thread::sleep(Duration::from_secs(31));
+            let body = r#"{"data":{"id":"accepted"}}"#;
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            listener.set_nonblocking(true).unwrap();
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+        let result = client.request("POST", "/api/session/test/prompt", Some(json!({})));
+        server.join().unwrap();
+        assert_eq!(result.unwrap()["id"], "accepted");
     }
 }
