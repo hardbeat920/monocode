@@ -4816,7 +4816,7 @@ dependencies = [
 
 [[package]]
 name = "monocode"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -4871,7 +4871,7 @@ dependencies = [
 
 [[package]]
 name = "monocode-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -4913,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "monocode-daemon"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -4933,7 +4933,7 @@ dependencies = [
 
 [[package]]
 name = "monocode-gpui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "alacritty_terminal",
  "async-channel",

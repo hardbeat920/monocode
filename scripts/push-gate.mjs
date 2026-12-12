@@ -74,7 +74,7 @@ const BANNED_RELEASE_TEXT = /\bclosed[- ]source\b|xenonesis\/monocode|github\.co
 
 export function checkChangelog(text, version) {
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|$)`, "m").exec(
+  const match = new RegExp(`^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, "m").exec(
     text,
   );
   if (!match) return [`CHANGELOG.md: missing "## [${version}]" heading`];

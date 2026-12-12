@@ -19,13 +19,13 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.1.6 — Android Branding, What's New Redesign & Portal Polish",
+    version: "v0.1.7 — Remote Connectivity, Agent Reliability & Brand Polish",
     tag: "Latest",
     date: "2026-12-12",
     highlights: [
-      "Refreshed Android launcher icons and added the PulseCode icon badge and wordmark across Android Home, Drawer, Sidebar, Connect, and Settings screens.",
-      "Upgraded the in-app What's New dialog with crisp dark-mode contrast, cleaner version-comparison cards, and clearer, more readable release notes.",
-      "Unified desktop QR/APK downloads, Help links, and app update redirects seamlessly through https://pulsecode-one.vercel.app.",
+      "Hardened SSH remote stability, encrypted companion relay reliability, and mobile workspace synchronization.",
+      "Strengthened ACP transport handling, provider discovery, worktree hook execution, and voice dictation responsiveness.",
+      "Unified PulseCode branding across desktop, companion mobile, installers, notifications, and release verification.",
     ],
     links: [
       {
@@ -36,6 +36,16 @@ const RELEASES: Release[] = [
         label: "Android Companion",
         href: "/api/download?platform=android",
       },
+    ],
+  },
+  {
+    version: "v0.1.6 — Android Branding, What's New Redesign & Portal Polish",
+    tag: "Release",
+    date: "2026-12-12",
+    highlights: [
+      "Refreshed Android launcher icons and added the PulseCode icon badge and wordmark across Android Home, Drawer, Sidebar, Connect, and Settings screens.",
+      "Upgraded the in-app What's New dialog with crisp dark-mode contrast, cleaner version-comparison cards, and clearer, more readable release notes.",
+      "Unified desktop QR/APK downloads, Help links, and app update redirects seamlessly through https://pulsecode-one.vercel.app.",
     ],
   },
   {

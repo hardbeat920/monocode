@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-12
+
+### Added
+
+- **Hardened Remote, Relay & Companion Connectivity**: Improved SSH remote stability, encrypted companion relay reliability, and mobile workspace synchronization.
+- **Agent & Harness Reliability**: Strengthened ACP transport handling, provider discovery, worktree hook execution, and voice dictation responsiveness.
+
+### Fixed
+
+- **Brand & Surface Consistency**: Unified PulseCode branding across desktop, companion mobile, installers, notifications, and the website.
+- **Release & Update Verification**: Tightened release packaging, updater manifest validation, and website download and changelog delivery.
+
 ## [0.1.6] - 2026-12-12
 
 ### Added
