@@ -211,6 +211,9 @@ describe("project swipe navigation", () => {
           render();
         }),
       };
+      // Pin the gesture clock: two quick ticks must stay inside one window even
+      // when a full run renders slowly under parallel test load.
+      vi.spyOn(performance, "now").mockReturnValue(1_000);
       act(render);
       const swipe = () => act(() => {
         container.querySelector("aside")!.dispatchEvent(new WheelEvent("wheel", {
