@@ -30,7 +30,7 @@ monocode-gpui visual check --input /path/to/explanation.js
 monocode-gpui visual show --input /path/to/explanation.js --title "Explanation"
 ```
 
-Reading the reference and checking also work outside a running app. Showing requires the capability inherited by the agent of a live session. CLI discovery supplies the executable path; it is also available to the agent through `MONOCODE_VISUAL_EXECUTABLE`.
+Reading the reference and checking also work outside a running app. Showing requires the capability inherited by the agent of a live session. CLI discovery supplies the executable path; it is also available to the agent through `PULSECODE_VISUAL_EXECUTABLE`.
 
 ## Pulse documents
 
