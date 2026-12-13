@@ -82,7 +82,7 @@ const ACTIONS: [&str; 12] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
 ];
-const APP_ACTIONS: [&str; 46] = [
+const APP_ACTIONS: [&str; 49] = [
     "models.list",
     "sessions.list",
     "sessions.read",
@@ -105,6 +105,9 @@ const APP_ACTIONS: [&str; 46] = [
     "artifacts.list",
     "artifacts.read",
     "artifacts.write",
+    "reminders.list",
+    "reminders.set",
+    "reminders.clear",
     "soul.read",
     "soul.update",
     "memory.read",
@@ -779,6 +782,18 @@ mod tests {
         assert!(text.contains("reminders.clear"));
         assert!(text.contains("any saved chat"));
         assert!(text.contains("/operator enables the rest"));
+    }
+    #[test]
+    fn app_mode_accepts_reminder_actions_and_rejects_unknown_ones() {
+        for action in ["reminders.list", "reminders.set", "reminders.clear"] {
+            assert!(matches!(
+                parse_args_for(&args(&[action]), true),
+                Ok(Parsed::Call(_, _, _))
+            ));
+            assert!(app_help().contains(action));
+            assert!(parse_args_for(&args(&[action]), false).is_err());
+        }
+        assert!(parse_args_for(&args(&["reminders.toggle"]), true).is_err());
     }
     #[test]
     fn quotes_the_control_path_only_when_the_shell_needs_it() {
