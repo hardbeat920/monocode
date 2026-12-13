@@ -178,7 +178,7 @@ In `handleAgentApp`, before the generic switch:
     `"A reminder can only be set on the conversation you are in; ask the user to set it in the other chat."`
   - `dueAt` must be a string parseable by `Date.parse` or a number of milliseconds. Invalid → `"dueAt must be an ISO-8601 date-time"`.
   - `dueAt <= Date.now()` → `"Choose a reminder time in the future."`
-  - `dueAt > now + 366 days` → `"Reminders can be set at most a year ahead."` (frontend guard; host keeps its own bound).
+  - There is no arbitrary year cap; the host's own upper bound still applies. (A cap the help text and capability block never mention is surprising and adds no safety.)
   - Calls `host.reminders.set([source.id], dueAt)`; returns `{ sessionId, dueAt, created: true }`.
   - A revived session must already be saved; the host returns its existing error, which propagates unchanged.
 - `reminders.clear`:

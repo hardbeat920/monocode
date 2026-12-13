@@ -645,9 +645,6 @@ async function handleReminders(
     if (!Number.isFinite(dueAt)) throw new Error("dueAt must be an ISO-8601 date-time");
     const now = host.now?.().getTime() ?? Date.now();
     if (dueAt <= now) throw new Error("Choose a reminder time in the future.");
-    if (dueAt > now + 366 * 24 * 60 * 60 * 1000) {
-      throw new Error("Reminders can be set at most a year ahead.");
-    }
     await reminders.set([source.id], dueAt);
     return { sessionId: source.id, dueAt, created: true };
   }
