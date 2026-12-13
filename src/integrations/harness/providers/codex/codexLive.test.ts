@@ -391,7 +391,7 @@ describe("codex live turn sequence", () => {
       onEvent: () => undefined,
     });
     const rejected = expect(turn).rejects.toThrow(
-      "saved Mono Codex context could not be resumed",
+      "saved Pulse Codex context could not be resumed",
     );
     await waitFor(
       () => parse().some((m) => m.method === "initialize"),

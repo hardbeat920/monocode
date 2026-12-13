@@ -1,8 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { router, Stack } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -35,6 +37,8 @@ const pick = <T,>(items: readonly T[]) => items[Math.floor(Math.random() * items
 export default function NewMonoScreen() {
   const { command, refresh, selection, select } = useConnection();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 12 : undefined;
   const styles = useStyles();
   const colors = useColors();
   const scheme = useScheme();
@@ -64,7 +68,7 @@ export default function NewMonoScreen() {
     } catch (reason) {
       setCreating(false);
       showAlert(
-        "Couldn’t create a Mono",
+        "Couldn’t create a Pulse",
         reason instanceof Error ? reason.message : String(reason),
       );
     }
@@ -73,10 +77,12 @@ export default function NewMonoScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
-        // Clear of the native header, which it scrolls under.
-        contentInsetAdjustmentBehavior="automatic"
+        // Clear of the native header, which it scrolls under. Android doesn't
+        // apply iOS's automatic content insets under transparent headers.
+        contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
         contentContainerStyle={[
           styles.content,
+          contentTop === undefined ? null : { paddingTop: contentTop },
           { paddingBottom: BUTTON_HEIGHT + Math.max(insets.bottom, 16) + 32 },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -91,7 +97,7 @@ export default function NewMonoScreen() {
           value={name}
           onChangeText={setName}
           maxLength={40}
-          placeholder="Name your Mono"
+          placeholder="Name your Pulse"
           placeholderTextColor={colors.muted}
           keyboardAppearance={scheme}
           returnKeyType="done"

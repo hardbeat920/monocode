@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { PixelMascot } from "@/features/mascots/PixelMascot";
 import { PIXEL_MASCOT_NAMES } from "@/features/mascots/pixelMascots";
@@ -12,6 +12,7 @@ import { SettingsPage, SettingsRow } from "@/features/settings/SettingsUI";
 import { useOffline } from "@/features/connection/ConnectionNotice";
 import { useMonoFiles } from "@/features/connection/ConnectionProvider";
 import { useWorkspace, type MonoChange } from "@/features/workspace/WorkspaceProvider";
+import { showAlert } from "@/ui/alert";
 import { Icon } from "@/ui/Icon";
 import { SWATCHES } from "@/features/workspace/monoLook";
 import { setMonoAccent, useMonoAccent, type MonoAccent } from "@/features/workspace/monoAccent";
@@ -46,7 +47,7 @@ export default function EditMonoScreen() {
   const save = (change: MonoChange) => {
     if (!mono) return;
     editMono(mono, change).catch((reason: unknown) =>
-      Alert.alert("Couldn’t save", reason instanceof Error ? reason.message : String(reason)),
+      showAlert("Couldn’t save", reason instanceof Error ? reason.message : String(reason)),
     );
   };
   // The name saves once typing pauses, not on every key, or as the screen
@@ -190,7 +191,7 @@ export default function EditMonoScreen() {
 
       <ChatColor monoId={monoId} />
       {offline ? (
-        <Text style={styles.note}>Connect to your desktop to change this Mono.</Text>
+        <Text style={styles.note}>Connect to your desktop to change this Pulse.</Text>
       ) : null}
     </SettingsPage>
   );

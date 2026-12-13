@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { LAYER } from "../../../shared/lib/layers";
 import { prettyCwd } from "../../../shared/lib/paths";
 import { projectSessionCount } from "../model/projectData";
+import { useReportNativeOverlayOcclusion } from "../../../shared/hooks/useNativeOverlayOcclusion";
 
 type Props = {
   name: string;
@@ -18,6 +19,7 @@ type Props = {
 export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) {
   const [sessions, setSessions] = useState<number | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  useReportNativeOverlayOcclusion(true);
 
   useEffect(() => {
     cancelRef.current?.focus();

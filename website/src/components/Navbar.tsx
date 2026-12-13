@@ -31,15 +31,15 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--color-border)]/80 bg-[var(--color-background)]/85 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
         <Link
           href="/"
-          className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
+          className="group flex min-w-0 shrink items-center gap-2 rounded-lg py-1 pr-2 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
         >
           <span className="pulsecode-badge flex h-8 w-8 items-center justify-center rounded-lg bg-[#0F172A] ring-1 ring-[var(--color-border)]">
             <PulseCodeLogo variant="mark" className="h-6 w-6 text-[#F8FAFC]" />
           </span>
-          <span className="font-[family-name:var(--font-space-grotesk)] text-lg font-semibold tracking-tight text-[var(--color-foreground)]">
+          <span className="hidden truncate font-[family-name:var(--font-space-grotesk)] text-lg font-semibold tracking-tight text-[var(--color-foreground)] min-[400px]:inline-block">
             PulseCode
           </span>
           <span className="hidden rounded-full border border-[var(--color-border)] bg-[var(--color-card)] px-2 py-0.5 font-mono text-[11px] text-[var(--color-muted-foreground)] sm:inline-block">
@@ -65,7 +65,7 @@ export function Navbar() {
           </Link>
         </nav>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             ref={buttonRef}
             type="button"
@@ -84,11 +84,12 @@ export function Navbar() {
           <ThemeToggle />
           <Link
             href="/#download"
-            className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-on-accent)] transition-colors duration-200 hover:bg-[var(--color-accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
+            aria-label="Download PulseCode"
+            className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-on-accent)] transition-colors duration-200 hover:bg-[var(--color-accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)] sm:px-4"
             onClick={() => setOpen(false)}
           >
             <Download className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Download</span>
+            <span className="hidden whitespace-nowrap sm:inline">Download</span>
           </Link>
         </div>
       </div>

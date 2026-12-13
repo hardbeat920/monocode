@@ -287,7 +287,7 @@ export async function mobileConversation(
     ? listMonos().find((mono) => mono.id === id.slice(5))
     : undefined;
   if (id.startsWith("mono:") && !mono)
-    throw new Error("Mono is no longer available");
+    throw new Error("Pulse is no longer available");
   const sessionId = mono ? mono.sessionId : id;
   const session = sessionId
     ? (live.find((session) => session.id === sessionId) ??

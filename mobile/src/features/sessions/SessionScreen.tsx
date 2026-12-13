@@ -338,12 +338,12 @@ export function SessionFrame({
   // going the moment the route changes while it is still on screen.
   const holding = swapping && !native && !hasNativeHeader(scene);
   if (scene !== pathname && !isModalRoute(pathname) && !holding) setScene(pathname);
-  // Android's modals are screens in the same stack, under this frame's
+  // Android and web modals are screens in the same stack, under this frame's
   // header and composer rather than over them, so those stand aside too.
   const covered =
     standAside ||
     (!native &&
-      (hasNativeHeader(scene) || (Platform.OS === "android" && isModalRoute(pathname))));
+      (hasNativeHeader(scene) || (Platform.OS !== "ios" && isModalRoute(pathname))));
   // The loading cover stays up through its own way out, the ring then the
   // ground, once the switch no longer needs it.
   const covering = switching && !covered;

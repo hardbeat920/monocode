@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { artifactPaths, REPO, ROOT, verifyRelease } from "./push-gate.mjs";
+import { artifactPaths, releaseNotesFor, REPO, ROOT, verifyRelease } from "./push-gate.mjs";
 
 const version = process.argv[2];
 if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) {
@@ -24,13 +24,12 @@ function gh(args, { allowFail = false } = {}) {
 }
 
 function sanitizedReleaseNotes(v) {
-  const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
-  const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|$)`, "m").exec(
-    changelog,
-  );
-  return match?.[1]?.trim() || `PulseCode ${tag} release`;
+  const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").replace(/^\uFEFF/, "");
+  const notes = releaseNotesFor(changelog, v);
+  return (notes ? notes.replace(/\r\n/g, "\n").trim() : "") || `PulseCode ${tag} release`;
 }
+
+const notes = sanitizedReleaseNotes(version);
 
 const errors = verifyRelease(version, { requireClean: false });
 if (errors.length) {
@@ -59,7 +58,7 @@ if (existing.status !== 0) {
     "--title",
     `PulseCode ${tag}`,
     "--notes",
-    sanitizedReleaseNotes(version),
+    notes,
   ]);
 } else {
   const meta = JSON.parse(existing.stdout);
@@ -67,6 +66,8 @@ if (existing.status !== 0) {
     console.error(`publish-release: release ${tag} is already published; refusing to overwrite.`);
     process.exit(1);
   }
+  // A draft may predate the current changelog entry; keep its notes in step.
+  gh(["release", "edit", tag, "--repo", REPO, "--notes", notes]);
 }
 gh(["release", "upload", tag, ...files, "--repo", REPO, "--clobber"]);
 

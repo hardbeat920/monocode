@@ -395,7 +395,10 @@ export function SearchView({
         {tabbed || besideRail ? null : (
           <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
         )}
-        <label className="flex min-w-0 flex-1 items-center gap-2 px-3 text-content/50">
+        <label
+          className="flex min-w-0 flex-1 items-center gap-2 px-3 text-content/50"
+          data-tauri-drag-region="false"
+        >
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
             ref={inputRef}

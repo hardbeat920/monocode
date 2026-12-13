@@ -78,13 +78,23 @@ export default async function HomePage() {
                   <span>Download for Desktop</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </a>
-                <a
-                  href="/api/download?platform=android"
-                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-card)]/90 px-6 py-3 text-sm font-medium text-[var(--color-foreground)] backdrop-blur-xs transition-colors duration-200 hover:border-[var(--color-muted-foreground)] hover:bg-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
-                >
-                  <Smartphone className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
-                  <span>Download Android APK</span>
-                </a>
+                {labels.available.android ? (
+                  <a
+                    href="/api/download?platform=android"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-card)]/90 px-6 py-3 text-sm font-medium text-[var(--color-foreground)] backdrop-blur-xs transition-colors duration-200 hover:border-[var(--color-muted-foreground)] hover:bg-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
+                  >
+                    <Smartphone className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
+                    <span>Download Android APK</span>
+                  </a>
+                ) : (
+                  <span
+                    aria-disabled="true"
+                    className="inline-flex min-h-[44px] cursor-not-allowed items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)]/60 px-6 py-3 text-sm font-medium text-[var(--color-muted-foreground)]"
+                  >
+                    <Smartphone className="h-4 w-4 opacity-60" aria-hidden="true" />
+                    <span>Android APK coming soon</span>
+                  </span>
+                )}
                 <a
                   href="#architecture"
                   className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-card)]/90 px-6 py-3 text-sm font-medium text-[var(--color-foreground)] backdrop-blur-xs transition-colors duration-200 hover:border-[var(--color-muted-foreground)] hover:bg-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"

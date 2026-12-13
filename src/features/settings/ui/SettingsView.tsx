@@ -2091,7 +2091,9 @@ function UpdateRow({
               ? (snapshot.error ?? "Update check failed.")
               : managed
                 ? packageManagerHint(managed)
-                : "PulseCode checks for and downloads updates automatically.";
+                : loadAutoDownloadUpdates()
+                  ? "PulseCode checks for and downloads updates automatically."
+                  : "PulseCode checks for updates; download them when you're ready.";
 
   return (
     <Row

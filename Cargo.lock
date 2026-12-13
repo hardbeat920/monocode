@@ -4827,6 +4827,7 @@ dependencies = [
  "junction",
  "keyring",
  "libc",
+ "monocode-core",
  "monocode-daemon",
  "monocode-mobile-link",
  "natpmp",

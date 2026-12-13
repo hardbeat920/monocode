@@ -70,12 +70,12 @@ export function WorkspaceSidebar() {
         ))}
         {!projects.length ? <Text style={styles.empty}>No projects selected.</Text> : null}
 
-        {monos.length ? <Text accessibilityRole="header" style={styles.section}>Monos</Text> : null}
+        {monos.length ? <Text accessibilityRole="header" style={styles.section}>Pulses</Text> : null}
         {monos.map((mono) => (
           <Pressable
             key={mono.id}
             accessibilityRole="button"
-            accessibilityLabel={`Open mono ${mono.name}`}
+            accessibilityLabel={`Open pulse ${mono.name}`}
             accessibilityState={{ selected: params.monoId === mono.id }}
             onPress={() => router.navigate({ pathname: "/mono/[monoId]", params: { monoId: mono.id } })}
             style={({ pressed }) => [styles.row, params.monoId === mono.id && styles.selected, pressed && styles.pressed]}

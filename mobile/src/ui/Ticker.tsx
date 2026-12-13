@@ -8,6 +8,7 @@ import {
   type Ref,
 } from "react";
 import {
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -199,6 +200,22 @@ export function Ticker({
   // Enough rounds of the line to fill the box while the first scrolls off.
   const rounds = moving ? Math.max(2, Math.ceil(box / total) + 1) : 0;
   const shown = items[Math.min(still, items.length - 1)];
+  // As wide as its titles, so the layer is no bigger than them.
+  const trackLine = (
+    <Animated.View style={[styles.track, { width: total * rounds }, track]}>
+      {Array.from({ length: rounds }, (_, round) =>
+        line.map((item) => (
+          <Text
+            key={`${round}:${item.key}`}
+            style={[style, { marginRight: GAP }]}
+            numberOfLines={1}
+          >
+            {item.text}
+          </Text>
+        )),
+      )}
+    </Animated.View>
+  );
 
   return (
     <View
@@ -231,41 +248,34 @@ export function Ticker({
           <Text style={[style, styles.hidden]} numberOfLines={1}>
             {" "}
           </Text>
-          <MaskedView
-            style={StyleSheet.absoluteFill}
-            maskElement={
-              <View style={styles.mask}>
-                <LinearGradient
-                  colors={["transparent", "black"]}
-                  start={{ x: 0, y: 0.5 }}
-                  end={{ x: 1, y: 0.5 }}
-                  style={styles.cap}
-                />
-                <View style={styles.middle} />
-                <LinearGradient
-                  colors={["black", "transparent"]}
-                  start={{ x: 0, y: 0.5 }}
-                  end={{ x: 1, y: 0.5 }}
-                  style={styles.cap}
-                />
-              </View>
-            }
-          >
-            {/* As wide as its titles, so the masked layer is no bigger than them. */}
-            <Animated.View style={[styles.track, { width: total * rounds }, track]}>
-              {Array.from({ length: rounds }, (_, round) =>
-                line.map((item) => (
-                  <Text
-                    key={`${round}:${item.key}`}
-                    style={[style, { marginRight: GAP }]}
-                    numberOfLines={1}
-                  >
-                    {item.text}
-                  </Text>
-                )),
-              )}
-            </Animated.View>
-          </MaskedView>
+          {Platform.OS === "web" ? (
+            // MaskedView drops its children on web; the line runs on unmasked
+            // there rather than showing an empty box.
+            <View style={StyleSheet.absoluteFill}>{trackLine}</View>
+          ) : (
+            <MaskedView
+              style={StyleSheet.absoluteFill}
+              maskElement={
+                <View style={styles.mask}>
+                  <LinearGradient
+                    colors={["transparent", "black"]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.cap}
+                  />
+                  <View style={styles.middle} />
+                  <LinearGradient
+                    colors={["black", "transparent"]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.cap}
+                  />
+                </View>
+              }
+            >
+              {trackLine}
+            </MaskedView>
+          )}
         </>
       ) : shown ? (
         <Animated.Text

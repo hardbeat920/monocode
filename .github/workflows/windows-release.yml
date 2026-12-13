@@ -38,7 +38,7 @@ jobs:
         run: |
           npm --prefix mobile ci
           npx --prefix mobile expo export --platform web --output-dir ../src-tauri/companion-dist
-          node -e "require('fs').writeFileSync('src-tauri/tauri.companion.conf.json', JSON.stringify({ bundle: { resources: { 'companion-dist/**/*': 'companion-dist' } } }))"
+          node -e "require('fs').writeFileSync('src-tauri/tauri.companion.conf.json', JSON.stringify({ bundle: { resources: { 'companion-dist/': 'companion-dist/' } } }))"
 
       - name: Build & sign Windows NSIS installer
         env:

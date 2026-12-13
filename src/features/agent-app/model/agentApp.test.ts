@@ -567,7 +567,7 @@ describe("agent app commands", () => {
           { ...input, notifyOnComplete: true },
           host,
         ),
-      ).rejects.toThrow("only available in a Mono");
+      ).rejects.toThrow("only available in a Pulse");
       expect(host.start).not.toHaveBeenCalled();
       expect(host.send).not.toHaveBeenCalled();
       await handleAgentApp(
@@ -1335,7 +1335,7 @@ describe("agent app commands", () => {
         { body: "Report" },
         host,
       ),
-    ).rejects.toThrow("Only a Mono");
+    ).rejects.toThrow("Only a Pulse");
     host.isMono = () => true;
     host.artifact = vi.fn(async () => artifact);
     host.artifacts = vi.fn(async () => [{ ...artifact, id: "artifact-1" }]);

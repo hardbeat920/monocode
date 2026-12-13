@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { Fragment, useState } from "react";
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { isModel, useMonoSubsessions } from "@/features/models/useMonoSubsessions";
 import type { CatalogModel } from "@/features/models/types";
@@ -9,6 +9,7 @@ import { ProviderLogo } from "@/features/sessions/ProviderLogo";
 import { SettingsPage, SettingsRow } from "@/features/settings/SettingsUI";
 import type { MonoSubsessions } from "@/features/workspace/types";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
+import { showAlert } from "@/ui/alert";
 import { Icon } from "@/ui/Icon";
 import { radii, themedStyles, useColors } from "@/ui/theme";
 
@@ -28,7 +29,7 @@ export default function MonoSubsessionsScreen() {
   const save = (next: MonoSubsessions | null) => {
     void Haptics.selectionAsync();
     editMono(mono, { subsessions: next }).catch((reason: unknown) =>
-      Alert.alert("Couldn’t save", reason instanceof Error ? reason.message : String(reason)),
+      showAlert("Couldn’t save", reason instanceof Error ? reason.message : String(reason)),
     );
   };
   const set = mono.subsessions ?? {};

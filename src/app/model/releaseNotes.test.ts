@@ -119,6 +119,13 @@ describe("formatReleaseDate", () => {
     expect(formatReleaseDate("2026-09-01")).toBe("1 Sep 2026");
   });
 
+  it("formats RFC 3339 timestamps from the update feed", () => {
+    expect(formatReleaseDate("2026-12-11T14:00:00Z")).toBe("11 Dec 2026");
+    expect(formatReleaseDate("2026-12-11T14:00:00.500+01:00")).toBe(
+      "11 Dec 2026",
+    );
+  });
+
   it.each(["soon", "2026-13-01", "2026-09-1"])(
     "leaves invalid date %j alone",
     (value) => {
@@ -257,5 +264,10 @@ describe("sanitizeReleaseNoteMarkdown", () => {
     expect(clean).toContain("v0.1.6");
     expect(clean).toContain("https://pulsecode-one.vercel.app");
     expect(clean).toContain("0.1.1+");
+  });
+
+  it("keeps inline API routes instead of treating every slash as a file path", () => {
+    const raw = "Call `GET /api/latest` or `/api/download` for the feed.";
+    expect(sanitizeReleaseNoteMarkdown(raw)).toBe(raw);
   });
 });

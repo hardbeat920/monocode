@@ -334,7 +334,12 @@ export default function SettingsScreen() {
       <View style={styles.brandFooter}>
         <PulseCodeBrand size={24} fontSize={15} />
         <Text style={styles.brandMeta}>
-          {Platform.OS === "android" ? "Android Companion" : "Mobile Companion"} · v
+          {Platform.OS === "android"
+            ? "Android Companion"
+            : Platform.OS === "web"
+              ? "Web Companion"
+              : "Mobile Companion"}{" "}
+          · v
           {appUpdate.currentVersion}
         </Text>
       </View>

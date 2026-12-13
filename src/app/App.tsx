@@ -1125,6 +1125,12 @@ function filesInWorkspaceTabs(tabs: readonly WorkspaceTab[]): FilePaneTab[] {
 /** Stable empty tab list for the title bar while a Mono is in full view. */
 const NO_TITLE_TABS: [] = [];
 
+/**
+ * The toast column clears the Windows chrome: the 28px menu bar plus the 40px
+ * title bar that holds the window controls, then the 12px window inset.
+ */
+const TOAST_BASE_TOP = IS_MAC ? 12 : 80;
+
 /** Native sheet. `window.confirm` is swallowed when a macOS menu accelerator fires. */
 function confirmDiscardUnsaved(message: string): Promise<boolean> {
   return ask(message, { title: "PulseCode", kind: "warning" });
@@ -2531,6 +2537,7 @@ function Workspace({
   );
   const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0);
   const [harnessUpdateHeight, setHarnessUpdateHeight] = useState(0);
+  const [approvalToastsHeight, setApprovalToastsHeight] = useState(0);
   const [newLayoutNoticeHeight, setNewLayoutNoticeHeight] = useState(0);
   const [attentionQueueOpen, setAttentionQueueOpen] = useState(false);
   const failedPrChecks = useSyncExternalStore(
@@ -5443,7 +5450,7 @@ function Workspace({
         (session) => session.id === sessionId,
       );
       if (!current || !isMonoSession(sessionId))
-        throw new Error("This Mono's conversation is no longer available.");
+        throw new Error("This Pulse's conversation is no longer available.");
       if (removingSessionIds.current.has(sessionId))
         throw new Error("This conversation is already being reset.");
 
@@ -9588,7 +9595,7 @@ function Workspace({
       }
       if (method === "mono.reset") {
         const monoTarget = findMono(String(params.monoId ?? ""));
-        if (!monoTarget) throw new Error("Mono is no longer available");
+        if (!monoTarget) throw new Error("Pulse is no longer available");
         if (monoTarget.sessionId) {
           await onResetMono(monoTarget.sessionId);
         }
@@ -9597,7 +9604,7 @@ function Workspace({
       if (method === "mono.delete") {
         const monoId = String(params.monoId ?? "");
         const monoTarget = findMono(monoId);
-        if (!monoTarget) throw new Error("Mono is no longer available");
+        if (!monoTarget) throw new Error("Pulse is no longer available");
         if (monoTarget.sessionId) {
           if (monoViewIdRef.current === monoTarget.sessionId) closeMonoView();
           const hasSaved =
@@ -9605,7 +9612,7 @@ function Workspace({
             history.some((e) => e.id === monoTarget.sessionId);
           if (hasSaved) {
             const removed = await onRemoveHistorySession(monoTarget.sessionId, "delete", true, "cli");
-            if (!removed) throw new Error("Mono could not be deleted right now");
+            if (!removed) throw new Error("Pulse could not be deleted right now");
           }
         }
         removeMono(monoId);
@@ -9644,12 +9651,12 @@ function Workspace({
       }
       const conversationId = String(params.conversationId ?? "");
       const mono = conversationId.startsWith("mono:") ? findMono(conversationId.slice(5)) : undefined;
-      if (conversationId.startsWith("mono:") && !mono) throw new Error("Mono is no longer available");
+      if (conversationId.startsWith("mono:") && !mono) throw new Error("Pulse is no longer available");
       if (method === "session.rename") {
         // As the sidebar's rename, which also renames a session that isn't open.
         const title = typeof params.title === "string" ? params.title.trim() : "";
         if (!title || title.length > 200) throw new Error("Enter a title under 200 characters");
-        if (mono) throw new Error("A Mono's conversation can't be renamed");
+        if (mono) throw new Error("A Pulse's conversation can't be renamed");
         await onRenameHistorySession(conversationId, title);
         return { sessionId: conversationId };
       }
@@ -14621,7 +14628,9 @@ function Workspace({
         onBackFromDocument={() => setMonoOverviewDocument(null)}
         onOpenFile={onOpenFile}
         onClose={() => setMonoOverviewOpen(false)}
-        windowControls={monoCovers && !IS_MAC ? <WindowControls /> : undefined}
+        windowControls={
+          monoCovers && !IS_MAC && !insetLayout ? <WindowControls /> : undefined
+        }
       />
     ) : null;
   const monoSettingsDialog =
@@ -14844,7 +14853,9 @@ function Workspace({
       onOpenMonoSettings={
         monoCovers && !insetLayout ? onOpenMonoViewSettings : undefined
       }
-      hideWindowControls={monoCovers && monoOverviewOpen && !!monoOverviewPanel}
+      hideWindowControls={
+        monoCovers && monoOverviewOpen && !!monoOverviewPanel && !insetLayout
+      }
       activeId={
         monoViewSession
           ? insetLayout
@@ -14897,6 +14908,40 @@ function Workspace({
       attentionCount={attentionQueue.length}
       attentionHasUrgent={attentionHasUrgent}
       onOpenAttentionQueue={onToggleAttentionQueue}
+    />
+  );
+
+  const windowsMenuBar = IS_MAC ? null : (
+    <MenuBar
+      onNew={onNew}
+      onNewTerminal={onNewTerminal}
+      onToggleTerminal={onToggleProjectTerminal}
+      onGoToFile={onGoToFile}
+      onToggleSidebar={onToggleSidebar}
+      onToggleSessionSidebar={onToggleSessionSidebarShortcut}
+      onShowSourceControl={onToggleChanges}
+      onCloseCurrentTab={activeTabId ? () => onCloseTab(activeTabId) : undefined}
+      onCloseOtherTabs={onCloseOtherTabs}
+      onCloseAllTabs={onCloseAllTabs}
+      onPickProject={pickProject}
+      onFindInProject={onFindInProject}
+      onSearch={onOpenSearch}
+      onOpenInbox={onOpenInbox}
+      onOpenNotes={notesEnabled ? onOpenNotes : undefined}
+      onOpenSettings={() => openSettings()}
+      onOpenWhatsNew={onOpenWhatsNewFromMenu}
+      onZoomIn={() => {
+        const next = saveUiScale(zoomInUiScale(loadUiScale()));
+        void applyUiScale(next);
+      }}
+      onZoomOut={() => {
+        const next = saveUiScale(zoomOutUiScale(loadUiScale()));
+        void applyUiScale(next);
+      }}
+      onZoomReset={() => {
+        saveUiScale(UI_SCALE_DEFAULT);
+        void applyUiScale(UI_SCALE_DEFAULT);
+      }}
     />
   );
 
@@ -15070,6 +15115,7 @@ function Workspace({
                 : "bg-background-base"
           }`}
         >
+          {insetLayout ? windowsMenuBar : null}
           {titleBarSpansWindow ? workspaceTitleBar : null}
           <div className="flex min-h-0 min-w-0 flex-1">
             {insetLayout ? (
@@ -15103,6 +15149,7 @@ function Workspace({
                     insetLayout ? "" : " body-glass"
                   }`}
                 >
+                  {insetLayout ? null : windowsMenuBar}
                   <div
                     className={
                       searchViewOpen ||
@@ -15129,49 +15176,6 @@ function Workspace({
                       undefined
                     }
                   >
-                    {!IS_MAC ? (
-                      <MenuBar
-                        onNew={onNew}
-                        onNewTerminal={onNewTerminal}
-                        onToggleTerminal={onToggleProjectTerminal}
-                        onGoToFile={onGoToFile}
-                        onToggleSidebar={onToggleSidebar}
-                        onToggleSessionSidebar={
-                          onToggleSessionSidebarShortcut
-                        }
-                        onShowSourceControl={onToggleChanges}
-                        onCloseCurrentTab={
-                          activeTabId
-                            ? () => onCloseTab(activeTabId)
-                            : undefined
-                        }
-                        onCloseOtherTabs={onCloseOtherTabs}
-                        onCloseAllTabs={onCloseAllTabs}
-                        onPickProject={pickProject}
-                        onFindInProject={onFindInProject}
-                        onSearch={onOpenSearch}
-                        onOpenInbox={onOpenInbox}
-                        onOpenNotes={notesEnabled ? onOpenNotes : undefined}
-                        onOpenSettings={() => openSettings()}
-                        onOpenWhatsNew={onOpenWhatsNewFromMenu}
-                        onZoomIn={() => {
-                          const next = saveUiScale(
-                            zoomInUiScale(loadUiScale()),
-                          );
-                          void applyUiScale(next);
-                        }}
-                        onZoomOut={() => {
-                          const next = saveUiScale(
-                            zoomOutUiScale(loadUiScale()),
-                          );
-                          void applyUiScale(next);
-                        }}
-                        onZoomReset={() => {
-                          saveUiScale(UI_SCALE_DEFAULT);
-                          void applyUiScale(UI_SCALE_DEFAULT);
-                        }}
-                      />
-                    ) : null}
                     <div className="flex min-h-0 min-w-0 flex-1">
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                         {titleBarInBody ? workspaceTitleBar : null}
@@ -15658,13 +15662,14 @@ function Workspace({
           )}
           <HarnessUpdateNotice
             topOffset={
-              12 + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
+              TOAST_BASE_TOP +
+              (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
             }
             onHeightChange={setHarnessUpdateHeight}
           />
           <NewLayoutNotice
             topOffset={
-              12 +
+              TOAST_BASE_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0)
             }
@@ -15681,13 +15686,14 @@ function Workspace({
           <ApprovalToasts
             notices={hiddenApprovalToasts}
             topOffset={
-              12 +
+              TOAST_BASE_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0) +
               (newLayoutNoticeHeight ? newLayoutNoticeHeight + 8 : 0)
             }
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
+            onHeightChange={setApprovalToastsHeight}
           />
           <ReminderNotices
             reminders={sessionReminders.due}
@@ -15698,13 +15704,15 @@ function Workspace({
             onRetry={sessionReminders.refresh}
             onOpenSettings={() => openSettings("general", "notifications")}
             onHeightChange={setReminderNoticesHeight}
+            topOffset={TOAST_BASE_TOP}
           />
           <WorktreeHookStatusBanner
             topOffset={
-              12 +
+              TOAST_BASE_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0) +
-              (newLayoutNoticeHeight ? newLayoutNoticeHeight + 8 : 0)
+              (newLayoutNoticeHeight ? newLayoutNoticeHeight + 8 : 0) +
+              (approvalToastsHeight ? approvalToastsHeight + 8 : 0)
             }
           />
           {whatsNew ? (

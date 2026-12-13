@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# The updater endpoint's directory name is part of its public URL, not a
+# release artifact, so it must not be caught by the repository-wide *.json rule.
+!src/app/api/updater/latest.json/
+!src/app/api/updater/latest.json/**

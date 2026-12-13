@@ -75,6 +75,7 @@ export function MobileSettings() {
           }
           initial = false;
           setStatus(next);
+          setError("");
         }
       } catch (reason) {
         if (!disposed) setError(String(reason));

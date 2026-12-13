@@ -3,42 +3,36 @@
 import { useEffect, useState } from "react";
 import { PulseCodeLogo } from "./PulseCodeLogo";
 
+// The splash is decorative: keep it brief so it never holds back the hero's LCP.
+const VISIBLE_MS = 350;
+const FADE_MS = 220;
+
 export function SiteLoader() {
   const [phase, setPhase] = useState<"visible" | "fading" | "done">("visible");
 
   useEffect(() => {
-    let faded = false;
-    let fadeTimer = 0;
-    let unmountTimer = 0;
-    const mountedAt = performance.now();
-    const minDurationMs = 1900;
-
-    const startFadeOut = () => {
-      if (faded) return;
-      faded = true;
-      const elapsed = performance.now() - mountedAt;
-      const wait = Math.max(0, minDurationMs - elapsed);
-      fadeTimer = window.setTimeout(() => {
-        setPhase("fading");
-        unmountTimer = window.setTimeout(() => {
-          setPhase("done");
-        }, 480);
-      }, wait);
-    };
-
-    if (document.readyState === "complete") {
-      startFadeOut();
-    } else {
-      window.addEventListener("load", startFadeOut, { once: true });
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setPhase("done");
+      return;
     }
 
-    const fallbackTimer = window.setTimeout(startFadeOut, 2500);
+    let fadeTimer = 0;
+    let unmountTimer = 0;
 
-    return () => {
-      window.removeEventListener("load", startFadeOut);
+    const restartFadeOut = () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(unmountTimer);
-      window.clearTimeout(fallbackTimer);
+      setPhase("fading");
+      unmountTimer = window.setTimeout(() => setPhase("done"), FADE_MS);
+    };
+
+    fadeTimer = window.setTimeout(restartFadeOut, VISIBLE_MS);
+    window.addEventListener("load", restartFadeOut, { once: true });
+
+    return () => {
+      window.removeEventListener("load", restartFadeOut);
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(unmountTimer);
     };
   }, []);
 
@@ -48,7 +42,7 @@ export function SiteLoader() {
     <div
       role="status"
       aria-label="Loading PulseCode"
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--color-background)] transition-all duration-500 ease-out ${
+      className={`pulsecode-site-loader fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--color-background)] transition-all duration-200 ease-out motion-reduce:transition-none ${
         phase === "fading"
           ? "pointer-events-none scale-[1.015] opacity-0"
           : "opacity-100"

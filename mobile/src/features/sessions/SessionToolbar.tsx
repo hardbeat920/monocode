@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Svg, { Circle, Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -62,7 +63,7 @@ export function SessionTitle({
     ),
     80,
   );
-  if (Platform.OS === "android")
+  if (Platform.OS !== "ios")
     return (
       <View style={styles.androidTitle}>
         <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
@@ -260,7 +261,8 @@ export function SessionToolbar({
           animationType="fade"
           onRequestClose={() => setRenaming(false)}
         >
-          <View style={styles.renameBackdrop}>
+          {/* The keyboard lifts the dialog rather than covering its input. */}
+          <KeyboardAvoidingView behavior="padding" style={styles.renameBackdrop}>
             <View style={styles.renameDialog}>
               <Text accessibilityRole="header" style={styles.name}>
                 Rename session
@@ -297,7 +299,7 @@ export function SessionToolbar({
                 </Pressable>
               </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       </View>
     );

@@ -1,0 +1,22 @@
+import type { MetadataRoute } from "next";
+import { WEBSITE_URL } from "@/lib/site";
+
+export default function sitemap(): MetadataRoute.Sitemap {
+  return [
+    {
+      url: WEBSITE_URL,
+      changeFrequency: "weekly",
+      priority: 1,
+    },
+    {
+      url: `${WEBSITE_URL}/docs`,
+      changeFrequency: "monthly",
+      priority: 0.8,
+    },
+    {
+      url: `${WEBSITE_URL}/changelog`,
+      changeFrequency: "weekly",
+      priority: 0.7,
+    },
+  ];
+}

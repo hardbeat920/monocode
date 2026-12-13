@@ -72,18 +72,90 @@ export function checkVersionParity(versions, expected) {
 }
 
 const BANNED_RELEASE_TEXT = /\bclosed[- ]source\b|xenonesis\/monocode|github\.com\/xenonesis/i;
+const LEGACY_BRAND_TEXT = /\bmonocode-(?:daemon|host)\b|\bmonocode\.exe\b|\bMonoCode\b/i;
+
+/**
+ * The notes under a `## [version]` heading, up to the next release heading or
+ * the end of the file. Returns null when the heading is missing. Shared with
+ * publish-release.mjs so GitHub release notes match the gate's parsing.
+ */
+export function releaseNotesFor(text, version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(
+    `^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`,
+    "m",
+  ).exec(text);
+  return match ? match[1].trim() : null;
+}
 
 export function checkChangelog(text, version) {
-  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^## \\[${escaped}\\][^\\r\\n]*\\r?\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, "m").exec(
-    text,
-  );
-  if (!match) return [`CHANGELOG.md: missing "## [${version}]" heading`];
-  if (!match[1].trim()) return [`CHANGELOG.md: section "## [${version}]" is empty`];
-  if (BANNED_RELEASE_TEXT.test(match[1])) {
+  const notes = releaseNotesFor(text, version);
+  if (notes === null) return [`CHANGELOG.md: missing "## [${version}]" heading`];
+  if (!notes) return [`CHANGELOG.md: section "## [${version}]" is empty`];
+  if (BANNED_RELEASE_TEXT.test(notes)) {
     return [`CHANGELOG.md: section "## [${version}]" exposes internal phrasing or repository URL`];
   }
   return [];
+}
+
+/** Files under a directory, relative to `root`, depth-first. */
+function walkFiles(root, relDir) {
+  const out = [];
+  const walk = (rel) => {
+    for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const child = join(rel, entry.name);
+      if (entry.isDirectory()) walk(child);
+      else out.push(child);
+    }
+  };
+  walk(relDir);
+  return out;
+}
+
+/** Server-side release plumbing, the one place the private repo URL may live. */
+const INTERNAL_RELEASE_MODULE = "website/src/lib/release.ts";
+
+/**
+ * User-facing website copy must not name internal phrasing, repository URLs,
+ * or legacy upstream binaries anywhere under `website/src`.
+ */
+export function checkWebsiteCopy(root = ROOT) {
+  const errors = [];
+  for (const rel of walkFiles(root, "website/src")) {
+    if (rel.replace(/\\/g, "/") === INTERNAL_RELEASE_MODULE || !/\.(?:tsx?|mdx?)$/.test(rel)) {
+      continue;
+    }
+    const text = read(root, rel);
+    if (BANNED_RELEASE_TEXT.test(text)) {
+      errors.push(`${rel}: exposes internal phrasing or repository URL`);
+    }
+    if (LEGACY_BRAND_TEXT.test(text)) {
+      errors.push(`${rel}: exposes legacy upstream branding`);
+    }
+  }
+  return errors;
+}
+
+/** The Android versionCode in app.json and build.gradle must agree when Gradle exists. */
+export function checkAndroidVersionCodes(root = ROOT) {
+  const gradlePath = join(root, "mobile/android/app/build.gradle");
+  if (!existsSync(gradlePath)) return [];
+  const errors = [];
+  let appCode;
+  try {
+    appCode = JSON.parse(read(root, "mobile/app.json"))?.expo?.android?.versionCode;
+  } catch (e) {
+    return [`mobile/app.json: invalid JSON (${e.message})`];
+  }
+  const gradleCode = Number(/versionCode\s+(\d+)/.exec(read(root, "mobile/android/app/build.gradle"))?.[1] ?? NaN);
+  if (!Number.isFinite(appCode)) errors.push("mobile/app.json: android.versionCode not found");
+  if (!Number.isFinite(gradleCode)) errors.push("mobile/android/app/build.gradle: versionCode not found");
+  if (Number.isFinite(appCode) && Number.isFinite(gradleCode) && appCode !== gradleCode) {
+    errors.push(
+      `Android versionCode drift: mobile/app.json ${appCode} != mobile/android/app/build.gradle ${gradleCode}`,
+    );
+  }
+  return errors;
 }
 
 /** Validates a latest.json buffer against the sig contents. */
@@ -98,13 +170,14 @@ export function checkLatestJson(buffer, version, signature) {
   } catch (e) {
     return [`latest.json: invalid JSON (${e.message})`];
   }
-  if (
-    typeof data.notes === "string" &&
-    BANNED_RELEASE_TEXT.test(data.notes)
-  ) {
+  if (typeof data.notes !== "string" || !data.notes.trim()) {
+    errors.push("latest.json: notes must not be empty");
+  } else if (BANNED_RELEASE_TEXT.test(data.notes)) {
     errors.push("latest.json: notes expose internal phrasing or repository URL");
   }
-  if (data.pub_date !== undefined && Number.isNaN(Date.parse(String(data.pub_date)))) {
+  if (typeof data.pub_date !== "string" || !data.pub_date.trim()) {
+    errors.push("latest.json: pub_date must not be empty");
+  } else if (Number.isNaN(Date.parse(data.pub_date))) {
     errors.push(`latest.json: invalid pub_date '${data.pub_date}'`);
   }
   const base = `https://github.com/${REPO}/releases/download/v${version}`;
@@ -298,11 +371,10 @@ export function verifyRelease(version, { requireClean = true } = {}) {
   const websiteErrors = changelogPage.includes(`v${version}`)
     ? []
     : [`website/src/app/changelog/page.tsx: missing v${version} release entry`];
-  if (BANNED_RELEASE_TEXT.test(changelogPage)) {
-    websiteErrors.push("website/src/app/changelog/page.tsx: exposes internal phrasing or repository URL");
-  }
   const errors = [
     ...checkVersionParity(collectVersions(), version),
+    ...checkAndroidVersionCodes(),
+    ...checkWebsiteCopy(),
     ...checkChangelog(read(ROOT, "CHANGELOG.md"), version),
     ...websiteErrors,
     ...checkArtifacts(version),
@@ -340,7 +412,7 @@ async function main() {
     return;
   }
   if (args[0] === "--versions") {
-    const errors = checkVersionParity(collectVersions());
+    const errors = [...checkVersionParity(collectVersions()), ...checkAndroidVersionCodes()];
     if (errors.length) fail(errors);
     console.error("push-gate: versions in sync");
     return;
@@ -349,7 +421,11 @@ async function main() {
   const refs = parsePushRefs(await readStdin());
   if (refs.length === 0) return; // deletion-only push
 
-  const errors = checkVersionParity(collectVersions());
+  const errors = [
+    ...checkVersionParity(collectVersions()),
+    ...checkAndroidVersionCodes(),
+    ...checkWebsiteCopy(),
+  ];
   if (errors.length) fail(errors);
 
   const steps = [
@@ -357,7 +433,16 @@ async function main() {
     ["npm", ["--prefix", "website", "exec", "--", "tsc", "--noEmit"]],
     ["cargo", ["fmt", "--check"]],
     ["cargo", ["check", "--workspace"]],
-    ["node", ["--test", "scripts/push-gate.test.mjs", "scripts/agent-push-guard.test.mjs"]],
+    [
+      "node",
+      [
+        "--test",
+        "scripts/push-gate.test.mjs",
+        "scripts/bump-version.test.mjs",
+        "scripts/android-release-key.test.mjs",
+        "scripts/agent-push-guard.test.mjs",
+      ],
+    ],
   ];
   for (const [cmd, a] of steps) if (!run(cmd, a)) fail([`${cmd} ${a.join(" ")} failed`]);
 

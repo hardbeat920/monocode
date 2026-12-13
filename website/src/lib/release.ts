@@ -24,12 +24,29 @@ export type DownloadLabels = {
   siteVersion: string;
 };
 
-const LATEST_RELEASE_API_URL = "https://api.github.com/repos/Xenonesis/monocode/releases/latest";
+const RELEASE_API_ROOT_URL = "https://api.github.com/repos/Xenonesis/monocode";
+const LATEST_RELEASE_API_URL = `${RELEASE_API_ROOT_URL}/releases/latest`;
 const LATEST_RELEASE_MANIFEST_URL =
   "https://github.com/Xenonesis/monocode/releases/latest/download/latest.json";
 export const DOWNLOADS_FALLBACK_PATH = "/#download";
 
 const PRIVATE_REPO_MARKER = /xenonesis|monocode/i;
+
+/** Headers for GitHub calls, authorized whenever a token is configured. */
+function githubHeaders(accept: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: accept,
+    "User-Agent": "PulseCode-Site",
+  };
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+/** Headers for streaming a release asset behind an authenticated repository. */
+export function githubAssetHeaders(): Record<string, string> {
+  return githubHeaders("application/octet-stream");
+}
 
 export function isCleanCdnUrl(rawUrl: string | null | undefined): rawUrl is string {
   if (!rawUrl) return false;
@@ -55,6 +72,7 @@ export async function resolvePublicAssetUrl(assetUrl: string): Promise<string | 
         method,
         redirect: "manual",
         cache: "no-store",
+        headers: githubAssetHeaders(),
       });
       const location = response.headers.get("location");
       if (isCleanCdnUrl(location)) {
@@ -77,22 +95,19 @@ export async function resolvePublicAssetUrl(assetUrl: string): Promise<string | 
  */
 export async function latestRelease(options?: {
   fresh?: boolean;
+  /** Pin the lookup to a published tag instead of the latest release. */
+  version?: string;
 }): Promise<LatestRelease | null> {
   const fetchCache: RequestInit = options?.fresh
     ? { cache: "no-store" }
     : { next: { revalidate: 300 } };
+  const releaseUrl = options?.version
+    ? `${RELEASE_API_ROOT_URL}/releases/tags/v${options.version}`
+    : LATEST_RELEASE_API_URL;
 
   try {
-    const headers: Record<string, string> = {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "PulseCode-Site",
-    };
-    const token = process.env.GITHUB_TOKEN?.trim();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-    const response = await fetch(LATEST_RELEASE_API_URL, {
-      headers,
+    const response = await fetch(releaseUrl, {
+      headers: githubHeaders("application/vnd.github+json"),
       ...fetchCache,
     });
     if (response.ok) {
@@ -100,17 +115,26 @@ export async function latestRelease(options?: {
         tag_name?: string;
         published_at?: string;
         body?: string;
-        assets?: { name: string; browser_download_url: string; size?: number }[];
+        assets?: {
+          name: string;
+          url?: string;
+          browser_download_url: string;
+          size?: number;
+        }[];
       };
       const version = (data.tag_name ?? "").replace(/^v/, "");
       if (version) {
+        // With a token, keep the API asset URL: it is the endpoint that can
+        // stream a private release asset. Without one, the public browser URL
+        // resolves through the signed CDN.
+        const authenticated = Boolean(process.env.GITHUB_TOKEN?.trim());
         return {
           version,
           publishedAt: data.published_at ?? undefined,
           notes: data.body ?? undefined,
-          assets: (data.assets ?? []).map(({ name, browser_download_url, size }) => ({
+          assets: (data.assets ?? []).map(({ name, url, browser_download_url, size }) => ({
             name,
-            url: browser_download_url,
+            url: (authenticated ? url : undefined) ?? browser_download_url,
             size: typeof size === "number" && Number.isFinite(size) ? size : undefined,
           })),
         };
@@ -120,10 +144,12 @@ export async function latestRelease(options?: {
     // Fall back to latest.json release manifest below.
   }
 
+  if (options?.version) return null;
+
   // Fallback avoids GitHub REST API unauthenticated 60 req/hr rate limits.
   try {
     const manifestRes = await fetch(LATEST_RELEASE_MANIFEST_URL, {
-      headers: { Accept: "application/json", "User-Agent": "PulseCode-Site" },
+      headers: githubHeaders("application/json"),
       ...fetchCache,
     });
     if (!manifestRes.ok) return null;
@@ -160,9 +186,71 @@ export async function latestRelease(options?: {
   }
 }
 
+export type LatestManifest = Record<string, unknown> & { version?: string };
+
+/**
+ * The raw latest.json manifest, fetched through the release API when a token is
+ * configured so a private repository keeps serving updater checks.
+ */
+export async function fetchLatestManifest(options?: {
+  fresh?: boolean;
+}): Promise<LatestManifest | null> {
+  const fetchCache: RequestInit = options?.fresh
+    ? { cache: "no-store" }
+    : { next: { revalidate: 300 } };
+  const parse = (text: string): LatestManifest | null => {
+    const data = JSON.parse(text.replace(/^\uFEFF/, "")) as LatestManifest;
+    return typeof data?.version === "string" && data.version.trim() ? data : null;
+  };
+
+  if (process.env.GITHUB_TOKEN?.trim()) {
+    try {
+      const releaseRes = await fetch(LATEST_RELEASE_API_URL, {
+        headers: githubHeaders("application/vnd.github+json"),
+        ...fetchCache,
+      });
+      if (releaseRes.ok) {
+        const release = (await releaseRes.json()) as {
+          assets?: { name: string; url?: string; browser_download_url?: string }[];
+        };
+        const asset = release.assets?.find((candidate) => candidate.name === "latest.json");
+        const assetUrl = asset?.url ?? asset?.browser_download_url;
+        if (assetUrl) {
+          const assetRes = await fetch(assetUrl, {
+            headers: githubAssetHeaders(),
+            redirect: "follow",
+            cache: "no-store",
+          });
+          if (assetRes.ok) {
+            const manifest = parse(await assetRes.text());
+            if (manifest) return manifest;
+          }
+        }
+      }
+    } catch {
+      // Fall back to the public release download URL below.
+    }
+  }
+
+  try {
+    const response = await fetch(LATEST_RELEASE_MANIFEST_URL, {
+      headers: githubHeaders("application/json"),
+      redirect: "follow",
+      ...fetchCache,
+    });
+    if (response.ok) return parse(await response.text());
+  } catch {
+    // Treat an unreachable manifest as unavailable.
+  }
+  return null;
+}
+
 const INTERNAL_NOTE_MARKER = /\bclosed[- ]source\b|xenonesis|monocode|github\.com/i;
 const SOURCE_FILE_MARKER =
   /\b(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|rs|kt|java|swift|gradle|json|toml|md|css|xml)\b/i;
+const ZERO_WIDTH_MARKER = /[\u200B-\u200D\uFEFF\u2060]/g;
+const CONTROL_MARKER = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+const MAX_HIGHLIGHT_CHARS = 280;
 
 /**
  * Turns raw release notes into clean, user-facing highlights without leaking
@@ -172,21 +260,30 @@ export function sanitizePublicNotes(raw?: string): string[] {
   if (!raw) return [];
   const highlights: string[] = [];
   for (const rawLine of raw.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || /^#{1,6}\s/.test(trimmed)) continue;
+    const trimmed = rawLine.replace(ZERO_WIDTH_MARKER, "").trim();
+    if (!trimmed || /^#{1,6}\s/.test(trimmed) || /^(?:[-*_]\s*){3,}$/.test(trimmed)) continue;
     const stripped = trimmed
+      .replace(/^>\s*/, "")
       .replace(/^[-*•]\s+/, "")
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/<[^>]+>/g, " ")
       .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/__([^_]+)__/g, "$1")
       .replace(/`([^`]+)`/g, "$1")
+      .replace(/\s*\((?:#\d+(?:,\s*#\d+)*)\)\s*$/g, "")
+      .replace(/(?:^|\s)@[\w.-]+/g, "")
+      .replace(CONTROL_MARKER, "")
       .replace(/\s+/g, " ")
       .trim();
-    if (!stripped) continue;
+    if (stripped.length < 3) continue;
     if (INTERNAL_NOTE_MARKER.test(stripped)) continue;
     if (SOURCE_FILE_MARKER.test(stripped)) continue;
-    if (!highlights.includes(stripped)) {
-      highlights.push(stripped);
-    }
+    const line =
+      stripped.length > MAX_HIGHLIGHT_CHARS
+        ? `${stripped.slice(0, MAX_HIGHLIGHT_CHARS - 3).trimEnd()}...`
+        : stripped;
+    if (!highlights.includes(line)) highlights.push(line);
     if (highlights.length >= 8) break;
   }
   return highlights;

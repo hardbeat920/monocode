@@ -46,7 +46,7 @@ function WorkspaceIndex() {
       <View style={[styles.screen, { justifyContent: "center", gap: 24 }]}>
         <Text style={styles.title}>Make yourself at home.</Text>
         <Text style={styles.subtitle}>
-          Choose the projects and monos you want on your phone.
+          Choose the projects and pulses you want on your phone.
         </Text>
         <Pressable
           style={styles.primary}

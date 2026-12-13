@@ -25,6 +25,8 @@ import { MonoChoose, MonoMessageActions } from "@/features/sessions/MonoCards";
 import { MonoMenu } from "@/features/sessions/MonoMenu";
 import { useMonoAccent } from "@/features/workspace/monoAccent";
 import { AccentOverride, ACCENTS, mix, themedStyles, useAccent, useScheme } from "@/ui/theme";
+import { androidBackHeader } from "@/ui/AndroidHeader";
+import { CircleButton } from "@/ui/CircleButton";
 import { LiquidView } from "@/ui/LiquidView";
 import { useNativeHeaderHeight } from "@/ui/useNativeHeaderHeight";
 import type { Mono } from "@/features/workspace/types";
@@ -254,11 +256,35 @@ function MonoScreen({ monoOnly }: { monoOnly: boolean }) {
           {/* The stack's native header: back from the stack, the Mono's
               pill for a title, and its ⋯ as a native menu. */}
           <Stack.Screen
-            options={{
-              headerTitle: () => (
-                <MonoTitle mono={mono} onPress={tools ? openDetails : undefined} />
-              ),
-            }}
+            options={
+              Platform.OS !== "ios"
+                ? {
+                    ...androidBackHeader(
+                      <MonoTitle mono={mono} onPress={tools ? openDetails : undefined} />,
+                    ),
+                    headerTitleAlign: "left",
+                    headerRight: () =>
+                      tools ? (
+                        <MonoMenu
+                          onDetails={openDetails}
+                          onReset={confirmReset}
+                          onDelete={confirmDelete}
+                        />
+                      ) : (
+                        <CircleButton
+                          icon="settings"
+                          label="Settings"
+                          onPress={() => router.push("/settings")}
+                          size={40}
+                        />
+                      ),
+                  }
+                : {
+                    headerTitle: () => (
+                      <MonoTitle mono={mono} onPress={tools ? openDetails : undefined} />
+                    ),
+                  }
+            }
           />
           {Platform.OS === "ios" ? (
             <Stack.Toolbar placement="right">
@@ -271,7 +297,7 @@ function MonoScreen({ monoOnly }: { monoOnly: boolean }) {
                     Reset conversation
                   </Stack.Toolbar.MenuAction>
                   <Stack.Toolbar.MenuAction icon="trash" destructive onPress={confirmDelete}>
-                    Delete Mono
+                    Delete Pulse
                   </Stack.Toolbar.MenuAction>
                 </Stack.Toolbar.Menu>
               ) : (

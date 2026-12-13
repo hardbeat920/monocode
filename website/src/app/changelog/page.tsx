@@ -25,16 +25,16 @@ const RELEASES: Release[] = [
     highlights: [
       "Answer a desktop tool prompt from the companion with Allow or Deny; the desktop accepts only the session and request still waiting.",
       "Android updates check the release feed, download the APK in place with progress, and hand it to the system installer, including the permission step.",
-      "New update feed, release-key tooling, and a Play Store listing draft; the website leads with the self-hosted encrypted relay story.",
+      "A new update feed powers in-app Android updates, and the website now leads with the self-hosted encrypted relay story.",
     ],
     links: [
       {
         label: "Windows Installer",
-        href: "/api/download?platform=windows",
+        href: "/api/download?platform=windows&version=0.1.8",
       },
       {
         label: "Android Companion",
-        href: "/api/download?platform=android",
+        href: "/api/download?platform=android&version=0.1.8",
       },
     ],
   },
@@ -50,11 +50,11 @@ const RELEASES: Release[] = [
     links: [
       {
         label: "Windows Installer",
-        href: "/api/download?platform=windows",
+        href: "/api/download?platform=windows&version=0.1.7",
       },
       {
         label: "Android Companion",
-        href: "/api/download?platform=android",
+        href: "/api/download?platform=android&version=0.1.7",
       },
     ],
   },
@@ -218,18 +218,22 @@ export default function ChangelogPage() {
 
               {release.links ? (
                 <ul className="mt-6 flex flex-wrap gap-2">
-                  {release.links.map((link) => (
-                    <li key={link.href}>
-                      <a
-                        href={link.href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-block rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-1.5 font-mono text-xs text-[var(--color-subtle-foreground)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-foreground)]"
-                      >
-                        {link.label}
-                      </a>
-                    </li>
-                  ))}
+                  {release.links.map((link) => {
+                    // Internal downloads stay in the same tab; only external
+                    // destinations open a new window.
+                    const external = !link.href.startsWith("/");
+                    return (
+                      <li key={link.href}>
+                        <a
+                          href={link.href}
+                          {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
+                          className="inline-block rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-1.5 font-mono text-xs text-[var(--color-subtle-foreground)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-foreground)]"
+                        >
+                          {link.label}
+                        </a>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </article>

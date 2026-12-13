@@ -30,18 +30,23 @@ export async function GET(request: NextRequest) {
       publishedAt: release.publishedAt ?? null,
       notes,
       changelogUrl: `${WEBSITE_URL}/changelog`,
-      android: {
-        available: Boolean(androidAsset),
-        version: release.version,
-        downloadUrl: `${WEBSITE_URL}/api/download?platform=android`,
-        size: androidAsset?.size ?? null,
-      },
-      windows: {
-        available: Boolean(windowsAsset),
-        version: release.version,
-        downloadUrl: `${WEBSITE_URL}/api/download?platform=windows`,
-        size: windowsAsset?.size ?? null,
-      },
+      // An unavailable platform names no version and offers no download link.
+      android: androidAsset
+        ? {
+            available: true,
+            version: release.version,
+            downloadUrl: `${WEBSITE_URL}/api/download?platform=android`,
+            size: androidAsset.size ?? null,
+          }
+        : { available: false, size: null },
+      windows: windowsAsset
+        ? {
+            available: true,
+            version: release.version,
+            downloadUrl: `${WEBSITE_URL}/api/download?platform=windows`,
+            size: windowsAsset.size ?? null,
+          }
+        : { available: false, size: null },
     },
     {
       status: 200,

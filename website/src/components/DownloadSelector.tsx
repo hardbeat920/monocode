@@ -13,7 +13,7 @@ interface PlatformRelease {
   primaryUrl: string;
   secondaryLabel: string;
   secondaryUrl: string;
-  command: string;
+  steps: string;
   notes: string;
 }
 
@@ -26,7 +26,7 @@ const releasesFor = (labels: DownloadLabels): Record<PlatformKey, PlatformReleas
     primaryUrl: "/api/download?platform=windows",
     secondaryLabel: "Android APK",
     secondaryUrl: "/api/download?platform=android",
-    command: "monocode-daemon.exe --service --port 8787",
+    steps: "1. Run the downloaded installer\n2. Open PulseCode\n3. Settings → Connections → Your phones to pair",
     notes: "Windows 10 / 11 x86_64 · Signed NSIS installer with in-app auto-updater",
   },
   android: {
@@ -36,7 +36,7 @@ const releasesFor = (labels: DownloadLabels): Record<PlatformKey, PlatformReleas
     primaryUrl: "/api/download?platform=android",
     secondaryLabel: "Release Notes",
     secondaryUrl: "/changelog",
-    command: "monocode-daemon --service --port 8787",
+    steps: "1. Download the APK\n2. Allow installs from this source\n3. Scan the QR in Settings → Connections",
     notes:
       "Android 8.0+ (arm64-v8a / armeabi-v7a / x86_64) · Direct QUIC/mTLS LAN or zero-knowledge E2EE relay pairing",
   },
@@ -47,7 +47,7 @@ const releasesFor = (labels: DownloadLabels): Record<PlatformKey, PlatformReleas
     primaryUrl: "/api/download?platform=macos",
     secondaryLabel: "Release Notes",
     secondaryUrl: "/changelog",
-    command: "monocode-daemon relay --bind 127.0.0.1:8787",
+    steps: "1. macOS package not published yet\n2. Use the Windows installer (x64) for now",
     notes:
       "macOS 13+ · Prebuilt package downloads will appear here once published",
   },
@@ -58,7 +58,7 @@ const releasesFor = (labels: DownloadLabels): Record<PlatformKey, PlatformReleas
     primaryUrl: "/api/download?platform=linux",
     secondaryLabel: "Release Notes",
     secondaryUrl: "/changelog",
-    command: "monocode-daemon --service --bind 127.0.0.1 --port 8787",
+    steps: "1. Linux packages not published yet\n2. Watch the changelog for the first build",
     notes:
       "Ubuntu / Debian / Fedora · Package downloads will appear here once published; Wayland & X11 supported",
   },
@@ -75,7 +75,7 @@ export function DownloadSelector({ labels }: { labels: DownloadLabels }) {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(active.command);
+      await navigator.clipboard.writeText(active.steps);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -160,12 +160,12 @@ export function DownloadSelector({ labels }: { labels: DownloadLabels }) {
         <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-code-bg)] p-4">
           <div className="mb-2 flex items-center justify-between">
             <span className="font-mono text-xs text-[var(--color-muted-foreground)]">
-              Always-On Daemon Mode
+              Getting Started
             </span>
             <button
               type="button"
               onClick={handleCopy}
-              aria-label="Copy daemon command"
+              aria-label="Copy getting started steps"
               className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2.5 py-1 font-mono text-xs text-[var(--color-foreground)] transition-colors duration-200 hover:border-[var(--color-border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)]"
             >
               {copied ? (
@@ -182,7 +182,7 @@ export function DownloadSelector({ labels }: { labels: DownloadLabels }) {
             </button>
           </div>
           <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-[var(--color-code-fg)]">
-            <code>{active.command}</code>
+            <code>{active.steps}</code>
           </pre>
         </div>
       </div>

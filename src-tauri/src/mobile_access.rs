@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -184,31 +184,37 @@ fn identity(host: &MobileHost) -> Result<Identity, String> {
     Ok(identity)
 }
 fn addresses(inner: &Inner) -> Vec<Address> {
-    let mut result: Vec<Address> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|interface| {
-            let ip = interface.ip();
-            if ip.is_loopback()
-                || ip.is_unspecified()
-                || matches!(ip, std::net::IpAddr::V6(v) if v.is_unicast_link_local())
-            {
-                None
-            } else {
-                Some(Address {
-                    host: ip.to_string(),
-                    port: PORT,
-                })
-            }
-        })
-        .collect();
+    let mut lan: Vec<Address> = Vec::new();
+    let mut ipv6: Vec<Address> = Vec::new();
+    for interface in if_addrs::get_if_addrs().unwrap_or_default() {
+        let ip = interface.ip();
+        if ip.is_loopback() || ip.is_unspecified() {
+            continue;
+        }
+        let address = Address {
+            host: ip.to_string(),
+            port: PORT,
+        };
+        match ip {
+            // APIPA (`169.254.x.x`) and IPv6 link-local cannot carry a LAN URL.
+            std::net::IpAddr::V4(v4) if v4.is_link_local() => {}
+            std::net::IpAddr::V6(v6) if v6.is_unicast_link_local() => {}
+            std::net::IpAddr::V4(_) => lan.push(address),
+            std::net::IpAddr::V6(_) => ipv6.push(address),
+        }
+    }
+    // A phone on the same network reaches the interface address, not the
+    // UPnP/NAT address or a saved remote host, so those come after LAN IPv4s.
+    let mut result = lan;
     if let Some(address) = &inner.router_address {
-        result.insert(0, address.clone());
+        result.push(address.clone());
     }
     if let Ok(address) = Address::parse(&inner.config.remote_address) {
-        result.insert(0, address);
+        result.push(address);
     }
-    result.dedup();
+    result.extend(ipv6);
+    let mut seen = HashSet::new();
+    result.retain(|address| seen.insert((address.host.clone(), address.port)));
     result.truncate(16);
     result
 }
@@ -218,8 +224,43 @@ fn name() -> String {
         .to_string_lossy()
         .into_owned()
 }
+/// Relay connections live in the daemon process, so ask it for the room's live
+/// state instead of assuming a pairing URI means the relay socket is up.
+async fn relay_connected(app: &AppHandle, host: &MobileHost) -> bool {
+    let (enabled, room_id) = {
+        let inner = lock_unpoisoned(&host.inner);
+        (inner.config.relay_enabled, inner.relay_room_id.clone())
+    };
+    let Some(room_id) = room_id.filter(|_| enabled) else {
+        return false;
+    };
+    let Some((ws_url, token)) = crate::daemon::active_credentials(app) else {
+        return false;
+    };
+    let endpoint = monocode_daemon::ctl::DaemonEndpoint { ws_url, token };
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let Ok(reply) = monocode_daemon::ctl::call_async(
+        &endpoint,
+        "relay.status",
+        &json!({}),
+        &request_id,
+        Duration::from_secs(2),
+    )
+    .await
+    else {
+        return false;
+    };
+    reply["ok"] == true
+        && reply["result"].as_array().is_some_and(|rooms| {
+            rooms.iter().any(|room| {
+                room["roomId"].as_str() == Some(room_id.as_str()) && room["connected"] == true
+            })
+        })
+}
 #[tauri::command]
-pub fn mobile_status(host: State<'_, MobileHost>) -> Result<Value, String> {
+pub async fn mobile_status(app: AppHandle, host: State<'_, MobileHost>) -> Result<Value, String> {
+    let host = host.inner().clone();
+    let relay_connected = relay_connected(&app, &host).await;
     let inner = host
         .inner
         .lock()
@@ -236,7 +277,7 @@ pub fn mobile_status(host: State<'_, MobileHost>) -> Result<Value, String> {
         "routerStatus": inner.router_status,
         "relayEnabled": inner.config.relay_enabled,
         "relayUrl": inner.config.relay_url,
-        "relayConnected": inner.relay_pairing_uri.is_some(),
+        "relayConnected": relay_connected,
         "relayRoomId": inner.relay_room_id,
         "relayPairingUri": inner.relay_pairing_uri,
         "webCompanionEnabled": inner.config.web_companion_enabled,
@@ -311,7 +352,7 @@ fn resolve_mobile_request_owner(
             .ok_or("Missing workspace item")?;
         let scoped = format!("mono:{mono_id}");
         return pick_owner(&inner.catalogs, "mono.profile", &scoped)
-            .ok_or_else(|| "Mono is no longer available".into());
+            .ok_or_else(|| "Pulse is no longer available".into());
     }
     // The model sheet asks about a conversation when it has one, else a
     // project, and goes to the window that owns whichever it named.

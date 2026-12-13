@@ -986,7 +986,7 @@ pub fn harness_spawn(
         terminate(prev.pid);
     }
 
-    let mut cmd = Command::new(&command);
+    let mut cmd = monocode_core::process::command_for_binary(Path::new(&command));
     cmd.args(&devin_config)
         .args(&args)
         .current_dir(&workdir)
@@ -1013,7 +1013,7 @@ pub fn harness_spawn(
             Some(Arc::new(store))
         }
         Some(_) => {
-            return Err("Private Mono storage is only supported for Codex app-server".into())
+            return Err("Private Pulse storage is only supported for Codex app-server".into())
         }
     };
 
@@ -1596,7 +1596,7 @@ pub(crate) fn exec_output(
     cwd: Option<&str>,
     timeout: Duration,
 ) -> Result<std::process::Output, String> {
-    let mut cmd = Command::new(command);
+    let mut cmd = monocode_core::process::command_for_binary(Path::new(command));
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2808,7 +2808,7 @@ fn file_mentions_pi_coding_agent(path: &Path) -> bool {
 }
 
 fn help_output_for_args(path: &Path, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut cmd = Command::new(path);
+    let mut cmd = monocode_core::process::command_for_binary(path);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2904,7 +2904,7 @@ fn file_mentions_fx_agent(path: &Path) -> bool {
 }
 
 fn fx_help_mentions_acp(path: &Path) -> bool {
-    let mut cmd = Command::new(path);
+    let mut cmd = monocode_core::process::command_for_binary(path);
     cmd.arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2967,7 +2967,7 @@ fn file_mentions_grok_agent(path: &Path) -> bool {
 }
 
 fn grok_help_mentions_agent(path: &Path) -> bool {
-    let mut cmd = Command::new(path);
+    let mut cmd = monocode_core::process::command_for_binary(path);
     cmd.arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -3010,20 +3010,9 @@ fn is_cursor_agent(path: &Path) -> bool {
         return true;
     }
     if binary_name_eq(path, "agent") {
-        // One symlink hop. canonicalize() can walk into another .app
-        // and trip macOS "data from other apps" TCC.
-        if let Ok(target) = std::fs::read_link(path) {
-            let resolved = if target.is_absolute() {
-                target
-            } else {
-                path.parent().unwrap_or(path).join(target)
-            };
-            return path_has_component(&resolved, "cursor-agent")
-                || resolved
-                    .to_string_lossy()
-                    .to_ascii_lowercase()
-                    .contains("cursor-agent");
-        }
+        // One hop only: canonicalize() can walk into another .app and trip
+        // macOS "data from other apps" TCC. Windows ships a regular `.cmd`.
+        return monocode_core::process::shim_references(path, "cursor-agent");
     }
     false
 }

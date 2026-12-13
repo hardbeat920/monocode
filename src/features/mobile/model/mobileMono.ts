@@ -49,7 +49,7 @@ function knownProjectPath(projectId: string): string | undefined {
 
 function parseMonoFile(value: unknown): MonoFile {
   if (value === "soul" || value === "memory") return value;
-  throw new Error("Unsupported Mono file");
+  throw new Error("Unsupported Pulse file");
 }
 
 export async function handleMobileMonoProfile(
@@ -57,7 +57,7 @@ export async function handleMobileMonoProfile(
   liveSessions: readonly Session[],
 ) {
   const mono = findMono(monoId);
-  if (!mono) throw new Error("Mono is no longer available");
+  if (!mono) throw new Error("Pulse is no longer available");
   const now = Date.now();
   const session =
     liveSessions.find((s) => s.id === mono.sessionId) ??
@@ -152,7 +152,7 @@ export function handleMobileMonoCreate() {
 export function handleMobileMonoUpdate(params: Record<string, unknown>) {
   const monoId = String(params.monoId ?? "");
   const mono = findMono(monoId);
-  if (!mono) throw new Error("Mono is no longer available");
+  if (!mono) throw new Error("Pulse is no longer available");
   if (typeof params.addProject === "string" && params.addProject) {
     const path = knownProjectPath(params.addProject);
     if (!path) throw new Error("Project is no longer available");
@@ -183,7 +183,7 @@ export function handleMobileMonoUpdate(params: Record<string, unknown>) {
 
 export async function handleMobileMonoFile(params: Record<string, unknown>) {
   const monoId = String(params.monoId ?? "");
-  if (!findMono(monoId)) throw new Error("Mono is no longer available");
+  if (!findMono(monoId)) throw new Error("Pulse is no longer available");
   const file = parseMonoFile(params.file);
   const files = await loadMonoFiles(monoId);
   return file === "soul"
@@ -193,7 +193,7 @@ export async function handleMobileMonoFile(params: Record<string, unknown>) {
 
 export async function handleMobileMonoSaveFile(params: Record<string, unknown>) {
   const monoId = String(params.monoId ?? "");
-  if (!findMono(monoId)) throw new Error("Mono is no longer available");
+  if (!findMono(monoId)) throw new Error("Pulse is no longer available");
   const file = parseMonoFile(params.file);
   const text = typeof params.text === "string" ? params.text : "";
   const expectedHash =

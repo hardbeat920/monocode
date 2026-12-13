@@ -6,13 +6,16 @@ import test from "node:test";
 import {
   ANDROID_DEBUG_SHA256,
   apkSigningErrors,
+  checkAndroidVersionCodes,
   checkApkSigning,
   checkChangelog,
   checkLatestJson,
   checkVersionParity,
+  checkWebsiteCopy,
   findApksignerJar,
   parseApkCertDigests,
   parsePushRefs,
+  releaseNotesFor,
   releaseVersionsFromRefs,
   ZERO_SHA,
 } from "./push-gate.mjs";
@@ -20,6 +23,8 @@ import {
 const sig = "SIG";
 const good = (v) => ({
   version: v,
+  pub_date: "2026-12-13T00:00:00Z",
+  notes: `PulseCode ${v} release`,
   platforms: {
     "windows-x86_64": {
       signature: sig,
@@ -52,6 +57,65 @@ test("changelog heading", () => {
 
 test("latest.json accepts a valid manifest", () => {
   assert.deepEqual(checkLatestJson(Buffer.from(JSON.stringify(good("0.1.5"))), "0.1.5", sig), []);
+});
+
+test("latest.json requires pub_date and notes", () => {
+  for (const field of ["pub_date", "notes"]) {
+    const manifest = good("0.1.5");
+    delete manifest[field];
+    const errors = checkLatestJson(Buffer.from(JSON.stringify(manifest)), "0.1.5", sig);
+    assert.ok(errors.some((e) => e.includes(field)), `${field} missing must fail: ${errors.join(", ")}`);
+    manifest[field] = "   ";
+    assert.ok(checkLatestJson(Buffer.from(JSON.stringify(manifest)), "0.1.5", sig).length >= 1);
+  }
+});
+
+test("release notes stop at the next heading or EOF", () => {
+  const changelog = [
+    "# Changelog",
+    "",
+    "## [Unreleased]",
+    "",
+    "## [0.1.8] - 2026-12-13",
+    "",
+    "- New thing",
+    "",
+    "## [0.1.7] - 2026-12-12",
+    "",
+    "- Old thing",
+  ].join("\n");
+  assert.equal(releaseNotesFor(changelog, "0.1.8"), "- New thing");
+  assert.equal(releaseNotesFor(changelog, "0.1.7"), "- Old thing");
+  assert.equal(releaseNotesFor(changelog, "0.1.9"), null);
+  // The trailing section must not collapse to an empty notes body.
+  assert.equal(releaseNotesFor("## [0.1.8] - x\n- only", "0.1.8"), "- only");
+});
+
+test("website copy rejects internal phrasing and legacy branding", () => {
+  const root = mkdtempSync(join(tmpdir(), "pulsecode-site-"));
+  mkdirSync(join(root, "website/src/app"), { recursive: true });
+  mkdirSync(join(root, "website/src/components"), { recursive: true });
+  writeFileSync(join(root, "website/src/app/page.tsx"), "export default function Page() { return null; }\n");
+  assert.deepEqual(checkWebsiteCopy(root), []);
+
+  writeFileSync(join(root, "website/src/components/Bad.tsx"), "const url = 'https://github.com/xenonesis/monocode';\n");
+  writeFileSync(join(root, "website/src/app/legacy.tsx"), "const cmd = 'monocode-daemon --service';\n");
+  const errors = checkWebsiteCopy(root);
+  // The repository URL is both internal phrasing and legacy branding.
+  assert.equal(errors.length, 3);
+  assert.ok(errors.some((e) => e.includes("repository URL")));
+  assert.ok(errors.some((e) => e.includes("legacy")));
+});
+
+test("android versionCode parity is checked when gradle exists", () => {
+  const root = mkdtempSync(join(tmpdir(), "pulsecode-codes-"));
+  mkdirSync(join(root, "mobile/android/app"), { recursive: true });
+  writeFileSync(join(root, "mobile/app.json"), JSON.stringify({ expo: { android: { versionCode: 7 } } }));
+  assert.deepEqual(checkAndroidVersionCodes(root), []);
+  writeFileSync(join(root, "mobile/android/app/build.gradle"), "android {\n  versionCode 8\n}\n");
+  assert.equal(checkAndroidVersionCodes(root).length, 1);
+  writeFileSync(join(root, "mobile/android/app/build.gradle"), "android {\n  versionCode 7\n}\n");
+  assert.deepEqual(checkAndroidVersionCodes(root), []);
 });
 
 test("latest.json rejects BOM, bad sig, wrong urls, missing android", () => {

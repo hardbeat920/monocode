@@ -362,7 +362,9 @@ function UpdateDialog() {
           {release && !isDownloading ? (
             <Pressable
               accessibilityRole="link"
-              onPress={() => void Linking.openURL(release.changelogUrl || CHANGELOG_URL)}
+              onPress={() =>
+                void Linking.openURL(release.changelogUrl || CHANGELOG_URL).catch(() => {})
+              }
               style={({ pressed }) => [
                 styles.changelogLink,
                 pressed && styles.pressed,

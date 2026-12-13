@@ -34,7 +34,8 @@ export const GradualBlur = memo(function GradualBlur({
   const tint = withAlpha(color, 0.5);
   const scheme = useScheme();
 
-  if (Platform.OS === "android") {
+  // Android and web have no working MaskedView, so the gradient alone fades it.
+  if (Platform.OS !== "ios") {
     return (
       <View
         pointerEvents="none"

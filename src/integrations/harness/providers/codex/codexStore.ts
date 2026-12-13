@@ -144,7 +144,7 @@ async function prepare(
         throw error;
       }
       if (!root.path)
-        throw new Error("Codex did not return the saved Mono context");
+        throw new Error("Codex did not return the saved Pulse context");
       const descendants = new Map<string, Thread>();
       for (const archived of [false, true]) {
         let cursor: string | undefined;
@@ -186,7 +186,7 @@ async function prepare(
           includeTurns: false,
         });
         if (!retained.thread.path)
-          throw new Error("Codex did not retain a Mono thread file");
+          throw new Error("Codex did not retain a Pulse thread file");
         paths.push(retained.thread.path);
       }
       await copyMonoCodexThreads(

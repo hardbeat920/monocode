@@ -22,6 +22,7 @@ import {
 } from "../model/releaseNotes";
 import {
   installPendingUpdate,
+  loadAutoDownloadUpdates,
   runUpdateFlow,
   sanitizePublicAndroidUrl,
   stagePendingUpdate,
@@ -54,6 +55,11 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
   const isAvailable = snapshot.phase === "available";
   const isError = snapshot.phase === "error";
   const isCurrent = snapshot.phase === "current" || snapshot.phase === "idle";
+  // A check failure has no update to retry; a failed install keeps its staged
+  // package, so it retries the install instead of downloading again.
+  const retryCheck = isError && !snapshot.availableVersion;
+  const retryInstall = isError && !!snapshot.availableVersion && snapshot.staged;
+  const autoDownload = loadAutoDownloadUpdates();
 
   useEffect(() => {
     let disposed = false;
@@ -247,8 +253,10 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
             ) : isCurrent ? (
               <p className="text-[13px] text-content/70">
                 You&apos;re running the latest release of PulseCode (v
-                {snapshot.currentVersion}). New updates download automatically in
-                the background when published.
+                {snapshot.currentVersion}).{" "}
+                {autoDownload
+                  ? "New updates download automatically in the background when published."
+                  : "New updates appear here when published; download them when you're ready."}
               </p>
             ) : (
               <p className="text-[13px] text-content/65">
@@ -259,7 +267,35 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            {isCurrent ? (
+            {isChecking ? (
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-1.5 rounded-lg bg-content/10 px-3.5 py-1.5 text-[13px] font-medium text-content/65 disabled:opacity-75"
+              >
+                <Loader className="size-3.5 animate-spin" aria-hidden />
+                Checking…
+              </button>
+            ) : retryCheck ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg px-3 py-1.5 text-[13px] text-content/60 hover:bg-content/8 hover:text-content"
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onRecheckClick()}
+                  disabled={actionBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  <RefreshCw className="size-3.5" aria-hidden />
+                  Retry Check
+                </button>
+              </>
+            ) : isCurrent ? (
               <>
                 <button
                   type="button"
@@ -287,7 +323,17 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
                 >
                   {isDownloading ? "Hide" : "Later"}
                 </button>
-                {isReady ? (
+                {retryInstall ? (
+                  <button
+                    type="button"
+                    onClick={() => void onInstallClick()}
+                    disabled={actionBusy}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    <RefreshCw className="size-3.5" aria-hidden />
+                    Retry Install
+                  </button>
+                ) : isReady ? (
                   <button
                     type="button"
                     onClick={() => void onInstallClick()}

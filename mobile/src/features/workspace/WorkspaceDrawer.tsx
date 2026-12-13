@@ -9,7 +9,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -133,14 +133,25 @@ export function WorkspaceDrawer() {
       router.replace({ pathname: "/mono/[monoId]", params: { monoId: id } }),
     );
   };
-  // Settings rises over the open drawer, which is still there once it's shut.
+  // On iOS, native modals rise over the open drawer, which stays behind them.
+  // On Android/web, stack modals live inside the scene container, so shut the
+  // drawer first so the modal fills the screen instead of sitting shifted aside.
   const openSettings = () => {
-    if (!isModalRoute(pathname)) router.push("/settings");
+    if (isModalRoute(pathname)) return;
+    if (Platform.OS !== "ios") {
+      Keyboard.dismiss();
+      drawer.close();
+    }
+    router.push("/settings");
   };
-  // A new Mono from its own sheet, which rises over the open drawer as
-  // settings does; once made, the drawer shuts onto its chat.
+  // A new Mono from its own sheet; once made, the drawer shuts onto its chat.
   const createMono = () => {
-    if (!isModalRoute(pathname)) router.push("/mono-new");
+    if (isModalRoute(pathname)) return;
+    if (Platform.OS !== "ios") {
+      Keyboard.dismiss();
+      drawer.close();
+    }
+    router.push("/mono-new");
   };
   const openCreated = useRef(openMono);
   useEffect(() => {
@@ -173,7 +184,7 @@ export function WorkspaceDrawer() {
         >
           {listedMonos.length ? (
             <View style={styles.list}>
-              <Text style={styles.sectionLabel}>Monos</Text>
+              <Text style={styles.sectionLabel}>Pulses</Text>
               {listedMonos.map((mono) => (
                 <MonoRow
                   key={mono.id}
@@ -202,7 +213,7 @@ export function WorkspaceDrawer() {
             <Text style={styles.empty}>
               {needle || filter !== "all" || show !== "both"
                 ? "Nothing matches."
-                : "No Monos or projects on this phone yet."}
+                : "No Pulses or projects on this phone yet."}
             </Text>
           ) : null}
         </ScrollView>
@@ -265,8 +276,8 @@ const SHOWS: {
   symbol: "square.stack" | "person.2" | "folder";
   icon: IconName;
 }[] = [
-  { value: "both", label: "Monos and projects", symbol: "square.stack", icon: "layers" },
-  { value: "monos", label: "Monos", symbol: "person.2", icon: "people" },
+  { value: "both", label: "Pulses and projects", symbol: "square.stack", icon: "layers" },
+  { value: "monos", label: "Pulses", symbol: "person.2", icon: "people" },
   { value: "projects", label: "Projects", symbol: "folder", icon: "folder" },
 ];
 

@@ -361,7 +361,15 @@ export async function downloadAndInstallUpdate(): Promise<void> {
   if (!release) return;
 
   if (!hasNativeApkInstaller()) {
-    await Linking.openURL(release.downloadUrl);
+    try {
+      await Linking.openURL(release.downloadUrl);
+    } catch {
+      setState({
+        status: "error",
+        error: "Could not open the download link.",
+        modalVisible: true,
+      });
+    }
     return;
   }
 
@@ -452,7 +460,15 @@ export async function openInstallPermissionSettings() {
 
 export async function openBrowserDownload() {
   const url = state.release?.downloadUrl ?? ANDROID_DOWNLOAD_URL;
-  await Linking.openURL(url);
+  try {
+    await Linking.openURL(url);
+  } catch {
+    setState({
+      status: "error",
+      error: "Could not open the download link.",
+      modalVisible: true,
+    });
+  }
 }
 
 /**

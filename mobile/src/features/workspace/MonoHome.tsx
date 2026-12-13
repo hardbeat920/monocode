@@ -1,5 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { Link, router, Stack, useIsFocused, useNavigation } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { showAlert } from "@/ui/alert";
@@ -57,6 +58,8 @@ const PREVIEW_HEIGHT = 260;
  */
 export function MonoHome() {
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 4 : undefined;
   const colors = useColors();
   const styles = useStyles();
   const { monos: roster } = useWorkspace();
@@ -231,8 +234,8 @@ export function MonoHome() {
         onScrollBeginDrag={() => hideScrollEdgeEffects(LIST_ID)}
         style={StyleSheet.absoluteFill}
         // Clear of the native header, which it runs under, and of the foot.
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingTop: 4, paddingBottom: footerTop + FADE }}
+        contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
+        contentContainerStyle={{ paddingTop: contentTop ?? 4, paddingBottom: footerTop + FADE }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
@@ -260,11 +263,11 @@ export function MonoHome() {
         {monos.length ? null : (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>
-              {needle ? "Nothing matches." : "No Monos on this phone yet."}
+              {needle ? "Nothing matches." : "No Pulses on this phone yet."}
             </Text>
             {needle ? null : (
               <Text style={styles.emptyLink} onPress={() => router.push("/settings/workspace")}>
-                Choose Monos
+                Choose Pulses
               </Text>
             )}
           </View>
@@ -475,7 +478,7 @@ const MonoRow = memo(function MonoRow({
         </Link.MenuAction>
         {tools ? (
           <Link.MenuAction icon="trash" destructive onPress={() => actions.remove?.(mono)}>
-            Delete Mono
+            Delete Pulse
           </Link.MenuAction>
         ) : null}
       </Link.Menu>

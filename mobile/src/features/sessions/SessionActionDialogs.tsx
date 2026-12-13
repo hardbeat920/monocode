@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { SessionSummary } from "@/features/workspace/types";
 import { themedStyles, useColors, useScheme, withAlpha } from "@/ui/theme";
@@ -36,7 +38,8 @@ function RenameSessionModal({
       statusBarTranslucent
       onRequestClose={onCancelRename}
     >
-      <View style={styles.backdrop}>
+      {/* The keyboard lifts the dialog rather than covering its input. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
         <View accessibilityViewIsModal style={styles.dialog}>
           <Text accessibilityRole="header" style={styles.title}>
             Rename session
@@ -74,7 +77,7 @@ function RenameSessionModal({
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -90,6 +93,7 @@ export function SessionActionDialogs({
 }: SessionActionDialogsProps) {
   const colors = useColors();
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
 
   return (
     <>
@@ -114,7 +118,10 @@ export function SessionActionDialogs({
             onPress={onCloseActions}
             style={styles.scrim}
           />
-          <View accessibilityViewIsModal style={styles.sheet}>
+          <View
+            accessibilityViewIsModal
+            style={[styles.sheet, { paddingBottom: 28 + insets.bottom }]}
+          >
             <Text numberOfLines={1} style={styles.sheetTitle}>
               {actionSession?.title}
             </Text>

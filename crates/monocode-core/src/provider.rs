@@ -1,6 +1,7 @@
 //! Native provider transports, ported from Monocode's TS adapters.
 //! Blocking work belongs to a worker; never call `run` from a render/input handler.
 use crate::agent::{AccessMode, Approval, Control, Decision, Settings, TurnMetrics};
+use crate::process::command_for_binary;
 use crate::tool::{ToolCall, ToolState};
 use crate::{process, transcript::snapshot_remainder};
 use serde_json::{json, Value};
@@ -257,59 +258,6 @@ fn executable(path: &Path) -> bool {
     {
         meta.is_file()
     }
-}
-
-/// On Windows, npm `.cmd`/`.bat` shims invoke `cmd.exe`, which fails in Rust `Command::spawn`
-/// when arguments contain newlines (`CR`/`LF`). Unwrap npm shims to run `node.exe <entry.js>` directly.
-pub(super) fn command_for_binary(binary: &Path) -> Command {
-    #[cfg(windows)]
-    {
-        if binary
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
-        {
-            if let Some((node, script)) = resolve_npm_cmd_node_entrypoint(binary) {
-                let mut cmd = Command::new(node);
-                cmd.arg(script);
-                return cmd;
-            }
-        }
-    }
-    Command::new(binary)
-}
-
-#[cfg(windows)]
-fn resolve_npm_cmd_node_entrypoint(cmd_path: &Path) -> Option<(PathBuf, PathBuf)> {
-    let raw = std::fs::read_to_string(cmd_path).ok()?;
-    let dir = cmd_path.parent()?;
-    for line in raw.lines() {
-        let lower = line.to_ascii_lowercase();
-        let Some(pos) = lower
-            .find("node_modules\\")
-            .or_else(|| lower.find("node_modules/"))
-        else {
-            continue;
-        };
-        let rest = &line[pos..];
-        let rel = rest
-            .split(&['"', '\'', ' '][..])
-            .next()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())?;
-        let candidate = dir.join(rel.replace('\\', "/"));
-        if !candidate.is_file() {
-            continue;
-        }
-        let sibling_node = dir.join("node.exe");
-        let node = if sibling_node.is_file() {
-            sibling_node
-        } else {
-            PathBuf::from("node.exe")
-        };
-        return Some((node, candidate));
-    }
-    None
 }
 
 /// On resume, Claude Code replays a background-task notification from the

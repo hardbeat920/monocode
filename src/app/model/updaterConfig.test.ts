@@ -74,6 +74,11 @@ describe("updater", () => {
     expect(res.error).not.toContain("github.com");
     expect(res.error).not.toContain("Xenonesis/monocode");
     expect(sanitizeUpdaterError("Xenonesis/monocode")).toBe("PulseCode");
+    expect(
+      sanitizeUpdaterError(
+        "download failed at https://objects.githubusercontent.com/a/b/c/PulseCode.exe",
+      ),
+    ).not.toContain("githubusercontent");
     expect(message).toHaveBeenCalledOnce();
   });
 

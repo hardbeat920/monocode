@@ -18,6 +18,7 @@ import { SettingsPage, SettingsRow } from "@/features/settings/SettingsUI";
 import { projectForRoute } from "@/features/workspace/routing";
 import type { Harness } from "@/features/workspace/types";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
+import { androidBackHeader } from "@/ui/AndroidHeader";
 import { Icon } from "@/ui/Icon";
 import { radii, themedStyles, useColors } from "@/ui/theme";
 
@@ -77,6 +78,7 @@ export default function ModelsScreen() {
       <Stack.Screen
         options={{
           title: label ?? "Models",
+          ...androidBackHeader(label ?? "Models"),
           headerSearchBarOptions: {
             placeholder: "Search models",
             hideWhenScrolling: false,

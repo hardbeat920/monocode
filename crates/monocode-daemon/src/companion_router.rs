@@ -142,6 +142,9 @@ pub struct CompanionWebInfo {
     pub enabled: bool,
     pub port: u16,
     pub bind: String,
+    /// Served files live here. Never sent to a client: the path is the
+    /// desktop's own install layout.
+    #[serde(skip_serializing)]
     pub dist_dir: String,
 }
 

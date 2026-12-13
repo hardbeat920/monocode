@@ -1,6 +1,7 @@
 import { router, Stack } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useMemo } from "react";
-import { ScrollView, Text } from "react-native";
+import { Platform, ScrollView, Text } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { CodeView, type CodeRow } from "@/features/files/CodeView";
@@ -25,6 +26,8 @@ import { formatCount, splitPath, STATUS_LETTER, useDiffTheme } from "./diffTheme
 export function DiffScreen({ file }: { file: ChangedFile | undefined }) {
   const colors = useColors();
   const styles = useStyles();
+  const headerHeight = useHeaderHeight();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 12 : undefined;
   const { name, dir } = splitPath(file?.relative ?? "");
   const diff = useDiffTheme();
   const [wrap, toggleWrap] = useWrapPreference();
@@ -84,7 +87,11 @@ export function DiffScreen({ file }: { file: ChangedFile | undefined }) {
         <CodeView rows={rows} palette={file.palette} wrap={wrap} resetKey={file.relative} />
       ) : (
         // Opened again after the app restarted, say, with the diff gone.
-        <ScrollView style={styles.root} contentInsetAdjustmentBehavior="automatic">
+        <ScrollView
+          style={styles.root}
+          contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
+          contentContainerStyle={contentTop === undefined ? undefined : { paddingTop: contentTop }}
+        >
           <Text style={styles.note}>This diff is no longer available. Open it again from Changes.</Text>
         </ScrollView>
       )}

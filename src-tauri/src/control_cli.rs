@@ -134,9 +134,9 @@ const APP_USAGE: &str = r#"PulseCode app access — use in a thread enabled by /
 
 Usage: {exe} app ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
-A Mono works on several projects: add "project":"<path or name>" to the
+A Pulse works on several projects: add "project":"<path or name>" to the
 sessions.*, worktrees.* and folders.* actions to choose which one. It may be
-left out when the Mono has a single project.
+left out when the Pulse has a single project.
 
 Actions:
   models.list    {}  Available providers, models, settings and permission modes.
@@ -150,7 +150,7 @@ Actions:
                   Submit a follow-up to an idle session in this project.
                   A busy session is rejected. Reuse --request-id on retries.
                   Optional notifyOnComplete:true asks for a completion report
-                  in the calling Mono's chat. It waits until that Mono is idle.
+                  in the calling Pulse's chat. It waits until that Pulse is idle.
   sessions.draft {"sessionId":"...","prompt":"..."}
                   Save an unsent draft in an idle project session. Existing
                   drafts are preserved; send or remove one in PulseCode first.
@@ -169,16 +169,16 @@ Actions:
                   session in this project, including one just created. Set
                   draft:true to save the prompt unsent; no agent turn runs.
                   Otherwise the turn is submitted.
-                  Submitted sessions notify the calling Mono by default when
-                  this turn completes, fails or is cancelled. The Mono reviews
+                  Submitted sessions notify the calling Pulse by default when
+                  this turn completes, fails or is cancelled. The Pulse reviews
                   it and reports back once idle. Set notifyOnComplete:false
                   when the user asks not to receive a report. Drafts do not
                   notify; notifyOnComplete:true cannot be combined with draft:true.
-                  Sessions monitored during the same Mono turn form one group:
+                  Sessions monitored during the same Pulse turn form one group:
                   their results arrive together after every session stops.
-                  The Mono reviews the whole group and gives one combined report.
+                  The Pulse reviews the whole group and gives one combined report.
                   Rejected launches or follow-ups return a CLI error without
-                  a later completion report. When a Mono successfully stops,
+                  a later completion report. When a Pulse successfully stops,
                   archives or deletes a monitored session, its pending report
                   for that session is dismissed; acknowledge the action in
                   the current reply. Other sessions' reports are kept.
@@ -206,7 +206,7 @@ Actions:
                   saved conversation. Open files, terminals and worktrees
                   are kept. Reuse --request-id on retries.
                   stop, archive and delete cannot target the calling session,
-                  Mono chats, habit runs or orchestration workers. Sessions
+                  Pulse chats, habit runs or orchestration workers. Sessions
                   must belong to the chosen project.
   worktrees.list {}  Working copies in this project, with paths and branches.
   worktrees.create {"branch":"feature/name","base":"HEAD","existing":false}
@@ -224,7 +224,7 @@ Actions:
                   to derive it from the body. Use {"id":"...","body":"..."}
                   to edit an existing note; title and tags are also optional.
                   Omitted fields stay unchanged. Reuse --request-id on retries.
-  artifacts.list {"limit":30,"offset":0}  Mono or habit only. Saved artifact titles.
+  artifacts.list {"limit":30,"offset":0}  Pulse or habit only. Saved artifact titles.
   artifacts.read {"id":"..."}  Full content of one artifact.
   artifacts.write {"kind":"document","title":"PR review",
                    "summary":"Merge queue and blockers",
@@ -235,13 +235,13 @@ Actions:
                   repeat the document body in chat. Returns metadata only.
                   To revise, pass {"id":"...","body":"<updated Markdown>"};
                   omitted title stays unchanged. Reuse --request-id on retries.
-  soul.read      {}  Mono's own conversation only. Current SOUL.md text and hash.
+  soul.read      {}  Pulse's own conversation only. Current SOUL.md text and hash.
   soul.update    {"text":"<complete Markdown>","expectedHash":"<hash from soul.read>"}
                   Update your standing instructions only when the user asks.
                   Preserve the other instructions. If the file changed since
                   soul.read, read it again and reapply the requested changes.
-                  Habit runs and other sessions cannot change a Mono's soul.
-  memory.read    {"topic":"releases"}  Mono only. Without topic:
+                  Habit runs and other sessions cannot change a Pulse's soul.
+  memory.read    {"topic":"releases"}  Pulse only. Without topic:
                   MEMORY.md, how much of it loads, and the topic names.
   memory.search  {"query":"release tags","since":"7d"}
                   Entries across MEMORY.md, topic notes and the archive that
@@ -255,7 +255,7 @@ Actions:
                   Strike the one entry containing find through and add fact.
   memory.remove  {"find":"text of the entry","topic":"..."}
                   Delete the one entry containing find, for a wrong entry.
-  habits.list    {}  Mono only. Your habits: what each does, when it runs
+  habits.list    {}  Pulse only. Your habits: what each does, when it runs
                   next, and how its last run went.
   habits.add     {"name":"Morning CI check","instructions":"...",
                   "schedule":{"kind":"weekdays","time":"09:00"}}
@@ -268,7 +268,7 @@ Actions:
                   "schedule":{...},"enabled":false}  Change or pause one.
   habits.run     {"id":"..."}  Run one within a minute, to try it out.
   habits.remove  {"id":"..."}
-  chat.card      Mono or habit only. Post a card to the Mono's chat:
+  chat.card      Pulse or habit only. Post a card to the Pulse's chat:
                   {"type":"pr","repo":"owner/repo","number":123,"note":"..."}
                   {"type":"session","sessionId":"...","note":"..."}
                   {"type":"choices","options":["First choice","Second choice"]}

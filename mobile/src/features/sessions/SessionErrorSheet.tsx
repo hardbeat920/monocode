@@ -1,6 +1,5 @@
 import { AdaptiveBottomSheet } from "@/ui/AdaptiveBottomSheet";
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "@/ui/Icon";
 import { LiquidView } from "@/ui/LiquidView";
@@ -21,7 +20,6 @@ export function SessionErrorSheet({
   const colors = useColors();
   const styles = useStyles();
   const { width, height } = useWindowDimensions();
-  const { bottom } = useSafeAreaInsets();
   const content = sessionErrorContent(message);
   return (
     <AdaptiveBottomSheet
@@ -29,7 +27,8 @@ export function SessionErrorSheet({
       onDismiss={onDismiss}
       containerColor={colors.sheet}
     >
-      <View style={[styles.sheet, { width, paddingBottom: Math.max(bottom, 16) + 8 }]}>
+      {/* The sheet keeps the bottom safe-area inset itself. */}
+      <View style={[styles.sheet, { width, paddingBottom: 8 }]}>
           <View style={styles.badge}>
             <Icon name={content.recovery ? "lock" : "chat"} size={30} color={colors.accent} />
           </View>

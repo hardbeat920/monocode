@@ -1,7 +1,9 @@
 import { router, Stack } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Platform, ScrollView, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { splitPath } from "@/features/changes/diffTheme";
 import { useConnection } from "@/features/connection/ConnectionProvider";
@@ -48,6 +50,9 @@ export function FileScreen({
 }) {
   const styles = useStyles();
   const colors = useColors();
+  const headerHeight = useHeaderHeight();
+  const { bottom } = useSafeAreaInsets();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 12 : undefined;
   const { command } = useConnection();
   const [file, setFile] = useState<FileContents | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -170,8 +175,11 @@ export function FileScreen({
       {file && rendered ? (
         <ScrollView
           style={styles.root}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.preview}
+          contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
+          contentContainerStyle={[
+            styles.preview,
+            contentTop === undefined ? null : { paddingTop: contentTop, paddingBottom: bottom + 40 },
+          ]}
         >
           <Markdown text={file.text} />
         </ScrollView>

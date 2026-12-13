@@ -9,7 +9,7 @@ import { useSyncExternalStore } from "react";
 export const NOTIFICATION_CATEGORIES = [
   { id: "agentInput", label: "Approvals and questions" },
   { id: "agentFinished", label: "Agent finished" },
-  { id: "monoMessages", label: "Messages from Monos" },
+  { id: "monoMessages", label: "Messages from Pulses" },
 ] as const;
 
 export type NotificationCategory =

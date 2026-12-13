@@ -299,3 +299,45 @@ describe("background auto-download, shared store, and Android metadata", () => {
     ).toBeNull();
   });
 });
+
+describe("manual update failures", () => {
+  it("stays in the dialog instead of opening a native message", async () => {
+    mocks.getVersion.mockResolvedValue("0.1.23");
+    mocks.check.mockRejectedValue(new Error("offline"));
+    const updater = await import("./updater");
+    const unsubscribe = updater.subscribeUpdateDialogOpen(() => {});
+
+    try {
+      const result = await updater.runUpdateFlow(true);
+      expect(result.phase).toBe("error");
+      expect(mocks.message).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("marks a failed download as unstaged and a failed install as staged", async () => {
+    mocks.download.mockRejectedValueOnce(new Error("offline"));
+    mocks.check.mockResolvedValue({
+      version: "0.1.4",
+      rawJson: {},
+      download: mocks.download,
+      install: mocks.install,
+    });
+    const downloaded = await import("./updater");
+    const downloadFailure = await downloaded.runUpdateFlow(true);
+    expect(downloadFailure).toMatchObject({ phase: "error", staged: false });
+
+    vi.resetModules();
+    mocks.download.mockResolvedValue(undefined);
+    mocks.install.mockRejectedValue(new Error("NSIS failed"));
+    const installed = await import("./updater");
+    await installed.runUpdateFlow(false);
+    const installFailure = await installed.installPendingUpdate();
+    expect(installFailure).toMatchObject({
+      phase: "error",
+      availableVersion: "0.1.4",
+      staged: true,
+    });
+  });
+});

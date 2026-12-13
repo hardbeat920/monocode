@@ -136,4 +136,61 @@ describe("UpdateDialog", () => {
     await act(async () => btn.click());
     expect(mocks.stagePendingUpdate).toHaveBeenCalledOnce();
   });
+
+  it("retries the check, not the download, when a check failed with no update", async () => {
+    mocks.snapshot = {
+      phase: "error",
+      currentVersion: "0.1.3",
+      error: "network failed",
+    };
+    await act(async () => root.render(createElement(UpdateDialog, { onClose: vi.fn() })));
+    await settle();
+
+    const retry = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Retry Check"),
+    )!;
+    await act(async () => retry.click());
+
+    expect(mocks.runUpdateFlow).toHaveBeenCalledWith(true);
+    expect(mocks.stagePendingUpdate).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Retry Download");
+  });
+
+  it("shows Checking… instead of offering an action while a check runs", async () => {
+    mocks.snapshot = {
+      phase: "checking",
+      currentVersion: "0.1.3",
+      availableVersion: "0.1.4",
+    };
+    await act(async () => root.render(createElement(UpdateDialog, { onClose: vi.fn() })));
+    await settle();
+
+    const buttons = [...document.body.querySelectorAll("button")];
+    const checking = buttons.find((b) => b.textContent?.includes("Checking…"));
+    expect(checking?.disabled).toBe(true);
+    expect(buttons.some((b) => b.textContent?.includes("Download Update"))).toBe(
+      false,
+    );
+    expect(buttons.some((b) => b.textContent?.trim() === "Later")).toBe(false);
+  });
+
+  it("retries a failed install with its staged package", async () => {
+    mocks.snapshot = {
+      phase: "error",
+      currentVersion: "0.1.3",
+      availableVersion: "0.1.4",
+      staged: true,
+      error: "install failed",
+    };
+    await act(async () => root.render(createElement(UpdateDialog, { onClose: vi.fn() })));
+    await settle();
+
+    const retry = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Retry Install"),
+    )!;
+    await act(async () => retry.click());
+
+    expect(mocks.installPendingUpdate).toHaveBeenCalledOnce();
+    expect(mocks.stagePendingUpdate).not.toHaveBeenCalled();
+  });
 });

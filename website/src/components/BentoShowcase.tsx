@@ -38,12 +38,12 @@ const BENTO_CARDS = [
   },
   {
     title: "Experimental SSH Remote Host",
-    badge: "Experimental · monocode-host",
+    badge: "Experimental · Remote SSH",
     description:
       "Run agent sessions on another Windows, Linux, or macOS machine over SSH (experimental, with reduced features; remote projects have no terminals). The host owns the provider processes and session database, so closing the desktop or losing the tunnel does not stop a session.",
     Icon: TerminalSquare,
     span: "lg:col-span-1",
-    snippet: "ssh tunnel -> monocode-host sessions · no terminals",
+    snippet: "Settings → Connections · ssh tunnel · no terminals",
   },
   {
     title: "Zero-Knowledge E2EE Relay",
@@ -52,7 +52,7 @@ const BENTO_CARDS = [
       "Pair your Android APK, browser Web Companion, or iPhone beta to your desktop daemon through direct QUIC/mTLS or a self-hostable WebSocket relay: both sides derive the session key from the pairing secret with HKDF-SHA256 and encrypt with AES-256-GCM.",
     Icon: Lock,
     span: "lg:col-span-2",
-    snippet: "monocode-daemon relay --bind 127.0.0.1:8787",
+    snippet: "pair once · AES-256-GCM frames",
   },
   {
     title: "Sub-Agent DAG Orchestrator",

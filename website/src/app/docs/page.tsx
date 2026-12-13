@@ -14,25 +14,25 @@ import { SITE_VERSION, WEBSITE_URL } from "@/lib/site";
 export const metadata: Metadata = {
   title: "Docs — PulseCode",
   description:
-    "Documentation for PulseCode: daemon service modes, .pulsecode/hooks.json lifecycle hooks, experimental SSH remote host, E2EE relay, and sub-agent DAG orchestration.",
+    "Documentation for PulseCode: installation, .pulsecode/hooks.json lifecycle hooks, experimental SSH remote host, E2EE relay, and sub-agent DAG orchestration.",
 };
 
 const DOC_SECTIONS = [
   {
-    id: "daemon-modes",
-    title: "1. Dual-Mode Daemon Lifetime",
+    id: "install",
+    title: "1. Install & Launch",
     Icon: Server,
     summary:
-      "PulseCode runs a local Rust daemon (monocode-daemon) that serves the desktop app. By default it binds to 127.0.0.1 on an ephemeral port.",
-    code: `# GUI-scoped: exits when the GUI process is gone
-monocode-daemon --gui-pid PID
+      "PulseCode ships as a signed Windows installer and an Android companion APK. The desktop app starts, manages, and stops its local background service for you.",
+    code: `# Download signed Windows installer
+curl -L -o PulseCode-setup.exe "https://pulsecode-one.vercel.app/api/download?platform=windows"
 
-# Always-on service mode
-monocode-daemon --service --bind 127.0.0.1 --port 8787`,
+# Download signed Android companion APK
+curl -L -o PulseCode-android.apk "https://pulsecode-one.vercel.app/api/download?platform=android"`,
     notes: [
-      "With --gui-pid, the daemon watches that pid and shuts down when the process is no longer alive.",
-      "--service marks service mode; on startup the daemon writes daemon-lock.json (pid, port, wsUrl, token, serviceMode) to its data directory.",
-      "Other flags: --port, --data-dir, --token, --token-file. Run monocode-daemon --help for the full list.",
+      "Run the Windows installer, then open PulseCode. The background service starts with the app and shuts down when the app exits.",
+      "On Android, allow installs from your browser when prompted, then open the companion and pair it from Desktop Settings → Connections → Your phones.",
+      "The desktop auto-updater checks for signed updates in the background. Android updates are offered in Settings → App updates.",
     ],
   },
   {
@@ -59,22 +59,17 @@ monocode-daemon --service --bind 127.0.0.1 --port 8787`,
     Icon: Terminal,
     summary:
       "Experimental: run agent sessions on another machine over SSH. The remote host owns the provider processes and session database - closing the desktop or losing the SSH tunnel does not stop a host session.",
-    code: `# Settings → Connections → Add machine (when a packaged host archive is published)
-# Manual / development host:
-# On the remote machine (Node.js 24+), build & launch the companion host daemon:
-npm ci
-npm run host:build
-node build/host/monocode-host.mjs start
-node build/host/monocode-host.mjs pair --name "My laptop"
+    code: `# Desktop: Settings → Connections → Add machine
+# Remote host packages are not published yet for every platform.
 
-# On your laptop, forward the host loopback port:
+# Connect to a host you already run through an SSH tunnel:
 ssh -N -L 3774:127.0.0.1:3774 user@your-host
-# Settings → Connections → Connect to an existing host by URL:
-# http://127.0.0.1:3774  + the device token printed by pair`,
+# Then in Settings → Connections → Connect to an existing host by URL:
+# http://127.0.0.1:3774  + the device token shown by the host`,
     notes: [
-      `Automatic provisioning requires a packaged host archive and SHA-256 manifest for the remote architecture. In v${SITE_VERSION}, connect using manual SSH forwarding below unless a packaged host archive is provided.`,
-      "On the remote machine, use Node.js 24 or newer to build and start the host runtime, then run pair to print a device ID and token (create a separate credential per desktop; tokens grant control of the host as its OS user).",
-      "Then open the SSH tunnel from your laptop (ssh -N -L 3774:127.0.0.1:3774 user@your-host) and, in Settings → Connections → Connect to an existing host by URL, enter http://127.0.0.1:3774 and the device token. The host binds only to 127.0.0.1:3774.",
+      `Remote SSH is experimental in v${SITE_VERSION}. There is no download for a remote host package yet, so the Add machine flow waits on a published host archive for the remote architecture.`,
+      "The host binds only to 127.0.0.1:3774. Reach it through the SSH tunnel above rather than exposing the port.",
+      "Create a separate device token per desktop; a token grants control of the host as its OS user.",
       "Not available in remote projects yet: @ file mentions, operator mode, terminals, worktree deletion, and skills or slash commands other than /plan and /compact.",
     ],
   },
@@ -84,8 +79,9 @@ ssh -N -L 3774:127.0.0.1:3774 user@your-host
     Icon: Lock,
     summary:
       "Self-host a zero-knowledge WebSocket relay or pair your Android / iOS mobile companion directly using HKDF-SHA256 + AES-256-GCM or QUIC/mTLS.",
-    code: `# Start the standalone zero-knowledge WebSocket relay
-monocode-daemon relay --bind 127.0.0.1:8787`,
+    code: `# Desktop: Settings → Connections → Your phones → Pair device
+# Scan the QR code (or open the pairing link) on your phone
+# Both sides derive the session key from the pairing secret`,
     notes: [
       "Both endpoints derive the session key from the pairing secret with HKDF-SHA256 and encrypt every frame end-to-end with AES-256-GCM before crossing the relay.",
       "The browser Web Companion, Android APK, and iPhone app connect seamlessly over direct QUIC/mTLS LAN or the E2EE relay.",
@@ -110,8 +106,8 @@ monocode-daemon relay --bind 127.0.0.1:8787`,
     ],
   },
   {
-    id: "build-source",
-    title: "6. Desktop & Mobile Distribution",
+    id: "distribution",
+    title: "6. Downloads & Updates",
     Icon: Terminal,
     summary:
       "PulseCode distributes signed desktop installers and Android companion APKs directly from pulsecode-one.vercel.app with silent in-app background updates.",

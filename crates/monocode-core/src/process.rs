@@ -1,4 +1,6 @@
 //! Child policy extracted from src-tauri/src/background_work.rs.
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Apply scheduling hints before exec so descendants inherit them.
@@ -39,6 +41,88 @@ pub fn configure_child(command: &mut Command) {
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// On Windows, npm `.cmd`/`.bat` shims invoke `cmd.exe`, which fails in Rust `Command::spawn`
+/// when arguments contain newlines (`CR`/`LF`). Unwrap npm shims to run `node.exe <entry.js>` directly.
+pub fn command_for_binary(binary: &Path) -> Command {
+    #[cfg(windows)]
+    {
+        if binary
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+        {
+            if let Some((node, script)) = resolve_npm_cmd_node_entrypoint(binary) {
+                let mut cmd = Command::new(node);
+                cmd.arg(script);
+                return cmd;
+            }
+        }
+    }
+    Command::new(binary)
+}
+
+#[cfg(windows)]
+fn resolve_npm_cmd_node_entrypoint(cmd_path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let raw = std::fs::read_to_string(cmd_path).ok()?;
+    let dir = cmd_path.parent()?;
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(pos) = lower
+            .find("node_modules\\")
+            .or_else(|| lower.find("node_modules/"))
+        else {
+            continue;
+        };
+        let rest = &line[pos..];
+        let rel = rest
+            .split(&['"', '\'', ' '][..])
+            .next()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())?;
+        let candidate = dir.join(rel.replace('\\', "/"));
+        if !candidate.is_file() {
+            continue;
+        }
+        let sibling_node = dir.join("node.exe");
+        let node = if sibling_node.is_file() {
+            sibling_node
+        } else {
+            PathBuf::from("node.exe")
+        };
+        return Some((node, candidate));
+    }
+    None
+}
+
+/// Cursor installs `agent` as a symlink to `cursor-agent` on Unix but as a
+/// regular `.cmd`/shell shim on Windows, where `read_link` fails. Follow one
+/// hop, then fall back to the shim's own text.
+pub fn shim_references(path: &Path, needle: &str) -> bool {
+    let needle = needle.to_ascii_lowercase();
+    if let Ok(target) = std::fs::read_link(path) {
+        let resolved = if target.is_absolute() {
+            target
+        } else {
+            path.parent().unwrap_or(path).join(target)
+        };
+        return resolved
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains(&needle);
+    }
+    const SHIM_BYTES: u64 = 64 * 1024;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::with_capacity(4096);
+    if file.take(SHIM_BYTES).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&buf)
+        .to_ascii_lowercase()
+        .contains(&needle)
+}
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
@@ -350,6 +434,51 @@ mod tests {
                 String::from_utf8_lossy(&output.stdout)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod shim_tests {
+    use super::*;
+
+    #[test]
+    fn regular_file_shim_text_names_its_entrypoint() {
+        let dir = std::env::temp_dir().join(format!("monocode-shim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shim = dir.join("agent");
+        std::fs::write(&shim, "@echo off\r\n\"%~dp0\\cursor-agent.exe\" %*\r\n").unwrap();
+        assert!(shim_references(&shim, "cursor-agent"));
+        let unrelated = dir.join("other");
+        std::fs::write(&unrelated, "#!/bin/sh\nexec grok\n").unwrap();
+        assert!(!shim_references(&unrelated, "cursor-agent"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_cmd_shim_unwraps_to_node_entrypoint() {
+        let dir = std::env::temp_dir().join(format!("monocode-npm-shim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let package = dir.join("node_modules").join("cli-pack");
+        std::fs::create_dir_all(&package).unwrap();
+        let script = package.join("cli.js");
+        std::fs::write(&script, "console.log('ok')").unwrap();
+        let node = dir.join("node.exe");
+        std::fs::write(&node, b"MZ-stub").unwrap();
+        let shim = dir.join("tool.cmd");
+        std::fs::write(
+            &shim,
+            "@echo off\r\n\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\cli-pack\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        let command = command_for_binary(&shim);
+        assert_eq!(command.get_program(), node.as_os_str());
+        // The shim names the entrypoint with Windows separators; node accepts
+        // either, so the helper normalizes them to forward slashes.
+        let entrypoint = dir.join("node_modules/cli-pack/cli.js");
+        assert_eq!(command.get_args().next(), Some(entrypoint.as_os_str()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

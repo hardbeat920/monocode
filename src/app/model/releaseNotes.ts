@@ -94,7 +94,10 @@ const MONTHS = [
 ] as const;
 
 export function formatReleaseDate(iso: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  // Accept a bare changelog date and RFC 3339 timestamps (`2026-12-11T14:00:00Z`).
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(
+    iso,
+  );
   if (!match) return iso;
   const month = MONTHS[Number(match[2]) - 1];
   if (!month) return iso;
@@ -329,7 +332,7 @@ export function sanitizeReleaseNoteMarkdown(markdown: string): string {
       if (/^https?:\/\//i.test(inner)) return match;
       if (/^v?\d+(?:\.\d+)+\+?$/i.test(inner)) return match;
       if (
-        inner.includes("/") ||
+        (inner.includes("/") && !inner.includes(" ") && !inner.startsWith("/")) ||
         inner.startsWith(".") ||
         INTERNAL_PATH_EXT_RE.test(inner) ||
         INTERNAL_BASENAME_RE.test(inner)

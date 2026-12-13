@@ -23,6 +23,7 @@ export function WorktreeHookTrustDialog() {
       title="Trust repository worktree hooks?"
       description={prettyCwd(inspection.repoRoot)}
       size="md"
+      fitViewport
       onClose={() => resolvePendingWorktreeHookTrust(false)}
     >
       <div className="flex flex-col gap-3 p-4 text-[13px] text-content/85">

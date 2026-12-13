@@ -47,7 +47,9 @@ const MODAL_ROUTES = [
   "/models",
   "/changes",
   "/file",
+  "/document",
   "/diff",
+  "/session",
   "/mono-new",
 ];
 export const isModalRoute = (pathname: string) =>

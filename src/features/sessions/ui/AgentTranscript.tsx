@@ -4796,7 +4796,7 @@ function MonoCodeCallRow({
     block.tool?.preview?.output?.trim();
   const hasError = state === "rejected" && (!!output || stored.omitted);
   const pendingApproval = needsApproval(block);
-  const command = `monocode app ${call.action}`;
+  const command = `pulsecode app ${call.action}`;
   const verb = pendingApproval
     ? "Run"
     : state === "pending"

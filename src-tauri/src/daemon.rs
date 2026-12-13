@@ -154,13 +154,17 @@ fn resolve_companion_dist() -> Option<PathBuf> {
             }
         }
     }
-    if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
-        candidates.push(
-            Path::new(manifest_dir)
-                .parent()
-                .map(|p| p.join("mobile").join("dist"))
-                .unwrap_or_else(|| PathBuf::from(manifest_dir)),
-        );
+    // A release binary must not carry the maintainer's checkout path.
+    #[cfg(debug_assertions)]
+    {
+        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+            candidates.push(
+                Path::new(manifest_dir)
+                    .parent()
+                    .map(|p| p.join("mobile").join("dist"))
+                    .unwrap_or_else(|| PathBuf::from(manifest_dir)),
+            );
+        }
     }
     candidates
         .into_iter()

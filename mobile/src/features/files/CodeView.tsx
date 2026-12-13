@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   FlatList,
+  Platform,
   ScrollView,
   Text,
   View,
@@ -125,13 +126,17 @@ export function CodeView({
 
 function WrappedList({ rows, palette, signs, footer }: ListProps) {
   const styles = useStyles();
+  const headerHeight = useHeaderHeight();
+  const bottom = useSafeAreaInsets().bottom;
+  const manualInset = Platform.OS !== "ios";
   return (
     <FlatList
       style={styles.list}
       // Clear of the screen's transparent header and the home indicator,
       // and the scroll view iOS blurs under the header.
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustsScrollIndicatorInsets
+      contentInsetAdjustmentBehavior={manualInset ? "never" : "automatic"}
+      automaticallyAdjustsScrollIndicatorInsets={!manualInset}
+      scrollIndicatorInsets={manualInset ? { top: headerHeight, bottom } : undefined}
       // As the unwrapped view, which can't bounce.
       bounces={false}
       data={rows}
@@ -142,7 +147,10 @@ function WrappedList({ rows, palette, signs, footer }: ListProps) {
       initialNumToRender={60}
       maxToRenderPerBatch={60}
       windowSize={12}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        manualInset ? { paddingTop: headerHeight, paddingBottom: 40 + bottom } : null,
+      ]}
       ListFooterComponent={footer}
     />
   );

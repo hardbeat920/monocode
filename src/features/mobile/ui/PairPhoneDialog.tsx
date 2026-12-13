@@ -90,7 +90,6 @@ export function PairPhoneDialog({
       size="md"
       fitViewport
       minimalHeader
-      hideClose
       onClose={onClose}
     >
       <MascotLineup />
@@ -141,7 +140,7 @@ export function PairPhoneDialog({
         ) : null}
 
         <div className="mt-5 flex w-fit flex-col items-center">
-          <div className="relative size-96 overflow-hidden rounded-2xl bg-white p-3.5 shadow-sm">
+          <div className="relative aspect-square w-[min(24rem,calc(100vw-72px))] overflow-hidden rounded-2xl bg-white p-3.5 shadow-sm">
             {activeImage ? (
               <img
                 src={activeImage}

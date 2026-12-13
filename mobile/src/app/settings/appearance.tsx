@@ -238,7 +238,7 @@ function AccentPicker() {
         {shown === "theme"
           ? `Using ${THEMES[theme].label}'s own accent.`
           : `${ACCENTS[shown].label} over every theme.`}{" "}
-        Buttons, links and your messages in a Mono chat take it.
+        Buttons, links and your messages in a Pulse chat take it.
       </Text>
     </>
   );

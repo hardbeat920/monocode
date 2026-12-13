@@ -159,9 +159,6 @@ pub fn voice_dictation_start(
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-
         let state = app.state::<VoiceDictationState>();
         stop_active_child(&state);
 
@@ -176,15 +173,15 @@ pub fn voice_dictation_start(
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW);
+        .stderr(Stdio::null());
 
         if let Some(lang) = lang.filter(|s| !s.trim().is_empty()) {
             cmd.env("PULSECODE_SPEECH_LANG", lang);
         }
 
-        let mut child = cmd
-            .spawn()
+        // The speech engine is enrolled in the app's job object, so a crashed
+        // or quit desktop cannot leave powershell.exe behind.
+        let mut child = crate::windows::spawn_managed(&mut cmd)
             .map_err(|err| format!("Failed to start Windows speech engine: {err}"))?;
 
         let stdout = child.stdout.take();
@@ -208,9 +205,13 @@ pub fn voice_dictation_start(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
+                        // The speech bridge reports engine failures as `text`;
+                        // accept either key so the message reaches the window.
                         let message = val
                             .get("message")
                             .and_then(|v| v.as_str())
+                            .filter(|v| !v.is_empty())
+                            .or_else(|| val.get("text").and_then(|v| v.as_str()))
                             .unwrap_or("")
                             .to_string();
                         let payload = match kind {

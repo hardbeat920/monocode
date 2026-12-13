@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { Alert } from "react-native";
 
 import { useConnection } from "@/features/connection/ConnectionProvider";
 import {
@@ -9,6 +8,7 @@ import {
 import type { Harness, Project } from "@/features/workspace/types";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
 
+import { showAlert } from "@/ui/alert";
 import { DEFAULT_ACCESS } from "./access";
 import type { ModelPick, RuntimeMode } from "./types";
 
@@ -46,7 +46,7 @@ const set = (scope: string, next: Partial<Picked>) => {
 const applying = new Map<string, ReturnType<typeof setTimeout>>();
 
 const failed = (reason: unknown) =>
-  Alert.alert(
+  showAlert(
     "Could not change the session",
     reason instanceof Error ? reason.message : String(reason),
   );

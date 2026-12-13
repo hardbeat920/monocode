@@ -75,6 +75,7 @@ export function CreateWorktreeDialog({
     <Modal
       title="Create worktree"
       size="sm"
+      fitViewport
       onClose={() => {
         if (!busy) onCancel();
       }}

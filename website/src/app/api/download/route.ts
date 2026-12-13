@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   assetFor,
   DOWNLOADS_FALLBACK_PATH,
+  githubAssetHeaders,
   latestRelease,
   resolvePublicAssetUrl,
   type Platform,
@@ -17,20 +18,32 @@ export async function GET(request: NextRequest) {
     ? (requested as Platform)
     : "windows";
 
-  const asset = assetFor(await latestRelease(), platform);
+  const requestedVersion = request.nextUrl.searchParams.get("version");
+  const version =
+    requestedVersion && /^\d+\.\d+\.\d+$/.test(requestedVersion) ? requestedVersion : undefined;
+
+  const asset = assetFor(await latestRelease(version ? { version } : undefined), platform);
   if (asset) {
-    const cdnUrl = await resolvePublicAssetUrl(asset.url);
-    if (cdnUrl) {
-      return NextResponse.redirect(cdnUrl, {
-        status: 302,
-        headers: { "Cache-Control": "no-store" },
-      });
+    // A private repository must never hand the browser a GitHub redirect: its
+    // signed CDN path carries the internal repository ID. Stream it instead.
+    if (!process.env.GITHUB_TOKEN?.trim()) {
+      const cdnUrl = await resolvePublicAssetUrl(asset.url);
+      if (cdnUrl) {
+        return NextResponse.redirect(cdnUrl, {
+          status: 302,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
     }
 
     // Never expose the backing repository URL in a browser redirect if CDN
     // resolution failed: proxy-stream only when within serverless size limits.
     try {
-      const upstream = await fetch(asset.url, { cache: "no-store" });
+      const upstream = await fetch(asset.url, {
+        cache: "no-store",
+        headers: githubAssetHeaders(),
+        redirect: "follow",
+      });
       if (upstream.ok && upstream.body) {
         const contentLengthHeader = upstream.headers.get("content-length");
         const contentLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;

@@ -151,7 +151,7 @@ impl Mono {
                 .map(|first| first.to_uppercase().chain(chars).collect::<String>())
                 .unwrap_or_default()
         };
-        format!("Mono{name}")
+        format!("Pulse{name}")
     }
     pub fn works_on(&self, project: &str) -> bool {
         self.projects
@@ -179,12 +179,12 @@ impl Mono {
             if named.len() == 1 {
                 return Ok(named[0].clone());
             }
-            return Err("Choose one of this Mono's assigned projects by full path".into());
+            return Err("Choose one of this Pulse's assigned projects by full path".into());
         }
         match self.projects.as_slice() {
             [project] => Ok(project.clone()),
-            [] => Err("Add a project in this Mono's settings first".into()),
-            _ => Err("This Mono has several projects; include project with its path".into()),
+            [] => Err("Add a project in this Pulse's settings first".into()),
+            _ => Err("This Pulse has several projects; include project with its path".into()),
         }
     }
     /// The `project` that lets `sessions.read` see a session in `cwd`: it
@@ -263,7 +263,7 @@ impl Roster {
         let mut roster: Self = store
             .setting("mono-roster")?
             .map(|text| {
-                serde_json::from_str(&text).map_err(|e| format!("Cannot read Mono roster: {e}"))
+                serde_json::from_str(&text).map_err(|e| format!("Cannot read Pulse roster: {e}"))
             })
             .transpose()?
             .unwrap_or_default();
@@ -439,7 +439,7 @@ pub fn context(
         format!("{}\n\n", instructions(mono, executable))
     };
     format!(
-        "<monocode_context>\nMonoCode adds this context, not the user. Act on it without quoting or describing it.\n\n{rules}<soul>\n{}\n</soul>\n\n<memory>\n{}\nTopic notes: {}\n</memory>\n</monocode_context>",
+        "<monocode_context>\nPulseCode adds this context, not the user. Act on it without quoting or describing it.\n\n{rules}<soul>\n{}\n</soul>\n\n<memory>\n{}\nTopic notes: {}\n</memory>\n</monocode_context>",
         files.soul.as_deref().unwrap_or_default(),
         memory::within_budget(&files.memory),
         files.topics.join(", ")

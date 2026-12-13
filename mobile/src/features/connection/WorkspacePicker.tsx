@@ -49,7 +49,7 @@ export function WorkspacePicker({
   const styles = useStyles();
   const connection = useConnection();
   const insets = useSafeAreaInsets();
-  const androidHeader = editing && Platform.OS === "android";
+  const manualHeader = editing && Platform.OS !== "ios";
   const [draft, setDraft] = useState<MobileSelection>(
     () => connection.selection ?? { projectIds: [], monoIds: [] },
   );
@@ -90,12 +90,12 @@ export function WorkspacePicker({
     <>
       <ScrollView
         contentInsetAdjustmentBehavior={
-          editing && !androidHeader ? "automatic" : "never"
+          editing && !manualHeader ? "automatic" : "never"
         }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingTop: editing
-            ? (androidHeader ? headerHeight + 12 : 4)
+            ? (manualHeader ? headerHeight + 12 : 4)
             : insets.top + 48,
           paddingBottom: footer + 16,
           paddingHorizontal: 20,
@@ -106,14 +106,14 @@ export function WorkspacePicker({
           <>
             <Text style={styles.title}>Your mobile{"\n"}workspace</Text>
             <Text style={styles.subtitle}>
-              Pick the {MONOS_ENABLED ? "projects and monos" : "projects"} you
+              Pick the {MONOS_ENABLED ? "projects and pulses" : "projects"} you
               want here.{"\n"}You can change this anytime in Settings.
             </Text>
           </>
         )}
 
         {monos.length ? (
-          <Section title="Monos" editing={editing}>
+          <Section title="Pulses" editing={editing}>
             {monos.map((mono) => (
               <PickCard
                 key={mono.id}
@@ -157,7 +157,7 @@ export function WorkspacePicker({
         {empty ? (
           connection.connected ? (
             <Text style={styles.empty}>
-              Open a project or create a mono on your desktop, then refresh.
+              Open a project or create a pulse on your desktop, then refresh.
             </Text>
           ) : (
             <ActivityIndicator color={colors.content} style={styles.loading} />

@@ -177,12 +177,12 @@ export function startApkDownload(
       });
       return downloaded.uri;
     } catch (error) {
-      if (destination.exists && (destination.size ?? 0) < MIN_VALID_APK_BYTES) {
-        try {
-          destination.delete();
-        } catch {
-          // Ignore partial cleanup failure.
-        }
+      // A failed or cancelled download never leaves a file behind, whatever
+      // part of it arrived: the next attempt starts from nothing.
+      try {
+        if (destination.exists) destination.delete();
+      } catch {
+        // Ignore partial cleanup failure.
       }
       throw error;
     } finally {

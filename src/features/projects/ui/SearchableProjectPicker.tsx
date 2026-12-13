@@ -405,7 +405,7 @@ export function ProjectPickerPopover({
           }}
           placeholder={
             monos?.items.length
-              ? "Search monos and projects..."
+              ? "Search pulses and projects..."
               : "Search projects..."
           }
           className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/35"
@@ -444,7 +444,7 @@ export function ProjectPickerPopover({
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
               {mono.name}
             </span>
-            <span className="shrink-0 text-[11px] text-content/40">Mono</span>
+            <span className="shrink-0 text-[11px] text-content/40">Pulse</span>
           </button>
         ))}
         {filteredProjects.length > 0 ? (

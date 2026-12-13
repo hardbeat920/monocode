@@ -70,6 +70,9 @@ export function MenuBar({
   const [, refreshShortcuts] = useState(loadKeybindingOverrides);
   const [autosave, setAutosave] = useState(loadAutosave);
   const barRef = useRef<HTMLDivElement>(null);
+  // A pointerdown on an open menu's own trigger dismisses it before the click;
+  // the click that follows must not open it again.
+  const suppressToggle = useRef(false);
 
   useEffect(
     () =>
@@ -135,6 +138,28 @@ export function MenuBar({
     setActiveMenu(null);
     setMenuAnchor(null);
   }, []);
+
+  useEffect(() => {
+    if (!open && !activeMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        barRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, activeMenu]);
 
   const handlePick = useCallback(
     (id: string) => {
@@ -447,7 +472,14 @@ export function MenuBar({
             key={key}
             type="button"
             data-tauri-drag-region="false"
+            onPointerDown={() => {
+              suppressToggle.current = isActive;
+            }}
             onClick={(e) => {
+              if (suppressToggle.current) {
+                suppressToggle.current = false;
+                return;
+              }
               if (isActive) {
                 closeMenu();
               } else {

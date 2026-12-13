@@ -40,13 +40,15 @@ export type UpdaterSnapshot = {
   notes?: string;
   pubDate?: string;
   android?: AndroidUpdateMetadata;
+  /** The package for `availableVersion` finished downloading and can install. */
+  staged?: boolean;
 };
 
 export const PULSECODE_DOWNLOADS_URL = "https://pulsecode-one.vercel.app/#download";
 export const PULSECODE_ANDROID_DOWNLOAD_URL =
   "https://pulsecode-one.vercel.app/api/download?platform=android";
 const PRIVATE_REPO_PATTERN =
-  /https?:\/\/(?:api\.)?github\.com\/(?:repos\/)?[^\s"'`)]*(?:xenonesis|monocode)[^\s"'`)]*/gi;
+  /https?:\/\/(?:[^\s"'`)]*\.)?(?:github\.com|githubusercontent\.com)\/[^\s"'`)]*/gi;
 const AUTO_DOWNLOAD_KEY = "pulsecode.autoDownloadUpdates";
 const STARTUP_CHECK_DELAY_MS = 3_000;
 const BACKGROUND_POLL_INTERVAL_MS = 30 * 60_000;
@@ -105,6 +107,9 @@ function buildSnapshot(
   if (extra?.android !== undefined) {
     next.android = extra.android;
   }
+  if (extra?.staged !== undefined) {
+    next.staged = extra.staged;
+  }
   return next;
 }
 
@@ -126,7 +131,7 @@ export function sanitizePublicAndroidUrl(
 ): string {
   const trimmed = rawUrl?.trim() ?? "";
   if (!trimmed) return "";
-  if (/github\.com|xenonesis|monocode/i.test(trimmed)) {
+  if (/github\.com|githubusercontent\.com|xenonesis|monocode/i.test(trimmed)) {
     return PULSECODE_ANDROID_DOWNLOAD_URL;
   }
   return trimmed;
@@ -135,7 +140,8 @@ export function sanitizePublicAndroidUrl(
 export function sanitizeUpdaterError(message: string): string {
   return message
     .replace(PRIVATE_REPO_PATTERN, "PulseCode update server")
-    .replace(/xenonesis\/monocode/gi, "PulseCode");
+    .replace(/xenonesis\/monocode/gi, "PulseCode")
+    .replace(/xenonesis/gi, "PulseCode");
 }
 
 export function parseAndroidUpdateMetadata(
@@ -374,7 +380,10 @@ export async function stagePendingUpdate(
       });
 
       stagedVersion = update.version;
-      const ready = buildSnapshot("ready", currentVersion, meta);
+      const ready = buildSnapshot("ready", currentVersion, {
+        ...meta,
+        staged: true,
+      });
       emitSnapshot(ready, options.onProgress);
       return ready;
     } catch (err) {
@@ -390,6 +399,7 @@ export async function stagePendingUpdate(
       const failed = buildSnapshot("error", currentVersion, {
         ...meta,
         error,
+        staged: false,
       });
       emitSnapshot(failed, options.onProgress);
       return failed;
@@ -430,7 +440,7 @@ export async function runUpdateFlow(
       packageManaged: managed,
     });
     emitSnapshot(idle, onProgress);
-    if (manual) {
+    if (manual && dialogOpenListeners.size === 0) {
       await message(packageManagerHint(managed), {
         title: "PulseCode",
       });
@@ -483,7 +493,7 @@ export async function runUpdateFlow(
       stagedVersion = null;
       const idle = buildSnapshot("idle", currentVersion);
       emitSnapshot(idle, onProgress);
-      if (manual) {
+      if (manual && dialogOpenListeners.size === 0) {
         await message(
           `Automatic updates aren't configured for this build.\n\nDownload releases at ${PULSECODE_DOWNLOADS_URL}`,
           { title: "PulseCode" },
@@ -499,7 +509,7 @@ export async function runUpdateFlow(
       stagedVersion = null;
       const idle = buildSnapshot("idle", currentVersion);
       emitSnapshot(idle, onProgress);
-      if (manual) {
+      if (manual && dialogOpenListeners.size === 0) {
         await message(
           `Automatic updates aren't available for this install yet.\n\nDownload releases at ${PULSECODE_DOWNLOADS_URL}`,
           { title: "PulseCode" },
@@ -514,9 +524,13 @@ export async function runUpdateFlow(
     const failed = buildSnapshot("error", currentVersion, { error });
     emitSnapshot(failed, onProgress);
     if (manual) {
-      await message(`Couldn't check for updates.\n\n${error}`, {
-        title: "PulseCode",
-      });
+      if (dialogOpenListeners.size > 0) {
+        requestOpenUpdateDialog();
+      } else {
+        await message(`Couldn't check for updates.\n\n${error}`, {
+          title: "PulseCode",
+        });
+      }
     }
     return failed;
   }
@@ -576,6 +590,7 @@ export async function installPendingUpdate(
         const failed = buildSnapshot("error", currentVersion, {
           ...meta,
           error,
+          staged: true,
         });
         emitSnapshot(failed, onProgress);
         if (dialogOpenListeners.size === 0) {
@@ -635,6 +650,7 @@ export async function installPendingUpdate(
       const failed = buildSnapshot("error", currentVersion, {
         ...meta,
         error,
+        staged: true,
       });
       emitSnapshot(failed, onProgress);
       if (dialogOpenListeners.size === 0) {

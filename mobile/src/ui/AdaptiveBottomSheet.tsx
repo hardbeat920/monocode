@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { Modal, Pressable, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { themedStyles, useColors } from "./theme";
 
@@ -20,6 +22,7 @@ export function AdaptiveBottomSheet({
 }: AdaptiveBottomSheetProps) {
   const colors = useColors();
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   if (!isPresented) return null;
 
   return (
@@ -30,7 +33,8 @@ export function AdaptiveBottomSheet({
       statusBarTranslucent
       onRequestClose={onDismiss}
     >
-      <View style={styles.overlay}>
+      {/* The keyboard lifts the sheet rather than covering its inputs. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close sheet"
@@ -42,13 +46,15 @@ export function AdaptiveBottomSheet({
           style={[
             styles.sheet,
             { backgroundColor: containerColor ?? colors.sheet },
+            // Edge-to-edge navigation: the sheet's buttons stay above it.
+            { paddingBottom: insets.bottom },
             height != null ? { minHeight: Math.min(height, 560) } : null,
           ]}
         >
           <View style={styles.handle} />
           {children}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

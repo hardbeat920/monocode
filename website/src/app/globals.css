@@ -338,6 +338,17 @@ body {
   .animate-pulse-live {
     animation: none;
   }
+  .pulsecode-site-loader {
+    display: none;
+  }
+  .pulsecode-loader-card,
+  .pulsecode-logo--loader .pulsecode-prism-frame,
+  .pulsecode-logo--loader .pulsecode-prism-stem,
+  .pulsecode-logo--loader .pulsecode-prism-sheen,
+  .pulsecode-logo--loader .pulsecode-spark-spin,
+  .pulsecode-hairline {
+    animation: none;
+  }
   *:not(.pulsecode-prism-frame):not(.pulsecode-prism-stem):not(.pulsecode-prism-sheen):not(.pulsecode-spark-spin):not(.pulsecode-spark-blade):not(.pulsecode-spark-core):not(.pulsecode-loader-card):not(.pulsecode-hairline),
   *::before,
   *::after {

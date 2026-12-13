@@ -3,7 +3,6 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   Text,
@@ -15,6 +14,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "@/features/connection/ConnectionProvider";
 import { useOffline } from "@/features/connection/ConnectionNotice";
 import { HeaderButton } from "@/features/files/codeScreen";
+import { androidBackHeader } from "@/ui/AndroidHeader";
+import { showAlert } from "@/ui/alert";
 import { themedStyles, useColors, useScheme } from "@/ui/theme";
 
 export type MonoFile = "soul" | "memory";
@@ -83,7 +84,7 @@ export default function MonoFileScreen() {
   useEffect(
     () => () => {
       save().catch((reason: unknown) =>
-        Alert.alert(
+        showAlert(
           `Couldn’t save ${title.toLowerCase()}`,
           reason instanceof Error ? reason.message : String(reason),
         ),
@@ -98,6 +99,7 @@ export default function MonoFileScreen() {
       <Stack.Screen
         options={{
           title,
+          ...androidBackHeader(title),
           headerRight:
             dirty && !offline
               ? () => (
@@ -108,7 +110,7 @@ export default function MonoFileScreen() {
                       save()
                         .then(() => router.back())
                         .catch((reason: unknown) =>
-                          Alert.alert(
+                          showAlert(
                             "Couldn’t save",
                             reason instanceof Error
                               ? reason.message

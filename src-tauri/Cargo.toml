@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 monocode-mobile-link = { path = "../crates/mobile-link" }
+monocode-core = { path = "../crates/monocode-core" }
 monocode-daemon = { path = "../crates/monocode-daemon" }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 tokio = { version = "1", features = ["sync", "time"] }
