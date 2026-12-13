@@ -495,17 +495,7 @@ impl Client {
             };
             return Ok(result["id"].as_str().map(str::to_owned));
         }
-        let agent = if request.settings.plan || request.settings.access == AccessMode::ReadOnly {
-            "plan"
-        } else {
-            request
-                .settings
-                .model_settings
-                .get("agent")
-                .map(String::as_str)
-                .filter(|agent| *agent != "plan")
-                .unwrap_or("build")
-        };
+        let agent = agent_for_turn(request);
         let parts = parts(request)?;
         let result = if self.v2 {
             self.request(
@@ -571,6 +561,21 @@ impl Client {
         self.request("POST", &path, Some(body)).map(|_| ())
     }
 }
+/// The agent each prompt runs under. Plan mode owns the plan agent; otherwise
+/// the session's picker value is passed through to the request unchanged.
+fn agent_for_turn(request: &Request) -> &str {
+    if request.settings.plan || request.settings.access == AccessMode::ReadOnly {
+        "plan"
+    } else {
+        request
+            .settings
+            .model_settings
+            .get("agent")
+            .map(String::as_str)
+            .unwrap_or("build")
+    }
+}
+
 pub(super) fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes())
         .collect::<String>()
@@ -689,5 +694,47 @@ impl Read for HttpBody {
             self.separator = true;
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> Request {
+        Request {
+            kind: Kind::OpenCode,
+            binary: PathBuf::from("opencode"),
+            cwd: PathBuf::from("/project"),
+            prompt: "hello".into(),
+            provider_id: None,
+            model: Some("anthropic/claude-sonnet-4".into()),
+            settings: Settings::default(),
+        }
+    }
+
+    #[test]
+    fn selected_agent_is_passed_through_unless_plan_mode_owns_the_turn() {
+        let mut request = request();
+        assert_eq!(agent_for_turn(&request), "build");
+
+        request
+            .settings
+            .model_settings
+            .insert("agent".into(), "review".into());
+        assert_eq!(agent_for_turn(&request), "review");
+
+        request
+            .settings
+            .model_settings
+            .insert("agent".into(), "plan".into());
+        assert_eq!(agent_for_turn(&request), "plan");
+
+        request.settings.plan = true;
+        assert_eq!(agent_for_turn(&request), "plan");
+
+        request.settings.plan = false;
+        request.settings.access = AccessMode::ReadOnly;
+        assert_eq!(agent_for_turn(&request), "plan");
     }
 }

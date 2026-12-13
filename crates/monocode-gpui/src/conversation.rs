@@ -4114,6 +4114,99 @@ mod menu_tests {
     use monocode_core::store::Store;
     use std::sync::Mutex;
     #[gpui::test]
+    fn opencode_agent_picker_sits_after_variant_and_saves_the_choice(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        window
+            .update(cx, |view, _, cx| {
+                view.summary.provider = "opencode".into();
+                view.model = Some("anthropic/claude-sonnet-4".into());
+                view.settings.model_settings.clear();
+                view.catalog = vec![Model {
+                    alias_target: None,
+                    id: "anthropic/claude-sonnet-4".into(),
+                    name: "Claude Sonnet 4 · Anthropic".into(),
+                    efforts: Vec::new(),
+                    default_effort: None,
+                    fast: false,
+                    thinking: false,
+                    default: true,
+                    tiers: Vec::new(),
+                    controls: vec![
+                        monocode_core::catalog::ModelControl {
+                            id: "variant".into(),
+                            name: "Variant".into(),
+                            current: "high".into(),
+                            choices: vec![("high".into(), "high".into())],
+                        },
+                        monocode_core::catalog::ModelControl {
+                            id: "agent".into(),
+                            name: "Agent".into(),
+                            current: "build".into(),
+                            choices: vec![
+                                ("build".into(), "build".into()),
+                                ("plan".into(), "plan".into()),
+                            ],
+                        },
+                    ],
+                }];
+                let rows: Vec<_> = view
+                    .mono_model_options()
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        MenuItem::Action(action) => Some(action),
+                        _ => None,
+                    })
+                    .collect();
+                let variant = rows
+                    .iter()
+                    .position(|row| row.id == "model-control:variant")
+                    .expect("OpenCode variants keep their model setting row");
+                let agent = rows
+                    .iter()
+                    .position(|row| row.id == "model-control:agent")
+                    .expect("OpenCode agents get their own model setting row");
+                assert!(variant < agent);
+                assert_eq!(rows[agent].label.as_ref(), "Agent");
+                assert_eq!(rows[agent].value.as_deref(), Some("build"));
+                let picked = serde_json::to_string(&("agent", "plan")).unwrap();
+                view.mono_pick_model_option(&format!("model-setting:{picked}"), cx)
+                    .unwrap();
+                assert_eq!(
+                    view.settings
+                        .model_settings
+                        .get("agent")
+                        .map(String::as_str),
+                    Some("plan")
+                );
+                cx.set_global(crate::settings::Preferences::default());
+                cx.global_mut::<crate::settings::Preferences>()
+                    .model_controls = "beside".into();
+                cx.notify();
+            })
+            .unwrap();
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.refresh().unwrap();
+        window
+            .update(visual, |view, _, _| {
+                assert!(
+                    view.mono_ui
+                        .setting_anchors
+                        .get(1)
+                        .and_then(|a| a.get())
+                        .is_some()
+                        && view
+                            .mono_ui
+                            .setting_anchors
+                            .get(2)
+                            .and_then(|a| a.get())
+                            .is_some(),
+                    "beside mode paints the variant and agent pills"
+                );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn combined_picker_paints_effort_and_beside_mode_moves_it_to_its_own_control(
         cx: &mut TestAppContext,
     ) {
