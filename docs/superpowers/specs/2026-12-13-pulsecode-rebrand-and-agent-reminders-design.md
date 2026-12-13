@@ -300,6 +300,10 @@ Change, with no identifier/path/schema moves:
 6. Docs/website: `README.md`, `docs/**` prose that describes the app, `website/src` strings, `mobile/README.md`.
    Historical design docs may keep the old word when quoting the past; product descriptions must not.
 7. Tests that assert old copy are updated in the same commit.
+8. **Deferred to Phase 3:** user-visible copy inside the native GPUI surface (`crates/monocode-gpui`:
+   "Monos", "Mono options", "Close Mono tab", menu-bar fallback "Mono", and its error strings). Phase 3 rewrites
+   those modules and their tests, so renaming there twice would be churn. The preview surface may show the old labels
+   until Phase 3 lands; production Tauri and mobile copy are clean in Phase 1.
 
 Acceptance: `rg -i "monocde" src src-tauri crates scripts mobile website README.md` stays empty; the quoted/JSX
 extraction shows no product "Mono" (comments, identifiers, font names and the legacy `App: Toggle Mono` alias excluded);
