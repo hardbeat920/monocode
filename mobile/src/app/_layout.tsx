@@ -18,6 +18,7 @@ import { WorkspaceGate } from "@/features/connection/WorkspaceGate";
 import { SessionNotifications } from "@/features/notifications/SessionNotifications";
 import { SessionActivity } from "@/features/sessions/SessionActivity";
 import { SessionFrame } from "@/features/sessions/SessionScreen";
+import { AppUpdateHost } from "@/features/updates/AppUpdateModal";
 import { WorkspaceDrawer } from "@/features/workspace/WorkspaceDrawer";
 import { WorkspaceProvider } from "@/features/workspace/WorkspaceProvider";
 import { WorkspaceLayout } from "@/features/workspace/WorkspaceLayout";
@@ -155,6 +156,7 @@ export default function RootLayout() {
               <WorkspaceGate>
                 <LinkedWorkspace />
               </WorkspaceGate>
+              <AppUpdateHost />
             </ConnectionProvider>
           </SafeAreaProvider>
         </ThemeProvider>

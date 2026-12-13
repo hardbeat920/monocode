@@ -2,7 +2,6 @@
   "expo": {
     "name": "PulseCode",
     "slug": "monocode-mobile",
-    "owner": "hardbeat920",
     "version": "0.1.8",
     "runtimeVersion": {
       "policy": "fingerprint"
@@ -39,7 +38,8 @@
       ],
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
       ]
     },
     "web": {
@@ -102,13 +102,9 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "extra": {
-      "eas": {
-        "projectId": "f80fe97b-6056-48a4-9fb2-b45ca2c8974b"
-      }
-    },
     "updates": {
-      "url": "https://u.expo.dev/f80fe97b-6056-48a4-9fb2-b45ca2c8974b"
+      "enabled": false,
+      "checkAutomatically": "NEVER"
     }
   }
 }

@@ -1,6 +1,14 @@
 import { router, useLocalSearchParams, useNavigationContainerRef } from "expo-router";
 import { Fragment, useState } from "react";
-import { Linking, StyleSheet, Switch, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Linking,
+  Platform,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from "react-native";
 import { showAlert } from "@/ui/alert";
 
 import { useConnection } from "@/features/connection/ConnectionProvider";
@@ -20,6 +28,11 @@ import {
 import { useOpenSessionAfterStarting } from "@/features/settings/newSessions";
 import { useChangeLayout, useMonoOnlyLayout } from "@/features/settings/monoOnly";
 import { SettingsPage, SettingsRow } from "@/features/settings/SettingsUI";
+import {
+  checkForUpdates,
+  openUpdateModal,
+  useAppUpdate,
+} from "@/features/updates/updateStore";
 import { projectForRoute } from "@/features/workspace/routing";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
 import { Icon, type IconName } from "@/ui/Icon";
@@ -64,6 +77,52 @@ export default function SettingsScreen() {
   const params = project ? { projectId: project.id } : {};
   const connection = useConnection();
   const selected = connection.selection;
+  const appUpdate = useAppUpdate();
+  const handleCheckUpdates = () => {
+    if (
+      appUpdate.release &&
+      (appUpdate.status === "available" ||
+        appUpdate.status === "downloading" ||
+        appUpdate.status === "ready" ||
+        appUpdate.status === "needs-permission" ||
+        appUpdate.status === "installing")
+    ) {
+      openUpdateModal();
+      return;
+    }
+    void checkForUpdates({ manual: true }).then((outcome) => {
+      if (outcome.kind === "up-to-date") {
+        showAlert(
+          "PulseCode is up to date",
+          `You're running the latest version (v${outcome.currentVersion}).`,
+        );
+      } else if (outcome.kind === "error") {
+        showAlert("Couldn't check for updates", outcome.message);
+      }
+    });
+  };
+  const updateRowLabel =
+    appUpdate.status === "checking"
+      ? "Checking for updates..."
+      : appUpdate.status === "downloading"
+        ? "Downloading update..."
+        : appUpdate.status === "ready" || appUpdate.status === "installing"
+          ? "Install downloaded update"
+          : appUpdate.status === "needs-permission"
+            ? "Finish installing update"
+            : appUpdate.release
+              ? "Update available"
+              : "Check for updates";
+  const updateRowValue =
+    appUpdate.status === "downloading"
+      ? appUpdate.progress >= 0
+        ? `${Math.round(appUpdate.progress * 100)}%`
+        : "In progress"
+      : appUpdate.release
+        ? `v${appUpdate.release.version}`
+        : appUpdate.status === "up-to-date"
+          ? "Up to date"
+          : `v${appUpdate.currentVersion}`;
   const disconnect = () =>
     showAlert(
       "Disconnect desktop?",
@@ -238,6 +297,26 @@ export default function SettingsScreen() {
         />
       </View>
 
+      {Platform.OS === "android" ? (
+        <>
+          <Text style={styles.heading}>App updates</Text>
+          <View style={styles.card}>
+            <SettingsRow
+              icon="download"
+              label={updateRowLabel}
+              value={appUpdate.status === "checking" ? undefined : updateRowValue}
+              showChevron={Boolean(appUpdate.release)}
+              accessory={
+                appUpdate.status === "checking" ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : undefined
+              }
+              onPress={handleCheckUpdates}
+            />
+          </View>
+        </>
+      ) : null}
+
       <View style={[styles.card, styles.lastCard]}>
         <SettingsRow
           icon="computerOff"
@@ -254,7 +333,10 @@ export default function SettingsScreen() {
 
       <View style={styles.brandFooter}>
         <PulseCodeBrand size={24} fontSize={15} />
-        <Text style={styles.brandMeta}>Android &amp; Mobile Companion</Text>
+        <Text style={styles.brandMeta}>
+          {Platform.OS === "android" ? "Android Companion" : "Mobile Companion"} · v
+          {appUpdate.currentVersion}
+        </Text>
       </View>
     </SettingsPage>
   );
