@@ -19,8 +19,28 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.1.8 — Phone Approvals, In-App Android Updates & Launch Film",
+    version: "v0.1.9 — Installed Web Companion, Desktop Audit Pass & Tokenized Releases",
     tag: "Latest",
+    date: "2026-12-13",
+    highlights: [
+      "The installed Web Companion keeps its asset folders, so the bundled companion opens instead of a blank screen.",
+      "Desktop audit pass: clearer update-dialog states, a menu that dismisses on Escape and outside click, toasts below the Windows controls, and Windows CLI detection.",
+      "Release delivery and the updater feed work through a server-side GitHub token, ready for a private repository.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.1.9",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.1.9",
+      },
+    ],
+  },
+  {
+    version: "v0.1.8 — Phone Approvals, In-App Android Updates & Launch Film",
+    tag: "Release",
     date: "2026-12-13",
     highlights: [
       "Answer a desktop tool prompt from the companion with Allow or Deny; the desktop accepts only the session and request still waiting.",

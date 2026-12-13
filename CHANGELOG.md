@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-13
+
+### Added
+
+- **Token-Authenticated Release Delivery**: The website reads GitHub releases with a server-side token, so downloads and the updater feed keep working when the repository is private and API limits rise from 60 to 5,000 requests an hour.
+- **Updater Proxy Endpoint**: The desktop and Android updaters fetch the update manifest through the website, with GitHub as the fallback.
+
+### Changed
+
+- **PulseCode Branding Everywhere**: The Windows binary and publisher are PulseCode, and the companion UI no longer says "Mono(s)".
+- **Website Polish**: The navbar no longer overflows on small screens, and the loader, SEO metadata, download selector, and docs stop pointing at legacy `monocode` instructions.
+
+### Fixed
+
+- **Desktop**: Toasts no longer cover the Windows window controls, and window controls stay visible in focused layouts. The updater dialog shows Retry Check, Retry Install, and Checking correctly. The Alt menu, including an open dropdown, dismisses on Escape and outside click. Modals fit narrow windows and clear their native overlay, and release-note dates render cleanly.
+- **Desktop Core**: Windows `.cmd`/`.bat` CLIs unwrap to `node.exe`, so harness spawns and Cursor detection work. Dictation errors and orphaned processes are handled. The LAN QR prefers real LAN addresses and reports live relay state.
+- **Web Companion In The Installer**: The companion's assets keep their directory structure, so the installed companion no longer loads a blank screen.
+- **Mobile**: Bottom sheets clear the keyboard and safe area, failed APK downloads are removed, link failures are caught, and the web companion gets its own headers and workspace menu instead of raw route names.
+- **Website And Release**: Release notes are extracted with the same rule the gate checks, legacy changelog history is gone from the bundle, and `robots.txt` and `sitemap.xml` exist again.
+
 ## [0.1.8] - 2026-12-13
 
 ### Added
