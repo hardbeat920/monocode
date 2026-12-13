@@ -5,8 +5,10 @@ export type Platform = "windows" | "android" | "macos" | "linux";
 
 export type LatestRelease = {
   version: string;
+  publishedAt?: string;
+  notes?: string;
   /** Asset names and their browser download URLs, as GitHub lists them. */
-  assets: { name: string; url: string }[];
+  assets: { name: string; url: string; size?: number }[];
 };
 
 export type PlatformAvailability = Record<Platform, boolean>;
@@ -73,7 +75,13 @@ export async function resolvePublicAssetUrl(assetUrl: string): Promise<string | 
  * from here rather than the site's own version so a button never names a build
  * the link does not serve.
  */
-export async function latestRelease(): Promise<LatestRelease | null> {
+export async function latestRelease(options?: {
+  fresh?: boolean;
+}): Promise<LatestRelease | null> {
+  const fetchCache: RequestInit = options?.fresh
+    ? { cache: "no-store" }
+    : { next: { revalidate: 300 } };
+
   try {
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
@@ -85,20 +93,25 @@ export async function latestRelease(): Promise<LatestRelease | null> {
     }
     const response = await fetch(LATEST_RELEASE_API_URL, {
       headers,
-      next: { revalidate: 3600 },
+      ...fetchCache,
     });
     if (response.ok) {
       const data = (await response.json()) as {
         tag_name?: string;
-        assets?: { name: string; browser_download_url: string }[];
+        published_at?: string;
+        body?: string;
+        assets?: { name: string; browser_download_url: string; size?: number }[];
       };
       const version = (data.tag_name ?? "").replace(/^v/, "");
       if (version) {
         return {
           version,
-          assets: (data.assets ?? []).map(({ name, browser_download_url }) => ({
+          publishedAt: data.published_at ?? undefined,
+          notes: data.body ?? undefined,
+          assets: (data.assets ?? []).map(({ name, browser_download_url, size }) => ({
             name,
             url: browser_download_url,
+            size: typeof size === "number" && Number.isFinite(size) ? size : undefined,
           })),
         };
       }
@@ -111,18 +124,20 @@ export async function latestRelease(): Promise<LatestRelease | null> {
   try {
     const manifestRes = await fetch(LATEST_RELEASE_MANIFEST_URL, {
       headers: { Accept: "application/json", "User-Agent": "PulseCode-Site" },
-      next: { revalidate: 3600 },
+      ...fetchCache,
     });
     if (!manifestRes.ok) return null;
     const raw = (await manifestRes.text()).replace(/^\uFEFF/, "");
     const manifest = JSON.parse(raw) as {
       version?: string;
+      pub_date?: string;
+      notes?: string;
       platforms?: Record<string, { url?: string }>;
       android?: { version?: string; url?: string };
     };
     const version = (manifest.version ?? "").trim().replace(/^v/, "");
     if (!version) return null;
-    const assets: { name: string; url: string }[] = [];
+    const assets: { name: string; url: string; size?: number }[] = [];
     const pushUrl = (url?: string) => {
       if (!url) return;
       const pathname = new URL(url).pathname;
@@ -134,10 +149,47 @@ export async function latestRelease(): Promise<LatestRelease | null> {
     pushUrl(manifest.platforms?.["darwin-x86_64"]?.url);
     pushUrl(manifest.platforms?.["linux-x86_64"]?.url);
     pushUrl(manifest.android?.url);
-    return { version, assets };
+    return {
+      version,
+      publishedAt: manifest.pub_date ?? undefined,
+      notes: manifest.notes ?? undefined,
+      assets,
+    };
   } catch {
     return null;
   }
+}
+
+const INTERNAL_NOTE_MARKER = /\bclosed[- ]source\b|xenonesis|monocode|github\.com/i;
+const SOURCE_FILE_MARKER =
+  /\b(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|rs|kt|java|swift|gradle|json|toml|md|css|xml)\b/i;
+
+/**
+ * Turns raw release notes into clean, user-facing highlights without leaking
+ * repository URLs, internal phrasing, or source file paths.
+ */
+export function sanitizePublicNotes(raw?: string): string[] {
+  if (!raw) return [];
+  const highlights: string[] = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || /^#{1,6}\s/.test(trimmed)) continue;
+    const stripped = trimmed
+      .replace(/^[-*•]\s+/, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!stripped) continue;
+    if (INTERNAL_NOTE_MARKER.test(stripped)) continue;
+    if (SOURCE_FILE_MARKER.test(stripped)) continue;
+    if (!highlights.includes(stripped)) {
+      highlights.push(stripped);
+    }
+    if (highlights.length >= 8) break;
+  }
+  return highlights;
 }
 
 /** The asset a platform downloads, or undefined when the release lacks it. */
