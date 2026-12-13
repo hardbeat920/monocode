@@ -449,10 +449,6 @@ impl Conversation {
         }
         if let Some(model) = self.model_info() {
             for control in &model.controls {
-                if Kind::from_id(&self.summary.provider) == Kind::OpenCode && control.id == "agent"
-                {
-                    continue;
-                }
                 let selected = self
                     .settings
                     .model_settings
@@ -1197,10 +1193,6 @@ impl Conversation {
                 );
             }
             for (ix, control) in model.controls.iter().enumerate() {
-                if Kind::from_id(&self.summary.provider) == Kind::OpenCode && control.id == "agent"
-                {
-                    continue;
-                }
                 let kind = ComposerMenu::Setting(ix + 1);
                 let toggle = model_control_toggle(control);
                 let open = !toggle && self.menu_is(kind);
