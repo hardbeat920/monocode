@@ -130,7 +130,7 @@ const APP_ACTIONS: [&str; 46] = [
     "pulses.respond",
     "pulses.answer",
 ];
-const APP_USAGE: &str = r#"PulseCode app access — use in a thread enabled by /operator.
+const APP_USAGE: &str = r#"PulseCode app access — reminders work in any saved chat; /operator enables the rest.
 
 Usage: {exe} app ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
@@ -235,6 +235,19 @@ Actions:
                   repeat the document body in chat. Returns metadata only.
                   To revise, pass {"id":"...","body":"<updated Markdown>"};
                   omitted title stays unchanged. Reuse --request-id on retries.
+  reminders.list   {}
+                  Every reminder the user has, with the session it belongs to:
+                  {sessionId,title,cwd,harness,dueAt,firedAt}.
+  reminders.set    {"dueAt":"2026-12-14T18:00:00+05:30","sessionId":"<optional>"}
+                  One-time reminder on the calling session. dueAt is ISO-8601
+                  with an offset and must be in the future. Replaces an
+                  existing reminder there. For recurring schedules, tell the
+                  user to create an Automation instead.
+  reminders.clear  {"sessionId":"...","expectedDueAt":1234567890000}
+                  Remove one reminder. expectedDueAt is optional and avoids
+                  clearing one the user rescheduled after you listed it.
+                  Another session's reminder shows the user a confirmation
+                  dialog; a decline is an error and nothing is removed.
   soul.read      {}  Pulse's own conversation only. Current SOUL.md text and hash.
   soul.update    {"text":"<complete Markdown>","expectedHash":"<hash from soul.read>"}
                   Update your standing instructions only when the user asks.
@@ -757,6 +770,15 @@ mod tests {
         }
         assert!(!text.contains("{exe}"));
         assert!(text.contains("--request-id"));
+    }
+    #[test]
+    fn app_help_names_reminder_actions_and_scope() {
+        let text = app_help();
+        assert!(text.contains("reminders.list"));
+        assert!(text.contains("reminders.set"));
+        assert!(text.contains("reminders.clear"));
+        assert!(text.contains("any saved chat"));
+        assert!(text.contains("/operator enables the rest"));
     }
     #[test]
     fn quotes_the_control_path_only_when_the_shell_needs_it() {
