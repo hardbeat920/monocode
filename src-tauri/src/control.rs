@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 const APP_TURN_INACTIVE: &str = "PulseCode app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
+const APP_REMINDERS_ONLY: &str =
+    "This chat can only set reminders. Use /operator to enable other app actions.";
 
 #[derive(Clone)]
 struct Grant {
@@ -60,7 +62,8 @@ struct Inner {
 }
 impl Inner {
     // Provider processes can stay alive between turns, so install the token
-    // before their first spawn. request_grant still requires an opted-in turn.
+    // before their first spawn. Ordinary eligible turns stay active for the
+    // reminders scope, so request_grant needs a live turn, not an opt-in.
     fn prepare_app_grant(&mut self, session: &str, window: &str, cwd: &str) -> bool {
         if self.workers.contains_key(session) || self.grants.contains_key(session) {
             return false;
@@ -234,6 +237,15 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Denials a caller cannot fix; the CLI must not append a retry hint to them.
+fn failure_response(error: String) -> Value {
+    if error == APP_TURN_INACTIVE || error == APP_REMINDERS_ONLY {
+        json!({"ok": false, "error": error, "retryable": false})
+    } else {
+        json!({"ok": false, "error": error})
+    }
+}
+
 fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
@@ -265,10 +277,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
                     .map(|turn| turn.scope)
                     .unwrap_or(AppScope::Reminders);
                 if !app_action_allowed(scope, &request.action) {
-                    return Err(
-                        "This chat can only set reminders. Use /operator to enable other app actions."
-                            .into(),
-                    );
+                    return Err(APP_REMINDERS_ONLY.into());
                 }
             }
             if host.pending.len() >= 24 {
@@ -303,13 +312,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         }
         result
     })();
-    let response = result.unwrap_or_else(|error| {
-        if error == APP_TURN_INACTIVE {
-            json!({"ok": false, "error": error, "retryable": false})
-        } else {
-            json!({"ok": false, "error": error})
-        }
-    });
+    let response = result.unwrap_or_else(failure_response);
     let _ = writeln!(stream, "{response}");
 }
 
@@ -680,6 +683,18 @@ mod tests {
         assert!(!app_action_allowed(AppScope::Reminders, "notes.write"));
         assert!(!app_action_allowed(AppScope::Reminders, "sessions.start"));
         assert!(!app_action_allowed(AppScope::Reminders, "remindersx.list"));
+    }
+
+    #[test]
+    fn denials_that_retrying_cannot_fix_are_not_retryable() {
+        for denial in [APP_TURN_INACTIVE, APP_REMINDERS_ONLY] {
+            let response = failure_response(denial.into());
+            assert_eq!(response["ok"], false);
+            assert_eq!(response["error"], denial);
+            assert_eq!(response["retryable"], false);
+        }
+        let timed_out = failure_response("Control request timed out".into());
+        assert!(timed_out.get("retryable").is_none());
     }
 
     #[test]

@@ -78,4 +78,26 @@ describe("reminders app actions", () => {
     await handleAgentApp(source, "r8", "reminders.clear", { sessionId: "s2" }, h);
     expect(h.reminders!.clear).toHaveBeenCalledWith(["s2"], undefined);
   });
+
+  it("rejects an empty session list", async () => {
+    const h = host();
+    await expect(
+      handleAgentApp(source, "r9", "reminders.clear", { sessionIds: [] }, h),
+    ).rejects.toThrow(/at least one session/);
+    expect(h.reminders!.clear).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-finite expected due time", async () => {
+    const h = host();
+    await expect(
+      handleAgentApp(
+        source,
+        "r10",
+        "reminders.clear",
+        { sessionId: "s1", expectedDueAt: Number.NaN },
+        h,
+      ),
+    ).rejects.toThrow(/number of milliseconds/);
+    expect(h.reminders!.clear).not.toHaveBeenCalled();
+  });
 });

@@ -995,9 +995,7 @@ async function handleReminders(
 
   if (action === "reminders.list") {
     const items = await reminders.list();
-    return {
-      reminders: [...items].sort((a, b) => a.dueAt - b.dueAt).slice(0, 200),
-    };
+    return { reminders: [...items].sort((a, b) => a.dueAt - b.dueAt) };
   }
 
   if (action === "reminders.set") {
@@ -1031,10 +1029,14 @@ async function handleReminders(
     if ((one ? 1 : 0) + (many ? 1 : 0) !== 1) {
       throw new Error("Pass exactly one of sessionId or sessionIds");
     }
+    if (many && !many.length) throw new Error("Pass at least one session");
     const ids = one ? [one] : many!;
     const expected =
       input.expectedDueAt === undefined ? undefined : input.expectedDueAt;
-    if (expected !== undefined && typeof expected !== "number") {
+    if (
+      expected !== undefined &&
+      (typeof expected !== "number" || !Number.isFinite(expected))
+    ) {
       throw new Error("expectedDueAt must be a number of milliseconds");
     }
     const others = ids.filter((id) => id !== source.id);

@@ -8865,7 +8865,7 @@ function Workspace({
             appContext.push(monoContext(agentLook, agentFiles, agentPlan));
           }
           if (operatorCommand.matched || handAgent) {
-            const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
+            const cli = `${shellPath(await appCliPath())} app`;
             appContext.push(appAccessContext({ cli, always: handAgent }));
           }
           // Every human turn can schedule a reminder. Without the app CLI
