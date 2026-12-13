@@ -25,10 +25,29 @@ struct Pending {
     window: String,
     reply: mpsc::Sender<Value>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppScope {
+    Reminders,
+    Operator,
+}
+
 struct ActiveTurn {
     window: String,
     cwd: String,
     app_allowed: bool,
+    scope: AppScope,
+}
+
+fn app_action_allowed(scope: AppScope, action: &str) -> bool {
+    scope == AppScope::Operator || action.starts_with("reminders.")
+}
+
+fn app_scope(app_access: bool, eligible: bool) -> AppScope {
+    if app_access && eligible {
+        AppScope::Operator
+    } else {
+        AppScope::Reminders
+    }
 }
 #[derive(Default)]
 struct Inner {
@@ -239,6 +258,19 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         let grant = {
             let mut host = inner.lock().map_err(|_| "Control service unavailable")?;
             let grant = request_grant(&host, &request.namespace, &request.token)?;
+            if request.namespace == "app" {
+                let scope = host
+                    .active
+                    .get(&grant.session)
+                    .map(|turn| turn.scope)
+                    .unwrap_or(AppScope::Reminders);
+                if !app_action_allowed(scope, &request.action) {
+                    return Err(
+                        "This chat can only set reminders. Use /operator to enable other app actions."
+                            .into(),
+                    );
+                }
+            }
             if host.pending.len() >= 24 {
                 return Err("Too many pending control requests".into());
             }
@@ -430,13 +462,15 @@ pub fn control_authorize_turn(
         }
     }
     let eligible = inner.prepare_app_grant(&session_id, window.label(), &cwd);
-    let app_allowed = app_access && eligible;
+    let app_allowed = eligible;
+    let scope = app_scope(app_access, eligible);
     inner.active.insert(
         session_id,
         ActiveTurn {
             window: window.label().to_string(),
             cwd,
             app_allowed,
+            scope,
         },
     );
     Ok(())
@@ -638,6 +672,24 @@ pub fn control_scopes(cwd: String, files: Vec<String>) -> Result<Vec<String>, St
 mod tests {
     use super::*;
     #[test]
+    fn reminders_only_scope_rejects_other_app_actions() {
+        assert!(app_action_allowed(AppScope::Operator, "notes.write"));
+        assert!(app_action_allowed(AppScope::Operator, "reminders.list"));
+        assert!(app_action_allowed(AppScope::Reminders, "reminders.list"));
+        assert!(app_action_allowed(AppScope::Reminders, "reminders.set"));
+        assert!(!app_action_allowed(AppScope::Reminders, "notes.write"));
+        assert!(!app_action_allowed(AppScope::Reminders, "sessions.start"));
+        assert!(!app_action_allowed(AppScope::Reminders, "remindersx.list"));
+    }
+
+    #[test]
+    fn scope_is_operator_only_for_opted_in_eligible_turns() {
+        assert_eq!(app_scope(false, true), AppScope::Reminders);
+        assert_eq!(app_scope(true, false), AppScope::Reminders);
+        assert_eq!(app_scope(true, true), AppScope::Operator);
+    }
+
+    #[test]
     fn app_tokens_are_bound_to_active_turns_and_cannot_control_orchestration() {
         let mut inner = Inner::default();
         inner.app_grants.insert(
@@ -659,6 +711,7 @@ mod tests {
                 window: "main".into(),
                 cwd: "/repo".into(),
                 app_allowed: true,
+                scope: AppScope::Operator,
             },
         );
         assert!(request_grant(&inner, "app", "app-token").is_ok());
@@ -669,7 +722,7 @@ mod tests {
         assert!(request_grant(&inner, "app", "app-token").is_err());
     }
     #[test]
-    fn app_token_survives_normal_turns_but_only_works_when_opted_in() {
+    fn app_token_survives_normal_turns_with_reminders_scope() {
         let mut inner = Inner::default();
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         let token = inner.app_grants["ordinary"].token.clone();
@@ -678,10 +731,11 @@ mod tests {
             ActiveTurn {
                 window: "main".into(),
                 cwd: "/repo".into(),
-                app_allowed: false,
+                app_allowed: true,
+                scope: AppScope::Reminders,
             },
         );
-        assert!(request_grant(&inner, "app", &token).is_err());
+        assert!(request_grant(&inner, "app", &token).is_ok());
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);
         inner.grants.insert(
@@ -699,7 +753,7 @@ mod tests {
         inner.grants.remove("ordinary");
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);
-        inner.active.get_mut("ordinary").unwrap().app_allowed = true;
+        inner.active.get_mut("ordinary").unwrap().scope = AppScope::Operator;
         assert!(request_grant(&inner, "app", &token).is_ok());
         inner.active.remove("ordinary");
         assert!(request_grant(&inner, "app", &token).is_err());
@@ -779,6 +833,7 @@ mod tests {
                     window: window.into(),
                     cwd: format!("/{id}"),
                     app_allowed: false,
+                    scope: AppScope::Reminders,
                 },
             );
         }
