@@ -166,6 +166,12 @@ fn take_due(
     Ok(due)
 }
 
+/// Every due reminder is claimed for dispatch; a project rule only decides
+/// whether the delivery is announced, never whether the reminder fires.
+fn take_due_for_dispatch(conn: &mut Connection, now: i64) -> rusqlite::Result<Vec<Reminder>> {
+    take_due(conn, now, |_| true)
+}
+
 #[tauri::command(async)]
 pub fn reminder_list(store: State<'_, SessionStore>) -> Result<Vec<Reminder>, String> {
     let conn = store.lock_conn()?;
@@ -332,18 +338,15 @@ pub(crate) fn init(app: &AppHandle) {
             .lock()
             .ok()
             .and_then(|value| value.clone());
-        let Some(preferences) = preferences else {
+        if preferences.is_none() {
             continue;
-        };
+        }
         let store = app.state::<SessionStore>();
-        let due = store.lock_conn().and_then(|mut conn| {
-            // Resolve project preferences before claiming a reminder, including
-            // during launch and immediately after a reminder is scheduled.
-            take_due(&mut conn, now_millis(), |reminder| {
-                preferences.project_rules.contains_key(&reminder.session_id)
-            })
-            .map_err(|error| error.to_string())
-        });
+        let due = store
+            .lock_conn()
+            .and_then(|mut conn| {
+                take_due_for_dispatch(&mut conn, now_millis()).map_err(|error| error.to_string())
+            });
         let due = match due {
             Ok(due) => due,
             Err(error) => {
@@ -427,7 +430,28 @@ mod tests {
     }
 
     #[test]
-    fn project_rules_wait_for_resolution_and_suppress_due_reminders_without_replay() {
+    fn dispatch_claims_due_reminders_without_a_project_rule() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut conn = store.lock_conn().unwrap();
+        seed(&conn, "unruled", "/one");
+        set(&mut conn, &["unruled".into()], 200, 100).unwrap();
+
+        let due = take_due_for_dispatch(&mut conn, 300).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].session_id, "unruled");
+        let fired: bool = conn
+            .query_row(
+                "SELECT fired_at IS NOT NULL FROM session_reminders WHERE session_id = 'unruled'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(fired);
+        assert!(take_due_for_dispatch(&mut conn, 400).unwrap().is_empty());
+    }
+
+    #[test]
+    fn project_rule_predicate_still_suppresses_when_supplied() {
         let store = SessionStore::open_in_memory().unwrap();
         let mut conn = store.lock_conn().unwrap();
         seed(&conn, "muted", "/one");
