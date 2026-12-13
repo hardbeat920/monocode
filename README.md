@@ -45,8 +45,8 @@ PulseCode is a native desktop workspace (Tauri 2 + Rust daemon + React/TypeScrip
 - **Composer & Controls:** `VoicePill` voice-to-prompt input, `EffortSlider` reasoning effort control, and expandable `ThoughtLine` reasoning traces.
 - **Pulses Orchestration:** Spawn and coordinate parallel sub-tasks across isolated Git worktrees with live starburst status indicators.
 - **Embedded Preview & Element Picker:** Inspect live local web apps inside the workspace and click any DOM element to send its context straight into the composer.
-- **Remote Daemons & E2EE Web Relay:** Connect to SSH remote daemons or pair the **PulseCode Android Companion** via QR code over end-to-end encrypted relay.
-- **Silent Auto-Updater & Version Comparison:** Background updates on Windows with post-update *What's New* version comparison (`v0.1.1+`) and direct Android APK QR sync.
+- **Remote Daemons & E2EE Web Relay:** Connect to SSH remote daemons or pair the **PulseCode Android Companion** via QR code over end-to-end encrypted relay, and answer a pending tool prompt from the phone with Allow or Deny.
+- **Silent Auto-Updater & Version Comparison:** Background updates on Windows with post-update *What's New* version comparison (`v0.1.1+`), plus in-app Android updates that check the release feed, download the APK in place with progress, and hand it to the system installer.
 
 ---
 
