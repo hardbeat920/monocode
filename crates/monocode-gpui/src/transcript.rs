@@ -6139,7 +6139,7 @@ mod mono_status_tests {
             label(vec![
                 prompt.clone(),
                 tool(
-                    "mcp__monocode_app__app",
+                    "mcp__pulsecode_app__app",
                     serde_json::json!({"action":"memory.add","input":{"fact":"x"}})
                 )
             ]),

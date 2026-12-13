@@ -366,13 +366,13 @@ pub fn visual_tool(name: &str) -> Option<VisualStep> {
     }
 }
 
-/// A Mono's app tool however a provider names it: `mcp__monocode_app__app`,
-/// `monocode_app.app` or `monocode_app:app`.
+/// A Mono's app tool however a provider names it: `mcp__pulsecode_app__app`,
+/// `pulsecode_app.app` or `pulsecode_app:app`.
 pub fn app_tool(name: &str) -> bool {
     name.rsplit_once("__")
         .or_else(|| name.rsplit_once(':'))
         .or_else(|| name.rsplit_once('.'))
-        .is_some_and(|(server, tool)| server.contains("monocode_app") && tool == "app")
+        .is_some_and(|(server, tool)| server.contains("pulsecode_app") && tool == "app")
 }
 
 /// The action of a Mono's app CLI call in a shell command:
@@ -843,8 +843,8 @@ mod tests {
 
     #[test]
     fn mono_app_calls_read_as_what_they_do() {
-        assert!(app_tool("mcp__monocode_app__app"));
-        assert!(app_tool("monocode_app.app"));
+        assert!(app_tool("mcp__pulsecode_app__app"));
+        assert!(app_tool("pulsecode_app.app"));
         assert!(!app_tool("mcp__other__app"));
         assert!(!app_tool("mcp__monocode_visual__visual_show"));
         assert_eq!(
@@ -857,7 +857,7 @@ mod tests {
         assert_eq!(app_cli_action("monocode-gpui app help"), None);
 
         let running = call(
-            "mcp__monocode_app__app",
+            "mcp__pulsecode_app__app",
             json!({"action":"sessions.start","input":{"prompt":"x"}}),
         );
         let shown = running.presentation();

@@ -279,10 +279,10 @@ fn call(action: String, input: Value, request_id: String) -> Result<Value, Strin
 /// The MCP server a Mono's provider reaches the app through: one long-lived
 /// stdio child per provider process, instead of a shell and a fresh app
 /// executable for every call.
-pub const MCP_SERVER: &str = "monocode_app";
+pub const MCP_SERVER: &str = "pulsecode_app";
 /// Claude's allowlist entry: the app checks every call against the Mono's own
 /// capability and projects, so it needs no second permission check.
-pub const CLAUDE_ALLOWED_TOOLS: &str = "mcp__monocode_app";
+pub const CLAUDE_ALLOWED_TOOLS: &str = "mcp__pulsecode_app";
 const ENV_KEYS: [&str; 3] = [
     "PULSECODE_APP_ENDPOINT",
     "PULSECODE_APP_TOKEN",
@@ -461,6 +461,8 @@ mod capability_tests {
     }
     #[test]
     fn mcp_server_offers_one_app_tool_only_to_a_mono_with_app_access() {
+        assert_eq!(MCP_SERVER, "pulsecode_app");
+        assert_eq!(CLAUDE_ALLOWED_TOOLS, "mcp__pulsecode_app");
         let mono = crate::agent::MonoContext {
             mono: Default::default(),
             root: "/monos".into(),
@@ -479,7 +481,7 @@ mod capability_tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(args.contains(
-            &r#"mcp_servers.monocode_app.default_tools_approval_mode="approve""#.to_string()
+            &r#"mcp_servers.pulsecode_app.default_tools_approval_mode="approve""#.to_string()
         ));
         let acp = acp_server(Some(&mono), &environment).unwrap();
         assert_eq!(acp["name"], MCP_SERVER);
