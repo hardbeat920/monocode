@@ -19,8 +19,28 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.1.7 — Remote Connectivity, Agent Reliability & Brand Polish",
+    version: "v0.1.8 — Phone Approvals, In-App Android Updates & Launch Film",
     tag: "Latest",
+    date: "2026-12-13",
+    highlights: [
+      "Answer a desktop tool prompt from the companion with Allow or Deny; the desktop accepts only the session and request still waiting.",
+      "Android updates check the release feed, download the APK in place with progress, and hand it to the system installer, including the permission step.",
+      "New update feed, release-key tooling, and a Play Store listing draft; the website leads with the self-hosted encrypted relay story.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android",
+      },
+    ],
+  },
+  {
+    version: "v0.1.7 — Remote Connectivity, Agent Reliability & Brand Polish",
+    tag: "Release",
     date: "2026-12-12",
     highlights: [
       "Hardened SSH remote stability, encrypted companion relay reliability, and mobile workspace synchronization.",
