@@ -331,17 +331,8 @@ impl Protocol {
         let settings = &self.request.settings;
         let planning = settings.plan || settings.access == AccessMode::ReadOnly;
         let mode = match kind {
-            Kind::Antigravity => {
-                if planning {
-                    "default"
-                } else {
-                    match settings.access {
-                        AccessMode::FullAccess => "yolo",
-                        AccessMode::AutoAcceptEdits => "auto_edit",
-                        _ => "default",
-                    }
-                }
-            }
+            Kind::Antigravity if planning => "default",
+            Kind::Antigravity => antigravity_mode(setup, settings.access),
             Kind::Hermes => {
                 if planning {
                     "default"
@@ -1139,6 +1130,39 @@ impl Protocol {
     }
 }
 
+fn antigravity_mode(setup: &Value, access: AccessMode) -> &'static str {
+    let (legacy, current) = match access {
+        AccessMode::FullAccess => ("yolo", "auto"),
+        AccessMode::AutoAcceptEdits => ("auto_edit", "accept-edits"),
+        _ => return "default",
+    };
+    let mut modes: Vec<_> = setup["modes"]["availableModes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mode| mode["id"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if modes.is_empty() {
+        if let Some(option) = setup["configOptions"].as_array().and_then(|options| {
+            options
+                .iter()
+                .find(|o| config_id(o) == "mode" || o["category"] == "mode")
+        }) {
+            config_choices(&option["options"], &mut modes);
+        }
+    }
+    // Older servers may omit the list. MonoCode handles remaining permissions.
+    if modes.is_empty() || modes.iter().any(|id| id == legacy) {
+        legacy
+    } else if modes.iter().any(|id| id == current) {
+        current
+    } else {
+        "default"
+    }
+}
+
 fn config_id(option: &Value) -> &str {
     option["id"]
         .as_str()
@@ -1588,6 +1612,36 @@ mod tests {
         );
         assert_eq!(shown.start_line, Some(18));
     }
+    #[test]
+    fn antigravity_selects_advertised_modes_without_widening_access() {
+        let modern = json!({"modes":{"availableModes":[
+            {"id":"default"},{"id":"accept-edits"},{"id":"auto"},{"id":"plan"}
+        ]}});
+        let legacy = json!({"modes":{"availableModes":[{"id":"yolo"},{"id":"auto_edit"}]}});
+        let config = json!({"configOptions":[{"id":"mode","options":[
+            {"value":"default"},{"value":"auto"}
+        ]}]});
+        for (setup, full, edits) in [
+            (modern, "auto", "accept-edits"),
+            (legacy, "yolo", "auto_edit"),
+            (config, "auto", "default"),
+            (json!({}), "yolo", "auto_edit"),
+        ] {
+            let mut p = protocol(Kind::Antigravity);
+            for (access, plan, expected) in [
+                (AccessMode::FullAccess, false, full),
+                (AccessMode::Supervised, false, "default"),
+                (AccessMode::AutoAcceptEdits, false, edits),
+                (AccessMode::FullAccess, true, "default"),
+            ] {
+                p.request.settings.access = access;
+                p.request.settings.plan = plan;
+                p.acp_options(&setup).unwrap();
+                assert_eq!(p.acp.mode.take(), Some(expected));
+            }
+        }
+    }
+
     #[test]
     fn planning_denies_execution_even_in_full_access() {
         let mut p = protocol(Kind::Antigravity);
