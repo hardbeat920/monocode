@@ -6,11 +6,6 @@ import { SiteLoader } from "@/components/SiteLoader";
 import { PROVIDER_LABELS, WEBSITE_URL } from "@/lib/site";
 import "./globals.css";
 
-const providerList = new Intl.ListFormat("en", {
-  style: "long",
-  type: "conjunction",
-});
-
 const ibmPlexSans = IBM_Plex_Sans({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
@@ -32,10 +27,14 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const SITE_TITLE = "PulseCode — Your Agents. Your Machine. Your Relay.";
+const SITE_DESCRIPTION =
+  `Your agents, your machine, your relay: ${PROVIDER_LABELS.length} agent CLIs in parallel Git worktrees, Pulse orchestration, phone control over a self-hosted E2EE relay. Your logins.`;
+
 export const metadata: Metadata = {
   metadataBase: new URL(WEBSITE_URL),
-  title: "PulseCode — A GUI for Your Coding Agents",
-  description: `Run ${providerList.format([...PROVIDER_LABELS])} side by side (plus custom ACP/CLI agents), with voice dictation, effort control, and live UI preview. Built with a Rust daemon, Git worktree hooks, experimental SSH remote hosts, E2EE web pairing, Android APK companion, and direct QUIC/mTLS phone pairing.`,
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
   keywords: [
     "PulseCode",
     "coding agent GUI",
@@ -46,9 +45,8 @@ export const metadata: Metadata = {
     "GPUI",
   ],
   openGraph: {
-    title: "PulseCode — A GUI for Your Coding Agents",
-    description:
-      "Multi-agent tabs, parallel Git worktrees, experimental SSH remote hosts, an E2EE web companion, and Android + iPhone pairing over QUIC/mTLS. Zero token markup.",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     type: "website",
     images: [
       {
@@ -61,9 +59,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "PulseCode — A GUI for Your Coding Agents",
-    description:
-      "Run 26+ coding agents side by side with parallel Git worktrees, experimental SSH remote mode, an E2EE web relay, and Android + iPhone companion pairing.",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     images: ["/images/pulsecode-workspace.jpg"],
   },
 };

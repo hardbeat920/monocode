@@ -1,7 +1,7 @@
 {
   "name": "monocode-mobile",
   "main": "expo-router/entry",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "dependencies": {
     "@expo/ui": "~57.0.25",
     "@hugeicons/core-free-icons": "^4.3.5",

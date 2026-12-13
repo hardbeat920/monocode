@@ -37,6 +37,7 @@ const APP_METHODS: &[&str] = &[
     "session.resumeUsage",
     "session.resumeUsageAtReset",
     "session.answerQuestion",
+    "session.respondApproval",
     "session.keepQuestionOpen",
     "session.cancel",
     "session.rename",
@@ -892,6 +893,12 @@ fn name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_responses_are_an_app_method() {
+        assert!(APP_METHODS.contains(&"session.respondApproval"));
+        assert!(APP_METHODS.contains(&"session.answerQuestion"));
+    }
 
     fn fixture() -> (
         MobileHost,

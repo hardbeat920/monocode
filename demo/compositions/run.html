@@ -1,0 +1,55 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #08090c; font-family: Inter, sans-serif; color: #f4f5f7; }
+    #run-title { position: absolute; left: 72px; top: 62px; font-size: 38px; font-weight: 800; letter-spacing: -0.02em; }
+    #run-sub { position: absolute; left: 72px; top: 116px; font-family: "JetBrains Mono", monospace; font-size: 28px; color: #8b93a7; }
+    .run-pane { position: absolute; top: 190px; width: 560px; height: 810px; border-radius: 16px; border: 1px solid #262a33; background: #0d0f13; padding: 18px 20px; overflow: hidden; }
+    .run-head { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #1c2027; margin-bottom: 14px; }
+    .run-dot { width: 16px; height: 16px; border-radius: 8px; display: inline-block; }
+    .run-name { font-size: 30px; font-weight: 700; }
+    .run-ms { margin-left: auto; font-family: "JetBrains Mono", monospace; font-size: 28px; color: #8b93a7; }
+    .run-progress { height: 4px; border-radius: 2px; background: #171a21; overflow: hidden; margin-bottom: 16px; }
+    .run-progress-fill { height: 100%; width: 100%; transform-origin: left center; }
+    .run-note { position: absolute; left: 20px; bottom: 16px; font-family: "JetBrains Mono", monospace; font-size: 28px; color: #5b6376; }
+    .run-line { font-family: "JetBrains Mono", monospace; font-size: 28px; line-height: 34px; color: #c9cfda; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  </style>
+  <div id="root" data-composition-id="run" data-width="1920" data-height="1080">
+    <div id="run-title" class="clip" data-start="0.05" data-duration="13.9" data-track-index="1">One prompt. Three CLIs. Three worktrees.</div>
+    <div id="run-sub" class="clip" data-start="0.1" data-duration="13.85" data-track-index="1">started together · real output, real timings</div>
+    <div id="run-pane-0" class="run-pane clip" style="left:72px" data-start="0.15" data-duration="13.8" data-track-index="1">
+      <div id="run-head-0" class="run-head"><span class="run-dot" style="background:#8b7cf6"></span><span class="run-name">Pi</span><span class="run-ms">86.9s</span></div>
+      <div id="run-progress-0" class="run-progress"><div class="run-progress-fill" style="background:#8b7cf6"></div></div>
+      <div id="run-0-line-0" class="run-line clip" data-start="9.95" data-duration="3.95" data-track-index="2">Done. Created `DEMO.md` with exactly that line.</div>      <div id="run-note-0" class="run-note clip" data-start="0.5" data-duration="13.3" data-track-index="9">prints one line when it stops</div>
+
+    </div>
+    <div id="run-pane-1" class="run-pane clip" style="left:676px" data-start="0.15" data-duration="13.8" data-track-index="2">
+      <div id="run-head-1" class="run-head"><span class="run-dot" style="background:#22c55e"></span><span class="run-name">OpenCode</span><span class="run-ms">17.5s</span></div>
+      <div id="run-progress-1" class="run-progress"><div class="run-progress-fill" style="background:#22c55e"></div></div>
+      <div id="run-1-line-0" class="run-line clip" data-start="1.56" data-duration="12.34" data-track-index="3"></div>
+      <div id="run-1-line-1" class="run-line clip" data-start="1.56" data-duration="12.34" data-track-index="3">&gt; build · muse-ember-1.1-free</div>
+      <div id="run-1-line-2" class="run-line clip" data-start="1.86" data-duration="12.04" data-track-index="3">Creating `DEMO.md` with the requested line.</div>
+      <div id="run-1-line-3" class="run-line clip" data-start="1.89" data-duration="12.01" data-track-index="3">← Write C:/Users/Acer/AppData/Local/Temp/pulsecode-demo-EZj0nU/wt-opencode/DEMO.md</div>
+      <div id="run-1-line-4" class="run-line clip" data-start="1.89" data-duration="12.01" data-track-index="3">Created file successfully: C:/Users/Acer/AppData/Local/Temp/pulsecode-demo-EZj0nU/wt-opencode/DEMO.md</div>
+      <div id="run-1-line-5" class="run-line clip" data-start="2.27" data-duration="11.63" data-track-index="3">&gt; build · muse-ember-1.1-free</div>
+      <div id="run-1-line-6" class="run-line clip" data-start="2.27" data-duration="11.63" data-track-index="3">Done.</div>
+    </div>
+    <div id="run-pane-2" class="run-pane clip" style="left:1280px" data-start="0.15" data-duration="13.8" data-track-index="3">
+      <div id="run-head-2" class="run-head"><span class="run-dot" style="background:#f43f5e"></span><span class="run-name">Antigravity</span><span class="run-ms">29.6s</span></div>
+      <div id="run-progress-2" class="run-progress"><div class="run-progress-fill" style="background:#f43f5e"></div></div>
+      <div id="run-2-line-0" class="run-line clip" data-start="3.52" data-duration="10.38" data-track-index="4">Created [DEM</div>
+      <div id="run-2-line-1" class="run-line clip" data-start="3.52" data-duration="10.38" data-track-index="4">O</div>
+      <div id="run-2-line-2" class="run-line clip" data-start="3.53" data-duration="10.37" data-track-index="4">.md](file:///C:/Users/Acer/AppData/L</div>
+      <div id="run-2-line-3" class="run-line clip" data-start="3.53" data-duration="10.37" data-track-index="4">ocal/Temp/pu</div>
+      <div id="run-2-line-4" class="run-line clip" data-start="3.54" data-duration="10.36" data-track-index="4">lsecode-demo-EZ</div>
+      <div id="run-2-line-5" class="run-line clip" data-start="3.55" data-duration="10.35" data-track-index="4">j0nU/wt-agy/DEMO.md) wit</div>
+      <div id="run-2-line-6" class="run-line clip" data-start="3.55" data-duration="10.35" data-track-index="4">h the exact line `PulseC</div>
+      <div id="run-2-line-7" class="run-line clip" data-start="3.55" data-duration="10.35" data-track-index="4">ode runs every agent.`.</div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo(".run-pane", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.32, stagger: 0.08, ease: "power3.out" }, 0.15);
+    tl.fromTo(".run-progress-fill", { scaleX: 0 }, { scaleX: 1, duration: 13.4, ease: "none" }, 0.2);
+    window.__timelines["run"] = tl;
+  </script>
+</template>

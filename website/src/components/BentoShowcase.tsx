@@ -8,20 +8,24 @@ import {
 } from "lucide-react";
 import { PROVIDER_LABELS } from "@/lib/site";
 
-const providerList = new Intl.ListFormat("en", {
-  style: "long",
-  type: "conjunction",
-});
+const FEATURED_AGENTS = [
+  "Claude Code",
+  "Codex",
+  "Cursor",
+  "Gemini CLI",
+  "GitHub Copilot",
+  "Aider",
+];
 
 const BENTO_CARDS = [
   {
-    title: "Multi-Agent Split Panes",
-    badge: "Zero Token Markup",
+    title: "Your Agents, Side by Side",
+    badge: "Bring Your Own Logins",
     description:
-      `Run ${providerList.format([...PROVIDER_LABELS])} side by side using your existing subscriptions.`,
+      `Run ${FEATURED_AGENTS.join(", ")}, and ${PROVIDER_LABELS.length - FEATURED_AGENTS.length} more agent CLIs side by side on your own machine with your existing subscriptions — PulseCode never resells tokens.`,
     Icon: Layers,
     span: "lg:col-span-2",
-    snippet: "tabs · parallel PTYs",
+    snippet: "tabs · parallel PTYs · your subscriptions",
   },
   {
     title: "Git Worktrees + Lifecycle Hooks",

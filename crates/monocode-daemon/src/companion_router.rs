@@ -325,6 +325,7 @@ pub async fn dispatch_companion_rpc(
             | "session.start"
             | "session.configure"
             | "session.answerQuestion"
+            | "session.respondApproval"
             | "session.keepQuestionOpen"
             | "session.cancel"
             | "session.rename"

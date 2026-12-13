@@ -632,7 +632,10 @@ import {
 } from "../features/sessions/ui/TranscriptPool";
 import { syncDockBadge } from "../features/notifications/model/dockBadge";
 import { liveAgentsFromSessions } from "../features/sessions/model/liveAgents";
-import { hiddenApprovalNotices } from "../features/notifications/model/approvalToast";
+import {
+  hiddenApprovalNotices,
+  pendingApprovalForSession,
+} from "../features/notifications/model/approvalToast";
 import { useSessionReminders } from "../features/notifications/hooks/useSessionReminders";
 import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
 import { useUnseenFinishedSessions } from "../features/sessions/hooks/useUnseenFinishedSessions";
@@ -9717,6 +9720,21 @@ function Workspace({
         const reply = mobileQuestionReply(params.reply, question);
         if (!reply) throw new Error("Choose an answer or skip the question");
         onQuestionReply(live.id, question.requestId, reply);
+        return { sessionId: live.id };
+      }
+      if (method === "session.respondApproval") {
+        // As the desktop's approval card: only the request still waiting, and
+        // a remote session answers through its open tab as the question does.
+        const live = sessionsRef.current.find((current) => current.id === session.id);
+        if (!live || live.worktreeRemoved) throw new Error("Session is no longer available");
+        const pending = pendingApprovalForSession(live);
+        if (pending?.kind !== "approval" || pending.requestId !== Number(params.requestId))
+          throw new Error("This approval was already answered");
+        if (remoteProjectFor(live.cwd) && !remoteSessionActions(live.id))
+          throw new Error("Open this session on the desktop to answer it");
+        const decision = params.decision;
+        if (decision !== "allow" && decision !== "deny") throw new Error("Choose allow or deny");
+        onApproval(live.id, pending.requestId, decision);
         return { sessionId: live.id };
       }
       if (method !== "conversation.send") throw new Error("Unsupported mobile command");

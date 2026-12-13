@@ -73,6 +73,12 @@ type Workspace = {
   ) => Promise<void>;
   /** Stops a timed question skipping itself while it is being answered, as on desktop. */
   keepQuestionOpen: (conversationId: string, requestId: number) => Promise<void>;
+  /** Allows or denies the tool call an agent waits on, as the desktop's prompt does. */
+  respondApproval: (
+    conversationId: string,
+    requestId: number,
+    decision: "allow" | "deny",
+  ) => Promise<void>;
   /** A page of a project's sessions, newest first, beyond the recent ones the poll carries. */
   listSessions: (
     projectId: string,
@@ -595,6 +601,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [mutate],
   );
+  const respondApproval = useCallback(
+    async (conversationId: string, requestId: number, decision: "allow" | "deny") => {
+      await mutate("session.respondApproval", { conversationId, requestId, decision });
+    },
+    [mutate],
+  );
   const renameSession = useCallback(
     async (session: SessionSummary, title: string) => {
       await mutate("session.rename", { conversationId: session.id, title });
@@ -741,6 +753,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       stop,
       answerQuestion,
       keepQuestionOpen,
+      respondApproval,
       recoverUsage,
       listSessions,
       rememberSession,
@@ -767,6 +780,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     stop,
     answerQuestion,
     keepQuestionOpen,
+    respondApproval,
     recoverUsage,
     listSessions,
     rememberSession,

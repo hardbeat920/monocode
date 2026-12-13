@@ -54,6 +54,8 @@ pub(crate) struct LiveSession {
     pub metadata: MobileSessionMetadata,
     pub busy: bool,
     pub waiting: Option<&'static str>,
+    /// The approval the phone may answer: its number for the phone, and label.
+    pub approval: Option<(u64, String)>,
 }
 
 /// The phone keeps model choices across desktop versions. Keep Tauri's
@@ -142,6 +144,9 @@ pub(crate) fn session(
     if let Some(waiting) = live.and_then(|live| live.waiting) {
         value["waiting"] = json!(waiting);
     }
+    if let Some((request_id, title)) = live.and_then(|live| live.approval.as_ref()) {
+        value["approval"] = json!({ "requestId": request_id, "title": title });
+    }
     value
 }
 
@@ -209,6 +214,7 @@ mod tests {
             metadata: Default::default(),
             busy: false,
             waiting: None,
+            approval: None,
         };
         let mut opening = session(
             &summary,
@@ -241,6 +247,7 @@ mod tests {
         live.metadata.access = AccessMode::FullAccess;
         live.busy = true;
         live.waiting = Some("approval");
+        live.approval = Some((7, "Shell".into()));
         let changed = session(
             &summary,
             "session",
@@ -254,6 +261,8 @@ mod tests {
         assert_eq!(changed["worktreePath"], "/new-copy");
         assert_eq!(changed["runtimeMode"], "full-access");
         assert_eq!(changed["waiting"], "approval");
+        assert_eq!(changed["approval"]["requestId"], 7);
+        assert_eq!(changed["approval"]["title"], "Shell");
         assert_eq!(changed["busy"], true);
     }
 

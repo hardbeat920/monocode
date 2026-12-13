@@ -260,6 +260,7 @@ const ALLOWED_MOBILE_APP_METHODS: &[&str] = &[
     "session.start",
     "conversation.send",
     "session.answerQuestion",
+    "session.respondApproval",
     "session.keepQuestionOpen",
     "session.resumeUsage",
     "session.resumeUsageAtReset",
@@ -1252,6 +1253,12 @@ pub(super) fn router_claim(host: &MobileHost) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_responses_are_allowed_from_the_phone() {
+        assert!(ALLOWED_MOBILE_APP_METHODS.contains(&"session.respondApproval"));
+        assert!(ALLOWED_MOBILE_APP_METHODS.contains(&"session.answerQuestion"));
+    }
     #[test]
     fn commands_prefer_the_live_busy_owner_and_choose_stably_between_idle_windows() {
         let catalogs = HashMap::from([

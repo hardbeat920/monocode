@@ -9,25 +9,33 @@ import { DownloadSelector } from "@/components/DownloadSelector";
 import { downloadLabels, latestRelease } from "@/lib/release";
 import { PROVIDER_LABELS, SITE_VERSION, SUPPORT_EMAIL } from "@/lib/site";
 
-const SUPPORTED_AGENTS = PROVIDER_LABELS;
+const FEATURED_AGENTS = [
+  "Claude Code",
+  "Codex",
+  "Cursor",
+  "Gemini CLI",
+  "GitHub Copilot",
+  "Aider",
+];
 
 const ARCH_SPECS = [
   {
-    label: "Daemon RPC Surface",
-    value: "81 JSON-RPC Methods",
-    detail:
-      "system, kv, board, worktreeHooks, worktrees, sessions, notes, paths, fs, pty, relay, orchestrator, pulses, preview, companion",
-  },
-  {
-    label: "Relay Encryption",
+    label: "Self-Hosted E2EE Relay",
     value: "HKDF-SHA256 + AES-256-GCM",
-    detail: "Zero-knowledge WebSocket relay interoperable with browser Web Crypto",
+    detail:
+      "Pair your phone, then steer the desktop from it: both sides derive the session key from the pairing secret and encrypt every frame, interoperable with browser Web Crypto. Run the relay on your own host.",
   },
   {
-    label: "Storage Engine",
-    value: "SQLite WAL",
+    label: "Pulse Orchestration",
+    value: "Dependency DAG · Scoped Workers",
     detail:
-      "Unified store shared by the production Tauri 2 app and the experimental GPUI preview; the legacy GPUI SQLite migration keeps a .bak copy before merging",
+      "Queue multi-step background plans against a dependency DAG with credential isolation per worker, scoped worker tokens, and strict maxTurns, timeoutSecs, and maxTokens caps.",
+  },
+  {
+    label: "Daemon RPC Surface & Store",
+    value: "81 JSON-RPC Methods · SQLite WAL",
+    detail:
+      "system, kv, board, worktreeHooks, worktrees, sessions, notes, paths, fs, pty, relay, orchestrator, pulses, preview, companion — over one unified store shared by the production Tauri 2 app and the experimental GPUI preview.",
   },
 ];
 
@@ -48,17 +56,18 @@ export default async function HomePage() {
                   className="h-2 w-2 rounded-full bg-[var(--color-live)] animate-pulse-live"
                   aria-hidden="true"
                 />
-                <span>v{SITE_VERSION} · Unified Rust Daemon + Tauri 2 + Experimental GPUI Preview</span>
+                <span>v{SITE_VERSION} · Unified Rust Daemon + Tauri 2</span>
               </div>
 
               <h1 className="mt-6 font-[family-name:var(--font-space-grotesk)] text-4xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-6xl">
-                One workspace for all your coding agents.
+                Your agents. Your machine. Your relay.
               </h1>
 
               <p className="mt-5 text-base leading-relaxed text-[var(--color-muted-foreground)] sm:text-lg">
-                Tabs are sessions. The composer is the input. Speak prompts, tune
-                effort, inspect live UI previews, and watch thinking unfold — while running your coding
-                agents side by side with parallel Git worktrees, Pulse orchestration, and phone pairing via Android APK or E2EE web relay.
+                Run {PROVIDER_LABELS.length} agent CLIs side by side, each in its own parallel Git worktree
+                with Pulse orchestration, and steer them from your phone over an
+                end-to-end encrypted relay you can self-host. You bring your own
+                logins — no token resale, no markup.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
@@ -85,16 +94,9 @@ export default async function HomePage() {
                 </a>
               </div>
 
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
-                {SUPPORTED_AGENTS.map((agent) => (
-                  <span
-                    key={agent}
-                    className="rounded-md border border-[var(--color-border)] bg-[var(--color-card)]/85 px-2.5 py-1 font-mono text-xs text-[var(--color-subtle-foreground)] backdrop-blur-xs"
-                  >
-                    {agent}
-                  </span>
-                ))}
-              </div>
+              <p className="mx-auto mt-8 max-w-3xl font-mono text-[11px] leading-relaxed text-[var(--color-subtle-foreground)]">
+                {FEATURED_AGENTS.join(" · ")} · +{PROVIDER_LABELS.length - FEATURED_AGENTS.length} more — {PROVIDER_LABELS.length} agent CLIs in all.
+              </p>
             </div>
 
             {/* Product Screenshot */}
@@ -142,7 +144,7 @@ export default async function HomePage() {
                   Core-First Architecture
                 </p>
                 <h2 className="mt-2 font-[family-name:var(--font-space-grotesk)] text-3xl font-bold tracking-tight text-[var(--color-foreground)]">
-                  Local-first speed. Remote-ready daemon.
+                  Your machine is the infrastructure.
                 </h2>
               </div>
               <div className="flex items-center gap-2 text-sm text-[var(--color-subtle-foreground)]">

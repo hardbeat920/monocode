@@ -51,7 +51,6 @@ import {
   RUNTIME_MODES,
   RUNTIME_MODE_HINT,
   RUNTIME_MODE_LABEL,
-  hasPendingApproval,
   newDefaultSession,
   sessionDisplayTitle,
   type HarnessId,
@@ -68,6 +67,7 @@ import {
 } from "../../sessions/model/models";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { mobileTranscript } from "./mobileTranscript";
+import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import {
   CUSTOM_OPTION_ID,
   buildQuestionReply,
@@ -167,11 +167,7 @@ export async function mobileCatalog(
             ?.startedAt ?? 0,
         busy: !!session.busy,
         // What it waits on the user for, so the phone can notify of it.
-        ...(hasPendingApproval(session.blocks)
-          ? { waiting: "approval" as const }
-          : session.pendingQuestion
-            ? { waiting: "question" as const }
-            : {}),
+        ...mobileSessionWaiting(session),
         live: true,
       });
   }
@@ -212,6 +208,18 @@ export async function mobileCatalog(
     sessions: [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt),
   };
 }
+/** What a live session waits on the user for, with the approval it can answer. */
+export function mobileSessionWaiting(session: Session) {
+  const pending = pendingApprovalForSession(session);
+  if (pending?.kind === "approval")
+    return {
+      waiting: "approval" as const,
+      approval: { requestId: pending.requestId, title: pending.label },
+    };
+  if (pending?.kind === "question") return { waiting: "question" as const };
+  return {};
+}
+
 /** The worktree a session works in, so the phone shows its changes and files
  *  rather than the checkout's; none once the worktree is gone. */
 function mobileSessionWorktree(session: {

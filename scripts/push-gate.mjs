@@ -2,6 +2,7 @@
 // Push & release gate. Run by .githooks/pre-push and by publish-release.mjs.
 //   node scripts/push-gate.mjs                      (git pre-push: ref lines on stdin)
 //   node scripts/push-gate.mjs --verify-release X.Y.Z
+//   node scripts/push-gate.mjs --verify-apk PATH    (PATH is a .apk or an .aab)
 //   node scripts/push-gate.mjs --versions           (only manifest parity)
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -182,6 +183,60 @@ export function apkSigningErrors(apkPath, { env = process.env } = {}) {
   return checkApkSigning(parseApkCertDigests(`${result.stdout}${result.stderr}`));
 }
 
+/** A JDK tool from JAVA_HOME when it is installed there, otherwise from PATH. */
+function jdkTool(name, env = process.env) {
+  const executable = process.platform === "win32" ? `${name}.exe` : name;
+  if (env.JAVA_HOME) {
+    const fromHome = join(env.JAVA_HOME, "bin", executable);
+    if (existsSync(fromHome)) return fromHome;
+  }
+  return name;
+}
+
+/** SHA-256 fingerprints in keytool's `SHA256: AB:CD:…` output, as plain lowercase hex. */
+export function parseKeytoolCertDigests(text) {
+  return [...text.matchAll(/SHA256:\s*((?:[0-9a-f]{2}:){31}[0-9a-f]{2})/gi)].map((m) => m[1].replace(/:/g, "").toLowerCase());
+}
+
+/**
+ * Error strings from verifying an AAB's signature, empty when it is releasable.
+ * An AAB is a JAR-signed zip, so apksigner does not apply: verify with the JDK's
+ * jarsigner and read the signer certificate with keytool.
+ */
+export function aabSigningErrors(aabPath, { env = process.env } = {}) {
+  if (!existsSync(aabPath)) return [`missing ${aabPath}`];
+  const jarsigner = jdkTool("jarsigner", env);
+  // Not -strict: every upload-key AAB is self-signed and untimestamped, so -strict
+  // fails on exactly the artifacts Play accepts. "jar verified" is the integrity gate.
+  const verify = spawnSync(jarsigner, ["-verify", aabPath], { encoding: "utf8" });
+  if (verify.error) {
+    return ["aab: cannot verify signing (jarsigner not found; install a JDK or set JAVA_HOME)"];
+  }
+  const verifyOutput = `${verify.stdout || ""}${verify.stderr || ""}`;
+  if (verify.status !== 0 || !/^jar verified\.$/m.test(verifyOutput)) {
+    const output = verifyOutput.trim().split("\n").filter(Boolean);
+    return [`aab: signature does not verify (${output[0] ?? `jarsigner exited ${verify.status}`})`];
+  }
+  const keytool = jdkTool("keytool", env);
+  const cert = spawnSync(keytool, ["-printcert", "-jarfile", aabPath], { encoding: "utf8" });
+  if (cert.error) return ["aab: cannot read the signing certificate (keytool not found; install a JDK or set JAVA_HOME)"];
+  if (cert.status !== 0) {
+    const output = `${cert.stdout || ""}${cert.stderr || ""}`.trim().split("\n").filter(Boolean);
+    return [`aab: cannot read the signing certificate (${output[0] ?? `keytool exited ${cert.status}`})`];
+  }
+  const digests = parseKeytoolCertDigests(`${cert.stdout}${cert.stderr}`);
+  if (!digests.length) return ["aab: no signing certificate found"];
+  if (digests.includes(ANDROID_DEBUG_SHA256)) {
+    return ["aab: signed with the Android debug keystore; sign it with the upload keystore"];
+  }
+  return [];
+}
+
+/** Signs off an APK or AAB. Format follows the extension; the APK path is unchanged. */
+export function artifactSigningErrors(path, options = {}) {
+  return /\.aab$/i.test(path) ? aabSigningErrors(path, options) : apkSigningErrors(path, options);
+}
+
 export function checkArtifacts(version, root = ROOT) {
   const errors = [];
   const p = artifactPaths(version, root);
@@ -277,11 +332,11 @@ async function main() {
     return;
   }
   if (args[0] === "--verify-apk") {
-    const apk = args[1];
-    if (!apk) fail(["usage: --verify-apk PATH"]);
-    const errors = apkSigningErrors(apk);
+    const artifact = args[1];
+    if (!artifact) fail(["usage: --verify-apk <path.apk|path.aab>"]);
+    const errors = artifactSigningErrors(artifact);
     if (errors.length) fail(errors);
-    console.error(`push-gate: apk ${apk} is uploaded-keystore signed`);
+    console.error(`push-gate: ${/\.aab$/i.test(artifact) ? "aab" : "apk"} ${artifact} is uploaded-keystore signed`);
     return;
   }
   if (args[0] === "--versions") {

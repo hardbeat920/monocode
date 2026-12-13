@@ -312,7 +312,7 @@ export function mobileTranscript(
             out.push({
               type: "notice",
               id: block.id,
-              text: `Waiting for approval on desktop: ${toolCallLabel(block, session.cwd)}`,
+              text: `Waiting for your approval: ${toolCallLabel(block, session.cwd)}`,
             });
           return;
         }
@@ -422,7 +422,7 @@ function blockItem(block: Block, cwd: string): MobileTurnItem | null {
       type: "notice",
       id: block.id,
       text: needsApproval(block)
-        ? `Waiting for approval on desktop: ${toolCallLabel(block, cwd)}`
+        ? `Waiting for your approval: ${toolCallLabel(block, cwd)}`
         : toolCallLabel(block, cwd),
     };
   if (block.role === "handoff")

@@ -151,6 +151,8 @@ export type SessionSummary = {
   busy?: boolean;
   /** What it waits on the user for; absent from an older desktop. */
   waiting?: "approval" | "question";
+  /** The tool call the desktop asks the user to approve, when it waits on one. */
+  approval?: { requestId: number; title?: string };
 };
 
 // The desktop's UserQuestionPrompt (src/features/sessions/model/userQuestion.ts):

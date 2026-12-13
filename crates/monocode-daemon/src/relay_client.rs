@@ -508,6 +508,7 @@ async fn dispatch_relay_rpc(state: &Arc<DaemonState>, raw: &str) -> serde_json::
         | "session.start"
         | "session.configure"
         | "session.answerQuestion"
+        | "session.respondApproval"
         | "session.keepQuestionOpen"
         | "session.cancel"
         | "session.rename"

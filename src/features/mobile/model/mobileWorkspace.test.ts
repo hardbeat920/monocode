@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mobileChoice, mobileQuestionReply } from "./mobileWorkspace";
+import {
+  mobileChoice,
+  mobileQuestionReply,
+  mobileSessionWaiting,
+} from "./mobileWorkspace";
+import { newSession } from "../../sessions/model/session";
 
 describe("mobile choice validation", () => {
   it("accepts built-in and custom harnesses", () => {
@@ -12,6 +17,44 @@ describe("mobile choice validation", () => {
       model: "custom:my-cli:default",
     });
     expect(mobileChoice({ harness: "unknown", model: "x" })).toEqual({});
+  });
+});
+
+const toolApproval = {
+  id: "tool",
+  role: "tool" as const,
+  text: "Run command",
+  tool: { title: "Run command", kind: "execute" as const },
+};
+
+describe("mobile session waiting", () => {
+  it("carries the approval the phone can answer, by request id", () => {
+    const session = newSession();
+    session.blocks = [{ ...toolApproval, approval: { requestId: 7 } }];
+    expect(mobileSessionWaiting(session)).toEqual({
+      waiting: "approval",
+      approval: { requestId: 7, title: "Shell" },
+    });
+  });
+
+  it("asks for a question with no approval, and nothing when idle", () => {
+    const session = newSession();
+    session.pendingQuestion = {
+      requestId: 9,
+      title: "Which file?",
+      questions: [
+        {
+          id: "q1",
+          prompt: "Which file?",
+          multiSelect: false,
+          allowCustom: true,
+          options: [{ id: "a.ts", label: "a.ts" }],
+        },
+      ],
+    };
+    expect(mobileSessionWaiting(session)).toEqual({ waiting: "question" });
+    session.pendingQuestion = undefined;
+    expect(mobileSessionWaiting(session)).toEqual({});
   });
 });
 

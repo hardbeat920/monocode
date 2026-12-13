@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui::{EntityId, Task};
 use monocode_core::{
-    agent::{AccessMode, Settings, TurnInfo},
+    agent::{AccessMode, Decision, Settings, TurnInfo},
     mobile::{Event, Invite, MobileHost, Push, Request, Status, WatchStart, notify, watch},
     transcript::Row,
 };
@@ -429,6 +429,7 @@ impl Shell {
                             Some(crate::conversation::MobileWaiting::Question) => Some("question"),
                             None => None,
                         },
+                        approval: view.mobile_approval(cx),
                     }
                 });
                 Some(CatalogEntry {
@@ -1441,6 +1442,27 @@ impl Shell {
                 let answered = answer.then(|| &params["reply"]);
                 view.update(cx, |v, cx| {
                     v.mobile_answer_question(request_id, answered, cx)
+                })?;
+                Ok(reply)
+            }
+            ("session.respondApproval", target) => {
+                let view = match target {
+                    Target::Session(id) => self.sessions.get(id).cloned(),
+                    Target::Mono(mono) => {
+                        self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono))
+                    }
+                }
+                .ok_or("This approval was already answered")?;
+                let request_id = params["requestId"]
+                    .as_u64()
+                    .ok_or("This approval was already answered")?;
+                let decision = match params["decision"].as_str() {
+                    Some("allow") => Decision::Allow,
+                    Some("deny") => Decision::Deny,
+                    _ => return Err("Choose allow or deny".into()),
+                };
+                view.update(cx, |v, cx| {
+                    v.mobile_respond_approval(request_id, decision, cx)
                 })?;
                 Ok(reply)
             }

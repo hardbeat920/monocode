@@ -251,6 +251,37 @@ impl Conversation {
         Ok(())
     }
 
+    /// The approval waiting on the desktop, numbered for the phone's card.
+    pub(crate) fn mobile_approval(&self, cx: &gpui::App) -> Option<(u64, String)> {
+        self.pending_notification_inputs(cx)
+            .into_iter()
+            .find(|input| input.kind == InputKind::Approval)
+            .map(|input| (approval_request_id(&input.request_id), input.label))
+    }
+
+    /// A phone's allow or deny for the approval it was shown; the provider's
+    /// own request id is what the desktop resolves, as its card does.
+    pub(crate) fn mobile_respond_approval(
+        &mut self,
+        request_id: u64,
+        decision: Decision,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let id = self
+            .pending_notification_inputs(cx)
+            .into_iter()
+            .find(|input| {
+                input.kind == InputKind::Approval
+                    && approval_request_id(&input.request_id) == request_id
+            })
+            .map(|input| input.request_id)
+            .ok_or("This approval was already answered")?;
+        if !self.decide_notification_request(&id, decision, cx) {
+            return Err("This approval was already answered".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn mobile_waiting(&self, cx: &gpui::App) -> Option<Waiting> {
         let inputs = self.pending_notification_inputs(cx);
         if inputs.iter().any(|input| input.kind == InputKind::Approval) {
@@ -271,6 +302,12 @@ fn question_request_id(id: &str) -> u64 {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
     hash & ((1 << 53) - 1)
+}
+
+/// An approval's number for the phone: the provider's own id when it is
+/// already a number, else hashed as a question's is, so it survives frames.
+fn approval_request_id(id: &str) -> u64 {
+    id.parse().unwrap_or_else(|_| question_request_id(id))
 }
 
 /// IDs the phone keys answers by, made up from position where a provider
@@ -760,5 +797,41 @@ mod question_tests {
         );
         assert!(question_answers(&request, &json!({"kind":"answered","answers":{}})).is_err());
         assert!(question_answers(&request, &json!({"kind":"maybe"})).is_err());
+    }
+
+    #[gpui::test]
+    fn mobile_approval_answers_the_numbered_request_once(cx: &mut gpui::TestAppContext) {
+        let store = Arc::new(std::sync::Mutex::new(
+            monocode_core::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        ));
+        let summary = locked(&store).unwrap().create("codex", "/fixture").unwrap();
+        let view = cx.new(|cx| Conversation::new(summary, store, cx));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            let (send, received) = std::sync::mpsc::channel();
+            v.controls = Some(send);
+            v.approvals.push_back(Approval {
+                id: "41".into(),
+                title: "Run command".into(),
+                detail: String::new(),
+                can_remember: false,
+            });
+            assert_eq!(v.mobile_approval(cx), Some((41, "Run command".to_owned())));
+            assert_eq!(
+                v.mobile_respond_approval(42, Decision::Allow, cx)
+                    .unwrap_err(),
+                "This approval was already answered"
+            );
+            v.mobile_respond_approval(41, Decision::Allow, cx).unwrap();
+            let control = received.try_recv().unwrap();
+            assert_eq!(control.id, "41");
+            assert!(matches!(control.decision, Decision::Allow));
+            assert!(v.mobile_approval(cx).is_none());
+            assert_eq!(
+                v.mobile_respond_approval(41, Decision::Deny, cx)
+                    .unwrap_err(),
+                "This approval was already answered"
+            );
+        });
     }
 }

@@ -1,0 +1,39 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #08090c; font-family: Inter, sans-serif; color: #f4f5f7; }
+    #res-title { position: absolute; left: 120px; top: 150px; font-size: 56px; font-weight: 900; letter-spacing: -0.03em; }
+    #res-note { position: absolute; left: 120px; top: 222px; font-family: "JetBrains Mono", monospace; font-size: 28px; color: #8b93a7; }
+    #res-summary { position: absolute; left: 120px; top: 900px; font-size: 34px; font-weight: 700; color: #3ddc84; }
+    .res-label { position: absolute; left: 120px; width: 230px; font-size: 32px; font-weight: 700; }
+    .res-track { position: absolute; left: 380px; width: 980px; height: 28px; border-radius: 14px; background: #171a21; overflow: hidden; }
+    .res-fill { height: 100%; border-radius: 14px; transform-origin: left center; }
+    .res-ms { position: absolute; left: 1400px; width: 140px; font-family: "JetBrains Mono", monospace; font-size: 30px; font-weight: 700; }
+    .res-files { position: absolute; left: 380px; font-family: "JetBrains Mono", monospace; font-size: 28px; color: #8b93a7; }
+  </style>
+  <div id="root" data-composition-id="result" data-width="1920" data-height="1080">
+    <div id="res-title" class="clip" data-start="0.1" data-duration="5.7" data-track-index="1">Same result. Different tools.</div>
+    <div id="res-note" class="clip" data-start="0.15" data-duration="5.65" data-track-index="1">wall time and files changed, from the run above</div>
+    <div id="res-label-0" class="res-label clip" style="top:300px" data-start="0.35" data-duration="5.5" data-track-index="2">Pi</div>
+    <div id="res-track-0" class="res-track clip" style="top:310px" data-start="0.4" data-duration="5.45" data-track-index="2"><div id="res-fill-0" class="res-fill" style="width:100%;background:#8b7cf6"></div></div>
+    <div id="res-ms-0" class="res-ms clip" style="top:306px" data-start="0.6" data-duration="5.25" data-track-index="2">86.9s</div>
+    <div id="res-files-0" class="res-files clip" style="top:362px" data-start="0.8" data-duration="5.05" data-track-index="2">1 file changed · exit 0</div>
+    <div id="res-label-1" class="res-label clip" style="top:460px" data-start="0.35" data-duration="5.5" data-track-index="2">OpenCode</div>
+    <div id="res-track-1" class="res-track clip" style="top:470px" data-start="0.4" data-duration="5.45" data-track-index="2"><div id="res-fill-1" class="res-fill" style="width:20.1%;background:#22c55e"></div></div>
+    <div id="res-ms-1" class="res-ms clip" style="top:466px" data-start="0.6" data-duration="5.25" data-track-index="2">17.5s</div>
+    <div id="res-files-1" class="res-files clip" style="top:522px" data-start="0.8" data-duration="5.05" data-track-index="2">1 file changed · exit 0</div>
+    <div id="res-label-2" class="res-label clip" style="top:620px" data-start="0.35" data-duration="5.5" data-track-index="2">Antigravity</div>
+    <div id="res-track-2" class="res-track clip" style="top:630px" data-start="0.4" data-duration="5.45" data-track-index="2"><div id="res-fill-2" class="res-fill" style="width:34.1%;background:#f43f5e"></div></div>
+    <div id="res-ms-2" class="res-ms clip" style="top:626px" data-start="0.6" data-duration="5.25" data-track-index="2">29.6s</div>
+    <div id="res-files-2" class="res-files clip" style="top:682px" data-start="0.8" data-duration="5.05" data-track-index="2">1 file changed · exit 0</div>
+    <div id="res-summary" class="clip" data-start="3.0" data-duration="2.8" data-track-index="3">all three wrote the same line — “PulseCode runs every agent.”</div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#res-title", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.1);
+    tl.fromTo(".res-fill", { scaleX: 0 }, { scaleX: 1, duration: 1.6, stagger: 0.16, ease: "power3.out" }, 0.45);
+    tl.fromTo(".res-ms", { opacity: 0 }, { opacity: 1, duration: 0.3, stagger: 0.16 }, 0.8);
+    tl.fromTo(".res-files", { opacity: 0 }, { opacity: 1, duration: 0.3, stagger: 0.16 }, 1);
+    tl.fromTo("#res-summary", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.32, ease: "power3.out" }, 3.0);
+    window.__timelines["result"] = tl;
+  </script>
+</template>

@@ -125,6 +125,7 @@ const SUPPORTED_METHODS: &[&str] = &[
     "session.start",
     "session.configure",
     "session.answerQuestion",
+    "session.respondApproval",
     "session.keepQuestionOpen",
     "session.cancel",
     "session.rename",
@@ -809,6 +810,7 @@ async fn dispatch_rpc_text_async_conn(
         | "session.start"
         | "session.configure"
         | "session.answerQuestion"
+        | "session.respondApproval"
         | "session.keepQuestionOpen"
         | "session.cancel"
         | "session.rename"
@@ -1804,6 +1806,12 @@ pub fn remove_daemon_lock(data_dir: &Path) {
 mod tests {
     use super::*;
     use tokio_tungstenite::connect_async;
+
+    #[test]
+    fn mobile_approval_responses_are_supported() {
+        assert!(SUPPORTED_METHODS.contains(&"session.respondApproval"));
+        assert!(SUPPORTED_METHODS.contains(&"session.answerQuestion"));
+    }
 
     #[tokio::test]
     async fn websocket_requires_auth_and_handles_rpc() {

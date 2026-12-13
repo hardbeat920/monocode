@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-13
+
+### Added
+
+- **Answer Approvals From Your Phone**: When a desktop session is blocked on a tool prompt, the companion shows the request and an Allow/Deny card. The desktop accepts the answer only for the session and request that are still waiting.
+- **Android In-App Updates**: Settings → App updates checks the release feed, downloads the APK in place with progress, and hands it to the system installer, including the install-permission flow.
+- **Update Feed API**: `GET /api/latest` returns the current version, notes, and platform assets for the companion updater.
+- **Release Key Tooling & Store Listing**: A script to create and verify the Android upload keystore, and a Play Store listing draft.
+- **Launch Film And Reproducible Demo Harness**: One prompt through several agent CLIs in parallel worktrees, rendered to video from the recorded run.
+
+### Changed
+
+- **Website Story**: The hero reads "Your agents. Your machine. Your relay.", and the spec panels lead with the self-hosted E2EE relay, Pulse orchestration, and the daemon RPC surface.
+
+### Fixed
+
+- **Mobile Waiting State**: The catalog now reports the pending approval's request id and label, so the phone shows and answers the exact prompt.
+
 ## [0.1.7] - 2026-12-12
 
 ### Added
