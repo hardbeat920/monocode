@@ -200,6 +200,13 @@ import {
   harnessSupportsAttachments,
   hasPendingApproval,
 } from "../features/sessions/model/session";
+import { reminderAppContext } from "../features/sessions/model/reminderCapability";
+import { appCliPath } from "../features/sessions/model/appCliPath";
+import {
+  clearReminders,
+  listReminders,
+  setReminders,
+} from "../features/sessions/model/sessionReminders";
 import {
   deriveRaceEntryStatus,
   planWinnerSelection,
@@ -8861,6 +8868,16 @@ function Workspace({
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             appContext.push(appAccessContext({ cli, always: handAgent }));
           }
+          // Every human turn can schedule a reminder. Without the app CLI
+          // (browser or dev window) the capability is skipped, never the send.
+          if (!rawCommand) {
+            try {
+              const cli = `${shellPath(await appCliPath())} app`;
+              appContext.push(reminderAppContext({ cli, now: new Date() }));
+            } catch {
+              // No app executable to name.
+            }
+          }
           // A Mono reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
           if (mono && !rawCommand) sendText = monoTurn(sendText, appContext);
@@ -12489,6 +12506,13 @@ function Workspace({
             },
             isMono: (id) => isMonoSession(id),
             isHabitRun: (id) => isHabitRun(id),
+            reminders: {
+              list: listReminders,
+              set: setReminders,
+              clear: clearReminders,
+            },
+            confirm: (options) =>
+              ask(options.message, { title: options.title, kind: "warning" }),
             monoOf: (id) => {
               const mono =
                 monoForSession(id) ?? findMono(habitRunMono(id) ?? "");
