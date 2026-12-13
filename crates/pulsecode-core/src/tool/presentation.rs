@@ -383,14 +383,18 @@ pub fn app_tool(name: &str) -> bool {
 }
 
 /// The action of a Mono's app CLI call in a shell command:
-/// `'/Applications/Monocode.app/…/monocode-gpui' app memory.add --json …`.
+/// `'/Applications/PulseCode.app/…/pulsecode-gpui' app memory.add --json …`.
 pub fn app_cli_action(command: &str) -> Option<&str> {
     let words: Vec<&str> = command.split_whitespace().collect();
     words.windows(3).find_map(|w| {
         let binary = w[0].trim_matches(|c| c == '\'' || c == '"');
-        let name = binary.rsplit('/').next().unwrap_or(binary);
-        (w[1] == "app" && name.to_ascii_lowercase().starts_with("monocode") && w[2].contains('.'))
-            .then_some(w[2])
+        let name = binary
+            .rsplit('/')
+            .next()
+            .unwrap_or(binary)
+            .to_ascii_lowercase();
+        let app = name.starts_with("pulsecode") || name.starts_with("monocode");
+        (w[1] == "app" && app && w[2].contains('.')).then_some(w[2])
     })
 }
 
@@ -865,6 +869,15 @@ mod tests {
         );
         assert_eq!(app_cli_action("git log app memory.add"), None);
         assert_eq!(app_cli_action("monocode-gpui app help"), None);
+        assert_eq!(app_cli_action("pulsecode-gpui app help"), None);
+        assert_eq!(
+            app_cli_action("pulsecode-gpui app memory.add --json '{}'"),
+            Some("memory.add")
+        );
+        assert_eq!(
+            app_cli_action("pulsecode app memory.add --json '{}'"),
+            Some("memory.add")
+        );
 
         let running = call(
             "mcp__pulsecode_app__app",

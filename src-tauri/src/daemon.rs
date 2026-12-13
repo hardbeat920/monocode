@@ -134,13 +134,17 @@ fn write_service_mode(data_dir: &Path, enabled: bool) -> Result<(), String> {
 fn sibling_daemon_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    let name = if cfg!(windows) {
-        "monocode-daemon.exe"
-    } else {
-        "monocode-daemon"
-    };
-    let candidate = dir.join(name);
-    candidate.is_file().then_some(candidate)
+    ["pulsecode-daemon", "monocode-daemon"]
+        .into_iter()
+        .find_map(|name| {
+            let filename = if cfg!(windows) {
+                format!("{name}.exe")
+            } else {
+                name.to_string()
+            };
+            let candidate = dir.join(filename);
+            candidate.is_file().then_some(candidate)
+        })
 }
 
 fn resolve_companion_dist() -> Option<PathBuf> {

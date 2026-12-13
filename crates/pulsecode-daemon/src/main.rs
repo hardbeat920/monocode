@@ -32,7 +32,7 @@ fn parse_args() -> Result<CliMode, String> {
                     bind = args.next().ok_or("Missing value for --bind")?;
                 }
                 "--help" | "-h" => {
-                    println!("monocode-daemon relay [--bind 127.0.0.1:8787]");
+                    println!("pulsecode-daemon relay [--bind 127.0.0.1:8787]");
                     std::process::exit(0);
                 }
                 other => return Err(format!("Unknown relay argument: {other}")),
@@ -80,7 +80,7 @@ fn parse_args() -> Result<CliMode, String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "monocode-daemon [--bind 127.0.0.1] [--port 0] [--data-dir PATH] [--token TOKEN] [--token-file PATH] [--gui-pid PID] [--service] [--companion-dist PATH] [--web-bind 127.0.0.1:0] [--no-web-autostart]"
+                    "pulsecode-daemon [--bind 127.0.0.1] [--port 0] [--data-dir PATH] [--token TOKEN] [--token-file PATH] [--gui-pid PID] [--service] [--companion-dist PATH] [--web-bind 127.0.0.1:0] [--no-web-autostart]"
                 );
                 std::process::exit(0);
             }
@@ -108,7 +108,7 @@ async fn main() {
             let relay = match start_relay_server(&bind).await {
                 Ok(r) => r,
                 Err(err) => {
-                    eprintln!("monocode-daemon relay failed: {err}");
+                    eprintln!("pulsecode-daemon relay failed: {err}");
                     std::process::exit(1);
                 }
             };
@@ -127,7 +127,7 @@ async fn main() {
         }
         Ok(CliMode::Daemon(cfg)) => cfg,
         Err(err) => {
-            eprintln!("monocode-daemon error: {err}");
+            eprintln!("pulsecode-daemon error: {err}");
             std::process::exit(2);
         }
     };
@@ -139,7 +139,7 @@ async fn main() {
     let state = match DaemonState::open(config) {
         Ok(s) => Arc::new(s),
         Err(err) => {
-            eprintln!("monocode-daemon failed to open state: {err}");
+            eprintln!("pulsecode-daemon failed to open state: {err}");
             std::process::exit(1);
         }
     };
@@ -148,7 +148,7 @@ async fn main() {
     let daemon = match start_daemon(state).await {
         Ok(d) => d,
         Err(err) => {
-            eprintln!("monocode-daemon failed to start: {err}");
+            eprintln!("pulsecode-daemon failed to start: {err}");
             std::process::exit(1);
         }
     };

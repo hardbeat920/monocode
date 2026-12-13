@@ -606,12 +606,12 @@ pub fn client(args: &[String]) -> Result<Value, String> {
         .filter(|a| !matches!(a.as_str(), "help" | "--help" | "-h"))
     else {
         return Ok(
-            json!({"help":format!("Usage: monocode-gpui visual docs\n       monocode-gpui visual check|show --input FILE [--title TITLE] [--id ID]\nFILE is JavaScript source, or JSON with source/title/id/requestId. Use - for stdin.\n{DOCUMENTATION}")}),
+            json!({"help":format!("Usage: pulsecode-gpui visual docs\n       pulsecode-gpui visual check|show --input FILE [--title TITLE] [--id ID]\nFILE is JavaScript source, or JSON with source/title/id/requestId. Use - for stdin.\n{DOCUMENTATION}")}),
         );
     };
     if action == "docs" {
         if args.len() != 1 {
-            return Err("Usage: monocode-gpui visual docs".into());
+            return Err("Usage: pulsecode-gpui visual docs".into());
         }
         return Ok(documentation());
     }
@@ -689,8 +689,8 @@ fn documentation() -> Value {
     json!({
         "documentation": DOCUMENTATION,
         "cli": {
-            "check": "monocode-gpui visual check --input FILE",
-            "show": "monocode-gpui visual show --input FILE --title TITLE"
+            "check": "pulsecode-gpui visual check --input FILE",
+            "show": "pulsecode-gpui visual show --input FILE --title TITLE"
         }
     })
 }

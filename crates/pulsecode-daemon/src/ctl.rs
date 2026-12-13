@@ -1,4 +1,4 @@
-//! Shared WebSocket JSON-RPC 2.0 client for `monocode-daemon ctl` and
+//! Shared WebSocket JSON-RPC 2.0 client for `pulsecode-daemon ctl` and
 //! `monocode control / app` headless fallback & `pulses.*` routing.
 use std::path::PathBuf;
 use std::time::Duration;
@@ -134,11 +134,11 @@ pub fn call_blocking(
 pub async fn run_cli(args: Vec<String>) -> i32 {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h" | "help") {
         println!(
-            "Usage: monocode-daemon ctl METHOD [--json JSON | --input FILE|-] [--request-id ID] [--data-dir PATH]\n\
+            "Usage: pulsecode-daemon ctl METHOD [--json JSON | --input FILE|-] [--request-id ID] [--data-dir PATH]\n\
              Examples:\n  \
-             monocode-daemon ctl system.health\n  \
-             monocode-daemon ctl pulses.spawn --json '{{\"role\":\"api\",\"cwd\":\".\",\"prompt\":\"Run tests\"}}'\n  \
-             monocode-daemon ctl pulses.gate --json '{{\"pulseIds\":[\"pulse_1\"],\"mode\":\"all\"}}'"
+             pulsecode-daemon ctl system.health\n  \
+             pulsecode-daemon ctl pulses.spawn --json '{{\"role\":\"api\",\"cwd\":\".\",\"prompt\":\"Run tests\"}}'\n  \
+             pulsecode-daemon ctl pulses.gate --json '{{\"pulseIds\":[\"pulse_1\"],\"mode\":\"all\"}}'"
         );
         return 0;
     }

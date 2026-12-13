@@ -469,7 +469,7 @@ fn built_node_host_round_trip_preserves_native_wire_commands() {
     let cli = std::env::var_os("PULSECODE_TEST_HOST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/host/monocode-host.mjs")
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/host/pulsecode-host.mjs")
         });
     assert!(cli.is_file(), "Run npm run host:build first");
     let node = std::env::var("PULSECODE_TEST_NODE").unwrap_or_else(|_| "node".into());

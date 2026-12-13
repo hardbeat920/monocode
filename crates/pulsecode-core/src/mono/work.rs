@@ -165,7 +165,11 @@ pub fn command_action(command: &str) -> Option<String> {
         .rsplit(['/', '\\'])
         .next()?
         .trim_end_matches(".exe");
-    if !matches!(executable, "monocode" | "monocode-gpui") || parts.get(1)? != "app" {
+    if !matches!(
+        executable,
+        "monocode" | "monocode-gpui" | "pulsecode" | "pulsecode-gpui"
+    ) || parts.get(1)? != "app"
+    {
         return None;
     }
     for flags in parts[3.min(parts.len())..].chunks(2) {
@@ -296,10 +300,15 @@ mod tests {
     #[test]
     fn native_app_commands_recognize_the_packaged_executable() {
         for command in [
+            "pulsecode-gpui app sessions.start --json '{}'",
+            "pulsecode app sessions.start --json '{}'",
+            r#"'/Applications/PulseCode Native.app/Contents/MacOS/pulsecode-gpui' app sessions.start --json '{}'"#,
+            r#"/bin/zsh -lc 'pulsecode-gpui app sessions.start --json "{}"'"#,
+            "C:/Mono/pulsecode-gpui.exe app sessions.start --json '{}'",
+            // Legacy spellings remain recognized for saved tool calls.
             "monocode-gpui app sessions.start --json '{}'",
             r#"'/Applications/Monocode Native.app/Contents/MacOS/monocode-gpui' app sessions.start --json '{}'"#,
-            r#"/bin/zsh -lc 'monocode-gpui app sessions.start --json "{}"'"#,
-            "C:/Mono/monocode-gpui.exe app sessions.start --json '{}'",
+            "monocode app sessions.start --json '{}'",
         ] {
             assert_eq!(
                 command_action(command).as_deref(),
@@ -308,9 +317,10 @@ mod tests {
             );
         }
         for command in [
+            "echo pulsecode-gpui app sessions.start",
             "echo monocode-gpui app sessions.start",
             "other-app app sessions.start",
-            "monocode-gpui app sessions.start && echo done",
+            "pulsecode-gpui app sessions.start && echo done",
         ] {
             assert_eq!(command_action(command), None, "{command}");
         }
