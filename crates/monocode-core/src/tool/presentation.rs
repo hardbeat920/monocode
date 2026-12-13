@@ -338,7 +338,7 @@ pub(super) fn present(call: &ToolCall, fallback_cwd: Option<&str>) -> ToolPresen
     shown.target = shown.target.lines().next().unwrap_or("").into();
     shown
 }
-/// A step of Monocode's own visual tools.
+/// A step of PulseCode's own visual tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VisualStep {
     Docs,
@@ -346,16 +346,20 @@ pub enum VisualStep {
     Show,
 }
 
-/// Recognizes Monocode's visual tools however a provider names an MCP tool:
-/// `visual_show`, `monocode_visual:visual_show`,
-/// `mcp__monocode_visual__visual_show` or `monocode_visual.visual_show`.
+/// Recognizes PulseCode's own visual tools however a provider names an MCP
+/// tool: `visual_show`, `pulsecode_visual:visual_show`,
+/// `mcp__pulsecode_visual__visual_show` or `pulsecode_visual.visual_show`.
+/// Saved tool calls from before the rename (`monocode_visual`) still parse.
 pub fn visual_tool(name: &str) -> Option<VisualStep> {
     let (server, tool) = name
         .rsplit_once("__")
         .or_else(|| name.rsplit_once(':'))
         .or_else(|| name.rsplit_once('.'))
         .unwrap_or(("", name));
-    if !server.is_empty() && !server.contains("monocode_visual") {
+    if !server.is_empty()
+        && !server.contains("pulsecode_visual")
+        && !server.contains("monocode_visual")
+    {
         return None;
     }
     match tool {
@@ -366,13 +370,16 @@ pub fn visual_tool(name: &str) -> Option<VisualStep> {
     }
 }
 
-/// A Mono's app tool however a provider names it: `mcp__pulsecode_app__app`,
-/// `pulsecode_app.app` or `pulsecode_app:app`.
+/// A Pulse's app tool however a provider names it: `mcp__pulsecode_app__app`,
+/// `pulsecode_app.app` or `pulsecode_app:app`. Saved tool calls from before
+/// the rename (`monocode_app`) still parse.
 pub fn app_tool(name: &str) -> bool {
     name.rsplit_once("__")
         .or_else(|| name.rsplit_once(':'))
         .or_else(|| name.rsplit_once('.'))
-        .is_some_and(|(server, tool)| server.contains("pulsecode_app") && tool == "app")
+        .is_some_and(|(server, tool)| {
+            (server.contains("pulsecode_app") || server.contains("monocode_app")) && tool == "app"
+        })
 }
 
 /// The action of a Mono's app CLI call in a shell command:
@@ -845,6 +852,9 @@ mod tests {
     fn mono_app_calls_read_as_what_they_do() {
         assert!(app_tool("mcp__pulsecode_app__app"));
         assert!(app_tool("pulsecode_app.app"));
+        // Saved tool calls from before the rename keep reading as the app tool.
+        assert!(app_tool("mcp__monocode_app__app"));
+        assert!(app_tool("monocode_app.app"));
         assert!(!app_tool("mcp__other__app"));
         assert!(!app_tool("mcp__monocode_visual__visual_show"));
         assert_eq!(
@@ -1082,6 +1092,10 @@ mod visual_tests {
     fn visual_tools_read_as_chart_steps_under_every_provider_name() {
         for name in [
             "visual_show",
+            "pulsecode_visual:visual_show",
+            "mcp__pulsecode_visual__visual_show",
+            "pulsecode_visual.visual_show",
+            // Saved tool calls from before the rename still render.
             "monocode_visual:visual_show",
             "mcp__monocode_visual__visual_show",
             "monocode_visual.visual_show",
@@ -1090,7 +1104,7 @@ mod visual_tests {
         }
         assert_eq!(visual_tool("other_server:visual_show"), None);
         assert_eq!(visual_tool("visual_publish"), None);
-        let mut call = ToolCall::new("1", "monocode_visual:visual_show");
+        let mut call = ToolCall::new("1", "pulsecode_visual:visual_show");
         call.input = r#"{"title":"Stars per week","source":"return () => null"}"#.into();
         call.state = ToolState::Completed;
         let shown = call.presentation();

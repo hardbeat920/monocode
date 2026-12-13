@@ -1506,7 +1506,7 @@ fn run_operation(
                 system.push(crate::mono::instructions(&mono.mono, &mono.executable));
             }
             if let Some(server) = visual_server {
-                servers.insert("monocode_visual".into(), server);
+                servers.insert("pulsecode_visual".into(), server);
                 allowed.push(crate::visual_bridge::CLAUDE_ALLOWED_TOOLS);
                 if let Some(instructions) =
                     crate::visual_bridge::instructions(&settings.environment, true)

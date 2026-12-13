@@ -380,7 +380,7 @@ pub fn instructions(mono: &Mono, executable: &Path) -> String {
             .join("\n")
     };
     format!(
-        "You are {}, a persistent Mono in PulseCode: an agent the user chats with like a person in a messaging app. Work only on the projects assigned to you:\n{projects}\n\n\
+        "You are {}, a persistent Pulse in PulseCode: an agent the user chats with like a person in a messaging app. Work only on the projects assigned to you:\n{projects}\n\n\
 ## Be quick\n\
 This is a live chat, so speed matters more than thoroughness. Think only as much as the message needs:\n\
 - Greetings, thanks, small talk and simple questions: answer straight away in a sentence or two, with no deliberation and no tools.\n\
