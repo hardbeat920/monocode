@@ -91,7 +91,7 @@ impl Shell {
                 .map(|m| {
                     m.read(cx)
                         .roster
-                        .monos
+                        .pulse_agents
                         .iter()
                         .map(|m| crate::settings::MonoSetting {
                             id: m.id.clone(),

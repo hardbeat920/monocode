@@ -120,7 +120,7 @@ impl Shell {
         }
         let mut settings = current.settings.clone();
         settings.account = profile;
-        settings.mono = None;
+        settings.pulse_agent = None;
         settings.usage_limit = None;
         settings.handoff = None;
         settings.turns.clear();

@@ -307,9 +307,9 @@ pub(super) fn key(request: &Request) -> String {
         request.settings.environment,
         request
             .settings
-            .mono
+            .pulse_agent
             .as_ref()
-            .map(|mono| (&mono.root, &mono.mono.id)),
+            .map(|mono| (&mono.root, &mono.pulse_agent.id)),
         request.settings.disable_claude_hooks,
         crate::accounts::claude_entrypoint()
     ])
@@ -565,7 +565,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn parked_keys_separate_mono_identity_and_private_storage_from_regular_sessions() {
+    fn parked_keys_separate_pulse_agent_identity_and_private_storage_from_regular_sessions() {
         let mut request = Request {
             kind: Kind::Codex,
             binary: PathBuf::from("codex"),
@@ -576,8 +576,8 @@ mod tests {
             settings: Settings::default(),
         };
         let regular = key(&request);
-        request.settings.mono = Some(crate::agent::PulseAgentContext {
-            mono: crate::pulse_agent::PulseAgent {
+        request.settings.pulse_agent = Some(crate::agent::PulseAgentContext {
+            pulse_agent: crate::pulse_agent::PulseAgent {
                 id: "first-mono".into(),
                 ..Default::default()
             },
@@ -586,10 +586,22 @@ mod tests {
         });
         let first = key(&request);
         assert_ne!(regular, first);
-        request.settings.mono.as_mut().unwrap().mono.id = "other-mono".into();
+        request
+            .settings
+            .pulse_agent
+            .as_mut()
+            .unwrap()
+            .pulse_agent
+            .id = "other-mono".into();
         assert_ne!(first, key(&request));
-        request.settings.mono.as_mut().unwrap().mono.id = "first-mono".into();
-        request.settings.mono.as_mut().unwrap().root = PathBuf::from("/isolated/monos");
+        request
+            .settings
+            .pulse_agent
+            .as_mut()
+            .unwrap()
+            .pulse_agent
+            .id = "first-mono".into();
+        request.settings.pulse_agent.as_mut().unwrap().root = PathBuf::from("/isolated/monos");
         assert_ne!(first, key(&request));
     }
 

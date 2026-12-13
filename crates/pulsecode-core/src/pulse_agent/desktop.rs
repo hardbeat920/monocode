@@ -33,7 +33,7 @@ impl Roster {
         let backgrounds = preferences.json("monocode:project-chat-backgrounds");
         let source = entries
             .iter()
-            .filter_map(|value| desktop_mono(store, value, backgrounds.as_ref()))
+            .filter_map(|value| desktop_pulse_agent(store, value, backgrounds.as_ref()))
             .collect();
         self.merge_desktop(source)
     }
@@ -46,7 +46,7 @@ impl Roster {
             .map(|m| &m.id)
             .collect();
         let local_order: Vec<_> = self
-            .monos
+            .pulse_agents
             .iter()
             .filter(|m| {
                 previous.iter().any(|p| p.id == m.id) && source.iter().any(|s| s.id == m.id)
@@ -94,7 +94,7 @@ impl Roster {
         // Native-created identities have no desktop baseline. Desktop removals
         // disappear; native identities retain their original UUID and state.
         merged.extend(
-            self.monos
+            self.pulse_agents
                 .iter()
                 .filter(|mono| {
                     !source.iter().any(|m| m.id == mono.id)
@@ -104,19 +104,23 @@ impl Roster {
         );
         if locally_reordered {
             merged.sort_by_key(|mono| {
-                self.monos
+                self.pulse_agents
                     .iter()
                     .position(|m| m.id == mono.id)
-                    .unwrap_or(self.monos.len())
+                    .unwrap_or(self.pulse_agents.len())
             });
         }
-        self.monos = merged;
+        self.pulse_agents = merged;
         self.desktop_source = Some(source);
         Ok(())
     }
 }
 
-fn desktop_mono(store: &Store, value: &Value, backgrounds: Option<&Value>) -> Option<PulseAgent> {
+fn desktop_pulse_agent(
+    store: &Store,
+    value: &Value,
+    backgrounds: Option<&Value>,
+) -> Option<PulseAgent> {
     let id = value.get("id")?.as_str()?;
     if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
         return None;
@@ -237,7 +241,7 @@ mod tests {
         let store = Store::open_monocode(Path::new(":memory:")).unwrap();
         let session = store.create("codex", "/project").unwrap();
         let original = store.persisted_session_id(session.id).unwrap();
-        let mono = desktop_mono(
+        let mono = desktop_pulse_agent(
             &store,
             &json!({
                 "id":"mono-original", "sessionId":original, "name":"Big Boss", "mascot":"ghost",
@@ -262,9 +266,9 @@ mod tests {
     }
 
     #[test]
-    fn missing_desktop_session_never_becomes_an_unclaimed_new_mono() {
+    fn missing_desktop_session_never_becomes_an_unclaimed_new_pulse_agent() {
         let store = Store::open_monocode(Path::new(":memory:")).unwrap();
-        let mono = desktop_mono(
+        let mono = desktop_pulse_agent(
             &store,
             &json!({"id":"saved-mono", "sessionId":"missing-uuid"}),
             None,
@@ -292,7 +296,7 @@ mod tests {
             .unwrap();
         roster.get_mut("existing").unwrap().name = "Native rename".into();
         roster.get_mut("existing").unwrap().seen_rows = 42;
-        roster.monos.retain(|m| m.id != "removed");
+        roster.pulse_agents.retain(|m| m.id != "removed");
         let raw = serde_json::to_string(&roster).unwrap();
         let mut roster: Roster = serde_json::from_str(&raw).unwrap();
         first.name = "Desktop rename".into();
@@ -306,7 +310,7 @@ mod tests {
         assert_eq!(mono.seen_rows, 42);
         assert!(roster.get("removed").is_none());
         roster.merge_desktop(Vec::new()).unwrap();
-        assert!(roster.monos.is_empty());
+        assert!(roster.pulse_agents.is_empty());
     }
 
     #[test]
@@ -337,7 +341,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             roster
-                .monos
+                .pulse_agents
                 .iter()
                 .map(|m| m.id.as_str())
                 .collect::<Vec<_>>(),

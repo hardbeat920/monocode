@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn creates_one_folder_per_mono_with_empty_memory() {
+    fn creates_one_folder_per_pulse_agent_with_empty_memory() {
         let root = temp_root();
         let first = load(&root, "mono-a", None).unwrap();
         let again = load(&root, "mono-a", None).unwrap();

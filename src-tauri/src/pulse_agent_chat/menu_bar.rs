@@ -57,7 +57,8 @@ pub(super) const ACTIONS: [Action; 2] = [
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuMascot {
-    mono_id: String,
+    #[serde(rename = "monoId")]
+    pulse_agent_id: String,
     rects: Vec<MascotRect>,
 }
 
@@ -271,12 +272,12 @@ fn style_menu(menu: &NSMenu, mtm: MainThreadMarker) {
 }
 
 pub(super) fn icon_for(
-    mono_id: &str,
+    pulse_agent_id: &str,
     mascots: &[MenuMascot],
 ) -> Option<tauri::image::Image<'static>> {
     mascots
         .iter()
-        .find(|mascot| mascot.mono_id == mono_id)
+        .find(|mascot| mascot.pulse_agent_id == pulse_agent_id)
         .map(|mascot| portrait(&mascot.rects))
 }
 
@@ -474,10 +475,10 @@ mod tests {
     }
 
     #[test]
-    fn each_mono_receives_its_own_portrait_when_the_payload_order_changes() {
+    fn each_pulse_agent_receives_its_own_portrait_when_the_payload_order_changes() {
         let mascots = [
             MenuMascot {
-                mono_id: "second".into(),
+                pulse_agent_id: "second".into(),
                 rects: vec![MascotRect {
                     x: 2.0,
                     y: 2.0,
@@ -487,7 +488,7 @@ mod tests {
                 }],
             },
             MenuMascot {
-                mono_id: "first".into(),
+                pulse_agent_id: "first".into(),
                 rects: vec![MascotRect {
                     x: 2.0,
                     y: 2.0,

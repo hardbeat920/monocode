@@ -498,7 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_only_the_requested_mono_and_pages_ten_complete_turns() {
+    fn migrates_only_the_requested_pulse_agent_and_pages_ten_complete_turns() {
         let store = SessionStore::open_in_memory().unwrap();
         let conn = store.lock_conn().unwrap();
         let mono = sample("mono", 25);

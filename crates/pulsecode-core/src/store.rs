@@ -1436,7 +1436,11 @@ mod tests {
         assert_eq!(saved.rows, transcript.rows);
         assert_eq!(saved.rows[answer].sent_at, answer_time);
         assert_eq!(
-            crate::pulse_agent::Roster::load(&store).unwrap().monos[0].outbox[0].sent_at,
+            crate::pulse_agent::Roster::load(&store)
+                .unwrap()
+                .pulse_agents[0]
+                .outbox[0]
+                .sent_at,
             sent_at
         );
         let legacy: Row =

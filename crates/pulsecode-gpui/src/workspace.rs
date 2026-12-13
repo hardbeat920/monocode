@@ -35,6 +35,8 @@ pub(crate) enum TitleTab {
     Session(i64),
     Search,
     App(AppView),
+    /// Old workspaces saved this variant as `Mono`; keep them loadable.
+    #[serde(alias = "Mono")]
     PulseAgent {
         id: String,
         project: String,
@@ -1331,6 +1333,25 @@ mod tests {
             project: "/work".into(),
             worktree: "/work".into(),
         }
+    }
+
+    #[test]
+    fn saved_workspaces_load_the_old_mono_name_and_write_the_new_one() {
+        let old = serde_json::json!({
+            "title_order": [
+                {"Session": 1},
+                {"Mono": {"id": "m", "project": "/work", "worktree": "/work"}}
+            ],
+            "mono_panes": {
+                "-2": {"Mono": {"id": "m", "project": "/work", "worktree": "/work"}}
+            }
+        });
+        let workspace: Workspace = serde_json::from_value(old).unwrap();
+        assert_eq!(workspace.title_order[1], mono("m"));
+        assert_eq!(workspace.mono_panes.get(&-2), Some(&mono("m")));
+        let saved = serde_json::to_string(&workspace).unwrap();
+        assert!(saved.contains(r#""PulseAgent""#), "{saved}");
+        assert!(!saved.contains(r#""Mono""#), "{saved}");
     }
     #[test]
     fn a_mono_joins_a_split_and_becomes_its_tab_again_when_alone() {

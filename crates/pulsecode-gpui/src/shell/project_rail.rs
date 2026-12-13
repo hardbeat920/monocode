@@ -697,7 +697,7 @@ impl Shell {
             if self.workspace.project_rail_monos_pinned && self.workspace.preferences.monos {
                 self.monos
                     .clone()
-                    .filter(|m| !m.read(cx).roster.monos.is_empty())
+                    .filter(|m| !m.read(cx).roster.pulse_agents.is_empty())
                     .map(|m| m.update(cx, |m, cx| m.project_navigation_rail(true, cx)))
             } else {
                 None

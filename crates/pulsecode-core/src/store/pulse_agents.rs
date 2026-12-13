@@ -93,9 +93,9 @@ impl Store {
         &self,
         id: &str,
     ) -> Result<Option<crate::pulse_agent::Document>, String> {
-        self.read_mono_document(id, true)
+        self.read_pulse_agent_document(id, true)
     }
-    fn read_mono_document(
+    fn read_pulse_agent_document(
         &self,
         id: &str,
         body: bool,
@@ -193,17 +193,17 @@ impl Store {
             }
             for card in crate::pulse_agent::work::document_cards(block) {
                 let id = card["documentId"].as_str().unwrap();
-                let mut document =
-                    self.read_mono_document(id, false)?
-                        .unwrap_or(crate::pulse_agent::Document {
-                            id: id.into(),
-                            kind: card["kind"].as_str().unwrap().into(),
-                            title: card["title"].as_str().unwrap().into(),
-                            summary: String::new(),
-                            body: String::new(),
-                            created_at: 0,
-                            updated_at: 0,
-                        });
+                let mut document = self.read_pulse_agent_document(id, false)?.unwrap_or(
+                    crate::pulse_agent::Document {
+                        id: id.into(),
+                        kind: card["kind"].as_str().unwrap().into(),
+                        title: card["title"].as_str().unwrap().into(),
+                        summary: String::new(),
+                        body: String::new(),
+                        created_at: 0,
+                        updated_at: 0,
+                    },
+                );
                 document.summary = card["summary"].as_str().unwrap_or_default().into();
                 if let Some(old) = documents
                     .iter_mut()
@@ -253,7 +253,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn hidden_mono_summary_preserves_original_session_and_provider() {
+    fn hidden_pulse_agent_summary_preserves_original_session_and_provider() {
         let store = Store::open_monocode(Path::new(":memory:")).unwrap();
         let session = store.create("claude", "/project").unwrap();
         let original = store.persisted_session_id(session.id).unwrap();
@@ -276,7 +276,7 @@ mod tests {
         );
     }
     #[test]
-    fn published_visuals_become_mono_visual_documents() {
+    fn published_visuals_become_pulse_agent_visual_documents() {
         use serde_json::json;
         let store = Store::open_monocode(Path::new(":memory:")).unwrap();
         let mono = store.create("claude", "/mono").unwrap();

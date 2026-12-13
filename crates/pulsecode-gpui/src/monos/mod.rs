@@ -240,7 +240,7 @@ impl Monos {
             });
             let monos = self
                 .roster
-                .monos
+                .pulse_agents
                 .iter()
                 .map(|m| (m.id.clone(), m.label()))
                 .collect::<Vec<_>>();
@@ -304,7 +304,7 @@ impl Monos {
             }
         };
         let persisted_messages = roster
-            .monos
+            .pulse_agents
             .iter()
             .flat_map(|m| m.outbox.iter().map(|q| q.id.clone()))
             .collect();
@@ -434,13 +434,13 @@ impl Monos {
             || self.roster.of_session(id).is_some()
             || self
                 .roster
-                .monos
+                .pulse_agents
                 .iter()
                 .any(|m| m.habit_sessions.contains(&id))
     }
     pub(crate) fn hidden_session(&self, id: i64) -> bool {
         self.is_mono_session(id)
-            || self.roster.monos.iter().any(|m| {
+            || self.roster.pulse_agents.iter().any(|m| {
                 !m.show_started_sessions_in_sidebar && m.launches.iter().any(|l| l.session_id == id)
             })
     }
@@ -636,7 +636,7 @@ impl Monos {
         let roster = self.roster.clone();
         let store = self.store.clone();
         let queued = roster
-            .monos
+            .pulse_agents
             .iter()
             .map(|m| {
                 (
@@ -755,10 +755,10 @@ impl Monos {
                 view.update(cx, |view, cx| {
                     view.configure_mono(mono, root, env, cx);
                     if let Some(settings) = settings {
-                        let config = view.settings.mono.take();
+                        let config = view.settings.pulse_agent.take();
                         let env = std::mem::take(&mut view.settings.environment);
                         view.install_transfer(settings, None, cx);
-                        view.settings.mono = config;
+                        view.settings.pulse_agent = config;
                         view.settings.environment = env;
                     }
                     view.load(cx);
@@ -1228,7 +1228,7 @@ impl Monos {
         }
         let roster: Vec<_> = self
             .roster
-            .monos
+            .pulse_agents
             .iter()
             .filter(|m| project.as_ref().is_none_or(|p| m.works_on(p)))
             .cloned()

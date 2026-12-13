@@ -197,7 +197,7 @@ impl Conversation {
         }
         self.status = "Ready".into();
         self.save_settings(cx);
-        if self.settings.mono.is_some() {
+        if self.settings.pulse_agent.is_some() {
             cx.emit(UsageResumed);
             cx.emit(SessionChanged);
             cx.notify();
@@ -218,7 +218,7 @@ impl Conversation {
         }
         self.save_settings(cx);
         self.save_follow_ups(cx);
-        if self.settings.mono.is_some() {
+        if self.settings.pulse_agent.is_some() {
             cx.emit(UsageResumed);
         }
         cx.emit(SessionChanged);
@@ -252,7 +252,7 @@ impl Conversation {
         let thread = self.summary.provider_id.clone();
         let expected = thread.clone();
         let kind = Kind::from_id(&self.summary.provider);
-        let can_transfer = !(kind == Kind::Codex && self.settings.mono.is_some());
+        let can_transfer = !(kind == Kind::Codex && self.settings.pulse_agent.is_some());
         let to = profile.clone();
         self.account_switching = true;
         let work = cx.background_executor().spawn(async move {
@@ -831,8 +831,8 @@ mod tests {
         let view = cx.new(|cx| Conversation::new(summary, store.clone(), cx));
         cx.run_until_parked();
         view.update(cx, |v, cx| {
-            v.settings.mono = Some(pulsecode_core::agent::PulseAgentContext {
-                mono: Default::default(),
+            v.settings.pulse_agent = Some(pulsecode_core::agent::PulseAgentContext {
+                pulse_agent: Default::default(),
                 root: "/fixture".into(),
                 executable: "/fixture/binary".into(),
             });

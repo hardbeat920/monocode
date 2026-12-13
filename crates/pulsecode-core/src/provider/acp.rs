@@ -111,7 +111,10 @@ impl Protocol {
         let mut servers = crate::visual_bridge::acp_servers(&settings.environment);
         if let (Some(list), Some(app)) = (
             servers.as_array_mut(),
-            crate::pulse_agent::bridge::acp_server(settings.mono.as_ref(), &settings.environment),
+            crate::pulse_agent::bridge::acp_server(
+                settings.pulse_agent.as_ref(),
+                &settings.environment,
+            ),
         ) {
             list.push(app);
         }

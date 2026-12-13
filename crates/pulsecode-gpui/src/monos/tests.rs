@@ -72,7 +72,7 @@ fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation
     };
     db.configure_agent(session.id, "codex", &settings).unwrap();
     let mut roster = Roster::default();
-    roster.monos.push(PulseAgent {
+    roster.pulse_agents.push(PulseAgent {
         id: "desktop-original-mono".into(),
         session_id: Some(session.id),
         name: "Big Boss".into(),
@@ -1003,8 +1003,8 @@ fn identity_and_context_editors_survive_switches_and_save_to_their_own_files(
         Some("# Soul\nKeep replies concise.\n")
     );
     let saved = Roster::load(&locked(&s.store).unwrap()).unwrap();
-    assert_eq!(saved.monos.len(), 1);
-    assert_eq!(saved.monos[0].session_id, Some(s.session));
+    assert_eq!(saved.pulse_agents.len(), 1);
+    assert_eq!(saved.pulse_agents[0].session_id, Some(s.session));
     assert!(saved.hidden_sessions.contains(&s.session));
     let handle: gpui::AnyWindowHandle = s.window.into();
     handle
@@ -1618,7 +1618,7 @@ fn queued_messages_are_saved_before_dispatch_and_do_not_run_while_blocked(cx: &m
     });
     cx.run_until_parked();
     let saved = Roster::load(&locked(&s.store).unwrap()).unwrap();
-    assert_eq!(saved.monos[0].outbox[0].id, message);
+    assert_eq!(saved.pulse_agents[0].outbox[0].id, message);
     assert_eq!(
         locked(&s.store)
             .unwrap()

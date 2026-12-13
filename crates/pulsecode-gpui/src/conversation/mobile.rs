@@ -639,8 +639,8 @@ mod usage_tests {
         });
         view.update(cx, |v, cx| {
             v.loaded = true;
-            v.settings.mono = Some(pulsecode_core::agent::PulseAgentContext {
-                mono: Default::default(),
+            v.settings.pulse_agent = Some(pulsecode_core::agent::PulseAgentContext {
+                pulse_agent: Default::default(),
                 root: "/fixture".into(),
                 executable: "/fixture/binary".into(),
             });

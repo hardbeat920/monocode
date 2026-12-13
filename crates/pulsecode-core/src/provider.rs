@@ -515,7 +515,7 @@ impl Protocol {
                         && self.request.provider_id.is_some()
                         && lifecycle::recoverable_codex_resume(&message)
                     {
-                        if self.request.settings.mono.is_some() {
+                        if self.request.settings.pulse_agent.is_some() {
                             return Err("The saved Mono Codex context could not be resumed. Retry to keep its saved context.".into());
                         }
                         self.request.provider_id = None;
@@ -545,14 +545,17 @@ impl Protocol {
                         if let Some(mono) = self
                             .request
                             .settings
-                            .mono
+                            .pulse_agent
                             .as_ref()
                             .filter(|_| !self.request.settings.text_only)
                         {
                             params["developerInstructions"] = format!(
                                 "{}\n\n{}",
                                 params["developerInstructions"].as_str().unwrap_or_default(),
-                                crate::pulse_agent::instructions(&mono.mono, &mono.executable)
+                                crate::pulse_agent::instructions(
+                                    &mono.pulse_agent,
+                                    &mono.executable
+                                )
                             )
                             .into();
                         }
@@ -1438,10 +1441,10 @@ fn run_operation(
             crate::visual_bridge::configure_codex(&mut command, &request.settings.environment);
             crate::pulse_agent::bridge::configure_codex(
                 &mut command,
-                request.settings.mono.as_ref(),
+                request.settings.pulse_agent.as_ref(),
                 &request.settings.environment,
             );
-            if let Some(mono) = &request.settings.mono {
+            if let Some(mono) = &request.settings.pulse_agent {
                 if let Some(home) =
                     crate::pulse_agent::codex_home(&mono.root, &request.settings.account.id)?
                 {
@@ -1494,7 +1497,7 @@ fn run_operation(
             let app_server = (!settings.text_only)
                 .then(|| {
                     crate::pulse_agent::bridge::mcp_server(
-                        settings.mono.as_ref(),
+                        settings.pulse_agent.as_ref(),
                         &settings.environment,
                     )
                 })
@@ -1505,9 +1508,13 @@ fn run_operation(
                 allowed.push(crate::pulse_agent::bridge::CLAUDE_ALLOWED_TOOLS);
             }
             let mut system = Vec::new();
-            if let Some(mono) = settings.mono.as_ref().filter(|_| !settings.text_only) {
+            if let Some(mono) = settings
+                .pulse_agent
+                .as_ref()
+                .filter(|_| !settings.text_only)
+            {
                 system.push(crate::pulse_agent::instructions(
-                    &mono.mono,
+                    &mono.pulse_agent,
                     &mono.executable,
                 ));
             }
@@ -1937,10 +1944,10 @@ mod tests {
         assert_eq!(input["paths"], json!(["/repo/a.rs", "/repo/b.rs"]));
     }
     #[test]
-    fn a_monos_rules_reach_codex_as_developer_instructions() {
+    fn a_pulse_agents_rules_reach_codex_as_developer_instructions() {
         let mut p = protocol(Kind::Codex);
-        p.request.settings.mono = Some(crate::agent::PulseAgentContext {
-            mono: crate::pulse_agent::PulseAgent {
+        p.request.settings.pulse_agent = Some(crate::agent::PulseAgentContext {
+            pulse_agent: crate::pulse_agent::PulseAgent {
                 projects: vec!["/repo".into()],
                 ..Default::default()
             },

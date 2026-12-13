@@ -28,7 +28,7 @@ impl Conversation {
     }
 
     pub(super) fn preserve_new_composer(&self, cx: &gpui::App) -> bool {
-        self.settings.mono.is_none()
+        self.settings.pulse_agent.is_none()
             && (!self.input.read(cx).content.is_empty() || !self.attachments.is_empty())
     }
     pub(super) fn enqueue_restored_prompt(&mut self, prompt: String, cx: &mut Context<Self>) {
@@ -68,7 +68,7 @@ impl Conversation {
                 .as_ref()
                 .is_some_and(|sheet| sheet.read(cx).is_open() || sheet.read(cx).is_running())
             || self.status != "Ready"
-            || self.settings.mono.is_some()
+            || self.settings.pulse_agent.is_some()
             || self.account_switching
             || self.preparing_worktree
             || self.planning_orchestration
@@ -117,7 +117,7 @@ impl Conversation {
         self.loading = true;
         let id = self.summary.id;
         let store = self.store.clone();
-        let mono = self.settings.mono.is_some();
+        let mono = self.settings.pulse_agent.is_some();
         let work = cx.background_executor().spawn(async move {
             let (history, turns, before) = {
                 let store = locked(&store)?;

@@ -52,7 +52,7 @@ fn saved_turn_metrics_reload_with_the_same_revision() {
 }
 
 #[test]
-fn streamed_indexed_mono_load_preserves_projection_and_revision_guards() {
+fn streamed_indexed_pulse_agent_load_preserves_projection_and_revision_guards() {
     let mut store = Store::open_monocode(Path::new(":memory:")).unwrap();
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
     let schema = legacy
@@ -103,7 +103,7 @@ fn streamed_indexed_mono_load_preserves_projection_and_revision_guards() {
     }
 }
 
-fn indexed_mono(store: &mut Store, turns: usize) -> (i64, String, Vec<Value>) {
+fn indexed_pulse_agent(store: &mut Store, turns: usize) -> (i64, String, Vec<Value>) {
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
     let schema = legacy
         .split("CREATE TABLE IF NOT EXISTS mono_transcripts (")
@@ -159,9 +159,9 @@ fn desktop_habit_reports_are_dated_by_their_run() {
 }
 
 #[test]
-fn a_long_indexed_mono_opens_on_its_newest_turns_and_pages_older_ones() {
+fn a_long_indexed_pulse_agent_opens_on_its_newest_turns_and_pages_older_ones() {
     let mut store = Store::open_monocode(Path::new(":memory:")).unwrap();
-    let (id, _, blocks) = indexed_mono(&mut store, 25);
+    let (id, _, blocks) = indexed_pulse_agent(&mut store, 25);
 
     let window = store.load(id).unwrap();
     assert_eq!(window.rows, blocks::project(&blocks[30..]).unwrap());
@@ -195,7 +195,7 @@ fn a_long_indexed_mono_opens_on_its_newest_turns_and_pages_older_ones() {
 #[test]
 fn window_saves_never_rewrite_or_drop_turns_before_it() {
     let mut store = Store::open_monocode(Path::new(":memory:")).unwrap();
-    let (id, original, blocks) = indexed_mono(&mut store, 25);
+    let (id, original, blocks) = indexed_pulse_agent(&mut store, 25);
     let older = |store: &Store| {
         let mut query = store
             .conn
@@ -398,7 +398,7 @@ fn original_desktop_schema_opens_without_schema_or_history_migration() {
 }
 
 #[test]
-fn indexed_mono_history_stays_in_its_desktop_tables_with_block_ids_intact() {
+fn indexed_pulse_agent_history_stays_in_its_desktop_tables_with_block_ids_intact() {
     let store = Store::open_monocode(Path::new(":memory:")).unwrap();
     let (id, source) = saved(&store, json!([]));
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
@@ -1112,7 +1112,7 @@ fn fresh_native_turn_receipts_persist_source_fields_without_changing_saved_prove
 }
 
 #[test]
-fn indexed_mono_turn_receipts_restore_and_save_in_the_original_block_table() {
+fn indexed_pulse_agent_turn_receipts_restore_and_save_in_the_original_block_table() {
     let mut store = Store::open_monocode(Path::new(":memory:")).unwrap();
     let (id, original) = saved(&store, json!([]));
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");

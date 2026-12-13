@@ -5,7 +5,7 @@ pub(crate) struct StopOrchestration;
 
 impl Conversation {
     pub(crate) fn request_folder(&mut self, cx: &mut Context<Self>) {
-        if self.settings.mono.is_none() {
+        if self.settings.pulse_agent.is_none() {
             self.completion
                 .update(cx, |completion, cx| completion.dismiss(cx));
             cx.emit(ChooseFolder(self.composer_anchor.clone()));

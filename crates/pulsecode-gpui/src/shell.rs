@@ -5618,7 +5618,7 @@ impl Shell {
                         let manager = manager.read(cx);
                         let monos = manager
                             .roster
-                            .monos
+                            .pulse_agents
                             .iter()
                             .map(|mono| crate::pickers::PickerMono {
                                 id: mono.id.clone(),
@@ -8718,7 +8718,7 @@ impl Render for Shell {
                             && shell
                                 .monos
                                 .as_ref()
-                                .is_some_and(|m| !m.read(cx).roster.monos.is_empty())
+                                .is_some_and(|m| !m.read(cx).roster.pulse_agents.is_empty())
                             && !shell.unsaved_files(cx)
                         {
                             crate::traffic_lights::hide(window);

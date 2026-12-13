@@ -733,7 +733,7 @@ impl Conversation {
         self.refresh_catalog(cx);
         let store = self.store.clone();
         let id = self.summary.id;
-        let mono = self.settings.mono.is_some();
+        let mono = self.settings.pulse_agent.is_some();
         let work = cx.background_executor().spawn(async move {
             let settings = locked(&store).and_then(|s| s.agent_settings(id));
             (
@@ -805,11 +805,11 @@ impl Conversation {
                             .unwrap_or_default();
                     }
                     this.model = settings.model.clone();
-                    let mono = this.settings.mono.take();
+                    let mono = this.settings.pulse_agent.take();
                     let environment = std::mem::take(&mut this.settings.environment);
                     this.settings = settings;
                     this.attach_account(cx);
-                    this.settings.mono = mono;
+                    this.settings.pulse_agent = mono;
                     this.settings.environment = environment;
                 }
                 match result {
@@ -900,7 +900,7 @@ impl Conversation {
         if self.handle_local_command(cx) {
             return;
         }
-        if self.settings.mono.is_some() {
+        if self.settings.pulse_agent.is_some() {
             if self.attaching || self.input.read(cx).is_composing() {
                 return;
             }
@@ -1018,7 +1018,7 @@ impl Conversation {
         cx: &gpui::App,
     ) -> Option<(&'static str, &'static str)> {
         // Stop and provider switches send the message as the next turn.
-        if self.settings.mono.is_some()
+        if self.settings.pulse_agent.is_some()
             || self.is_remote()
             || self.stopping
             || self.settings.pending_provider_switch.is_some()
@@ -1172,7 +1172,7 @@ impl Conversation {
             settings.worktree_base = settings.worktree_base.or(self.branch.clone());
             self.status = "Creating worktree…".into();
         }
-        if settings.mono.is_none()
+        if settings.pulse_agent.is_none()
             && settings
                 .remote_action
                 .as_ref()
@@ -1261,7 +1261,7 @@ impl Conversation {
                         let needed_approval = this.needs_approval();
                         let incoming_notification_input = !stopping
                             && (!update.approvals.is_empty() || !update.questions.is_empty());
-                        let mono_queue_changed = this.settings.mono.is_some()
+                        let mono_queue_changed = this.settings.pulse_agent.is_some()
                             && (update.turn_ready
                                 || update.delivered.is_some()
                                 || !update.follow_up_delivered.is_empty()
@@ -1349,21 +1349,21 @@ impl Conversation {
                             this.follow_ups.ready = true;
                         }
                         for id in update.follow_up_delivered {
-                            if this.settings.mono.is_some() {
+                            if this.settings.pulse_agent.is_some() {
                                 this.mono_message_delivered(id, cx);
                             } else {
                                 this.follow_up_delivered(&id, cx);
                             }
                         }
                         for (id, error) in update.follow_up_errors {
-                            if this.settings.mono.is_some() {
+                            if this.settings.pulse_agent.is_some() {
                                 this.mono_message_failed(id, error);
                             } else {
                                 this.fail_follow_up(&id, error, cx);
                             }
                         }
                         if let Some(id) = update.delivered {
-                            if this.settings.mono.is_some() {
+                            if this.settings.pulse_agent.is_some() {
                                 this.mono_message_delivered(id, cx);
                             } else {
                                 this.follow_up_delivered(&id, cx);
@@ -1589,11 +1589,11 @@ impl Conversation {
                 move |this, cx| {
                     // Mono callers may configure their live context immediately
                     // after installing a transfer. Keep that context at replay.
-                    let mono = this.settings.mono.take();
+                    let mono = this.settings.pulse_agent.take();
                     let environment = std::mem::take(&mut this.settings.environment);
                     let mut settings = settings;
-                    if settings.mono.is_none() {
-                        settings.mono = mono;
+                    if settings.pulse_agent.is_none() {
+                        settings.pulse_agent = mono;
                     }
                     settings.environment.extend(environment);
                     match prompt {
@@ -1773,7 +1773,7 @@ impl Conversation {
     /// The review card follows the checkout and rereads its recorded turn.
     pub(crate) fn sync_review(&mut self, cx: &mut Context<Self>) {
         self.sync_tool_paths(cx);
-        if self.settings.mono.is_some() || self.is_remote() {
+        if self.settings.pulse_agent.is_some() || self.is_remote() {
             return;
         }
         self.collect_session_edits(cx);
@@ -2658,7 +2658,7 @@ impl Conversation {
     /// The model trigger: the composer's model menu.
     #[cfg(test)]
     pub(crate) fn toggle_model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.mono.is_some() {
+        if self.settings.pulse_agent.is_some() {
             self.toggle_mono_models(window, cx);
             return;
         }
@@ -2767,7 +2767,7 @@ impl Conversation {
         cx: &mut Context<Self>,
     ) -> Option<Entity<crate::composer_runner::Runner>> {
         // A Mono already signs its turns with its own mascot.
-        if self.settings.mono.is_some()
+        if self.settings.pulse_agent.is_some()
             || cx
                 .try_global::<crate::settings::Preferences>()
                 .is_some_and(|p| !p.composer_mascot)
@@ -3824,7 +3824,7 @@ impl Render for Conversation {
                 },
             ));
         }
-        if self.settings.mono.is_some() {
+        if self.settings.pulse_agent.is_some() {
             return self.render_mono(window, cx);
         }
         if !self.summary.has_messages {

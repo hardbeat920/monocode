@@ -2047,7 +2047,7 @@ mod tests {
                     monos.update(cx, |monos, cx| {
                         monos
                             .roster
-                            .monos
+                            .pulse_agents
                             .push(pulsecode_core::pulse_agent::PulseAgent {
                                 projects: vec![shell.workspace.project.clone()],
                                 ..Default::default()

@@ -16,7 +16,7 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use crate::window::{is_workspace_window, workspace_windows, MONO_CHAT_PREFIX};
+use crate::window::{is_workspace_window, workspace_windows, PULSE_AGENT_CHAT_PREFIX};
 
 mod menu_bar;
 
@@ -43,8 +43,9 @@ pub struct PulseAgentEntry {
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HostedMono {
-    mono_id: String,
+pub struct HostedPulseAgent {
+    #[serde(rename = "monoId")]
+    pulse_agent_id: String,
     busy: bool,
 }
 
@@ -52,7 +53,8 @@ pub struct HostedMono {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     monos: Vec<PulseAgentEntry>,
-    mono_id: Option<String>,
+    #[serde(rename = "monoId")]
+    pulse_agent_id: Option<String>,
     session: Option<Value>,
     error: Option<String>,
 }
@@ -61,7 +63,8 @@ pub struct View {
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     id: u32,
-    mono_id: String,
+    #[serde(rename = "monoId")]
+    pulse_agent_id: String,
     action: Value,
 }
 
@@ -77,7 +80,7 @@ struct Inner {
     monos: Vec<PulseAgentEntry>,
     menu_mascots: Vec<menu_bar::MenuMascot>,
     views: HashMap<String, View>,
-    hosts: HashMap<String, Vec<HostedMono>>,
+    hosts: HashMap<String, Vec<HostedPulseAgent>>,
     owners: HashMap<String, String>,
     /// Floating windows switched by their rail to a Pulse other than their own.
     shown: HashMap<String, String>,
@@ -92,26 +95,26 @@ impl Inner {
     fn shown<'a>(&'a self, label: &'a str) -> Option<&'a str> {
         self.shown.get(label).map(String::as_str).or_else(|| {
             label
-                .strip_prefix(MONO_CHAT_PREFIX)
+                .strip_prefix(PULSE_AGENT_CHAT_PREFIX)
                 .filter(|id| !id.is_empty())
         })
     }
 
-    fn view(&mut self, mono_id: &str) -> &mut View {
+    fn view(&mut self, pulse_agent_id: &str) -> &mut View {
         self.views
-            .entry(mono_id.to_owned())
+            .entry(pulse_agent_id.to_owned())
             .or_insert_with(|| View {
                 monos: self.monos.clone(),
-                mono_id: Some(mono_id.to_owned()),
+                pulse_agent_id: Some(pulse_agent_id.to_owned()),
                 ..View::default()
             })
     }
 
-    fn publish(&mut self, owner: &str, mono_id: &str, session: Value) -> bool {
-        if self.owners.get(mono_id).map(String::as_str) != Some(owner) {
+    fn publish(&mut self, owner: &str, pulse_agent_id: &str, session: Value) -> bool {
+        if self.owners.get(pulse_agent_id).map(String::as_str) != Some(owner) {
             return false;
         }
-        let Some(view) = self.views.get_mut(mono_id) else {
+        let Some(view) = self.views.get_mut(pulse_agent_id) else {
             return false;
         };
         view.session = Some(session);
@@ -122,7 +125,7 @@ impl Inner {
     fn enqueue(
         &mut self,
         owner: String,
-        mono_id: String,
+        pulse_agent_id: String,
         action: Value,
         reply: Option<mpsc::Sender<Result<(), String>>>,
     ) -> u32 {
@@ -132,7 +135,7 @@ impl Inner {
             owner,
             request: Request {
                 id,
-                mono_id,
+                pulse_agent_id,
                 action,
             },
             reply,
@@ -180,8 +183,8 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .icon_as_template(true)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if let Some(mono_id) = id.strip_prefix(SELECT) {
-                let _ = open(app, mono_id.to_owned());
+            if let Some(pulse_agent_id) = id.strip_prefix(SELECT) {
+                let _ = open(app, pulse_agent_id.to_owned());
             } else if id == "mono-chat-composer" {
                 crate::quick_composer::open(app);
             } else if id == "mono-chat-quit" {
@@ -306,36 +309,36 @@ fn menu(
     builder.build()
 }
 
-fn label(mono_id: &str) -> String {
-    format!("{MONO_CHAT_PREFIX}{mono_id}")
+fn label(pulse_agent_id: &str) -> String {
+    format!("{PULSE_AGENT_CHAT_PREFIX}{pulse_agent_id}")
 }
 
 /// Every floating window currently showing this Pulse.
-fn panels(app: &AppHandle, mono_id: &str) -> Vec<WebviewWindow> {
+fn panels(app: &AppHandle, pulse_agent_id: &str) -> Vec<WebviewWindow> {
     let windows: Vec<_> = app
         .webview_windows()
         .into_values()
-        .filter(|w| w.label().starts_with(MONO_CHAT_PREFIX))
+        .filter(|w| w.label().starts_with(PULSE_AGENT_CHAT_PREFIX))
         .collect();
     let state = app.state::<PulseAgentChatState>();
     let inner = state.0.lock().unwrap();
     windows
         .into_iter()
-        .filter(|w| inner.shown(w.label()) == Some(mono_id))
+        .filter(|w| inner.shown(w.label()) == Some(pulse_agent_id))
         .collect()
 }
 
-fn changed(app: &AppHandle, mono_id: &str) {
+fn changed(app: &AppHandle, pulse_agent_id: &str) {
     let view = app
         .state::<PulseAgentChatState>()
         .0
         .lock()
         .unwrap()
         .views
-        .get(mono_id)
+        .get(pulse_agent_id)
         .cloned();
     if let Some(view) = view {
-        for panel in panels(app, mono_id) {
+        for panel in panels(app, pulse_agent_id) {
             let _ = app.emit_to(
                 EventTarget::webview_window(panel.label()),
                 CHANGED,
@@ -368,7 +371,7 @@ pub fn mono_chat_sync(
     app: AppHandle,
     window: WebviewWindow,
     monos: Vec<PulseAgentEntry>,
-    hosted: Vec<HostedMono>,
+    hosted: Vec<HostedPulseAgent>,
     mascots: Vec<menu_bar::MenuMascot>,
 ) -> Result<(), String> {
     workspace(&window)?;
@@ -433,15 +436,15 @@ pub fn mono_chat_sync(
     Ok(())
 }
 
-fn owner(app: &AppHandle, mono_id: &str) -> Result<String, String> {
+fn owner(app: &AppHandle, pulse_agent_id: &str) -> Result<String, String> {
     let state = app.state::<PulseAgentChatState>();
     let inner = state.0.lock().unwrap();
-    if !inner.monos.iter().any(|m| m.id == mono_id) {
+    if !inner.monos.iter().any(|m| m.id == pulse_agent_id) {
         return Err("That Pulse is no longer available.".into());
     }
     if let Some(label) = inner
         .owners
-        .get(mono_id)
+        .get(pulse_agent_id)
         .filter(|label| app.get_webview_window(label).is_some())
     {
         return Ok(label.clone());
@@ -452,7 +455,7 @@ fn owner(app: &AppHandle, mono_id: &str) -> Result<String, String> {
         let hosted = inner
             .hosts
             .get(w.label())
-            .and_then(|monos| monos.iter().find(|m| m.mono_id == mono_id));
+            .and_then(|monos| monos.iter().find(|m| m.pulse_agent_id == pulse_agent_id));
         (
             hosted.is_none(),
             !hosted.is_some_and(|m| m.busy),
@@ -471,58 +474,58 @@ fn owner(app: &AppHandle, mono_id: &str) -> Result<String, String> {
         .lock()
         .unwrap()
         .owners
-        .insert(mono_id.to_owned(), label.clone());
+        .insert(pulse_agent_id.to_owned(), label.clone());
     Ok(label)
 }
 
-pub fn open(app: &AppHandle, mono_id: String) -> Result<(), String> {
+pub fn open(app: &AppHandle, pulse_agent_id: String) -> Result<(), String> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        if let Err(error) = select(&handle, &mono_id) {
+        if let Err(error) = select(&handle, &pulse_agent_id) {
             eprintln!("monocode: open floating Mono: {error}");
             handle
                 .state::<PulseAgentChatState>()
                 .0
                 .lock()
                 .unwrap()
-                .view(&mono_id)
+                .view(&pulse_agent_id)
                 .error = Some(error);
-            changed(&handle, &mono_id);
+            changed(&handle, &pulse_agent_id);
         }
     })
     .map_err(|e| e.to_string())
 }
 
-fn select(app: &AppHandle, mono_id: &str) -> Result<(), String> {
-    let owner = owner(app, mono_id)?;
-    let mut showing = panels(app, mono_id);
+fn select(app: &AppHandle, pulse_agent_id: &str) -> Result<(), String> {
+    let owner = owner(app, pulse_agent_id)?;
+    let mut showing = panels(app, pulse_agent_id);
     showing.sort_by_key(|w| !w.is_visible().unwrap_or(false));
     // A window switched away still answers for the Pulse it was built for.
     let window = match showing
         .into_iter()
         .next()
-        .or_else(|| app.get_webview_window(&label(mono_id)))
+        .or_else(|| app.get_webview_window(&label(pulse_agent_id)))
     {
         Some(window) => window,
-        None => build(app, mono_id).map_err(|e| e.to_string())?,
+        None => build(app, pulse_agent_id).map_err(|e| e.to_string())?,
     };
     let renderer_ready = {
         let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         inner
             .shown
-            .insert(window.label().to_owned(), mono_id.to_owned());
+            .insert(window.label().to_owned(), pulse_agent_id.to_owned());
         let renderer_ready = inner.ready.contains(window.label());
-        inner.view(mono_id).error = None;
+        inner.view(pulse_agent_id).error = None;
         inner.enqueue(
             owner.clone(),
-            mono_id.to_owned(),
+            pulse_agent_id.to_owned(),
             json!({"kind": "open"}),
             None,
         );
         renderer_ready
     };
-    changed(app, mono_id);
+    changed(app, pulse_agent_id);
     if renderer_ready {
         present(&window)?;
     }
@@ -594,7 +597,7 @@ fn present(window: &WebviewWindow) -> Result<(), String> {
         .map_err(|exception| format!("Could not show the floating chat: {exception:?}"))
 }
 
-fn build(app: &AppHandle, mono_id: &str) -> tauri::Result<WebviewWindow> {
+fn build(app: &AppHandle, pulse_agent_id: &str) -> tauri::Result<WebviewWindow> {
     let monitor = app
         .cursor_position()
         .ok()
@@ -606,7 +609,7 @@ fn build(app: &AppHandle, mono_id: &str) -> tauri::Result<WebviewWindow> {
         .unwrap_or(HEIGHT);
     let window = WebviewWindowBuilder::new(
         app,
-        label(mono_id),
+        label(pulse_agent_id),
         WebviewUrl::App("mono-chat.html".into()),
     )
     .title("Pulse chat")
@@ -648,7 +651,7 @@ fn build(app: &AppHandle, mono_id: &str) -> tauri::Result<WebviewWindow> {
             .values()
             .filter(|w| {
                 w.label() != window.label()
-                    && w.label().starts_with(MONO_CHAT_PREFIX)
+                    && w.label().starts_with(PULSE_AGENT_CHAT_PREFIX)
                     && w.is_visible().unwrap_or(false)
             })
             .count();
@@ -730,17 +733,17 @@ pub fn mono_chat_state(app: AppHandle, window: WebviewWindow) -> Result<View, St
 pub fn mono_chat_publish(
     app: AppHandle,
     window: WebviewWindow,
-    mono_id: String,
+    pulse_agent_id: String,
     session: Value,
 ) -> Result<(), String> {
     workspace(&window)?;
     let publish = {
         let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
-        inner.publish(window.label(), &mono_id, session)
+        inner.publish(window.label(), &pulse_agent_id, session)
     };
     if publish {
-        changed(&app, &mono_id);
+        changed(&app, &pulse_agent_id);
     }
     Ok(())
 }
@@ -780,7 +783,7 @@ pub fn mono_chat_reply(
 ) -> Result<(), String> {
     workspace(&window)?;
     let result = error.map_or(Ok(()), Err);
-    let (mono_id, reveal) = {
+    let (pulse_agent_id, reveal) = {
         let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         let request = inner
@@ -792,7 +795,7 @@ pub fn mono_chat_reply(
             return Ok(());
         };
         if opening {
-            inner.view(&request.mono_id).error = result.as_ref().err().cloned();
+            inner.view(&request.pulse_agent_id).error = result.as_ref().err().cloned();
         }
         let reveal = result.is_ok()
             && matches!(
@@ -800,17 +803,17 @@ pub fn mono_chat_reply(
                 Some("reveal" | "openFile" | "openArtifact")
             );
         inner.finish(id, window.label(), result);
-        (request.mono_id, reveal)
+        (request.pulse_agent_id, reveal)
     };
     if reveal {
-        for panel in panels(&app, &mono_id) {
+        for panel in panels(&app, &pulse_agent_id) {
             let _ = panel.hide();
         }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
-    changed(&app, &mono_id);
+    changed(&app, &pulse_agent_id);
     Ok(())
 }
 
@@ -818,10 +821,10 @@ pub fn mono_chat_reply(
 pub async fn mono_chat_action(
     app: AppHandle,
     window: WebviewWindow,
-    mono_id: String,
+    pulse_agent_id: String,
     action: Value,
 ) -> Result<(), String> {
-    if panel(&app, &window)? != mono_id {
+    if panel(&app, &window)? != pulse_agent_id {
         return Err("This action belongs to a different Pulse.".into());
     }
     let kind = action
@@ -852,10 +855,10 @@ pub async fn mono_chat_action(
         let mut inner = state.0.lock().unwrap();
         let owner = inner
             .owners
-            .get(&mono_id)
+            .get(&pulse_agent_id)
             .cloned()
             .ok_or("The Pulse is still opening.")?;
-        let id = inner.enqueue(owner.clone(), mono_id, action, Some(sender));
+        let id = inner.enqueue(owner.clone(), pulse_agent_id, action, Some(sender));
         (id, owner)
     };
     let _ = app.emit_to(EventTarget::webview_window(&owner), REQUEST, ());
@@ -949,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn a_floating_window_shows_its_own_mono_until_the_rail_switches_it() {
+    fn a_floating_window_shows_its_own_pulse_agent_until_the_rail_switches_it() {
         let mut inner = Inner::default();
         let window = label("first");
         assert_eq!(inner.shown(&window), Some("first"));
@@ -959,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn each_mono_keeps_its_own_snapshot_when_another_window_opens_or_streams() {
+    fn each_pulse_agent_keeps_its_own_snapshot_when_another_window_opens_or_streams() {
         let mut inner = Inner::default();
         inner.owners.insert("first".into(), "main".into());
         inner

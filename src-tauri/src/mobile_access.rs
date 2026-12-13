@@ -346,11 +346,11 @@ fn resolve_mobile_request_owner(
             .unwrap_or_else(|| "main".to_string()));
     }
     if method.starts_with("mono.") {
-        let mono_id = params["monoId"]
+        let pulse_agent_id = params["monoId"]
             .as_str()
             .filter(|v| !v.is_empty())
             .ok_or("Missing workspace item")?;
-        let scoped = format!("mono:{mono_id}");
+        let scoped = format!("mono:{pulse_agent_id}");
         return pick_owner(&inner.catalogs, "mono.profile", &scoped)
             .ok_or_else(|| "Pulse is no longer available".into());
     }

@@ -494,7 +494,7 @@ impl Monos {
                         Err(e) => Err(e),
                     }
                 } else {
-                    for m in &mut self.roster.monos {
+                    for m in &mut self.roster.pulse_agents {
                         for launch in &mut m.launches {
                             if launch.session_id == session {
                                 launch.dismissed = true;
@@ -797,7 +797,7 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
             .map(|o| o.read(cx).mono_session_views(cx))
             .unwrap_or_default();
         let mut ready = Vec::new();
-        for mono in &self.roster.monos {
+        for mono in &self.roster.pulse_agents {
             let groups: HashSet<_> = mono
                 .launches
                 .iter()

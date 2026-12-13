@@ -295,19 +295,19 @@ fn configured(environment: &HashMap<String, String>) -> bool {
 
 /// Claude's stdio server entry for a Pulse, or None without app access.
 pub fn mcp_server(
-    mono: Option<&crate::agent::PulseAgentContext>,
+    pulse_agent: Option<&crate::agent::PulseAgentContext>,
     environment: &HashMap<String, String>,
 ) -> Option<Value> {
-    let mono = mono.filter(|_| configured(environment))?;
-    Some(json!({"type":"stdio","command":mono.executable,"args":["app-mcp"]}))
+    let pulse_agent = pulse_agent.filter(|_| configured(environment))?;
+    Some(json!({"type":"stdio","command":pulse_agent.executable,"args":["app-mcp"]}))
 }
 
 /// ACP's stdio server shape, which names the server and passes its env.
 pub fn acp_server(
-    mono: Option<&crate::agent::PulseAgentContext>,
+    pulse_agent: Option<&crate::agent::PulseAgentContext>,
     environment: &HashMap<String, String>,
 ) -> Option<Value> {
-    let mut server = mcp_server(mono, environment)?;
+    let mut server = mcp_server(pulse_agent, environment)?;
     server.as_object_mut()?.remove("type");
     server["name"] = MCP_SERVER.into();
     server["env"] = ENV_KEYS
@@ -320,10 +320,10 @@ pub fn acp_server(
 
 pub fn configure_codex(
     command: &mut std::process::Command,
-    mono: Option<&crate::agent::PulseAgentContext>,
+    pulse_agent: Option<&crate::agent::PulseAgentContext>,
     environment: &HashMap<String, String>,
 ) {
-    let Some(server) = mcp_server(mono, environment) else {
+    let Some(server) = mcp_server(pulse_agent, environment) else {
         return;
     };
     for (key, value) in [
@@ -460,11 +460,11 @@ mod capability_tests {
         })
     }
     #[test]
-    fn mcp_server_offers_one_app_tool_only_to_a_mono_with_app_access() {
+    fn mcp_server_offers_one_app_tool_only_to_a_pulse_agent_with_app_access() {
         assert_eq!(MCP_SERVER, "pulsecode_app");
         assert_eq!(CLAUDE_ALLOWED_TOOLS, "mcp__pulsecode_app");
         let mono = crate::agent::PulseAgentContext {
-            mono: Default::default(),
+            pulse_agent: Default::default(),
             root: "/monos".into(),
             executable: "/bin/monocode-gpui".into(),
         };

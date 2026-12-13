@@ -41,7 +41,7 @@ impl Monos {
     /// The Mono a session belongs to: its own chat or one of its habit runs.
     pub(crate) fn notification_mono(&self, id: i64) -> Option<&PulseAgent> {
         self.roster
-            .monos
+            .pulse_agents
             .iter()
             .find(|m| m.session_id == Some(id) || m.habit_sessions.contains(&id))
     }

@@ -285,7 +285,7 @@ impl Monos {
             if let Some(owner) = self.owner.upgrade() {
                 for launch in self
                     .roster
-                    .monos
+                    .pulse_agents
                     .iter()
                     .flat_map(|m| m.launches.iter())
                     .filter(|l| {
@@ -1325,12 +1325,12 @@ impl Monos {
     /// Monos whose chat is idle with nothing queued; habits run first.
     fn heartbeat_candidates(&self, cx: &App) -> Vec<HeartbeatCandidate> {
         let mut skip: HashSet<i64> = self.roster.hidden_sessions.iter().copied().collect();
-        for m in &self.roster.monos {
+        for m in &self.roster.pulse_agents {
             skip.extend(m.session_id);
             skip.extend(m.habit_sessions.iter().copied());
         }
         self.roster
-            .monos
+            .pulse_agents
             .iter()
             .filter(|m| m.heartbeat_minutes > 0 && m.session_id.is_some() && m.outbox.is_empty())
             .filter(|m| !self.chats.get(&m.id).is_some_and(|v| v.read(cx).busy))
@@ -1397,7 +1397,7 @@ impl Monos {
             }
             let children = self
                 .roster
-                .monos
+                .pulse_agents
                 .iter_mut()
                 .flat_map(|m| m.launches.iter_mut())
                 .filter(|l| (l.origin_turn >> 32) as i64 == id && !l.completed && !l.dismissed)
@@ -1421,7 +1421,12 @@ impl Monos {
         }
         self.scheduling = true;
         let root = self.root.clone();
-        let ids: Vec<_> = self.roster.monos.iter().map(|m| m.id.clone()).collect();
+        let ids: Vec<_> = self
+            .roster
+            .pulse_agents
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
         let beats = self.heartbeat_candidates(cx);
         let store = self.store.clone();
         let work = cx.background_executor().spawn(async move {
@@ -1576,7 +1581,7 @@ impl Monos {
                             settings.access = AccessMode::FullAccess;
                         }
                         settings.internal_message = true;
-                        settings.mono = None;
+                        settings.pulse_agent = None;
                         settings.environment.clear();
                         view.update(cx, |v, cx| {
                             v.install_transfer(settings, None, cx);
@@ -1653,7 +1658,7 @@ impl Monos {
         }
         if self
             .roster
-            .monos
+            .pulse_agents
             .iter()
             .flat_map(|m| m.launches.iter())
             .any(|l| {

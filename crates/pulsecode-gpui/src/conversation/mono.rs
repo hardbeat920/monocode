@@ -163,8 +163,8 @@ impl Conversation {
             .delivered
             .retain(|id| mono.outbox.iter().any(|m| &m.id == id));
         self.sync_mono_pending(cx);
-        self.settings.mono = Some(pulsecode_core::agent::PulseAgentContext {
-            mono,
+        self.settings.pulse_agent = Some(pulsecode_core::agent::PulseAgentContext {
+            pulse_agent: mono,
             root,
             executable: std::env::current_exe().unwrap_or_default(),
         });
@@ -635,7 +635,13 @@ impl Conversation {
                     .insert(id.clone(), (handles, subscriptions));
             }
         }
-        let mono = self.settings.mono.as_ref().unwrap().mono.clone();
+        let mono = self
+            .settings
+            .pulse_agent
+            .as_ref()
+            .unwrap()
+            .pulse_agent
+            .clone();
         let status = self.mono_status();
         let name = mono.label();
         // MonoHeader's greeting: it shows only before the first message.

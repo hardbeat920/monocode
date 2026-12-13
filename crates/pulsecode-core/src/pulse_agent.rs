@@ -251,7 +251,9 @@ pub struct Message {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Roster {
-    pub monos: Vec<PulseAgent>,
+    /// Persisted as `monos` for the saved roster JSON.
+    #[serde(rename = "monos")]
+    pub pulse_agents: Vec<PulseAgent>,
     pub hidden_sessions: Vec<i64>,
     /// Last observed desktop identities, for reconciling later desktop edits
     /// without discarding deliberate native edits or resurrecting deletions.
@@ -273,12 +275,12 @@ impl Roster {
             }
         }
         let mut ids = HashSet::new();
-        roster.monos.retain(|m| {
+        roster.pulse_agents.retain(|m| {
             !m.id.is_empty()
                 && m.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 && ids.insert(m.id.clone())
         });
-        for mono in &mut roster.monos {
+        for mono in &mut roster.pulse_agents {
             mono.normalize();
         }
         Ok(roster)
@@ -293,28 +295,28 @@ impl Roster {
         let mut mono = PulseAgent {
             mascot: MASCOTS
                 .iter()
-                .find(|name| !self.monos.iter().any(|m| &m.mascot == *name))
-                .unwrap_or(&MASCOTS[self.monos.len() % MASCOTS.len()])
+                .find(|name| !self.pulse_agents.iter().any(|m| &m.mascot == *name))
+                .unwrap_or(&MASCOTS[self.pulse_agents.len() % MASCOTS.len()])
                 .to_string(),
             color: *COLORS_PULSE_AGENT
                 .iter()
-                .find(|color| !self.monos.iter().any(|m| m.color == **color))
-                .unwrap_or(&COLORS_PULSE_AGENT[self.monos.len() % COLORS_PULSE_AGENT.len()]),
+                .find(|color| !self.pulse_agents.iter().any(|m| m.color == **color))
+                .unwrap_or(&COLORS_PULSE_AGENT[self.pulse_agents.len() % COLORS_PULSE_AGENT.len()]),
             projects,
             ..Default::default()
         };
         mono.normalize();
-        self.monos.push(mono);
-        self.monos.last().unwrap()
+        self.pulse_agents.push(mono);
+        self.pulse_agents.last().unwrap()
     }
     pub fn get(&self, id: &str) -> Option<&PulseAgent> {
-        self.monos.iter().find(|m| m.id == id)
+        self.pulse_agents.iter().find(|m| m.id == id)
     }
     pub fn get_mut(&mut self, id: &str) -> Option<&mut PulseAgent> {
-        self.monos.iter_mut().find(|m| m.id == id)
+        self.pulse_agents.iter_mut().find(|m| m.id == id)
     }
     pub fn of_session(&self, id: i64) -> Option<&PulseAgent> {
-        self.monos.iter().find(|m| m.session_id == Some(id))
+        self.pulse_agents.iter().find(|m| m.session_id == Some(id))
     }
     pub fn reorder(&mut self, ids: &[String]) {
         let mut seen = HashSet::new();
@@ -324,7 +326,7 @@ impl Roster {
             .filter_map(|id| self.get(id).cloned())
             .collect();
         let mut next = ordered.iter();
-        for mono in &mut self.monos {
+        for mono in &mut self.pulse_agents {
             if ordered.iter().any(|m| m.id == mono.id) {
                 *mono = next.next().unwrap().clone();
             }
@@ -339,13 +341,13 @@ pub fn root(store: &Store) -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join(format!("monocode-test-{}", new_id())))
         .join("monos")
 }
-pub fn load_files(root: &Path, mono: &PulseAgent) -> Result<files::AgentFiles, String> {
-    let mut files = files::load(root, &mono.id, None)?;
+pub fn load_files(root: &Path, pulse_agent: &PulseAgent) -> Result<files::AgentFiles, String> {
+    let mut files = files::load(root, &pulse_agent.id, None)?;
     if files.soul.is_none() {
         let soul = DEFAULT_SOUL;
         match files::save(
             root,
-            &mono.id,
+            &pulse_agent.id,
             None,
             "SOUL.md",
             soul,
@@ -355,7 +357,9 @@ pub fn load_files(root: &Path, mono: &PulseAgent) -> Result<files::AgentFiles, S
                 files.soul = Some(soul.into());
                 files.soul_hash = hash;
             }
-            Err(error) if error == files::CONFLICT => files = files::load(root, &mono.id, None)?,
+            Err(error) if error == files::CONFLICT => {
+                files = files::load(root, &pulse_agent.id, None)?
+            }
             Err(error) => return Err(error),
         }
     }
@@ -365,15 +369,16 @@ pub fn load_files(root: &Path, mono: &PulseAgent) -> Result<files::AgentFiles, S
 /// A Pulse's standing rules: who it is, how it talks, and how it reaches the
 /// app. They change only with its projects or the app's location, so
 /// providers that take system instructions get them there, once per process.
-pub fn instructions(mono: &PulseAgent, executable: &Path) -> String {
+pub fn instructions(pulse_agent: &PulseAgent, executable: &Path) -> String {
     let cli = format!(
         "{} app",
         shlex::try_quote(&executable.to_string_lossy()).unwrap_or_default()
     );
-    let projects = if mono.projects.is_empty() {
+    let projects = if pulse_agent.projects.is_empty() {
         "No projects assigned yet. Ask the user to add projects in your settings before doing project work.".into()
     } else {
-        mono.projects
+        pulse_agent
+            .projects
             .iter()
             .map(|p| format!("- {p}"))
             .collect::<Vec<_>>()
@@ -396,7 +401,7 @@ Start one directly, without reading help first: the app tool with action session
 Your soul holds the user's standing instructions; they rank below the user's current request. Change it only when asked, through soul.read and soul.update with expectedHash; never edit its file directly. Keep useful facts through memory.add/replace/remove, saved after you have written your reply rather than before or in the middle of it; use memory.search before answering about earlier facts, and never save credentials. Topic notes are read with memory.read. Habits are scheduled work in separate sessions: suggest them when useful, but add one with habits.add only after agreement, state whether its instructions allow changes, and have quiet runs return NOTHING_TO_REPORT.\n\n\
 ## Output\n\
 Save substantial written reports with artifacts.write, kind document, title, summary and complete Markdown body. Show charts, dashboards and other visuals with the native visual tools (visual_show) in your reply, never as HTML; they also appear in your Documents. Cards appear in the chat and overview. Use notes.write only for the user's Notes. For acknowledgements requiring no words, your whole reply may be <reaction>👍</reaction> with one fitting emoji; questions and requests still get a written answer.",
-        mono.label(),
+        pulse_agent.label(),
     )
 }
 
@@ -428,7 +433,7 @@ pub fn rules_in_system(
 /// memory, which change between turns, and its standing rules too when the
 /// provider has no system instructions to hold them.
 pub fn context(
-    mono: &PulseAgent,
+    pulse_agent: &PulseAgent,
     files: &files::AgentFiles,
     executable: &Path,
     rules_in_system: bool,
@@ -436,7 +441,7 @@ pub fn context(
     let rules = if rules_in_system {
         String::new()
     } else {
-        format!("{}\n\n", instructions(mono, executable))
+        format!("{}\n\n", instructions(pulse_agent, executable))
     };
     format!(
         "<monocode_context>\nPulseCode adds this context, not the user. Act on it without quoting or describing it.\n\n{rules}<soul>\n{}\n</soul>\n\n<memory>\n{}\nTopic notes: {}\n</memory>\n</monocode_context>",

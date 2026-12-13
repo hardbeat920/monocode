@@ -188,7 +188,7 @@ fn run_turn_using(
         {
             transcript.rows[start].sent_at = Some(at);
         }
-        if settings.mono.is_some()
+        if settings.pulse_agent.is_some()
             && let Some(at) = settings.pulse_agent_sent_at
         {
             transcript.rows[start].sent_at = Some(at);
@@ -440,8 +440,8 @@ fn run_turn_using(
                 .starts_with('/');
         let prompt = if raw_native_command {
             prompt
-        } else if let Some(mono) = &settings.mono {
-            let files = pulsecode_core::pulse_agent::load_files(&mono.root, &mono.mono)?;
+        } else if let Some(mono) = &settings.pulse_agent {
+            let files = pulsecode_core::pulse_agent::load_files(&mono.root, &mono.pulse_agent)?;
             let rotated = provider_id.is_some() && context.ratio().is_some_and(|r| r >= 0.8);
             if rotated {
                 provider_id = None;
@@ -449,14 +449,14 @@ fn run_turn_using(
             }
             let receipt = locked(&store)?.setting(&format!("mono-context:{}", summary.id))?;
             let rules = pulsecode_core::pulse_agent::files::content_hash(
-                &pulsecode_core::pulse_agent::instructions(&mono.mono, &mono.executable),
+                &pulsecode_core::pulse_agent::instructions(&mono.pulse_agent, &mono.executable),
             );
             let held_rules = receipt
                 .as_deref()
                 .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
                 .and_then(|r| r["rules"].as_str().map(str::to_owned));
             let added = pulsecode_core::pulse_agent::context(
-                &mono.mono,
+                &mono.pulse_agent,
                 &files,
                 &mono.executable,
                 pulsecode_core::pulse_agent::rules_in_system(
@@ -514,7 +514,7 @@ fn run_turn_using(
             prompt
         };
         let cwd = settings.worktree_cwd.as_deref().unwrap_or(&summary.cwd);
-        if settings.mono.is_none()
+        if settings.pulse_agent.is_none()
             && cwd != "~"
             && let Some(store) = pulsecode_core::checkpoint::store()
         {

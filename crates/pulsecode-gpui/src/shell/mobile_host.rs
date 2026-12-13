@@ -356,7 +356,7 @@ impl Shell {
             .map(|m| {
                 m.read(cx)
                     .roster
-                    .monos
+                    .pulse_agents
                     .iter()
                     .flat_map(|mono| mono.projects.clone())
                     .collect::<Vec<_>>()
@@ -485,7 +485,7 @@ impl Shell {
                 let manager = m.read(cx);
                 manager
                     .roster
-                    .monos
+                    .pulse_agents
                     .iter()
                     .map(|mono| {
                         let live = manager.open_chat(&mono.id).map(|chat| {
@@ -2050,7 +2050,7 @@ impl Shell {
     fn mobile_document(&mut self, request: Request, cx: &mut Context<Self>) {
         let id = string(&request.params, "documentId").unwrap_or_default();
         let listed = self.monos.as_ref().and_then(|monos| {
-            monos.read(cx).roster.monos.iter().find_map(|mono| {
+            monos.read(cx).roster.pulse_agents.iter().find_map(|mono| {
                 let document = mono.documents.iter().find(|d| d.id == id);
                 (document.is_some() || mono.desktop_document_ids.contains(&id))
                     .then(|| document.cloned())
@@ -2601,7 +2601,7 @@ mod tests {
             assert!(shell.mobile_session_command("session.resumeUsageAtReset", &params, window, cx).unwrap_err().contains("changed"));
             shell.sessions[&id].update(cx, |v, _| {
                 v.settings.usage_limit.as_mut().unwrap().resets_at = None;
-                v.settings.mono = Some(pulsecode_core::agent::PulseAgentContext { mono: Default::default(), root: "/fixture".into(), executable: "/fixture/binary".into() });
+                v.settings.pulse_agent = Some(pulsecode_core::agent::PulseAgentContext { pulse_agent: Default::default(), root: "/fixture".into(), executable: "/fixture/binary".into() });
             });
             let token = shell.sessions[&id].read(cx).mobile_usage_limit(cx)["token"].clone();
             let params = json!({"conversationId":conversation, "token":token});

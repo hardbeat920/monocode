@@ -22,11 +22,11 @@ fn identity_projects_order_and_hidden_sessions_survive_restart() {
     roster.save(&db).unwrap();
     let saved = Roster::load(&db).unwrap();
     assert_eq!(
-        saved.monos.iter().map(|m| &m.id).collect::<Vec<_>>(),
+        saved.pulse_agents.iter().map(|m| &m.id).collect::<Vec<_>>(),
         vec![&b, &other, &a]
     );
     assert_eq!(saved.hidden_sessions, vec![17]);
-    assert_ne!(saved.monos[0].mascot, saved.monos[1].mascot);
+    assert_ne!(saved.pulse_agents[0].mascot, saved.pulse_agents[1].mascot);
 }
 #[test]
 fn memory_supersedes_uniquely_redacts_and_archives_before_prompt_budget() {

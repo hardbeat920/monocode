@@ -108,7 +108,7 @@ pub struct Settings {
     #[serde(skip)]
     pub environment: std::collections::HashMap<String, String>,
     #[serde(skip)]
-    pub mono: Option<PulseAgentContext>,
+    pub pulse_agent: Option<PulseAgentContext>,
     #[serde(skip)]
     pub pulse_agent_message_id: Option<String>,
     #[serde(skip)]
@@ -158,7 +158,7 @@ pub struct ProviderSwitch {
 }
 #[derive(Clone, Debug)]
 pub struct PulseAgentContext {
-    pub mono: crate::pulse_agent::PulseAgent,
+    pub pulse_agent: crate::pulse_agent::PulseAgent,
     pub root: std::path::PathBuf,
     pub executable: std::path::PathBuf,
 }

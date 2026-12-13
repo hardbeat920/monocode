@@ -247,7 +247,7 @@ pub fn launch_settings(
     if input.get("worktreeCwd").is_some() && workspace == "worktree" {
         return Err("worktreeCwd requires workspaceMode current".into());
     }
-    settings.mono = None;
+    settings.pulse_agent = None;
     settings.pulse_agent_message_id = None;
     settings.pulse_agent_sent_at = None;
     settings.operator = false;
