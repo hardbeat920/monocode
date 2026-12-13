@@ -1,6 +1,6 @@
 # Build from source
 
-MonoCode supports macOS, Linux, and Windows. You need Node.js 20+ and a current stable Rust toolchain. Install and sign in to at least one agent CLI using [provider setup](providers.md).
+PulseCode supports macOS, Linux, and Windows. You need Node.js 20+ and a current stable Rust toolchain. Install and sign in to at least one agent CLI using [provider setup](providers.md).
 
 ## Platform prerequisites
 
@@ -74,7 +74,7 @@ The [release workflow](../.github/workflows/release.yml) packages the platform b
 
 Read [CONTRIBUTING.md](../CONTRIBUTING.md) for contribution guidelines and checks. The experimental remote host has its own [build and packaging instructions](remote-access.md#release-packaging).
 
-## Monocode Native preview
+## PulseCode Native preview
 
 The experimental GPUI app uses a separate Cargo workspace. The production
 commands above continue to build React/Tauri.
@@ -84,7 +84,7 @@ Native commands do not need npm dependencies installed.
 
 ```sh
 npm run native:dev     # launch with a separate development database
-npm run native:build   # create an optimized app using installed MonoCode data
+npm run native:build   # create an optimized app using installed PulseCode data
 npm run native:check   # run native checks
 ```
 
@@ -97,7 +97,7 @@ The build command does not launch the app. On macOS, open the result with:
 open "crates/monocode-gpui/target/release/Monocode Native.app"
 ```
 
-The release app reads and writes your installed MonoCode data. It is locally
+The release app reads and writes your installed PulseCode data. It is locally
 signed, without notarization or automatic updates. Linux/Windows GUI builds
 remain unverified.
 
