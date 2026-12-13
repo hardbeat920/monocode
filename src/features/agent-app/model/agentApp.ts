@@ -91,6 +91,15 @@ export type AppSessionPlacement = {
   besideSessionId: string;
 };
 
+export type Reminder = {
+  sessionId: string;
+  dueAt: number;
+  firedAt: number | null;
+  title: string;
+  harness: HarnessId;
+  cwd: string;
+};
+
 export type AgentAppHost = {
   start(
     launch: QuickLaunch,
@@ -186,6 +195,13 @@ export type AgentAppHost = {
   ): Promise<string>;
   /** The clock entries are dated by; tests pin it. */
   now?(): Date;
+  reminders?: {
+    list(): Promise<Reminder[]>;
+    set(sessionIds: readonly string[], dueAt: number): Promise<void>;
+    clear(sessionIds: readonly string[], expectedDueAt?: number): Promise<void>;
+  };
+  /** Asks the user before the app changes another chat's reminder. */
+  confirm?(options: { title: string; message: string }): Promise<boolean>;
 };
 
 const FIELDS = new Map<string, readonly string[]>([
@@ -245,6 +261,9 @@ const FIELDS = new Map<string, readonly string[]>([
   ["habits.run", ["id"]],
   ["habits.remove", ["id"]],
   ["chat.card", [...CARD_FIELDS]],
+  ["reminders.list", []],
+  ["reminders.set", ["sessionId", "dueAt"]],
+  ["reminders.clear", ["sessionId", "sessionIds", "expectedDueAt"]],
 ]);
 
 function fields(action: string, input: Record<string, unknown>) {
@@ -965,6 +984,83 @@ async function handleArtifacts(
   return { ...card, saved: true, attached: true };
 }
 
+async function handleReminders(
+  source: Session,
+  action: string,
+  input: Record<string, unknown>,
+  host: AgentAppHost,
+): Promise<unknown> {
+  const reminders = host.reminders;
+  if (!reminders) throw new Error("Reminders are unavailable in this window");
+
+  if (action === "reminders.list") {
+    const items = await reminders.list();
+    return {
+      reminders: [...items].sort((a, b) => a.dueAt - b.dueAt).slice(0, 200),
+    };
+  }
+
+  if (action === "reminders.set") {
+    const requested =
+      optionalString(input.sessionId, "sessionId", 256) ?? source.id;
+    if (requested !== source.id) {
+      throw new Error(
+        "A reminder can only be set on the conversation you are in; ask the user to set it in the other chat.",
+      );
+    }
+    const raw = input.dueAt;
+    const dueAt =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "string"
+          ? Date.parse(raw)
+          : Number.NaN;
+    if (!Number.isFinite(dueAt))
+      throw new Error("dueAt must be an ISO-8601 date-time");
+    const now = host.now?.().getTime() ?? Date.now();
+    if (dueAt <= now) throw new Error("Choose a reminder time in the future.");
+    await reminders.set([source.id], dueAt);
+    return { sessionId: source.id, dueAt, created: true };
+  }
+
+  if (action === "reminders.clear") {
+    const one = optionalString(input.sessionId, "sessionId", 256);
+    const many = Array.isArray(input.sessionIds)
+      ? input.sessionIds.map((id) => requiredString(id, "sessionIds", 256))
+      : undefined;
+    if ((one ? 1 : 0) + (many ? 1 : 0) !== 1) {
+      throw new Error("Pass exactly one of sessionId or sessionIds");
+    }
+    const ids = one ? [one] : many!;
+    const expected =
+      input.expectedDueAt === undefined ? undefined : input.expectedDueAt;
+    if (expected !== undefined && typeof expected !== "number") {
+      throw new Error("expectedDueAt must be a number of milliseconds");
+    }
+    const others = ids.filter((id) => id !== source.id);
+    if (others.length) {
+      if (!host.confirm)
+        throw new Error("Reminders are unavailable in this window");
+      const items = await reminders.list();
+      const lines = others.map((id) => {
+        const item = items.find((entry) => entry.sessionId === id);
+        return item
+          ? `Remove the reminder in "${item.title}" (${new Date(item.dueAt).toLocaleString()})?`
+          : `Remove the reminder in session ${id}?`;
+      });
+      const approved = await host.confirm({
+        title: "Remove reminder?",
+        message: lines.join("\n"),
+      });
+      if (!approved) throw new Error("The user declined to remove that reminder.");
+    }
+    await reminders.clear(ids, expected);
+    return { cleared: ids.length };
+  }
+
+  throw new Error(`Unknown reminder action: ${action}`);
+}
+
 export async function handleAgentApp(
   source: Session,
   requestId: string,
@@ -981,6 +1077,8 @@ export async function handleAgentApp(
     return handleMemory(source, action, input, host);
   if (action.startsWith("habits."))
     return handleHabits(source, action, input, host);
+  if (action.startsWith("reminders."))
+    return handleReminders(source, action, input, host);
   if (action === "chat.card") {
     if (
       !host.postCard ||
