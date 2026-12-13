@@ -288,7 +288,7 @@ Actions:
   pulses.spawn   {"role":"frontend","title":"UI","cwd":".","prompt":"...",
                   "harness":"claude","workspaceMode":"worktree",
                   "budget":{"maxTurns":24,"timeoutSecs":900,"maxTokens":500000}}
-                  Spawn an autonomous child Pulse in monocode-daemon (survives
+                  Spawn an autonomous child Pulse in PulseCode's daemon (survives
                   GUI closes; supports isolated git worktree + port lease).
   pulses.list    {"parentId":"...","status":"working|idle|blocked","includeCompleted":false}
   pulses.get     {"pulseId":"..."}
@@ -332,14 +332,14 @@ fn quoted(value: &str) -> String {
 pub fn help() -> String {
     let exe = std::env::current_exe()
         .map(|path| quoted(&path.to_string_lossy()))
-        .unwrap_or_else(|_| "monocode".into());
+        .unwrap_or_else(|_| "PulseCode".into());
     USAGE.replace("{exe}", &exe)
 }
 
 pub fn app_help() -> String {
     let exe = std::env::current_exe()
         .map(|path| quoted(&path.to_string_lossy()))
-        .unwrap_or_else(|_| "monocode".into());
+        .unwrap_or_else(|_| "PulseCode".into());
     APP_USAGE.replace("{exe}", &exe)
 }
 
@@ -737,6 +737,17 @@ mod tests {
         assert!(call(&["get", "--json", "{taskId}"])
             .unwrap_err()
             .contains("Invalid JSON"));
+    }
+    #[test]
+    fn help_has_no_legacy_product_words() {
+        // The rendered text also leads with this build's own executable path,
+        // which names the environment rather than the product; check the copy.
+        for text in [USAGE, APP_USAGE] {
+            assert!(!text.contains("Mono"), "{text}");
+            assert!(!text.contains("monocode"), "{text}");
+            assert!(text.contains("PulseCode"));
+            assert!(text.contains("Pulse"));
+        }
     }
     #[test]
     fn help_names_every_action_and_the_real_executable() {
