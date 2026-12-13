@@ -633,7 +633,7 @@ fn finish_removal(
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     if restore.is_empty() {
-        let _ = monocode_daemon::pulse_store::release_worktree_lease(conn, path);
+        let _ = pulsecode_daemon::pulse_store::release_worktree_lease(conn, path);
     }
     Ok(())
 }

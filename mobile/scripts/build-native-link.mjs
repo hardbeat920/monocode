@@ -33,7 +33,7 @@ const build = (target, env = {}) => {
       "--locked",
       "--release",
       "-p",
-      "monocode-mobile-link",
+      "pulsecode-mobile-link",
       "--target",
       target,
     ],
@@ -86,7 +86,7 @@ if (platform === "ios") {
   };
   const device = framework("device", false);
   copyFileSync(
-    join(root, "target", targets[0], "release/libmonocode_mobile_link.a"),
+    join(root, "target", targets[0], "release/libpulsecode_mobile_link.a"),
     join(device, "MonocodeLinkCore"),
   );
   const frameworks = ["-framework", device];
@@ -98,7 +98,7 @@ if (platform === "ios") {
       ...targets
         .slice(1)
         .map((target) =>
-          join(root, "target", target, "release/libmonocode_mobile_link.a"),
+          join(root, "target", target, "release/libpulsecode_mobile_link.a"),
         ),
       "-output",
       join(simulator, "MonocodeLinkCore"),
@@ -146,7 +146,7 @@ if (platform === "ios") {
     );
     mkdirSync(destination, { recursive: true });
     copyFileSync(
-      join(cargoTarget, target, "release/libmonocode_mobile_link.so"),
+      join(cargoTarget, target, "release/libpulsecode_mobile_link.so"),
       join(destination, "libmonocode_mobile_link.so"),
     );
   }

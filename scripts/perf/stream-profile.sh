@@ -1,7 +1,7 @@
 #!/bin/sh
 # Profile Monocode while a replayed reply streams.
 #
-#   scripts/perf/stream-profile.sh [path/to/monocode-gpui] [seconds]
+#   scripts/perf/stream-profile.sh [path/to/pulsecode-gpui] [seconds]
 #
 # Starts a separate Monocode window on throwaway data, with `claude` replaced
 # by scripts/perf/fake-claude-stream.py. Send any message in a Claude chat in
@@ -11,7 +11,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-app=${1:-"/Applications/Monocode Native.app/Contents/MacOS/monocode-gpui"}
+app=${1:-"/Applications/Monocode Native.app/Contents/MacOS/pulsecode-gpui"}
 seconds=${2:-30}
 profiler=${MONOCODE_PROFILER:-"$HOME/code/mono-perf-chip/dist/Monocode Performance.app/Contents/MacOS/MonocodePerformance"}
 replay="$here/fake-claude-stream.py"

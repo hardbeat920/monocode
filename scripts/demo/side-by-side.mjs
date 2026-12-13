@@ -12,7 +12,7 @@
  *   node scripts/demo/side-by-side.mjs --dry-run          # plan, run nothing
  *
  * Harness commands mirror the ones PulseCode uses for the same CLIs
- * (`crates/monocode-core/src/provider.rs`): non-interactive, auto-approved,
+ * (`crates/pulsecode-core/src/provider.rs`): non-interactive, auto-approved,
  * scoped to the worktree the run gives them.
  */
 import { spawn } from "node:child_process";

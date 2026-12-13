@@ -33,7 +33,7 @@ test("Finder launches use development data for dev bundles and installed data fo
     await t.test(`${profile}: ${override ?? "default"}`, async () => {
       const output = join(target, profile);
       await mkdir(output, { recursive: true });
-      const executable = join(output, "monocode-gpui");
+      const executable = join(output, "pulsecode-gpui");
       await writeFile(executable, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
       await chmod(executable, 0o755);
       const args = ["scripts/bundle-native-macos.sh", profile, target, "0.16.0"];
@@ -52,9 +52,9 @@ test("Finder launches use development data for dev bundles and installed data fo
       }
       assert.ok(plist.includes(`<key>MonocodeDataMode</key><string>${mode}</string>`));
       // macOS rejects menu bar items from a process that exec'd after launch.
-      assert.ok(plist.includes("<key>CFBundleExecutable</key><string>monocode-gpui</string>"));
+      assert.ok(plist.includes("<key>CFBundleExecutable</key><string>pulsecode-gpui</string>"));
       await assert.rejects(access(join(bundle, "MacOS/monocode-launcher")));
-      const launched = spawnSync(join(bundle, "MacOS/monocode-gpui"), ["--cwd", "a project with spaces"], {
+      const launched = spawnSync(join(bundle, "MacOS/pulsecode-gpui"), ["--cwd", "a project with spaces"], {
         encoding: "utf8",
       });
       assert.ifError(launched.error);

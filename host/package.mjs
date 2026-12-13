@@ -108,7 +108,7 @@ for (const target of targets) {
       `${stem}/bin/node`,
       `${stem}/LICENSE`,
     ]);
-  await copyFile("build/host/monocode-host.mjs", join(folder, "host.mjs"));
+  await copyFile("build/host/pulsecode-host.mjs", join(folder, "host.mjs"));
   await copyFile("host/provider-guard.mjs", join(folder, "provider-guard.mjs"));
   await copyFile("LICENSE", join(folder, "MONOCODE-LICENSE"));
   await writeFile(

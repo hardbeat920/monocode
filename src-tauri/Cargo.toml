@@ -1,5 +1,5 @@
 [package]
-name = "monocode"
+name = "pulsecode"
 version.workspace = true
 edition.workspace = true
 description = "PulseCode — one UI for every agent harness"
@@ -8,16 +8,16 @@ homepage = "https://pulsecode-one.vercel.app"
 license.workspace = true
 
 [lib]
-name = "monocode_lib"
+name = "pulsecode_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-monocode-mobile-link = { path = "../crates/mobile-link" }
-monocode-core = { path = "../crates/monocode-core" }
-monocode-daemon = { path = "../crates/monocode-daemon" }
+pulsecode-mobile-link = { path = "../crates/mobile-link" }
+pulsecode-core = { path = "../crates/pulsecode-core" }
+pulsecode-daemon = { path = "../crates/pulsecode-daemon" }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 tokio = { version = "1", features = ["sync", "time"] }
 if-addrs = "0.15"

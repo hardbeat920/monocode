@@ -15,7 +15,7 @@ agent, no network, the same text at the same pace every run.
 
 ```sh
 scripts/perf/stream-profile.sh                                   # the installed app
-scripts/perf/stream-profile.sh target/release/monocode-gpui 30   # a local build
+scripts/perf/stream-profile.sh target/release/pulsecode-gpui 30   # a local build
 ```
 
 - `frame-run.sh [binary] [seconds]` does the same hands-off:
@@ -25,8 +25,8 @@ scripts/perf/stream-profile.sh target/release/monocode-gpui 30   # a local build
   over the same window.
 
 ```sh
-scripts/perf/frame-run.sh crates/monocode-gpui/target/release/monocode-gpui 20
-PROFILE=1 scripts/perf/frame-run.sh crates/monocode-gpui/target/release/monocode-gpui 15
+scripts/perf/frame-run.sh crates/pulsecode-gpui/target/release/pulsecode-gpui 20
+PROFILE=1 scripts/perf/frame-run.sh crates/pulsecode-gpui/target/release/pulsecode-gpui 15
 ```
 
 A frame log line reads:

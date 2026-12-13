@@ -123,9 +123,9 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --exclude monocode-gpui --all-targets -- -D warnings
-      - run: cargo check --workspace --exclude monocode-gpui
-      - run: cargo test --workspace --exclude monocode-gpui
+      - run: cargo clippy --workspace --exclude pulsecode-gpui --all-targets -- -D warnings
+      - run: cargo check --workspace --exclude pulsecode-gpui
+      - run: cargo test --workspace --exclude pulsecode-gpui
 
   appimage:
     name: AppImage host libraries
@@ -249,7 +249,7 @@ jobs:
           done
           dnf install -y "${bundle[0]}"
           rpm -q "$(rpm -qp --queryformat '%{NAME}' "${bundle[0]}")"
-          command -v monocode
+          command -v pulsecode
 
       - name: Upload rpm for the clean install check
         # Ship and test the EL 10 build. Fedora 43's glibc is newer, so a
@@ -301,12 +301,12 @@ jobs:
             rpm -q "$dep" >/dev/null || { echo "dnf did not install $dep" >&2; exit 1; }
           done
           rpm -q "$(rpm -qp --queryformat '%{NAME}' "${bundle[0]}")"
-          test -x /usr/bin/monocode
+          test -x /usr/bin/pulsecode
           # ldd -r can exit non-zero on GTK/WebKit plugin symbols; fail only
           # when a library or GLIBC version is actually missing.
-          loader_output="$(ldd -r /usr/bin/monocode 2>&1 || true)"
+          loader_output="$(ldd -r /usr/bin/pulsecode 2>&1 || true)"
           printf '%s\n' "$loader_output"
           if grep -q 'not found' <<<"$loader_output"; then
-            echo "monocode cannot load on EL 10" >&2
+            echo "pulsecode cannot load on EL 10" >&2
             exit 1
           fi

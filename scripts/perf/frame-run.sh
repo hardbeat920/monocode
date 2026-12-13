@@ -1,7 +1,7 @@
 #!/bin/sh
 # Measure frames and main-thread CPU while a replayed reply streams, hands-off.
 #
-#   scripts/perf/frame-run.sh [path/to/monocode-gpui] [seconds]
+#   scripts/perf/frame-run.sh [path/to/pulsecode-gpui] [seconds]
 #   MODE=scroll scripts/perf/frame-run.sh ...   # scroll a finished reply instead
 #
 # Like stream-profile.sh, but nobody has to click: MONOCODE_PERF_PROMPT makes
@@ -11,7 +11,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-app=${1:-"/Applications/Monocode Native.app/Contents/MacOS/monocode-gpui"}
+app=${1:-"/Applications/Monocode Native.app/Contents/MacOS/pulsecode-gpui"}
 seconds=${2:-20}
 replay="$here/fake-claude-stream.py"
 

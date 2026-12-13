@@ -138,7 +138,7 @@ jobs:
         working-directory: mobile
         run: npm ci
 
-      - name: Build native monocode-mobile-link JNI libs
+      - name: Build native pulsecode-mobile-link JNI libs
         working-directory: mobile
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018

@@ -367,7 +367,7 @@ fn spawn_unix(
     if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
         if let Ok(conn) = store.lock_conn() {
             if let Ok(Some(lease)) =
-                monocode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
+                pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
             {
                 for (key, value) in lease.env {
                     cmd.env(key, value);
@@ -513,7 +513,7 @@ fn spawn_windows(
     if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
         if let Ok(conn) = store.lock_conn() {
             if let Ok(Some(lease)) =
-                monocode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
+                pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
             {
                 for (key, value) in lease.env {
                     cmd.env(key, value);

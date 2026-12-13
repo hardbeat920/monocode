@@ -518,7 +518,7 @@ fn send_via_daemon(
         )));
     };
     let payload = enrich_daemon_input(action, input);
-    monocode_daemon::ctl::call_blocking(method, &payload, request_id, Duration::from_secs(40))
+    pulsecode_daemon::ctl::call_blocking(method, &payload, request_id, Duration::from_secs(40))
         .map_err(unsent)
 }
 

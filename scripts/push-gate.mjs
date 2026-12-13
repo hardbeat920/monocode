@@ -30,10 +30,10 @@ export function collectVersions(root = ROOT) {
   add("src-tauri/tauri.conf.json", json("src-tauri/tauri.conf.json").version);
   const cargoLock = read(root, "Cargo.lock");
   for (const crateName of [
-    "monocode",
-    "monocode-core",
-    "monocode-daemon",
-    "monocode-gpui",
+    "pulsecode",
+    "pulsecode-core",
+    "pulsecode-daemon",
+    "pulsecode-gpui",
   ]) {
     add(
       `Cargo.lock (${crateName})`,

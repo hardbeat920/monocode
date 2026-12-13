@@ -1,5 +1,5 @@
 {
-  "name": "monocode-mobile",
+  "name": "pulsecode-mobile",
   "main": "expo-router/entry",
   "version": "0.1.9",
   "dependencies": {

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/mobile-link", "crates/monocode-core", "crates/monocode-daemon", "crates/monocode-gpui"]
+members = ["src-tauri", "crates/mobile-link", "crates/pulsecode-core", "crates/pulsecode-daemon", "crates/pulsecode-gpui"]
 exclude = ["vendor/portable-pty", "vendor/gpui-pre", "vendor/gpui-pre-apple", "vendor/gpui-pre-linux", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows"]
 
 [workspace.package]
@@ -32,5 +32,5 @@ incremental = false
 [profile.native-dev.package."*"]
 opt-level = 1
 
-[profile.native-dev.package.monocode-gpui]
+[profile.native-dev.package.pulsecode-gpui]
 opt-level = 1

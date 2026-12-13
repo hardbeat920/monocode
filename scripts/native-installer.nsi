@@ -42,7 +42,7 @@ Function ${PREFIX}NativeShortcutMatches
   StrCmp $1 0 0 release_link
   System::Call '$2->3(w .r4, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r1'
   StrCmp $1 0 0 release_link
-  StrCmp $4 "$INSTDIR\monocode-gpui.exe" 0 release_link
+  StrCmp $4 "$INSTDIR\pulsecode-gpui.exe" 0 release_link
   System::Call '$2->10(w .r4, i ${NSIS_MAX_STRLEN}) i .r1'
   StrCmp $1 0 0 release_link
   StrCmp $4 "" 0 release_link
@@ -72,7 +72,7 @@ FunctionEnd
   ${Else}
     StrCpy $5 0
     ClearErrors
-    CreateShortcut "$0" "$INSTDIR\monocode-gpui.exe"
+    CreateShortcut "$0" "$INSTDIR\pulsecode-gpui.exe"
     ${IfNot} ${Errors}
       StrCpy $5 1
     ${EndIf}
@@ -97,18 +97,18 @@ FunctionEnd
 Section "${NATIVE_DISPLAY_NAME}"
   SetOutPath "$INSTDIR"
   ClearErrors
-  File /oname=monocode-gpui.next.exe "@STAGE@\monocode-gpui.exe"
+  File /oname=pulsecode-gpui.next.exe "@STAGE@\pulsecode-gpui.exe"
   IfErrors install_failed
   StrCpy $HadPrevious 0
-  IfFileExists "$INSTDIR\monocode-gpui.exe" 0 replace_binary
-  Delete "$INSTDIR\monocode-gpui.previous.exe"
+  IfFileExists "$INSTDIR\pulsecode-gpui.exe" 0 replace_binary
+  Delete "$INSTDIR\pulsecode-gpui.previous.exe"
   ClearErrors
-  Rename "$INSTDIR\monocode-gpui.exe" "$INSTDIR\monocode-gpui.previous.exe"
+  Rename "$INSTDIR\pulsecode-gpui.exe" "$INSTDIR\pulsecode-gpui.previous.exe"
   IfErrors install_failed
   StrCpy $HadPrevious 1
   replace_binary:
   ClearErrors
-  Rename "$INSTDIR\monocode-gpui.next.exe" "$INSTDIR\monocode-gpui.exe"
+  Rename "$INSTDIR\pulsecode-gpui.next.exe" "$INSTDIR\pulsecode-gpui.exe"
   IfErrors rollback_binary
   File "@STAGE@\native-install.json"
   File /r "@STAGE@\licenses"
@@ -119,26 +119,26 @@ Section "${NATIVE_DISPLAY_NAME}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MonocodeNative" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   !insertmacro InstallNativeShortcut "$SMPROGRAMS"
   !insertmacro InstallNativeShortcut "$DESKTOP"
-  Delete "$INSTDIR\monocode-gpui.previous.exe"
+  Delete "$INSTDIR\pulsecode-gpui.previous.exe"
   Goto install_done
   rollback_binary:
   StrCmp $HadPrevious 1 0 install_failed
-  Rename "$INSTDIR\monocode-gpui.previous.exe" "$INSTDIR\monocode-gpui.exe"
+  Rename "$INSTDIR\pulsecode-gpui.previous.exe" "$INSTDIR\pulsecode-gpui.exe"
   install_failed:
-  Delete "$INSTDIR\monocode-gpui.next.exe"
+  Delete "$INSTDIR\pulsecode-gpui.next.exe"
   MessageBox MB_ICONSTOP "${NATIVE_DISPLAY_NAME} could not be updated. The previous executable was retained. Close other ${NATIVE_DISPLAY_NAME} processes and try again."
   Abort
   install_done:
 SectionEnd
 Function .onInstFailed
   StrCmp $UpdatePID "" failed_done
-  IfFileExists "$INSTDIR\monocode-gpui.exe" 0 failed_done
-  Exec '"$INSTDIR\monocode-gpui.exe"'
+  IfFileExists "$INSTDIR\pulsecode-gpui.exe" 0 failed_done
+  Exec '"$INSTDIR\pulsecode-gpui.exe"'
   failed_done:
 FunctionEnd
 Function .onInstSuccess
   StrCmp $UpdatePID "" done
-  Exec '"$INSTDIR\monocode-gpui.exe"'
+  Exec '"$INSTDIR\pulsecode-gpui.exe"'
   done:
 FunctionEnd
 Section "Uninstall"
@@ -146,7 +146,7 @@ Section "Uninstall"
   !insertmacro DeleteNativeShortcut "un." "$DESKTOP\${NATIVE_DISPLAY_NAME}.lnk"
   !insertmacro DeleteNativeShortcut "un." "$SMPROGRAMS\Monocode Native.lnk"
   !insertmacro DeleteNativeShortcut "un." "$DESKTOP\Monocode Native.lnk"
-  Delete "$INSTDIR\monocode-gpui.exe"
+  Delete "$INSTDIR\pulsecode-gpui.exe"
   Delete "$INSTDIR\native-install.json"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\licenses"

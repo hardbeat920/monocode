@@ -71,13 +71,13 @@ export function applyVersion(version, root = DEFAULT_ROOT) {
   replaceFirst(
     root,
     "package-lock.json",
-    /^(\{\r?\n\s*"name": "monocode-desktop",\r?\n\s*"version": ")[^"]+(")/,
+    /^(\{\r?\n\s*"name": "pulsecode-desktop",\r?\n\s*"version": ")[^"]+(")/,
     `$1${version}$2`,
   );
   replaceFirst(
     root,
     "package-lock.json",
-    /("packages": \{\r?\n\s*"": \{\r?\n\s*"name": "monocode-desktop",\r?\n\s*"version": ")[^"]+(")/,
+    /("packages": \{\r?\n\s*"": \{\r?\n\s*"name": "pulsecode-desktop",\r?\n\s*"version": ")[^"]+(")/,
     `$1${version}$2`,
   );
   replaceFirst(root, "Cargo.toml", /^(version = ")[^"]+(")/m, `$1${version}$2`);
@@ -88,10 +88,10 @@ export function applyVersion(version, root = DEFAULT_ROOT) {
     `$1${version}$2`,
   );
   for (const crateName of [
-    "monocode",
-    "monocode-core",
-    "monocode-daemon",
-    "monocode-gpui",
+    "pulsecode",
+    "pulsecode-core",
+    "pulsecode-daemon",
+    "pulsecode-gpui",
   ]) {
     replaceFirst(
       root,
@@ -104,13 +104,13 @@ export function applyVersion(version, root = DEFAULT_ROOT) {
   replaceFirst(
     root,
     "mobile/package-lock.json",
-    /^(\{\r?\n\s*"name": "monocode-mobile",\r?\n\s*"version": ")[^"]+(")/,
+    /^(\{\r?\n\s*"name": "pulsecode-mobile",\r?\n\s*"version": ")[^"]+(")/,
     `$1${version}$2`,
   );
   replaceFirst(
     root,
     "mobile/package-lock.json",
-    /("packages": \{\r?\n\s*"": \{\r?\n\s*"name": "monocode-mobile",\r?\n\s*"version": ")[^"]+(")/,
+    /("packages": \{\r?\n\s*"": \{\r?\n\s*"name": "pulsecode-mobile",\r?\n\s*"version": ")[^"]+(")/,
     `$1${version}$2`,
   );
 

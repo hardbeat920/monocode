@@ -1,7 +1,7 @@
 //! A paired phone controls the workspace through its owning app window.
 //! No arbitrary Tauri commands or direct session database writes are exposed.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use monocode_mobile_link::{now, Address, Gate, Identity, PORT, VERSION};
+use pulsecode_mobile_link::{now, Address, Gate, Identity, PORT, VERSION};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -62,7 +62,7 @@ struct Pending {
 struct Watcher {
     window: String,
     peer: String,
-    sink: monocode_mobile_link::WatchSink,
+    sink: pulsecode_mobile_link::WatchSink,
 }
 struct Inner {
     watches: HashMap<String, Watcher>,
@@ -237,9 +237,9 @@ async fn relay_connected(app: &AppHandle, host: &MobileHost) -> bool {
     let Some((ws_url, token)) = crate::daemon::active_credentials(app) else {
         return false;
     };
-    let endpoint = monocode_daemon::ctl::DaemonEndpoint { ws_url, token };
+    let endpoint = pulsecode_daemon::ctl::DaemonEndpoint { ws_url, token };
     let request_id = uuid::Uuid::new_v4().to_string();
-    let Ok(reply) = monocode_daemon::ctl::call_async(
+    let Ok(reply) = pulsecode_daemon::ctl::call_async(
         &endpoint,
         "relay.status",
         &json!({}),
@@ -421,13 +421,13 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
             inner.relay_room_id.take(),
         )
     };
-    let endpoint = monocode_daemon::ctl::DaemonEndpoint {
+    let endpoint = pulsecode_daemon::ctl::DaemonEndpoint {
         ws_url: ws_url.clone(),
         token: token.clone(),
     };
     let web_toggle_req_id = uuid::Uuid::new_v4().to_string();
     let web_toggle_params = json!({ "enabled": web_companion_enabled });
-    let _ = monocode_daemon::ctl::call_async(
+    let _ = pulsecode_daemon::ctl::call_async(
         &endpoint,
         "companion.setWebEnabled",
         &web_toggle_params,
@@ -438,7 +438,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
     if let Some(room_id) = prev_room {
         let req_id = uuid::Uuid::new_v4().to_string();
         let params = json!({ "roomId": room_id });
-        let _ = monocode_daemon::ctl::call_async(
+        let _ = pulsecode_daemon::ctl::call_async(
             &endpoint,
             "relay.disconnect",
             &params,
@@ -472,7 +472,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
     let ws_for_bridge = ws_url.clone();
     let token_for_bridge = token.clone();
     tauri::async_runtime::spawn(async move {
-        monocode_daemon::companion_router::run_gui_companion_bridge(
+        pulsecode_daemon::companion_router::run_gui_companion_bridge(
             ws_for_bridge,
             token_for_bridge,
             "main".to_string(),
@@ -497,7 +497,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
 
     let info_req_id = uuid::Uuid::new_v4().to_string();
     let empty_params = json!({});
-    if let Ok(info) = monocode_daemon::ctl::call_async(
+    if let Ok(info) = pulsecode_daemon::ctl::call_async(
         &endpoint,
         "companion.webInfo",
         &empty_params,
@@ -520,7 +520,7 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
     if relay_enabled && !relay_url.trim().is_empty() {
         let connect_req_id = uuid::Uuid::new_v4().to_string();
         let connect_params = json!({ "relayUrl": relay_url });
-        let res = monocode_daemon::ctl::call_async(
+        let res = pulsecode_daemon::ctl::call_async(
             &endpoint,
             "relay.connect",
             &connect_params,
@@ -558,7 +558,7 @@ async fn start(app: &AppHandle, host: &MobileHost) -> Result<(), String> {
     if inner.endpoint.is_some() {
         return Ok(());
     }
-    let endpoint = monocode_mobile_link::server_endpoint(
+    let endpoint = pulsecode_mobile_link::server_endpoint(
         &identity,
         host.gate.clone(),
         format!("[::]:{PORT}").parse().unwrap(),
@@ -569,7 +569,7 @@ async fn start(app: &AppHandle, host: &MobileHost) -> Result<(), String> {
     let watching = host.clone();
     let app = app.clone();
     let watch_app = app.clone();
-    tauri::async_runtime::spawn(monocode_mobile_link::serve(
+    tauri::async_runtime::spawn(pulsecode_mobile_link::serve(
         endpoint,
         host.gate.clone(),
         move |peer, request| {
@@ -798,7 +798,7 @@ fn watch(
     host: &MobileHost,
     peer: &str,
     request: Value,
-    sink: monocode_mobile_link::WatchSink,
+    sink: pulsecode_mobile_link::WatchSink,
 ) -> Result<(), String> {
     if request["version"] != VERSION {
         return Err("Update PulseCode on both devices".into());
@@ -1052,7 +1052,7 @@ fn enroll(
         .as_str()
         .ok_or("Missing device identity")?;
     let proof = params["proof"].as_str().ok_or("Missing device proof")?;
-    let fingerprint = monocode_mobile_link::verify_proof(certificate, peer, proof)?;
+    let fingerprint = pulsecode_mobile_link::verify_proof(certificate, peer, proof)?;
     let name = params["name"]
         .as_str()
         .unwrap_or("Phone")

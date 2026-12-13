@@ -986,7 +986,7 @@ pub fn harness_spawn(
         terminate(prev.pid);
     }
 
-    let mut cmd = monocode_core::process::command_for_binary(Path::new(&command));
+    let mut cmd = pulsecode_core::process::command_for_binary(Path::new(&command));
     cmd.args(&devin_config)
         .args(&args)
         .current_dir(&workdir)
@@ -1021,7 +1021,7 @@ pub fn harness_spawn(
     if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
         if let Ok(conn) = store.lock_conn() {
             if let Ok(Some(lease)) =
-                monocode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
+                pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
             {
                 for (key, value) in lease.env {
                     cmd.env(key, value);
@@ -1596,7 +1596,7 @@ pub(crate) fn exec_output(
     cwd: Option<&str>,
     timeout: Duration,
 ) -> Result<std::process::Output, String> {
-    let mut cmd = monocode_core::process::command_for_binary(Path::new(command));
+    let mut cmd = pulsecode_core::process::command_for_binary(Path::new(command));
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2808,7 +2808,7 @@ fn file_mentions_pi_coding_agent(path: &Path) -> bool {
 }
 
 fn help_output_for_args(path: &Path, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut cmd = monocode_core::process::command_for_binary(path);
+    let mut cmd = pulsecode_core::process::command_for_binary(path);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2904,7 +2904,7 @@ fn file_mentions_fx_agent(path: &Path) -> bool {
 }
 
 fn fx_help_mentions_acp(path: &Path) -> bool {
-    let mut cmd = monocode_core::process::command_for_binary(path);
+    let mut cmd = pulsecode_core::process::command_for_binary(path);
     cmd.arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2967,7 +2967,7 @@ fn file_mentions_grok_agent(path: &Path) -> bool {
 }
 
 fn grok_help_mentions_agent(path: &Path) -> bool {
-    let mut cmd = monocode_core::process::command_for_binary(path);
+    let mut cmd = pulsecode_core::process::command_for_binary(path);
     cmd.arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -3012,7 +3012,7 @@ fn is_cursor_agent(path: &Path) -> bool {
     if binary_name_eq(path, "agent") {
         // One hop only: canonicalize() can walk into another .app and trip
         // macOS "data from other apps" TCC. Windows ships a regular `.cmd`.
-        return monocode_core::process::shim_references(path, "cursor-agent");
+        return pulsecode_core::process::shim_references(path, "cursor-agent");
     }
     false
 }

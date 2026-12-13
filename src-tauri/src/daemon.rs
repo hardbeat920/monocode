@@ -1,9 +1,9 @@
 //! Dual-lifetime launcher and status bridge for `monocode-daemon`, plus SSH remote daemon attachment.
-use monocode_daemon::remote::path_map::{
+use pulsecode_daemon::remote::path_map::{
     resolve_mapped_path, PathMapDirection, WorkspacePathMapping,
 };
-use monocode_daemon::remote::{validate_target, SshTarget, SshTunnel as Tunnel};
-use monocode_daemon::{
+use pulsecode_daemon::remote::{validate_target, SshTarget, SshTunnel as Tunnel};
+use pulsecode_daemon::{
     read_live_daemon_lock, remove_daemon_lock, start_daemon, write_daemon_lock, DaemonConfig,
     DaemonLockInfo, DaemonState, RunningDaemon,
 };

@@ -84,22 +84,22 @@ async function notices(directory) {
     "NOTICE",
     "docs/native/LICENSE-GPUI-APACHE",
     "docs/native/LICENSE-MERMAID-MIT",
-    "crates/monocode-gpui/assets/hugeicons.LICENSE",
-    "crates/monocode-gpui/assets/dark-plus.LICENSE",
-    "crates/monocode-gpui/assets/native-editor.LICENSE.txt",
+    "crates/pulsecode-gpui/assets/hugeicons.LICENSE",
+    "crates/pulsecode-gpui/assets/dark-plus.LICENSE",
+    "crates/pulsecode-gpui/assets/native-editor.LICENSE.txt",
   ]) {
     await cp(join(root, file), join(directory, file.split("/").at(-1)));
   }
   await cp(
-    join(root, "crates/monocode-gpui/assets/material/LICENSE"),
+    join(root, "crates/pulsecode-gpui/assets/material/LICENSE"),
     join(directory, "material-icons.LICENSE"),
   );
 }
 async function linuxTree(directory, binary, kind) {
   const app = join(directory, "usr/lib/monocode-native");
   await mkdir(app, { recursive: true });
-  await cp(binary, join(app, "monocode-gpui"));
-  await chmod(join(app, "monocode-gpui"), 0o755);
+  await cp(binary, join(app, "pulsecode-gpui"));
+  await chmod(join(app, "pulsecode-gpui"), 0o755);
   await writeFile(
     join(app, "native-install.json"),
     JSON.stringify({ app_id: "dev.usemono.gpui", kind }),
@@ -108,7 +108,7 @@ async function linuxTree(directory, binary, kind) {
   await mkdir(join(directory, "usr/bin"), { recursive: true });
   await writeFile(
     join(directory, "usr/bin/monocode-native"),
-    '#!/bin/sh\nexec /usr/lib/monocode-native/monocode-gpui "$@"\n',
+    '#!/bin/sh\nexec /usr/lib/monocode-native/pulsecode-gpui "$@"\n',
     { mode: 0o755 },
   );
   await mkdir(join(directory, "usr/share/applications"), { recursive: true });
@@ -272,7 +272,7 @@ export async function packageNative({
     const { desktop } = await linuxTree(appDir, binary, "appimage");
     await writeFile(
       join(appDir, "monocode-native.desktop"),
-      desktop.replace("Exec=monocode-native %F", "Exec=monocode-gpui %F"),
+      desktop.replace("Exec=monocode-native %F", "Exec=pulsecode-gpui %F"),
     );
     await cp(
       join(root, "public/monocode.png"),
@@ -280,7 +280,7 @@ export async function packageNative({
     );
     await writeFile(
       join(appDir, "AppRun"),
-      '#!/bin/sh\nexec "$APPDIR/usr/lib/monocode-native/monocode-gpui" "$@"\n',
+      '#!/bin/sh\nexec "$APPDIR/usr/lib/monocode-native/pulsecode-gpui" "$@"\n',
       { mode: 0o755 },
     );
     run(
@@ -329,7 +329,7 @@ export async function packageNative({
   } else if (kind === "windows") {
     const stage = join(work, "windows");
     await mkdir(stage);
-    await cp(binary, join(stage, "monocode-gpui.exe"));
+    await cp(binary, join(stage, "pulsecode-gpui.exe"));
     await writeFile(
       join(stage, "native-install.json"),
       JSON.stringify({ app_id: "dev.usemono.gpui", kind: "nsis" }),

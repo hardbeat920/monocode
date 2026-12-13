@@ -76,8 +76,8 @@ head -c "$offset" "$appimage" > "$work/runtime"
 (cd "$work" && APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --appimage-extract >/dev/null)
 appdir="$work/squashfs-root"
 
-if [[ ! -x "$appdir/usr/bin/monocode" ]]; then
-  echo "Unexpected AppImage layout: usr/bin/monocode is missing" >&2
+if [[ ! -x "$appdir/usr/bin/pulsecode" ]]; then
+  echo "Unexpected AppImage layout: usr/bin/pulsecode is missing" >&2
   exit 1
 fi
 
@@ -114,7 +114,7 @@ MonoCode needs WebKitGTK 4.1 on the host. If startup fails, install it:
 EOF
 fi
 
-exec "$HERE/usr/bin/monocode" "$@"
+exec "$HERE/usr/bin/pulsecode" "$@"
 APPRUN
 chmod +x "$appdir/AppRun"
 

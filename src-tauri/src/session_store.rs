@@ -1014,7 +1014,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     ensure_board_state_table(conn)?;
     ensure_orchestration_history(conn)?;
     crate::mono_transcript::ensure_tables(conn)?;
-    monocode_daemon::pulse_store::ensure_pulse_tables(conn)?;
+    pulsecode_daemon::pulse_store::ensure_pulse_tables(conn)?;
     Ok(())
 }
 
