@@ -291,6 +291,8 @@ Change, with no identifier/path/schema moves:
    `src/features/agent-app/model/appAccessContext.ts` with a test (no source-text test).
 2. `crates/monocode-core/src/mono/bridge.rs`: `MCP_SERVER = "pulsecode_app"`, `CLAUDE_ALLOWED_TOOLS = "mcp__pulsecode_app"` and
    their tests. This is agent-visible tool naming; generated per process, so no user config migration.
+   The visual MCP identity follows the same rule: `monocode_visual`/`mcp__monocode_visual` → `pulsecode_visual`,
+   keeping legacy parsing for saved tool calls, and `mono.rs`'s "a persistent Mono" prompt copy → "a persistent Pulse".
 3. `control_cli.rs` help: remaining "Mono"/"mono" copy → "Pulse"/"PulseCode"; fix "Pulse's" possessives.
 4. `agentApp.ts` and agent-app error strings: "Only a Pulse...", "Pulse chats", etc. — no internal changes.
 5. UI copy audit: every user-facing string containing `Mono` (JSX text, `aria-label`, `title`, dialog/notification text,
@@ -299,9 +301,9 @@ Change, with no identifier/path/schema moves:
    Historical design docs may keep the old word when quoting the past; product descriptions must not.
 7. Tests that assert old copy are updated in the same commit.
 
-Acceptance: `rg -i "monocde" src src-tauri crates scripts mobile website README.md` stays empty; user-facing
-extraction shows no "Mono" (comments/identifiers
-excluded); `npm run check:web` and `cargo check --workspace` pass.
+Acceptance: `rg -i "monocde" src src-tauri crates scripts mobile website README.md` stays empty; the quoted/JSX
+extraction shows no product "Mono" (comments, identifiers, font names and the legacy `App: Toggle Mono` alias excluded);
+`npm run check:web` and `cargo check --workspace` pass.
 
 ### 7.3 Phase 3 — internal rename
 
@@ -378,7 +380,7 @@ excluded); `npm run check:web` and `cargo check --workspace` pass.
 
 | Phase | Commands |
 |---|---|
-| 1 | `npm run check:web`; `cargo check --workspace`; targeted copy tests; `rg -i "monocde" src src-tauri crates scripts mobile website README.md` stays empty |
+| 1 | `npm run check:web`; `cargo check --workspace`; targeted copy tests; `rg -i "monocde" src src-tauri crates scripts mobile website README.md` stays empty; quoted/JSX extraction has no product `Mono` |
 | 2 | `npx vitest run src/features/agent-app src/features/sessions/model/reminderCapability.test.ts src/features/notifications`; `cargo test --manifest-path src-tauri/Cargo.toml --lib reminders`; `cargo test --manifest-path src-tauri/Cargo.toml --lib control`; manual: fresh non-operator session, ask for a reminder, verify CLI + DB + notification; cross-chat clear confirm accept/decline |
 | 3 | `npm run check` (web + fmt + clippy + cargo test); `node --test scripts/*.test.mjs`; migration tests; `cargo build --workspace`; mobile JS typecheck/`expo prebuild` smoke; final `node scripts/push-gate.mjs` before any push |
 

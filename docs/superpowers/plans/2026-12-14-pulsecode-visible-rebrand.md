@@ -16,6 +16,7 @@
 - Do not change frozen external contracts (spec §7.3.1): repo URL, app IDs, release asset names, signing env names.
 - Historical design docs keep the old word when they describe the past; product descriptions do not.
 - `rg -i "monocde"` stays empty.
+- The visual MCP identity (`monocode_visual`, `mcp__monocode_visual`) is agent-visible and is renamed in Task 2b, not Task 2.
 
 ---
 
@@ -163,6 +164,19 @@ git commit -m "copy: expose the app MCP tool as pulsecode_app"
 ```
 
 ---
+
+### Task 2b: Rename the visual MCP identity
+
+**Files:**
+- Modify: `crates/monocode-core/src/visual_bridge.rs`, `provider.rs`, `tool/presentation.rs`
+- Modify: `crates/monocode-core/src/mono.rs` (agent-visible self-description only)
+- Test: inline tests
+
+- Rename the visual MCP server/allowlist/Codex key and prompt copy to `pulsecode_visual` / `mcp__pulsecode_visual`.
+- Keep parsing old `monocode_visual` tool-call spellings (saved transcripts).
+- Keep `app_tool` parsing old `monocode_app` spellings too (saved transcripts).
+- Change `mono.rs` prompt "a persistent Mono in PulseCode" → "a persistent Pulse in PulseCode".
+- Verify: focused visual/presentation tests, `cargo check --workspace`.
 
 ### Task 3: CLI help copy
 
@@ -365,11 +379,17 @@ git commit -m "docs: describe the product as PulseCode and Pulses"
 - [ ] **Step 1: Gate checks**
 
 ```bash
-rg -i "monocde" src src-tauri crates scripts mobile website README.md -g '!node_modules' -g '!*lock*'   # expect no output
+# The typo itself must never appear, and no quoted/JSX copy may say Mono/monocode.
+rg -i "monocde" src src-tauri crates scripts mobile website README.md -g '!node_modules' -g '!*lock*'
+rg -n '"[^"]*\bMono|\x27[^\x27]*\bMono' src -g '!*test*' -g '!*.test.ts*' \
+  | rg -v 'features/monos|Mono[A-Za-z]|isMono|mono[A-Za-z]|useMono|MONO_|import |from "|mono\.' \
+  | rg -v 'JetBrainsMono|Nerd Font Mono|Liberation Mono|Courier New|App: Toggle Mono|monocde_visual|monocode_visual'
 npx vitest run src/app src/features/agent-app src/features/settings src/features/monos
 npx tsc --noEmit
 cargo check --workspace
 ```
+
+The second command may still print comments and identifiers; Phase 1 only owns quoted/JSX copy. Record any remaining product-copy hit as a finding.
 
 - [ ] **Step 2: Manual copy check**
 
