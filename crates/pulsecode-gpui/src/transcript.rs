@@ -385,7 +385,7 @@ pub(crate) fn run_launches(
                 && let Some(action) = input["command"]
                     .as_str()
                     .or_else(|| input["cmd"].as_str())
-                    .and_then(pulsecode_core::mono::work::command_action)
+                    .and_then(pulsecode_core::pulse_agent::work::command_action)
                 && matches!(action.as_str(), "sessions.start" | "sessions.send")
             {
                 let receipts = serde_json::from_str::<serde_json::Value>(&tool.output)
@@ -401,12 +401,14 @@ pub(crate) fn run_launches(
                         && let Some(id) = value["result"]["sessionId"]
                             .as_i64()
                             .or_else(|| {
-                                pulsecode_core::mono::work::session_handle(&value["result"]["id"])
+                                pulsecode_core::pulse_agent::work::session_handle(
+                                    &value["result"]["id"],
+                                )
                             })
                             .or_else(|| {
                                 (value["result"]["submitted"] == true)
                                     .then(|| {
-                                        pulsecode_core::mono::work::session_handle(
+                                        pulsecode_core::pulse_agent::work::session_handle(
                                             &value["result"]["sessionId"],
                                         )
                                     })
@@ -2855,7 +2857,7 @@ impl TranscriptView {
             "user"
         });
         submitted.rows[0].sent_at = settings
-            .mono_sent_at
+            .pulse_agent_sent_at
             .or_else(|| {
                 settings
                     .turn_model
@@ -2879,7 +2881,7 @@ impl TranscriptView {
                 .map(|kind| burst::Burst::new(self.source.len(), kind));
         }
         if self.mono {
-            self.submitted_mono_message = settings.mono_message_id.clone();
+            self.submitted_mono_message = settings.pulse_agent_message_id.clone();
         }
         self.patch_view(self.source.len(), submitted.rows, cx);
     }

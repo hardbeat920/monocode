@@ -15,7 +15,7 @@ pub(super) struct Filters {
 impl Filters {
     pub(super) fn matches(
         &self,
-        launch: &mono::Launch,
+        launch: &pulse_agent::Launch,
         view: Option<&crate::shell::monos::MonoSession>,
     ) -> bool {
         if self.show_unavailable {

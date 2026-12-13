@@ -1,6 +1,6 @@
 //! Capability-checked app actions used by Mono provider subprocesses.
 use super::*;
-use pulsecode_core::mono::{Document, Launch, bridge::Call, files, memory};
+use pulsecode_core::pulse_agent::{Document, Launch, bridge::Call, files, memory};
 use pulsecode_core::{app_access as app, session_groups::Groups, time::now_ms};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -36,7 +36,7 @@ fn fingerprint(call: &Call) -> String {
     files::content_hash(&format!("{}:{}", call.action, call.input))
 }
 impl Monos {
-    fn app_caller(&self, call: &Call) -> Result<Mono, String> {
+    fn app_caller(&self, call: &Call) -> Result<PulseAgent, String> {
         let mono = self
             .roster
             .of_session(call.session)
@@ -169,7 +169,7 @@ impl Monos {
             let _ = call.reply.send(Err(error));
             return;
         }
-        if let Err(error) = mono::api::validate(&call.action, &call.input) {
+        if let Err(error) = pulse_agent::api::validate(&call.action, &call.input) {
             let _ = call.reply.send(Err(error));
             return;
         }
@@ -243,7 +243,7 @@ impl Monos {
     fn app_call_ready(
         &mut self,
         call: Call,
-        mono: Mono,
+        mono: PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -550,7 +550,7 @@ impl Monos {
                     .map(|o| o.read(cx).mono_groups(&project))
                     .unwrap_or_default();
                 if let Some(name) = input.get("newFolderName").and_then(Value::as_str) {
-                    if let Some(folder) = groups.create_folder(&[session], mono::new_id()) {
+                    if let Some(folder) = groups.create_folder(&[session], pulse_agent::new_id()) {
                         groups.rename_folder(&folder, name);
                     }
                 } else if let Some(folder) = input.get("folderId").and_then(Value::as_str) {
@@ -597,14 +597,14 @@ impl Monos {
                 .map(|d| json!(d))
                 .ok_or("Document not found".into()),
             "chat.card" => {
-                let mut card = match mono::cards::parse(&input) {
+                let mut card = match pulse_agent::cards::parse(&input) {
                     Ok(c) => c,
                     Err(e) => {
                         self.finish_call(call, Err(e), cx);
                         return;
                     }
                 };
-                card["id"] = json!(mono::new_id());
+                card["id"] = json!(pulse_agent::new_id());
                 if card["type"] == "session" {
                     let session = card["sessionId"].as_i64().unwrap();
                     let view = self
@@ -638,7 +638,7 @@ impl Monos {
                         call,
                         target,
                         move |_| {
-                            let metadata = mono::cards::pull_request(
+                            let metadata = pulse_agent::cards::pull_request(
                                 &cwd,
                                 card["repo"].as_str(),
                                 card["number"].as_u64().unwrap(),
@@ -677,7 +677,7 @@ impl Monos {
                                 .get("id")
                                 .and_then(Value::as_str)
                                 .map(str::to_owned)
-                                .unwrap_or_else(mono::new_id);
+                                .unwrap_or_else(pulse_agent::new_id);
                             let now = now_ms();
                             let document = Document {
                                 id: id.clone(),
@@ -708,7 +708,7 @@ impl Monos {
                             }
                             self.documents.remove(&id);
                             self.html_documents.remove(&id);
-                            self.hold_card(call.session,&mono.id,json!({"id":mono::new_id(),"type":"document","documentId":id,"title":document.title,"summary":document.summary}));
+                            self.hold_card(call.session,&mono.id,json!({"id":pulse_agent::new_id(),"type":"document","documentId":id,"title":document.title,"summary":document.summary}));
                             self.save(cx);
                             Ok(json!(document))
                         }
@@ -770,10 +770,10 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
             .iter()
             .find(|f| f.name == mono.label())
             .map(|f| f.id.clone())
-            .or_else(|| groups.create_folder(&[session], mono::new_id()));
+            .or_else(|| groups.create_folder(&[session], pulse_agent::new_id()));
         if let Some(folder) = folder {
             groups.rename_folder(&folder, &mono.label());
-            let color = mono::COLORS_MONO
+            let color = pulse_agent::COLORS_PULSE_AGENT
                 .iter()
                 .position(|c| *c == mono.color)
                 .map(|n| if n == 8 { 6 } else { n + 1 });

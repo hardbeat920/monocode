@@ -1,4 +1,4 @@
-//! Mono threads retain native Codex rollouts, but outside the Codex app's home.
+//! Pulse threads retain native Codex rollouts, but outside the Codex app's home.
 //! Configuration and credentials remain shared with the selected provider account.
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ const STATE_NAMES: &[&str] = &[
     "backups",
 ];
 
-pub(crate) struct MonoCodexStore {
+pub(crate) struct PulseCodexStore {
     pub home: PathBuf,
     auth: Mutex<Vec<KeyringMirror>>,
 }
@@ -34,7 +34,7 @@ struct KeyringMirror {
     source_value: Option<String>,
 }
 
-impl MonoCodexStore {
+impl PulseCodexStore {
     /// Refreshes written by the private server must also reach the ordinary CLI.
     /// Do not overwrite a login changed independently while this server ran.
     pub(crate) fn sync_auth(&self) {
@@ -157,11 +157,14 @@ pub fn codex_mono_store_restore_agent_state(
     restore_agent_edges(&home, &thread_id)
 }
 
-pub(crate) fn prepare(app: &AppHandle, account_id: Option<&str>) -> Result<MonoCodexStore, String> {
+pub(crate) fn prepare(
+    app: &AppHandle,
+    account_id: Option<&str>,
+) -> Result<PulseCodexStore, String> {
     let (source, home) = locations(app, account_id)?;
     prepare_files(&source, &home)?;
     let auth = prepare_keyring(&source, &home)?;
-    Ok(MonoCodexStore {
+    Ok(PulseCodexStore {
         home,
         auth: Mutex::new(auth),
     })
@@ -208,20 +211,20 @@ fn prepare_files(source: &Path, home: &Path) -> Result<(), String> {
             );
         }
     }
-    // Monos provisioned before session_index.jsonl.lock became private may
+    // Pulses provisioned before session_index.jsonl.lock became private may
     // still have it symlinked (or, on Windows, hard-linked) to the account
     // home from an earlier sync; drop the link so a fresh private lock
     // takes its place.
-    let mono_lock = home.join("session_index.jsonl.lock");
-    if std::fs::symlink_metadata(&mono_lock).is_ok_and(|m| m.file_type().is_symlink()) {
-        match std::fs::remove_file(&mono_lock) {
+    let pulse_agent_lock = home.join("session_index.jsonl.lock");
+    if std::fs::symlink_metadata(&pulse_agent_lock).is_ok_and(|m| m.file_type().is_symlink()) {
+        match std::fs::remove_file(&pulse_agent_lock) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.to_string()),
         }
     }
     #[cfg(windows)]
-    remove_if_same_file(&mono_lock, &source.join("session_index.jsonl.lock"))?;
+    remove_if_same_file(&pulse_agent_lock, &source.join("session_index.jsonl.lock"))?;
     for entry in std::fs::read_dir(&source).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();

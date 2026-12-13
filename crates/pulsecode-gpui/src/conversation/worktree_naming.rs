@@ -90,7 +90,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "monocode-worktree-naming-{}-{}",
             std::process::id(),
-            pulsecode_core::mono::new_id(),
+            pulsecode_core::pulse_agent::new_id(),
         ));
         std::fs::create_dir_all(&root).unwrap();
         let project = root.join("project");

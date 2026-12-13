@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{App, EntityInputHandler};
-use pulsecode_core::mono::{Message, Mono};
+use pulsecode_core::pulse_agent::{Message, PulseAgent};
 use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct ChatState {
@@ -147,7 +147,7 @@ impl Conversation {
     }
     pub(crate) fn configure_mono(
         &mut self,
-        mono: Mono,
+        mono: PulseAgent,
         root: PathBuf,
         environment: std::collections::HashMap<String, String>,
         cx: &mut Context<Self>,
@@ -163,7 +163,7 @@ impl Conversation {
             .delivered
             .retain(|id| mono.outbox.iter().any(|m| &m.id == id));
         self.sync_mono_pending(cx);
-        self.settings.mono = Some(pulsecode_core::agent::MonoContext {
+        self.settings.mono = Some(pulsecode_core::agent::PulseAgentContext {
             mono,
             root,
             executable: std::env::current_exe().unwrap_or_default(),
@@ -197,7 +197,8 @@ impl Conversation {
         // Taken for a new send, it would steer into itself, or after a
         // provider switch, which stays armed until the turn takes it up, stop
         // the turn it just started before the new provider says a word.
-        if self.busy && self.settings.mono_message_id.as_deref() == Some(message.id.as_str()) {
+        if self.busy && self.settings.pulse_agent_message_id.as_deref() == Some(message.id.as_str())
+        {
             return false;
         }
         if !self.history_ready() {
@@ -249,8 +250,8 @@ impl Conversation {
             return false;
         }
         self.mono_ui.sending = None;
-        self.settings.mono_message_id = Some(message.id.clone());
-        self.settings.mono_sent_at = message.sent_at;
+        self.settings.pulse_agent_message_id = Some(message.id.clone());
+        self.settings.pulse_agent_sent_at = message.sent_at;
         self.settings.internal_message = message.internal;
         self.settings.attachments = message.attachments.iter().map(PathBuf::from).collect();
         self.launch_prompt(message.text.clone(), cx);

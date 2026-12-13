@@ -1,5 +1,5 @@
 use super::*;
-use pulsecode_core::mono::files;
+use pulsecode_core::pulse_agent::files;
 
 impl Monos {
     pub(crate) fn reset_defaults(
@@ -17,7 +17,7 @@ impl Monos {
                 &target,
                 None,
                 "SOUL.md",
-                mono::DEFAULT_SOUL,
+                pulse_agent::DEFAULT_SOUL,
                 Some(&current.soul_hash),
             )?;
             files::load(&root, &target, None)
@@ -66,7 +66,7 @@ impl Monos {
             .or_insert((text.clone(), hash));
         self.field(&field_key, "Markdown", text, true, cx)
     }
-    pub(super) fn soul_page(&mut self, mono: &Mono, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn soul_page(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let body = if let Some(files) = self.files.clone() {
             let editor = self.file_editor(
                 "SOUL.md",

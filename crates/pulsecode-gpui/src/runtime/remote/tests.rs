@@ -14,7 +14,7 @@ impl Directory {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "monocode-remote-runtime-{}",
-            pulsecode_core::mono::new_id()
+            pulsecode_core::pulse_agent::new_id()
         ));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)

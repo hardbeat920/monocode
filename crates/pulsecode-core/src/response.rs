@@ -113,7 +113,7 @@ pub enum TurnEnd {
     Unknown,
     /// The receipt was closed without a stop: the turn ran to its end.
     Settled,
-    /// The user or the Mono stopped it. Native stops leave no row.
+    /// The user or the Pulse stopped it. Native stops leave no row.
     Stopped,
     /// The receipt was opened but never closed: the app quit or restarted.
     Interrupted,
@@ -142,7 +142,7 @@ pub fn turn_end(
     }
 }
 /// The `sessions.read` input that returns `session`'s latest final message.
-/// `project` is the Mono project the session belongs to, when `sessions.read`
+/// `project` is the Pulse project the session belongs to, when `sessions.read`
 /// can resolve it. Remote sessions (negative IDs) can't be read that way.
 pub fn read_call(session: i64, project: Option<&str>) -> Option<serde_json::Value> {
     let project = project?;
@@ -152,7 +152,7 @@ pub fn read_call(session: i64, project: Option<&str>) -> Option<serde_json::Valu
 }
 /// A delegated session's completion report: the last non-blank assistant
 /// message of its latest turn. Interim progress messages and earlier turns'
-/// reports, which the Mono has already received, are left out. Over budget,
+/// reports, which the Pulse has already received, are left out. Over budget,
 /// the end is kept, and `read` (from [`read_call`]) says how to read the start.
 /// A turn that failed, was stopped or was interrupted is reported as
 /// unfinished, so a progress line isn't passed off as the answer.
@@ -448,7 +448,7 @@ mod tests {
         transcript.begin("assistant");
         transcript.append("`NOTHING_TO_REPORT`");
         assert!(
-            crate::mono::habits::report(&final_prose(&transcript.rows)).is_none(),
+            crate::pulse_agent::habits::report(&final_prose(&transcript.rows)).is_none(),
             "a quiet final message must not post the opening commentary"
         );
         transcript.begin("assistant");

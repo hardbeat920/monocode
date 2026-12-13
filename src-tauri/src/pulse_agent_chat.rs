@@ -1,4 +1,4 @@
-//! The menu bar and floating chat are views of a workspace-owned Mono.
+//! The menu bar and floating chat are views of a workspace-owned Pulse.
 //! Requests remain queued until that workspace is ready; only its owner can
 //! publish or acknowledge them. Closing either view never stops the runtime.
 
@@ -24,13 +24,13 @@ const TRAY: &str = "mono-menu-bar";
 const SELECT: &str = "mono-chat:";
 const CHANGED: &str = "mono_chat_changed";
 const REQUEST: &str = "mono_chat_request";
-/// A 384pt conversation plus the 56pt Mono rail beside it.
+/// A 384pt conversation plus the 56pt Pulse rail beside it.
 const WIDTH: f64 = 440.0;
 const HEIGHT: f64 = 560.0;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct MonoEntry {
+pub struct PulseAgentEntry {
     id: String,
     name: String,
     mascot: String,
@@ -51,7 +51,7 @@ pub struct HostedMono {
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
-    monos: Vec<MonoEntry>,
+    monos: Vec<PulseAgentEntry>,
     mono_id: Option<String>,
     session: Option<Value>,
     error: Option<String>,
@@ -74,12 +74,12 @@ struct Pending {
 
 #[derive(Default)]
 struct Inner {
-    monos: Vec<MonoEntry>,
+    monos: Vec<PulseAgentEntry>,
     menu_mascots: Vec<menu_bar::MenuMascot>,
     views: HashMap<String, View>,
     hosts: HashMap<String, Vec<HostedMono>>,
     owners: HashMap<String, String>,
-    /// Floating windows switched by their rail to a Mono other than their own.
+    /// Floating windows switched by their rail to a Pulse other than their own.
     shown: HashMap<String, String>,
     /// Floating windows whose loading UI has mounted, so they may be shown.
     ready: HashSet<String>,
@@ -88,7 +88,7 @@ struct Inner {
 }
 
 impl Inner {
-    /// The Mono a floating window shows; it starts as the one it was built for.
+    /// The Pulse a floating window shows; it starts as the one it was built for.
     fn shown<'a>(&'a self, label: &'a str) -> Option<&'a str> {
         self.shown.get(label).map(String::as_str).or_else(|| {
             label
@@ -170,10 +170,10 @@ impl Inner {
 }
 
 #[derive(Default)]
-struct MonoChatState(Mutex<Inner>);
+struct PulseAgentChatState(Mutex<Inner>);
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
-    app.manage(MonoChatState::default());
+    app.manage(PulseAgentChatState::default());
     let mut tray = TrayIconBuilder::with_id(TRAY)
         .tooltip("Chat with a Pulse")
         .menu(&menu(app, &[], &[])?)
@@ -271,7 +271,7 @@ fn menu_bar_icon() -> Result<tauri::image::Image<'static>, png::DecodingError> {
 
 fn menu(
     app: &AppHandle,
-    monos: &[MonoEntry],
+    monos: &[PulseAgentEntry],
     mascots: &[menu_bar::MenuMascot],
 ) -> tauri::Result<Menu<tauri::Wry>> {
     let header = MenuItemBuilder::with_id("mono-chat-header", "Pulses")
@@ -310,14 +310,14 @@ fn label(mono_id: &str) -> String {
     format!("{MONO_CHAT_PREFIX}{mono_id}")
 }
 
-/// Every floating window currently showing this Mono.
+/// Every floating window currently showing this Pulse.
 fn panels(app: &AppHandle, mono_id: &str) -> Vec<WebviewWindow> {
     let windows: Vec<_> = app
         .webview_windows()
         .into_values()
         .filter(|w| w.label().starts_with(MONO_CHAT_PREFIX))
         .collect();
-    let state = app.state::<MonoChatState>();
+    let state = app.state::<PulseAgentChatState>();
     let inner = state.0.lock().unwrap();
     windows
         .into_iter()
@@ -327,7 +327,7 @@ fn panels(app: &AppHandle, mono_id: &str) -> Vec<WebviewWindow> {
 
 fn changed(app: &AppHandle, mono_id: &str) {
     let view = app
-        .state::<MonoChatState>()
+        .state::<PulseAgentChatState>()
         .0
         .lock()
         .unwrap()
@@ -354,7 +354,7 @@ fn workspace(window: &WebviewWindow) -> Result<(), String> {
 }
 
 fn panel(app: &AppHandle, window: &WebviewWindow) -> Result<String, String> {
-    app.state::<MonoChatState>()
+    app.state::<PulseAgentChatState>()
         .0
         .lock()
         .unwrap()
@@ -367,7 +367,7 @@ fn panel(app: &AppHandle, window: &WebviewWindow) -> Result<String, String> {
 pub fn mono_chat_sync(
     app: AppHandle,
     window: WebviewWindow,
-    monos: Vec<MonoEntry>,
+    monos: Vec<PulseAgentEntry>,
     hosted: Vec<HostedMono>,
     mascots: Vec<menu_bar::MenuMascot>,
 ) -> Result<(), String> {
@@ -379,7 +379,7 @@ pub fn mono_chat_sync(
         return Err("Invalid Pulse identity.".into());
     }
     let (roster_changed, menu_changed) = {
-        let state = app.state::<MonoChatState>();
+        let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         inner.hosts.insert(window.label().to_owned(), hosted);
         let menu_changed = inner.menu_mascots != mascots
@@ -406,7 +406,7 @@ pub fn mono_chat_sync(
     };
     if roster_changed {
         let (roster, mascots) = {
-            let state = app.state::<MonoChatState>();
+            let state = app.state::<PulseAgentChatState>();
             let inner = state.0.lock().unwrap();
             (inner.monos.clone(), inner.menu_mascots.clone())
         };
@@ -418,7 +418,7 @@ pub fn mono_chat_sync(
             menu_bar::decorate(&tray).map_err(|e| e.to_string())?;
         }
         let ids: Vec<_> = app
-            .state::<MonoChatState>()
+            .state::<PulseAgentChatState>()
             .0
             .lock()
             .unwrap()
@@ -434,7 +434,7 @@ pub fn mono_chat_sync(
 }
 
 fn owner(app: &AppHandle, mono_id: &str) -> Result<String, String> {
-    let state = app.state::<MonoChatState>();
+    let state = app.state::<PulseAgentChatState>();
     let inner = state.0.lock().unwrap();
     if !inner.monos.iter().any(|m| m.id == mono_id) {
         return Err("That Pulse is no longer available.".into());
@@ -481,7 +481,7 @@ pub fn open(app: &AppHandle, mono_id: String) -> Result<(), String> {
         if let Err(error) = select(&handle, &mono_id) {
             eprintln!("monocode: open floating Mono: {error}");
             handle
-                .state::<MonoChatState>()
+                .state::<PulseAgentChatState>()
                 .0
                 .lock()
                 .unwrap()
@@ -497,7 +497,7 @@ fn select(app: &AppHandle, mono_id: &str) -> Result<(), String> {
     let owner = owner(app, mono_id)?;
     let mut showing = panels(app, mono_id);
     showing.sort_by_key(|w| !w.is_visible().unwrap_or(false));
-    // A window switched away still answers for the Mono it was built for.
+    // A window switched away still answers for the Pulse it was built for.
     let window = match showing
         .into_iter()
         .next()
@@ -507,7 +507,7 @@ fn select(app: &AppHandle, mono_id: &str) -> Result<(), String> {
         None => build(app, mono_id).map_err(|e| e.to_string())?,
     };
     let renderer_ready = {
-        let state = app.state::<MonoChatState>();
+        let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         inner
             .shown
@@ -530,12 +530,12 @@ fn select(app: &AppHandle, mono_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Point a floating window at another Mono. The window stays put; only its
-/// conversation changes, and a Mono opened before shows its last snapshot.
+/// Point a floating window at another Pulse. The window stays put; only its
+/// conversation changes, and a Pulse opened before shows its last snapshot.
 fn switch(app: &AppHandle, window: &WebviewWindow, to: &str) -> Result<(), String> {
     let owner = owner(app, to)?;
     {
-        let state = app.state::<MonoChatState>();
+        let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         inner.shown.insert(window.label().to_owned(), to.to_owned());
         inner.view(to).error = None;
@@ -554,7 +554,7 @@ pub fn mono_chat_switch(
     to: String,
 ) -> Result<(), String> {
     let target = if is_workspace_window(window.label()) {
-        // A Mono added from a floating chat: switch the window that asked.
+        // A Pulse added from a floating chat: switch the window that asked.
         let mut showing = panels(&app, &from);
         showing.sort_by_key(|w| !w.is_visible().unwrap_or(false));
         showing.into_iter().next()
@@ -572,7 +572,7 @@ pub fn mono_chat_switch(
         if let Err(error) = result {
             eprintln!("monocode: switch floating Mono: {error}");
             handle
-                .state::<MonoChatState>()
+                .state::<PulseAgentChatState>()
                 .0
                 .lock()
                 .unwrap()
@@ -588,7 +588,7 @@ fn present(window: &WebviewWindow) -> Result<(), String> {
     if objc2::MainThreadMarker::new().is_none() {
         return Err("Floating chats must be presented on the macOS main thread.".into());
     }
-    // No Mono state lock is held across AppKit. Readiness is committed only
+    // No Pulse state lock is held across AppKit. Readiness is committed only
     // after this succeeds, so failed presentation can be retried safely.
     objc2::exception::catch(AssertUnwindSafe(|| crate::quick_composer::present(window)))
         .map_err(|exception| format!("Could not show the floating chat: {exception:?}"))
@@ -684,7 +684,7 @@ pub async fn mono_chat_ready(app: AppHandle, window: WebviewWindow) -> Result<()
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let already_ready = handle
-            .state::<MonoChatState>()
+            .state::<PulseAgentChatState>()
             .0
             .lock()
             .unwrap()
@@ -697,7 +697,7 @@ pub async fn mono_chat_ready(app: AppHandle, window: WebviewWindow) -> Result<()
         };
         if result.is_ok() {
             handle
-                .state::<MonoChatState>()
+                .state::<PulseAgentChatState>()
                 .0
                 .lock()
                 .unwrap()
@@ -718,7 +718,7 @@ pub async fn mono_chat_ready(app: AppHandle, window: WebviewWindow) -> Result<()
 pub fn mono_chat_state(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
     let id = panel(&app, &window)?;
     Ok(app
-        .state::<MonoChatState>()
+        .state::<PulseAgentChatState>()
         .0
         .lock()
         .unwrap()
@@ -735,7 +735,7 @@ pub fn mono_chat_publish(
 ) -> Result<(), String> {
     workspace(&window)?;
     let publish = {
-        let state = app.state::<MonoChatState>();
+        let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         inner.publish(window.label(), &mono_id, session)
     };
@@ -749,7 +749,7 @@ pub fn mono_chat_publish(
 pub fn mono_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Vec<Request>, String> {
     workspace(&window)?;
     Ok(app
-        .state::<MonoChatState>()
+        .state::<PulseAgentChatState>()
         .0
         .lock()
         .unwrap()
@@ -764,7 +764,7 @@ pub fn mono_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Vec<Reque
 pub fn mono_chat_accept(app: AppHandle, window: WebviewWindow, id: u32) -> Result<bool, String> {
     workspace(&window)?;
     Ok(app
-        .state::<MonoChatState>()
+        .state::<PulseAgentChatState>()
         .0
         .lock()
         .unwrap()
@@ -781,7 +781,7 @@ pub fn mono_chat_reply(
     workspace(&window)?;
     let result = error.map_or(Ok(()), Err);
     let (mono_id, reveal) = {
-        let state = app.state::<MonoChatState>();
+        let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         let request = inner
             .pending
@@ -848,7 +848,7 @@ pub async fn mono_chat_action(
     }
     let (sender, receiver) = mpsc::channel();
     let (id, owner) = {
-        let state = app.state::<MonoChatState>();
+        let state = app.state::<PulseAgentChatState>();
         let mut inner = state.0.lock().unwrap();
         let owner = inner
             .owners
@@ -867,7 +867,7 @@ pub async fn mono_chat_action(
     match result {
         Ok(reply) => reply,
         Err(_) => {
-            let state = app.state::<MonoChatState>();
+            let state = app.state::<PulseAgentChatState>();
             let mut inner = state.0.lock().unwrap();
             let accepted = inner
                 .pending
@@ -887,7 +887,7 @@ pub async fn mono_chat_action(
 
 #[tauri::command]
 pub fn mono_chat_keep_alive(app: AppHandle, window: WebviewWindow) -> bool {
-    let state = app.state::<MonoChatState>();
+    let state = app.state::<PulseAgentChatState>();
     let inner = state.0.lock().unwrap();
     inner.views.keys().any(|id| {
         inner
@@ -898,7 +898,7 @@ pub fn mono_chat_keep_alive(app: AppHandle, window: WebviewWindow) -> bool {
 }
 
 pub fn window_closed(app: &AppHandle, label: &str) {
-    let state = app.state::<MonoChatState>();
+    let state = app.state::<PulseAgentChatState>();
     let mut inner = state.0.lock().unwrap();
     if let Some(id) = inner.shown(label).map(str::to_owned) {
         inner.views.remove(&id);
@@ -971,7 +971,7 @@ mod tests {
         assert!(inner.publish("other-workspace", "second", json!({"text": "Second reply"})));
         assert!(inner.publish("main", "first", json!({"text": "First reply continues"})));
         assert!(!inner.publish("main", "second", json!({"text": "Wrong owner"})));
-        // Reopening one Mono reuses its snapshot; it never selects another.
+        // Reopening one Pulse reuses its snapshot; it never selects another.
         assert_eq!(
             inner.view("first").session,
             Some(json!({"text": "First reply continues"}))

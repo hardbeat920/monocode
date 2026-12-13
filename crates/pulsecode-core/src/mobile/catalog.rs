@@ -8,7 +8,7 @@ const RECENT_SESSIONS: usize = 20;
 const SESSION_PAGE_MAX: usize = 100;
 
 /// The workspace poll's sessions: each project's most recent, every busy one,
-/// and every Mono's. `sessions` is newest first, as the catalog is sorted.
+/// and every Pulse's. `sessions` is newest first, as the catalog is sorted.
 pub fn recent_sessions(sessions: &Value) -> Vec<Value> {
     let mut per_project: HashMap<&str, usize> = HashMap::new();
     sessions

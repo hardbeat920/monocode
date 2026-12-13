@@ -3,8 +3,8 @@ mod app_access;
 mod contributions;
 mod managed_sessions;
 mod monocode_import;
-mod monos;
 pub mod notes;
+mod pulse_agents;
 mod remote;
 mod remote_legacy;
 pub use remote::{RemoteProject, RemoteSession, RemoteUpload};
@@ -694,7 +694,7 @@ impl Store {
             result
         }
     }
-    /// The cursor for the turns before `load`'s rows, when a Mono's history
+    /// The cursor for the turns before `load`'s rows, when a Pulse's history
     /// is paged rather than loaded whole.
     pub fn history_before(&self, session: i64) -> Result<Option<i64>, String> {
         if self.shared.is_none() || self.remote_session(session)?.is_some() {
@@ -1415,13 +1415,13 @@ mod tests {
         store
             .write_rows(session.id, answer, &transcript.rows[answer..])
             .unwrap();
-        let mut roster = crate::mono::Roster::default();
+        let mut roster = crate::pulse_agent::Roster::default();
         let mono = roster.create(Vec::new()).id.clone();
         roster
             .get_mut(&mono)
             .unwrap()
             .outbox
-            .push(crate::mono::Message {
+            .push(crate::pulse_agent::Message {
                 id: "queued".into(),
                 text: "Tomorrow".into(),
                 sent_at,
@@ -1436,7 +1436,7 @@ mod tests {
         assert_eq!(saved.rows, transcript.rows);
         assert_eq!(saved.rows[answer].sent_at, answer_time);
         assert_eq!(
-            crate::mono::Roster::load(&store).unwrap().monos[0].outbox[0].sent_at,
+            crate::pulse_agent::Roster::load(&store).unwrap().monos[0].outbox[0].sent_at,
             sent_at
         );
         let legacy: Row =

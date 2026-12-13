@@ -31,14 +31,14 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
         .update(cx, |view, _, cx| {
             view.summary.provider = "codex".into();
             view.configure_mono(
-                pulsecode_core::mono::Mono::default(),
+                pulsecode_core::pulse_agent::PulseAgent::default(),
                 "/tmp".into(),
                 Default::default(),
                 cx,
             );
             view.busy = true;
             view.controls = Some(send);
-            let message = pulsecode_core::mono::Message {
+            let message = pulsecode_core::pulse_agent::Message {
                 id: "follow-up".into(),
                 text: "is".into(),
                 sent_at: Some(1234),
@@ -74,7 +74,7 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
                 !view.mono_dispatch(&message, cx),
                 "an acknowledged message cannot be resent"
             );
-            let second = pulsecode_core::mono::Message {
+            let second = pulsecode_core::pulse_agent::Message {
                 id: "next".into(),
                 ..message
             };

@@ -6,8 +6,8 @@ use super::dashboard::{Day, levels, local_day, streak};
 use super::*;
 use crate::shell::monos::MonoSession;
 use chrono::{DateTime, Local};
-use pulsecode_core::mono::files;
 use pulsecode_core::project_appearance::MASCOTS;
+use pulsecode_core::pulse_agent::files;
 use pulsecode_core::time::{now_ms, relative};
 use serde_json::{Value, json};
 
@@ -151,7 +151,7 @@ impl Monos {
                 "summary": d.summary,
                 "updatedAt": d.updated_at.max(d.created_at),
             })).collect::<Vec<_>>(),
-            "colors": pulsecode_core::mono::COLORS_MONO.iter().map(|c| format!("#{c:06x}")).collect::<Vec<_>>(),
+            "colors": pulsecode_core::pulse_agent::COLORS_PULSE_AGENT.iter().map(|c| format!("#{c:06x}")).collect::<Vec<_>>(),
             "mascots": MASCOTS,
         }))
     }
@@ -166,7 +166,7 @@ impl Monos {
         Ok(json!({ "monoId": id }))
     }
 
-    /// The phone's Reset conversation or Delete Mono, confirmed there.
+    /// The phone's Reset conversation or Delete PulseAgent, confirmed there.
     pub(crate) fn mobile_reset(
         &mut self,
         id: &str,
@@ -221,7 +221,7 @@ impl Monos {
             mono.subsessions = if value.is_null() {
                 None
             } else {
-                let mut next: pulsecode_core::mono::Subsessions =
+                let mut next: pulsecode_core::pulse_agent::Subsessions =
                     serde_json::from_value(value.clone()).map_err(|_| "Unknown model")?;
                 let kind = match next.harness.as_deref() {
                     Some(harness) => Some(Kind::parse(harness).ok_or("Unknown provider")?),

@@ -1,6 +1,6 @@
-//! Inactivity heartbeats: an app-owned wake-up that lets a Mono look for
+//! Inactivity heartbeats: an app-owned wake-up that lets a Pulse look for
 //! useful follow-ups and propose them. The app gathers short headlines of what
-//! changed; the Mono opens details itself only when something looks worth it.
+//! changed; the Pulse opens details itself only when something looks worth it.
 use super::files;
 use crate::{store::Session, transcript::Row};
 use serde::{Deserialize, Serialize};
@@ -71,8 +71,8 @@ pub fn interval_ms(minutes: u32, quiet_streak: u32) -> u64 {
     }
     (base << (quiet_streak - 2).min(4)).min(base.max(4 * 60 * 60_000))
 }
-/// Due once the Mono has been left alone for its interval. Heartbeats count as
-/// activity, so a quiet Mono wakes once per interval rather than every tick.
+/// Due once the Pulse has been left alone for its interval. Heartbeats count as
+/// activity, so a quiet Pulse wakes once per interval rather than every tick.
 pub fn due(minutes: u32, state: &State, last_activity: u64, now: u64) -> bool {
     let streak = if last_activity > state.last_run_at {
         0
@@ -86,8 +86,8 @@ pub fn due(minutes: u32, state: &State, last_activity: u64, now: u64) -> bool {
 
 /// Deciding whether anything is worth raising is triage, not work: a small
 /// model at medium effort, enough judgment to tell noise from a real follow-up.
-/// Proposals the user accepts run in the Mono's own chat, on its own model. The first candidate the live catalog offers wins; with
-/// none, the heartbeat keeps the Mono's model.
+/// Proposals the user accepts run in the Pulse's own chat, on its own model. The first candidate the live catalog offers wins; with
+/// none, the heartbeat keeps the Pulse's model.
 pub fn model(
     provider: &str,
     current: Option<&str>,
@@ -99,7 +99,7 @@ pub fn model(
         "pi" | "omp" => &["openai-codex/gpt-6-luna", "openai-codex/gpt-5.6-luna"],
         "cursor" => &["composer-2.5", "default"],
         "fx" => &["anthropic/claude-haiku-5.5", "openai/gpt-5.4-mini"],
-        // Stay on the route (and account) the Mono already uses.
+        // Stay on the route (and account) the Pulse already uses.
         "hermes" => &[
             "anthropic:claude-haiku-5-5",
             "openrouter:anthropic/claude-haiku-5.5",
@@ -123,7 +123,7 @@ pub fn model(
 }
 
 /// The last two exchanges, shortened: enough to know what the user and the
-/// Mono were in the middle of, without resending the chat.
+/// Pulse were in the middle of, without resending the chat.
 pub fn brief(rows: &[Row]) -> String {
     let mut exchanges: Vec<(String, String)> = Vec::new();
     for row in rows {
@@ -217,7 +217,7 @@ fn in_projects(cwd: &str, projects: &[String]) -> bool {
     })
 }
 
-/// Sessions in the Mono's projects that crossed the idle threshold since the
+/// Sessions in the Pulse's projects that crossed the idle threshold since the
 /// last heartbeat, so each left-alone session is raised once.
 pub fn idle_sessions<'a>(
     sessions: &'a [Session],
@@ -271,8 +271,8 @@ pub fn last_exchange(rows: &[Row]) -> (String, String) {
     (clip(&user, 200), tail(&agent, 300))
 }
 
-/// Notes saved from the Mono's projects. Notes with no project are the user's
-/// own; the Mono can still list them, but a heartbeat does not raise them.
+/// Notes saved from the Pulse's projects. Notes with no project are the user's
+/// own; the Pulse can still list them, but a heartbeat does not raise them.
 pub fn changed_notes(
     notes: &[crate::notes::Note],
     projects: &[String],

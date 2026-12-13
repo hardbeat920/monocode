@@ -125,7 +125,7 @@ fn scan(store: &Database, session: i64) {
             let _ = store.save_setting(&key, "1");
             return;
         }
-        let Some(summary) = store.mono_session(session).ok().flatten() else {
+        let Some(summary) = store.pulse_agent_session(session).ok().flatten() else {
             let _ = store.save_setting(&key, "1");
             return;
         };
@@ -471,7 +471,7 @@ impl Monos {
     /// background once they are stale. Drawing never touches the store.
     pub(super) fn contributions_for(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         today: NaiveDate,
         cx: &mut Context<Self>,
     ) -> (Arc<Vec<Day>>, usize) {
@@ -534,7 +534,7 @@ impl Monos {
 
     pub(super) fn dashboard(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {

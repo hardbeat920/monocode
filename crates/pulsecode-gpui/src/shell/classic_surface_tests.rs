@@ -9,7 +9,7 @@ enum Surface {
     Notes,
     Automations,
     Search,
-    Mono,
+    PulseAgent,
 }
 
 impl Surface {
@@ -27,7 +27,7 @@ impl Surface {
                 shell.open_automations(window, cx);
             }
             Self::Search => shell.open_app_search(window, cx),
-            Self::Mono => {
+            Self::PulseAgent => {
                 let project = shell.workspace.project.clone();
                 let session = shell.workspace.active;
                 shell.mono_manager().update(cx, |monos, cx| {
@@ -47,14 +47,14 @@ impl Surface {
             Self::Search => shell.close_app_search(window, cx),
             // Returning to a conversation is the same route used by the
             // original project rail and by opening a Mono's launched session.
-            Self::Mono => shell.open(session, window, cx),
+            Self::PulseAgent => shell.open(session, window, cx),
         }
     }
 
     fn header(self) -> &'static str {
         match self {
             Self::Search => "app-search-header",
-            Self::Mono => "classic-mono-title",
+            Self::PulseAgent => "classic-mono-title",
             _ => "classic-app-surface-header",
         }
     }
@@ -62,7 +62,7 @@ impl Surface {
     fn icon_left(self, visual: &mut VisualTestContext) -> Pixels {
         let (label, offset) = match self {
             Self::Search => ("app-search-field", 22.),
-            Self::Mono => ("original-mono-name", 24.),
+            Self::PulseAgent => ("original-mono-name", 24.),
             _ => ("classic-app-surface-title", 22.),
         };
         visual.debug_bounds(label).unwrap().left() - px(offset)
@@ -195,7 +195,7 @@ fn original_collapsed_picker_selects_monos_and_projects_with_search_and_keyboard
                 shell
                     .visible_tabs(cx)
                     .iter()
-                    .all(|tab| !matches!(tab, TitleTab::Mono { .. }))
+                    .all(|tab| !matches!(tab, TitleTab::PulseAgent { .. }))
             );
         })
         .unwrap();
@@ -320,7 +320,7 @@ fn original_app_surfaces_search_uses_search_field_header_and_restores_sessions(
 
 #[gpui::test]
 fn original_app_surfaces_mono_uses_identity_header_and_restores_sessions(cx: &mut TestAppContext) {
-    assert_original_surface(Surface::Mono, cx);
+    assert_original_surface(Surface::PulseAgent, cx);
 }
 
 #[gpui::test]
@@ -331,7 +331,7 @@ fn original_app_surfaces_mono_overview_and_rail_back_use_original_controls(
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     window
         .update(visual, |shell, window, cx| {
-            Surface::Mono.open(shell, window, cx)
+            Surface::PulseAgent.open(shell, window, cx)
         })
         .unwrap();
     visual.run_until_parked();
@@ -404,7 +404,7 @@ fn project_clicks_leave_monos_in_original_layout(cx: &mut TestAppContext) {
             let target = window
                 .update(visual, |shell, window, cx| {
                     shell.select_project(path.into(), window, cx);
-                    Surface::Mono.open(shell, window, cx);
+                    Surface::PulseAgent.open(shell, window, cx);
                     let ix = shell
                         .workspace
                         .projects
@@ -471,7 +471,7 @@ fn new_layout_projects_restore_the_last_session_or_mono_tab(cx: &mut TestAppCont
                 .update(visual, |shell, window, cx| {
                     shell.select_project(path.into(), window, cx);
                     let session = shell.workspace.active.unwrap();
-                    Surface::Mono.open(shell, window, cx);
+                    Surface::PulseAgent.open(shell, window, cx);
                     let mono = shell.mono_manager().read(cx).active.clone().unwrap();
                     let ix = shell
                         .workspace
@@ -547,7 +547,7 @@ fn original_monos_leave_project_tabs_unchanged_and_close_as_surfaces(cx: &mut Te
             .update(visual, |shell, window, cx| {
                 let order = shell.workspace.title_order.clone();
                 let focus = shell.workspace.scope_focus.clone();
-                Surface::Mono.open(shell, window, cx);
+                Surface::PulseAgent.open(shell, window, cx);
                 let mono = shell.mono_manager().read(cx).active.clone().unwrap();
                 let ix = shell
                     .workspace
@@ -572,7 +572,7 @@ fn original_monos_leave_project_tabs_unchanged_and_close_as_surfaces(cx: &mut Te
                     shell
                         .visible_tabs(cx)
                         .iter()
-                        .all(|tab| !matches!(tab, TitleTab::Mono { .. }))
+                        .all(|tab| !matches!(tab, TitleTab::PulseAgent { .. }))
                 );
             })
             .unwrap();
@@ -627,7 +627,7 @@ fn original_layout_hides_saved_mono_tabs_until_returning_to_new_layout(cx: &mut 
         let visual = &mut VisualTestContext::from_window(window.into(), cx);
         window
             .update(visual, |shell, window, cx| {
-                Surface::Mono.open(shell, window, cx)
+                Surface::PulseAgent.open(shell, window, cx)
             })
             .unwrap();
         visual.run_until_parked();
@@ -692,7 +692,7 @@ fn original_app_surfaces_keep_icon_rail_and_remember_closed_sessions(cx: &mut Te
         Surface::Notes,
         Surface::Automations,
         Surface::Search,
-        Surface::Mono,
+        Surface::PulseAgent,
     ] {
         window
             .update(visual, |shell, window, cx| surface.open(shell, window, cx))
@@ -816,7 +816,7 @@ fn original_app_surfaces_leave_both_new_layout_styles_tabbed(cx: &mut TestAppCon
             Surface::Notes,
             Surface::Automations,
             Surface::Search,
-            Surface::Mono,
+            Surface::PulseAgent,
         ] {
             window
                 .update(visual, |shell, window, cx| surface.open(shell, window, cx))

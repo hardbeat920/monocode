@@ -377,7 +377,7 @@ fn launched_state(session: &Conversation, cx: &App) -> &'static str {
 /// LaunchedSessionCard: how each session `mono` started stands, for its cards
 /// in the chat and on the phone.
 pub(crate) fn launch_views(
-    mono: &pulsecode_core::mono::Mono,
+    mono: &pulsecode_core::pulse_agent::PulseAgent,
     owner: &crate::shell::Shell,
     cx: &App,
 ) -> HashMap<i64, crate::transcript::LaunchView> {
@@ -497,9 +497,9 @@ impl Monos {
                 let repo = value["repo"].as_str().map(str::to_owned);
                 let number = value["number"].as_u64().unwrap_or(0);
                 let view = chat.clone();
-                let work = cx
-                    .background_executor()
-                    .spawn(async move { mono::cards::pull_request(&cwd, repo.as_deref(), number) });
+                let work = cx.background_executor().spawn(async move {
+                    pulse_agent::cards::pull_request(&cwd, repo.as_deref(), number)
+                });
                 cx.spawn(async move |_, cx| {
                     if let Ok(metadata) = work.await {
                         for key in ["title", "state", "url", "isDraft", "additions", "deletions"] {

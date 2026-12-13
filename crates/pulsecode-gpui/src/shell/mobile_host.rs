@@ -87,7 +87,7 @@ struct GitJob {
 #[derive(Clone, PartialEq)]
 enum Target {
     Session(i64),
-    Mono(String),
+    PulseAgent(String),
 }
 
 /// A conversation read from disk, reused until the session opens on desktop.
@@ -478,7 +478,7 @@ impl Shell {
             })
             .collect();
         let entries = self.mobile_catalog_sessions(&paths, cx);
-        let monos: Vec<(pulsecode_core::mono::Mono, Option<Value>)> = self
+        let monos: Vec<(pulsecode_core::pulse_agent::PulseAgent, Option<Value>)> = self
             .monos
             .as_ref()
             .map(|m| {
@@ -634,7 +634,7 @@ impl Shell {
                 .monos
                 .as_ref()
                 .is_some_and(|m| m.read(cx).roster.get(mono).is_some())
-                .then(|| Target::Mono(mono.to_owned()))
+                .then(|| Target::PulseAgent(mono.to_owned()))
                 .ok_or_else(|| "Mono is no longer available".into());
         }
         let session = self
@@ -653,7 +653,7 @@ impl Shell {
     /// phone: the phone's IDs for each and the project it runs in, its title
     /// and how it stands. None for a session's own conversation.
     fn mobile_launches(&self, target: &Target, cx: &App) -> HashMap<i64, Value> {
-        let Target::Mono(mono) = target else {
+        let Target::PulseAgent(mono) = target else {
             return HashMap::new();
         };
         let Some(mono) = self
@@ -934,7 +934,7 @@ impl Shell {
     ) {
         let (session, name) = match target {
             Target::Session(id) => (Some(*id), None),
-            Target::Mono(mono) => {
+            Target::PulseAgent(mono) => {
                 let found = self.monos.as_ref().and_then(|m| {
                     let mono = m.read(cx).roster.get(mono)?;
                     Some((mono.session_id, mono.label()))
@@ -982,7 +982,7 @@ impl Shell {
     ) -> Option<T> {
         let (view, mono) = match target {
             Target::Session(id) => (self.sessions.get(id)?.clone(), None),
-            Target::Mono(id) => {
+            Target::PulseAgent(id) => {
                 let manager = self.monos.as_ref()?.read(cx);
                 let name = manager.roster.get(id).map(|m| m.label());
                 (manager.open_chat(id)?, name)
@@ -1024,7 +1024,7 @@ impl Shell {
     ) -> Task<Result<Arc<Saved>, String>> {
         let (id, mono) = match target {
             Target::Session(id) => (Some(*id), None),
-            Target::Mono(mono) => {
+            Target::PulseAgent(mono) => {
                 let manager = self.monos.as_ref().map(|m| m.read(cx));
                 let found = manager.and_then(|m| m.roster.get(mono));
                 (found.and_then(|m| m.session_id), found.map(|m| m.label()))
@@ -1122,7 +1122,9 @@ impl Shell {
         };
         let view = match &watch.target {
             Target::Session(session) => self.sessions.get(session).cloned(),
-            Target::Mono(mono) => self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono)),
+            Target::PulseAgent(mono) => {
+                self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono))
+            }
         };
         let Some(view) = view else {
             return;
@@ -1240,7 +1242,7 @@ impl Shell {
                         if limited {
                             let view = match target {
                                 Target::Session(session) => this.ensure_session(session, cx),
-                                Target::Mono(mono) => this
+                                Target::PulseAgent(mono) => this
                                     .monos
                                     .clone()
                                     .and_then(|m| m.update(cx, |m, cx| m.mobile_chat(&mono, cx))),
@@ -1335,7 +1337,7 @@ impl Shell {
                 }
                 Ok(reply)
             }
-            ("session.cancel", Target::Mono(mono)) => {
+            ("session.cancel", Target::PulseAgent(mono)) => {
                 if let Some(chat) = self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono)) {
                     chat.update(cx, |v, cx| v.stop_if_busy(cx));
                 }
@@ -1353,7 +1355,7 @@ impl Shell {
                 };
                 let view = match target {
                     Target::Session(id) => self.ensure_session(*id, cx),
-                    Target::Mono(mono) => self
+                    Target::PulseAgent(mono) => self
                         .monos
                         .clone()
                         .and_then(|m| m.update(cx, |m, cx| m.mobile_chat(mono, cx))),
@@ -1367,7 +1369,7 @@ impl Shell {
             ("session.configure", target) => {
                 let view = match target {
                     Target::Session(id) => self.ensure_session(*id, cx),
-                    Target::Mono(mono) => self
+                    Target::PulseAgent(mono) => self
                         .monos
                         .clone()
                         .and_then(|m| m.update(cx, |m, cx| m.mobile_chat(mono, cx))),
@@ -1429,7 +1431,7 @@ impl Shell {
             ("session.answerQuestion" | "session.keepQuestionOpen", target) => {
                 let view = match target {
                     Target::Session(id) => self.sessions.get(id).cloned(),
-                    Target::Mono(mono) => {
+                    Target::PulseAgent(mono) => {
                         self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono))
                     }
                 }
@@ -1448,7 +1450,7 @@ impl Shell {
             ("session.respondApproval", target) => {
                 let view = match target {
                     Target::Session(id) => self.sessions.get(id).cloned(),
-                    Target::Mono(mono) => {
+                    Target::PulseAgent(mono) => {
                         self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono))
                     }
                 }
@@ -1466,10 +1468,10 @@ impl Shell {
                 })?;
                 Ok(reply)
             }
-            ("session.rename", Target::Mono(_)) => {
+            ("session.rename", Target::PulseAgent(_)) => {
                 Err("A Mono's conversation can't be renamed".into())
             }
-            ("session.archive" | "session.delete", Target::Mono(_)) => {
+            ("session.archive" | "session.delete", Target::PulseAgent(_)) => {
                 Err("This session can't be changed from the phone".into())
             }
             _ => Err("Unsupported mobile command".into()),
@@ -1505,7 +1507,7 @@ impl Shell {
                         this.mobile.started.insert(*id);
                         Ok(())
                     }
-                    Target::Mono(mono) => this
+                    Target::PulseAgent(mono) => this
                         .monos
                         .clone()
                         .ok_or("Mono is no longer available")?
@@ -1853,7 +1855,10 @@ impl Shell {
                         }
                     })
                     .collect();
-                let path = root.join(format!("mobile-{}-{safe}", pulsecode_core::mono::new_id()));
+                let path = root.join(format!(
+                    "mobile-{}-{safe}",
+                    pulsecode_core::pulse_agent::new_id()
+                ));
                 std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
                 paths.push(path);
             }
@@ -1873,7 +1878,7 @@ impl Shell {
             Some(conversation) => self.mobile_target(&conversation, cx).and_then(|target| {
                 let view = match &target {
                     Target::Session(id) => self.sessions.get(id).cloned(),
-                    Target::Mono(mono) => {
+                    Target::PulseAgent(mono) => {
                         self.monos.as_ref().and_then(|m| m.read(cx).open_chat(mono))
                     }
                 };
@@ -1907,7 +1912,7 @@ impl Shell {
                             ))
                         }
                         // Not open here: what its saved conversation runs with.
-                        Target::Mono(mono) => {
+                        Target::PulseAgent(mono) => {
                             let id = self
                                 .monos
                                 .as_ref()
@@ -2056,7 +2061,7 @@ impl Shell {
         };
         // A visual runs here and goes as its rendered tree, which the phone
         // draws with the same dither; its source stays on the desktop.
-        let reply = |document: pulsecode_core::mono::Document| {
+        let reply = |document: pulsecode_core::pulse_agent::Document| {
             let mut value =
                 json!({"title": document.title, "kind": document.kind, "body": document.body});
             if document.kind == "visual" {
@@ -2073,7 +2078,7 @@ impl Shell {
         let store = self.store.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { locked(&store)?.mono_document(&id) });
+            .spawn(async move { locked(&store)?.pulse_agent_document(&id) });
         cx.spawn(async move |_, _| {
             request.reply(work.await.and_then(|document| {
                 document
@@ -2596,7 +2601,7 @@ mod tests {
             assert!(shell.mobile_session_command("session.resumeUsageAtReset", &params, window, cx).unwrap_err().contains("changed"));
             shell.sessions[&id].update(cx, |v, _| {
                 v.settings.usage_limit.as_mut().unwrap().resets_at = None;
-                v.settings.mono = Some(pulsecode_core::agent::MonoContext { mono: Default::default(), root: "/fixture".into(), executable: "/fixture/binary".into() });
+                v.settings.mono = Some(pulsecode_core::agent::PulseAgentContext { mono: Default::default(), root: "/fixture".into(), executable: "/fixture/binary".into() });
             });
             let token = shell.sessions[&id].read(cx).mobile_usage_limit(cx)["token"].clone();
             let params = json!({"conversationId":conversation, "token":token});

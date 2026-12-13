@@ -6,12 +6,12 @@ pub(super) struct Cache {
     revisions: HashMap<String, Revision>,
     pending: HashSet<String>,
     checked: HashMap<String, std::time::Instant>,
-    pub(super) documents: HashMap<String, mono::Document>,
+    pub(super) documents: HashMap<String, pulse_agent::Document>,
     pub(super) loading_documents: HashSet<String>,
 }
 /// Whether `id` is a document `mono`'s chat projection carries whole, rather
 /// than one read from the shared store.
-pub(super) fn inline_document(mono: &Mono, id: &str) -> bool {
+pub(super) fn inline_document(mono: &PulseAgent, id: &str) -> bool {
     mono.documents.iter().any(|d| {
         d.id == id
             && (d.kind == "visual" || !mono.desktop_document_ids.iter().any(|source| source == id))
@@ -52,7 +52,7 @@ impl Monos {
         let target = id.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { locked(&store)?.mono_document(&target) });
+            .spawn(async move { locked(&store)?.pulse_agent_document(&target) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -98,9 +98,9 @@ impl Monos {
         let id = id.to_owned();
         let work = cx.background_executor().spawn(async move {
             let db = locked(&store)?;
-            let revision = db.mono_work_revision(session)?;
+            let revision = db.pulse_agent_work_revision(session)?;
             let data = if revision.is_some() && revision != previous {
-                db.mono_work(session)?
+                db.pulse_agent_work(session)?
             } else {
                 None
             };

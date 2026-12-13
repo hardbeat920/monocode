@@ -240,7 +240,7 @@ mod tests {
             // Keep the test's restore under its own control; no provider runs.
             chat.loading = true;
             chat.settings.revision = 17;
-            chat.settings.mono_message_id = Some("delivery-receipt".into());
+            chat.settings.pulse_agent_message_id = Some("delivery-receipt".into());
             chat.model = Some("original-model".into());
             chat.input
                 .update(cx, |input, cx| input.set_text("Unsent draft".into(), cx));
@@ -254,7 +254,7 @@ mod tests {
             assert_eq!(chat.settings.revision, 17);
             assert_eq!(chat.model.as_deref(), Some("original-model"));
             assert_eq!(
-                chat.settings.mono_message_id.as_deref(),
+                chat.settings.pulse_agent_message_id.as_deref(),
                 Some("delivery-receipt")
             );
             assert_eq!(chat.input.read(cx).content, "Unsent draft");
@@ -302,7 +302,7 @@ mod tests {
             assert_eq!(chat.settings.revision, 19);
             assert!(chat.history_actions.is_empty());
             assert_eq!(
-                chat.settings.mono_message_id.as_deref(),
+                chat.settings.pulse_agent_message_id.as_deref(),
                 Some("delivery-receipt")
             );
             chat.follow_ups.state.paused = true;

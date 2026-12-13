@@ -108,11 +108,11 @@ pub struct Settings {
     #[serde(skip)]
     pub environment: std::collections::HashMap<String, String>,
     #[serde(skip)]
-    pub mono: Option<MonoContext>,
+    pub mono: Option<PulseAgentContext>,
     #[serde(skip)]
-    pub mono_message_id: Option<String>,
+    pub pulse_agent_message_id: Option<String>,
     #[serde(skip)]
-    pub mono_sent_at: Option<u64>,
+    pub pulse_agent_sent_at: Option<u64>,
     #[serde(skip)]
     pub internal_message: bool,
     #[serde(skip)]
@@ -157,8 +157,8 @@ pub struct ProviderSwitch {
     pub provider_id: Option<String>,
 }
 #[derive(Clone, Debug)]
-pub struct MonoContext {
-    pub mono: crate::mono::Mono,
+pub struct PulseAgentContext {
+    pub mono: crate::pulse_agent::PulseAgent,
     pub root: std::path::PathBuf,
     pub executable: std::path::PathBuf,
 }
@@ -178,7 +178,7 @@ pub struct TurnInfo {
     pub started_at: Option<u64>,
     pub completed_at: Option<u64>,
     pub metrics: Option<TurnMetrics>,
-    /// The user or a Mono stopped this turn. Native stops leave no transcript
+    /// The user or a Pulse stopped this turn. Native stops leave no transcript
     /// row, so completion reports read this after a reload or restart.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,

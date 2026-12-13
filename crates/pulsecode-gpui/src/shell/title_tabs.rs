@@ -51,7 +51,7 @@ impl Shell {
     }
 
     pub(super) fn mono_tab(&self, id: String) -> TitleTab {
-        TitleTab::Mono {
+        TitleTab::PulseAgent {
             id,
             project: self.workspace.project.clone(),
             worktree: self.working_copy().into(),
@@ -100,7 +100,7 @@ impl Shell {
                             && self.in_worktree_scope(id, cx)
                     }
                 }
-                TitleTab::Mono {
+                TitleTab::PulseAgent {
                     id,
                     project,
                     worktree,
@@ -146,7 +146,7 @@ impl Shell {
     }
 
     pub(super) fn remember_title_tab(&mut self, tab: TitleTab) {
-        if self.workspace.classic_layout && matches!(tab, TitleTab::Mono { .. }) {
+        if self.workspace.classic_layout && matches!(tab, TitleTab::PulseAgent { .. }) {
             return;
         }
         if !self.workspace.title_order.contains(&tab) {
@@ -204,7 +204,7 @@ impl Shell {
                     review.update(cx, |r, cx| r.focus_active(window, cx));
                 }
             }
-            TitleTab::Mono { id, .. } => {
+            TitleTab::PulseAgent { id, .. } => {
                 if let Some(monos) = self.monos.clone() {
                     monos.update(cx, |m, cx| m.open(id, window, cx));
                 }
@@ -219,7 +219,7 @@ impl Shell {
     ) -> bool {
         let tab = self.workspace.scope_focus.get(&self.tab_scope()).cloned();
         if let Some(tab) = tab.filter(|tab| self.visible_tabs(cx).contains(tab)) {
-            if matches!(tab, TitleTab::Mono { .. }) {
+            if matches!(tab, TitleTab::PulseAgent { .. }) {
                 self.workspace.active = None;
             }
             self.open_title_tab(&tab, window, cx);
@@ -594,7 +594,7 @@ mod tests {
         window
             .update(cx, |shell, w, cx| {
                 assert_eq!(shell.active_title_tab(cx), Some(mono_feature.clone()));
-                let TitleTab::Mono { id, .. } = &mono_feature else {
+                let TitleTab::PulseAgent { id, .. } = &mono_feature else {
                     panic!("expected a Mono");
                 };
                 shell.run_menu(MenuTarget::MonoTab(id.clone()), "others", None, w, cx);
@@ -782,7 +782,7 @@ mod interaction_tests {
             .unwrap();
         cx.run_until_parked();
         cx.refresh().unwrap();
-        let TitleTab::Mono { id, .. } = &mono else {
+        let TitleTab::PulseAgent { id, .. } = &mono else {
             panic!("expected a Mono");
         };
         let mono_row = format!("mono-rail-{id}");
@@ -908,7 +908,7 @@ mod interaction_tests {
                 mono
             })
             .unwrap();
-        let TitleTab::Mono { id, .. } = &mono else {
+        let TitleTab::PulseAgent { id, .. } = &mono else {
             panic!("expected a Mono");
         };
         let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);

@@ -498,7 +498,7 @@ fn operator_notes_and_conversation_paging_use_the_project_api(cx: &mut TestAppCo
 fn operator_creates_selects_and_validates_real_worktrees(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!(
         "operator-worktrees-{}",
-        pulsecode_core::mono::new_id()
+        pulsecode_core::pulse_agent::new_id()
     ));
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();

@@ -1,4 +1,4 @@
-//! Persistent Mono identities and app-owned context, shared by native views,
+//! Persistent Pulse identities and app-owned context, shared by native views,
 //! scheduled runs and the local app CLI. React's monos/model is the reference.
 pub mod api;
 pub mod bridge;
@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const COLORS_MONO: [u32; 9] = [
+pub const COLORS_PULSE_AGENT: [u32; 9] = [
     COLORS[1], COLORS[2], COLORS[3], COLORS[4], COLORS[5], COLORS[6], COLORS[7], COLORS[8],
     0x8b63e9,
 ];
@@ -35,7 +35,7 @@ pub fn new_id() -> String {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct Mono {
+pub struct PulseAgent {
     pub id: String,
     pub session_id: Option<i64>,
     /// Keep a missing desktop association visible instead of silently starting
@@ -67,8 +67,8 @@ pub struct Mono {
     pub subsessions: Option<Subsessions>,
 }
 
-/// What a Mono's sessions start with when it names no provider, model or
-/// effort itself. Each part left unset is inherited from the Mono, as before.
+/// What a Pulse's sessions start with when it names no provider, model or
+/// effort itself. Each part left unset is inherited from the Pulse, as before.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Subsessions {
@@ -111,7 +111,7 @@ impl Subsessions {
         }
     }
 }
-impl Default for Mono {
+impl Default for PulseAgent {
     fn default() -> Self {
         Self {
             id: new_id(),
@@ -119,7 +119,7 @@ impl Default for Mono {
             unavailable_session: None,
             name: String::new(),
             mascot: MASCOTS[0].into(),
-            color: COLORS_MONO[0],
+            color: COLORS_PULSE_AGENT[0],
             projects: Vec::new(),
             show_started_sessions_in_sidebar: false,
             use_sidebar_folders: false,
@@ -137,7 +137,7 @@ impl Default for Mono {
         }
     }
 }
-impl Mono {
+impl PulseAgent {
     pub fn label(&self) -> String {
         if !self.name.trim().is_empty() {
             return self.name.clone();
@@ -200,7 +200,7 @@ impl Mono {
             self.mascot = MASCOTS[0].into();
         }
         if self.color > 0xffffff {
-            self.color = COLORS_MONO[0];
+            self.color = COLORS_PULSE_AGENT[0];
         }
         let mut seen = HashSet::new();
         self.projects
@@ -251,12 +251,12 @@ pub struct Message {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Roster {
-    pub monos: Vec<Mono>,
+    pub monos: Vec<PulseAgent>,
     pub hidden_sessions: Vec<i64>,
     /// Last observed desktop identities, for reconciling later desktop edits
     /// without discarding deliberate native edits or resurrecting deletions.
     #[serde(skip_serializing_if = "Option::is_none")]
-    desktop_source: Option<Vec<Mono>>,
+    desktop_source: Option<Vec<PulseAgent>>,
 }
 impl Roster {
     pub fn load(store: &Store) -> Result<Self, String> {
@@ -289,17 +289,17 @@ impl Roster {
             &serde_json::to_string(self).map_err(|e| e.to_string())?,
         )
     }
-    pub fn create(&mut self, projects: Vec<String>) -> &Mono {
-        let mut mono = Mono {
+    pub fn create(&mut self, projects: Vec<String>) -> &PulseAgent {
+        let mut mono = PulseAgent {
             mascot: MASCOTS
                 .iter()
                 .find(|name| !self.monos.iter().any(|m| &m.mascot == *name))
                 .unwrap_or(&MASCOTS[self.monos.len() % MASCOTS.len()])
                 .to_string(),
-            color: *COLORS_MONO
+            color: *COLORS_PULSE_AGENT
                 .iter()
                 .find(|color| !self.monos.iter().any(|m| m.color == **color))
-                .unwrap_or(&COLORS_MONO[self.monos.len() % COLORS_MONO.len()]),
+                .unwrap_or(&COLORS_PULSE_AGENT[self.monos.len() % COLORS_PULSE_AGENT.len()]),
             projects,
             ..Default::default()
         };
@@ -307,13 +307,13 @@ impl Roster {
         self.monos.push(mono);
         self.monos.last().unwrap()
     }
-    pub fn get(&self, id: &str) -> Option<&Mono> {
+    pub fn get(&self, id: &str) -> Option<&PulseAgent> {
         self.monos.iter().find(|m| m.id == id)
     }
-    pub fn get_mut(&mut self, id: &str) -> Option<&mut Mono> {
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut PulseAgent> {
         self.monos.iter_mut().find(|m| m.id == id)
     }
-    pub fn of_session(&self, id: i64) -> Option<&Mono> {
+    pub fn of_session(&self, id: i64) -> Option<&PulseAgent> {
         self.monos.iter().find(|m| m.session_id == Some(id))
     }
     pub fn reorder(&mut self, ids: &[String]) {
@@ -339,7 +339,7 @@ pub fn root(store: &Store) -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join(format!("monocode-test-{}", new_id())))
         .join("monos")
 }
-pub fn load_files(root: &Path, mono: &Mono) -> Result<files::AgentFiles, String> {
+pub fn load_files(root: &Path, mono: &PulseAgent) -> Result<files::AgentFiles, String> {
     let mut files = files::load(root, &mono.id, None)?;
     if files.soul.is_none() {
         let soul = DEFAULT_SOUL;
@@ -362,10 +362,10 @@ pub fn load_files(root: &Path, mono: &Mono) -> Result<files::AgentFiles, String>
     Ok(files)
 }
 
-/// A Mono's standing rules: who it is, how it talks, and how it reaches the
+/// A Pulse's standing rules: who it is, how it talks, and how it reaches the
 /// app. They change only with its projects or the app's location, so
 /// providers that take system instructions get them there, once per process.
-pub fn instructions(mono: &Mono, executable: &Path) -> String {
+pub fn instructions(mono: &PulseAgent, executable: &Path) -> String {
     let cli = format!(
         "{} app",
         shlex::try_quote(&executable.to_string_lossy()).unwrap_or_default()
@@ -400,7 +400,7 @@ Save substantial written reports with artifacts.write, kind document, title, sum
     )
 }
 
-/// Whether this provider takes a Mono's rules as system instructions:
+/// Whether this provider takes a Pulse's rules as system instructions:
 /// Claude's appended system prompt and Codex's developer instructions.
 pub fn system_instructions_supported(kind: crate::provider::Kind) -> bool {
     matches!(
@@ -409,7 +409,7 @@ pub fn system_instructions_supported(kind: crate::provider::Kind) -> bool {
     )
 }
 
-/// Whether this turn can leave a Mono's rules to the system instructions.
+/// Whether this turn can leave a Pulse's rules to the system instructions.
 /// Claude's are sent with every process, but Codex keeps the developer
 /// instructions a thread started with and ignores new ones on resume. A
 /// resumed Codex thread that last saw other rules, such as an app CLI path
@@ -424,11 +424,11 @@ pub fn rules_in_system(
         && (!resuming || kind != crate::provider::Kind::Codex || held_rules == Some(rules))
 }
 
-/// The context a Mono's turn carries in the user's message: its soul and
+/// The context a Pulse's turn carries in the user's message: its soul and
 /// memory, which change between turns, and its standing rules too when the
 /// provider has no system instructions to hold them.
 pub fn context(
-    mono: &Mono,
+    mono: &PulseAgent,
     files: &files::AgentFiles,
     executable: &Path,
     rules_in_system: bool,

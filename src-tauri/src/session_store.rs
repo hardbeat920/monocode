@@ -532,7 +532,7 @@ pub fn session_delete(
         .unwrap_or_default();
     image_paths.extend(persisted_paths);
     image_paths.extend(
-        crate::mono_transcript::generated_image_paths(&conn, &session_id)
+        crate::pulse_agent_transcript::generated_image_paths(&conn, &session_id)
             .map_err(|e| e.to_string())?,
     );
     delete_session(&conn, &session_id).map_err(|e| e.to_string())?;
@@ -1013,7 +1013,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     ensure_kv_preferences_table(conn)?;
     ensure_board_state_table(conn)?;
     ensure_orchestration_history(conn)?;
-    crate::mono_transcript::ensure_tables(conn)?;
+    crate::pulse_agent_transcript::ensure_tables(conn)?;
     pulsecode_daemon::pulse_store::ensure_pulse_tables(conn)?;
     Ok(())
 }
@@ -1496,20 +1496,21 @@ fn search_sessions_with_connection(
                 String::from_utf8_lossy(value.as_bytes().map_err(|e| e.to_string())?).into_owned()
             }
         };
-        let blocks = if crate::mono_transcript::is_indexed(conn, &id).map_err(|e| e.to_string())? {
-            crate::mono_transcript::matching_blocks(
-                conn,
-                &id,
-                &needle,
-                MAX_MESSAGE_HITS - messages.len(),
-            )
-            .map_err(|e| e.to_string())?
-        } else {
-            let Ok(blocks) = serde_json::from_str::<Value>(&blocks_raw) else {
-                continue;
+        let blocks =
+            if crate::pulse_agent_transcript::is_indexed(conn, &id).map_err(|e| e.to_string())? {
+                crate::pulse_agent_transcript::matching_blocks(
+                    conn,
+                    &id,
+                    &needle,
+                    MAX_MESSAGE_HITS - messages.len(),
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                let Ok(blocks) = serde_json::from_str::<Value>(&blocks_raw) else {
+                    continue;
+                };
+                blocks
             };
-            blocks
-        };
         for hit in block_hits(&blocks, &needle) {
             messages.push(SessionSearchHit {
                 kind: "message".into(),
@@ -2500,7 +2501,7 @@ mod tests {
         let mut mono = sample("mono", "/tmp/a", "Mono");
         mono.blocks = json!([{ "id":"old", "role":"user", "text":"Archived needle" }, { "id":"answer", "role":"assistant", "text":"Done" }]);
         upsert_session(&conn, &mono).unwrap();
-        crate::mono_transcript::migrate_transcript(&conn, "mono").unwrap();
+        crate::pulse_agent_transcript::migrate_transcript(&conn, "mono").unwrap();
         let result = search_sessions(
             &conn,
             &SessionSearchOptions {

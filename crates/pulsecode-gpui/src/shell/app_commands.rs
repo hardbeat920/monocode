@@ -4,7 +4,7 @@ use super::*;
 use pulsecode_core::{
     agent::Settings,
     app_access as app,
-    mono::bridge::{Call, Server},
+    pulse_agent::bridge::{Call, Server},
 };
 use serde_json::{Value, json};
 
@@ -555,7 +555,7 @@ impl Shell {
                             } else {
                                 let folder = if let Some(name) = name {
                                     let folder = groups
-                                        .create_folder(&[id], pulsecode_core::mono::new_id())
+                                        .create_folder(&[id], pulsecode_core::pulse_agent::new_id())
                                         .unwrap();
                                     groups.rename_folder(&folder, &name);
                                     folder

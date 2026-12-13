@@ -38,7 +38,7 @@ impl Roster {
         self.merge_desktop(source)
     }
 
-    fn merge_desktop(&mut self, source: Vec<Mono>) -> Result<(), String> {
+    fn merge_desktop(&mut self, source: Vec<PulseAgent>) -> Result<(), String> {
         let previous = self.desktop_source.take().unwrap_or_default();
         let previous_order: Vec<_> = previous
             .iter()
@@ -116,7 +116,7 @@ impl Roster {
     }
 }
 
-fn desktop_mono(store: &Store, value: &Value, backgrounds: Option<&Value>) -> Option<Mono> {
+fn desktop_mono(store: &Store, value: &Value, backgrounds: Option<&Value>) -> Option<PulseAgent> {
     let id = value.get("id")?.as_str()?;
     if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
         return None;
@@ -136,7 +136,7 @@ fn desktop_mono(store: &Store, value: &Value, backgrounds: Option<&Value>) -> Op
             effect: crate::project_appearance::Effect::GradientBlur,
             ..Default::default()
         });
-    let mut mono = Mono {
+    let mut mono = PulseAgent {
         id: id.into(),
         session_id,
         unavailable_session: session.filter(|_| session_id.is_none()).map(str::to_owned),
@@ -154,7 +154,7 @@ fn desktop_mono(store: &Store, value: &Value, backgrounds: Option<&Value>) -> Op
             .get("color")
             .and_then(Value::as_str)
             .and_then(css_color)
-            .unwrap_or(COLORS_MONO[0]),
+            .unwrap_or(COLORS_PULSE_AGENT[0]),
         projects: value
             .get("projects")
             .and_then(Value::as_array)
@@ -216,7 +216,7 @@ fn css_color(raw: &str) -> Option<u32> {
 }
 
 /// Reuse the provider-owned rollout directory prepared by the desktop app.
-/// Nothing is created or copied when the native UI opens a Mono.
+/// Nothing is created or copied when the native UI opens a Pulse.
 pub(crate) fn codex_home(root: &Path, account: &str) -> Result<Option<PathBuf>, String> {
     crate::accounts::validate_id(account)?;
     let home = root
@@ -278,12 +278,12 @@ mod tests {
     #[test]
     fn source_updates_merge_with_native_edits_runtime_and_deletions_across_restarts() {
         let mut roster = Roster::default();
-        let mut first = Mono {
+        let mut first = PulseAgent {
             id: "existing".into(),
             name: "Original".into(),
             ..Default::default()
         };
-        let removed = Mono {
+        let removed = PulseAgent {
             id: "removed".into(),
             ..Default::default()
         };
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn native_rail_order_survives_source_refresh_and_new_desktop_identity() {
-        let mono = |id: &str| Mono {
+        let mono = |id: &str| PulseAgent {
             id: id.into(),
             ..Default::default()
         };

@@ -1,4 +1,4 @@
-//! An indexed Mono is read like the desktop app pages it: the newest turns
+//! An indexed Pulse is read like the desktop app pages it: the newest turns
 //! first, older turns only on request. Row indices count from a sticky window
 //! start, so saves, turn receipts and edits never read or rewrite older blocks.
 use super::*;
@@ -25,7 +25,7 @@ impl Store {
                 |row| row.get::<_, bool>(0),
             ))?)
     }
-    /// The first block sequence of an indexed Mono's window, chosen once per
+    /// The first block sequence of an indexed Pulse's window, chosen once per
     /// store so that every row index handed out for it shares one origin.
     /// None for a history stored as one blob, which is always read whole.
     pub(super) fn shared_window(&self, id: i64, original: &str) -> Result<Option<i64>, String> {

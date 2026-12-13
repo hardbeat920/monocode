@@ -266,7 +266,7 @@ fn service_url(output: &str) -> Option<String> {
 }
 /// OpenCode's shared v2 service is started once, outside any thread, so its
 /// shell tools never see a thread's app credentials. Threads with app access
-/// (/operator and Monos) run their own `serve` child instead.
+/// (/operator and Pulses) run their own `serve` child instead.
 fn shared_service(request: &Request, v2: bool) -> bool {
     v2 && !request
         .settings

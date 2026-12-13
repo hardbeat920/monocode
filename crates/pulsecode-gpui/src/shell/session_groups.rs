@@ -2045,10 +2045,13 @@ mod tests {
             .update(cx, |shell, _, cx| {
                 if let Some(monos) = &shell.monos {
                     monos.update(cx, |monos, cx| {
-                        monos.roster.monos.push(pulsecode_core::mono::Mono {
-                            projects: vec![shell.workspace.project.clone()],
-                            ..Default::default()
-                        });
+                        monos
+                            .roster
+                            .monos
+                            .push(pulsecode_core::pulse_agent::PulseAgent {
+                                projects: vec![shell.workspace.project.clone()],
+                                ..Default::default()
+                            });
                         cx.notify();
                     });
                 }

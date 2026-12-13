@@ -576,8 +576,8 @@ mod tests {
             settings: Settings::default(),
         };
         let regular = key(&request);
-        request.settings.mono = Some(crate::agent::MonoContext {
-            mono: crate::mono::Mono {
+        request.settings.mono = Some(crate::agent::PulseAgentContext {
+            mono: crate::pulse_agent::PulseAgent {
                 id: "first-mono".into(),
                 ..Default::default()
             },

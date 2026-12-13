@@ -45,7 +45,7 @@ pub(crate) fn install(store: Database, cx: &mut App) {
     let root = root.unwrap_or_else(|| {
         std::env::temp_dir().join(format!(
             "monocode-test-accounts-{}",
-            pulsecode_core::mono::new_id()
+            pulsecode_core::pulse_agent::new_id()
         ))
     });
     let center = cx.new(|cx| Accounts::new(root, book, store, cx));

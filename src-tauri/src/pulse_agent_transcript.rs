@@ -1,4 +1,4 @@
-//! Mono-only transcripts. Ordinary sessions continue to use blocks_json.
+//! Pulse-only transcripts. Ordinary sessions continue to use blocks_json.
 //! Turn boundaries have their own index, so opening a chat never scans old blocks.
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -36,7 +36,7 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MonoPage {
+pub struct PulseAgentPage {
     pub blocks: Vec<Value>,
     pub before: Option<i64>,
     pub has_newer: bool,
@@ -44,17 +44,17 @@ pub struct MonoPage {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MonoTranscript {
+pub struct PulseAgentTranscript {
     before: Option<i64>,
     first_block_id: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MonoRecord {
+pub struct PulseAgentRecord {
     #[serde(flatten)]
     session: SessionRecord,
-    mono_transcript: MonoTranscript,
+    mono_transcript: PulseAgentTranscript,
 }
 
 fn invalid(message: &str) -> rusqlite::Error {
@@ -93,7 +93,7 @@ pub(crate) fn generated_image_paths(conn: &Connection, id: &str) -> rusqlite::Re
     Ok(paths)
 }
 
-/// A legacy Mono is converted once, transactionally, the first time it opens.
+/// A legacy Pulse is converted once, transactionally, the first time it opens.
 /// No ordinary session is visited by this migration.
 pub(crate) fn migrate_transcript(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     if is_indexed(conn, id)? {
@@ -190,7 +190,7 @@ fn page(
     id: &str,
     before: Option<i64>,
     around: Option<&str>,
-) -> rusqlite::Result<MonoPage> {
+) -> rusqlite::Result<PulseAgentPage> {
     let end = if let Some(block) = around {
         let seq: i64 = conn.query_row(
             "SELECT seq FROM mono_blocks WHERE session_id = ?1 AND block_id = ?2",
@@ -237,7 +237,7 @@ fn page(
         params![id, end],
         |row| row.get(0),
     )?;
-    Ok(MonoPage {
+    Ok(PulseAgentPage {
         blocks,
         before: (starts.len() > PAGE_TURNS as usize).then_some(start),
         has_newer,
@@ -248,7 +248,7 @@ fn page(
 pub fn mono_session_get(
     store: State<'_, SessionStore>,
     session_id: String,
-) -> Result<Option<MonoRecord>, String> {
+) -> Result<Option<PulseAgentRecord>, String> {
     session_store::validate_id(&session_id, "session")?;
     let conn = store.lock_conn()?;
     migrate_transcript(&conn, &session_id).map_err(|e| e.to_string())?;
@@ -264,9 +264,9 @@ pub fn mono_session_get(
         .and_then(|block| block["id"].as_str())
         .map(str::to_string);
     session.blocks = json!(page.blocks);
-    Ok(Some(MonoRecord {
+    Ok(Some(PulseAgentRecord {
         session,
-        mono_transcript: MonoTranscript {
+        mono_transcript: PulseAgentTranscript {
             before: page.before,
             first_block_id,
         },
@@ -280,7 +280,7 @@ pub fn mono_session_page(
     before: Option<i64>,
     before_block_id: Option<String>,
     around_block_id: Option<String>,
-) -> Result<MonoPage, String> {
+) -> Result<PulseAgentPage, String> {
     session_store::validate_id(&session_id, "session")?;
     let conn = store.lock_conn()?;
     migrate_transcript(&conn, &session_id).map_err(|e| e.to_string())?;

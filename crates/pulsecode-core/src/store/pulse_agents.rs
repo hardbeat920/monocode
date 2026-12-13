@@ -2,9 +2,9 @@ use super::{Session, Store};
 use rusqlite::OptionalExtension;
 
 impl Store {
-    /// Look up an existing Mono conversation independently of the sidebar.
+    /// Look up an existing Pulse conversation independently of the sidebar.
     /// Hidden sessions are valid conversations and must never be replaced.
-    pub fn mono_session(&self, id: i64) -> Result<Option<Session>, String> {
+    pub fn pulse_agent_session(&self, id: i64) -> Result<Option<Session>, String> {
         if !self.uses_monocode_schema() {
             return Ok(self
                 .sessions()?
@@ -52,7 +52,7 @@ impl Store {
             .map_err(|e| e.to_string())
     }
     /// Cheap freshness token; the blocks themselves are loaded only on change.
-    pub fn mono_work_revision(&self, id: i64) -> Result<Option<(u64, u64, u64)>, String> {
+    pub fn pulse_agent_work_revision(&self, id: i64) -> Result<Option<(u64, u64, u64)>, String> {
         if !self.uses_monocode_schema() {
             return Ok(None);
         }
@@ -89,14 +89,17 @@ impl Store {
         )))
     }
     /// Read the exact note/artifact referenced by a card, including its HTML body.
-    pub fn mono_document(&self, id: &str) -> Result<Option<crate::mono::Document>, String> {
+    pub fn pulse_agent_document(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::pulse_agent::Document>, String> {
         self.read_mono_document(id, true)
     }
     fn read_mono_document(
         &self,
         id: &str,
         body: bool,
-    ) -> Result<Option<crate::mono::Document>, String> {
+    ) -> Result<Option<crate::pulse_agent::Document>, String> {
         if !self.uses_monocode_schema() || !super::shared::has_table(&self.conn, "notes")? {
             return Ok(None);
         }
@@ -114,7 +117,7 @@ impl Store {
                 ),
                 [id],
                 |r| {
-                    Ok(crate::mono::Document {
+                    Ok(crate::pulse_agent::Document {
                         id: r.get(0)?,
                         kind: r.get(1)?,
                         title: r.get(2)?,
@@ -128,9 +131,9 @@ impl Store {
             .optional()
             .map_err(|e| e.to_string())
     }
-    /// Metadata comes from the saved conversation, in both indexed Mono history
+    /// Metadata comes from the saved conversation, in both indexed Pulse history
     /// and older sessions.blocks_json. No provider rollout is opened here.
-    pub fn mono_work(&self, id: i64) -> Result<Option<crate::mono::Work>, String> {
+    pub fn pulse_agent_work(&self, id: i64) -> Result<Option<crate::pulse_agent::Work>, String> {
         if !self.uses_monocode_schema() {
             return Ok(None);
         }
@@ -144,7 +147,7 @@ impl Store {
                     |r| r.get::<_, bool>(0),
                 )
                 .map_err(|e| e.to_string())?;
-        // Return only references and confirmed app receipts from SQLite. A Mono
+        // Return only references and confirmed app receipts from SQLite. A Pulse
         // can have megabytes of prose/tools; none of that crosses this boundary.
         let source = if indexed {
             "SELECT block_json AS block,seq FROM mono_blocks WHERE session_id=?1"
@@ -173,13 +176,13 @@ impl Store {
                     .map_err(|e| e.to_string())?,
             );
         }
-        let mut documents: Vec<crate::mono::Document> = Vec::new();
+        let mut documents: Vec<crate::pulse_agent::Document> = Vec::new();
         let mut launches = Vec::new();
         for block in &blocks {
-            // Native visuals published in the Mono's chat are its visual documents.
-            if let Some(document) = crate::mono::work::visual_document(block) {
+            // Native visuals published in the Pulse's chat are its visual documents.
+            if let Some(document) = crate::pulse_agent::work::visual_document(block) {
                 if let Some(old) = documents.iter_mut().find(|d| d.id == document.id) {
-                    *old = crate::mono::Document {
+                    *old = crate::pulse_agent::Document {
                         created_at: old.created_at,
                         ..document
                     };
@@ -188,11 +191,11 @@ impl Store {
                 }
                 continue;
             }
-            for card in crate::mono::work::document_cards(block) {
+            for card in crate::pulse_agent::work::document_cards(block) {
                 let id = card["documentId"].as_str().unwrap();
                 let mut document =
                     self.read_mono_document(id, false)?
-                        .unwrap_or(crate::mono::Document {
+                        .unwrap_or(crate::pulse_agent::Document {
                             id: id.into(),
                             kind: card["kind"].as_str().unwrap().into(),
                             title: card["title"].as_str().unwrap().into(),
@@ -204,7 +207,7 @@ impl Store {
                 document.summary = card["summary"].as_str().unwrap_or_default().into();
                 if let Some(old) = documents
                     .iter_mut()
-                    .find(|d: &&mut crate::mono::Document| d.id == id)
+                    .find(|d: &&mut crate::pulse_agent::Document| d.id == id)
                 {
                     *old = document;
                 } else {
@@ -213,7 +216,7 @@ impl Store {
             }
         }
         blocks.retain(|block| block["role"] != "visual");
-        for (index, values) in crate::mono::work::block_launches(&blocks)
+        for (index, values) in crate::pulse_agent::work::block_launches(&blocks)
             .into_iter()
             .enumerate()
         {
@@ -223,11 +226,11 @@ impl Store {
                 let session_id = self.shared_register(external)?;
                 if launches
                     .iter()
-                    .any(|l: &crate::mono::Launch| l.session_id == session_id)
+                    .any(|l: &crate::pulse_agent::Launch| l.session_id == session_id)
                 {
                     continue;
                 }
-                launches.push(crate::mono::Launch {
+                launches.push(crate::pulse_agent::Launch {
                     session_id,
                     cwd: value["cwd"].as_str().unwrap().into(),
                     title: value["title"].as_str().unwrap().into(),
@@ -259,7 +262,7 @@ mod tests {
             [&original],
         ).unwrap();
         assert!(store.sessions().unwrap().is_empty());
-        let loaded = store.mono_session(session.id).unwrap().unwrap();
+        let loaded = store.pulse_agent_session(session.id).unwrap().unwrap();
         assert_eq!(loaded.id, session.id);
         assert_eq!(loaded.provider, "claude");
         assert_eq!(loaded.provider_id.as_deref(), Some("existing-thread"));
@@ -295,7 +298,7 @@ mod tests {
                 rusqlite::params![original, blocks.to_string()],
             )
             .unwrap();
-        let (documents, launches) = store.mono_work(mono.id).unwrap().unwrap();
+        let (documents, launches) = store.pulse_agent_work(mono.id).unwrap().unwrap();
         assert!(launches.is_empty());
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0].id, "visual:deploys");
@@ -349,14 +352,14 @@ mod tests {
                     .unwrap();
             }
             let before = store.shared_blocks(mono.id).unwrap();
-            let (documents, launches) = store.mono_work(mono.id).unwrap().unwrap();
+            let (documents, launches) = store.pulse_agent_work(mono.id).unwrap().unwrap();
             assert_eq!(documents.len(), 1);
             assert_eq!(documents[0].title, "Saved title");
             assert_eq!(documents[0].kind, "html");
             assert!(documents[0].body.is_empty());
             assert_eq!(
                 store
-                    .mono_document("existing-artifact")
+                    .pulse_agent_document("existing-artifact")
                     .unwrap()
                     .unwrap()
                     .body,
@@ -367,14 +370,14 @@ mod tests {
             assert_eq!(launches[0].session_id, child.id);
             assert_eq!(
                 store
-                    .mono_session(launches[0].session_id)
+                    .pulse_agent_session(launches[0].session_id)
                     .unwrap()
                     .unwrap()
                     .cwd,
                 "/moved-project"
             );
             assert_eq!(store.shared_blocks(mono.id).unwrap(), before);
-            assert!(store.mono_work_revision(mono.id).unwrap().is_some());
+            assert!(store.pulse_agent_work_revision(mono.id).unwrap().is_some());
         }
     }
 }

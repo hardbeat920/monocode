@@ -103,7 +103,7 @@ fn delete_artifact(conn: &Connection, id: &str) -> rusqlite::Result<()> {
         "DELETE FROM notes WHERE id = ?1 AND content_kind = 'artifact'",
         [id],
     )?;
-    // Update paginated Mono history and older full-session transcripts in the
+    // Update paginated Pulse history and older full-session transcripts in the
     // same transaction. Reply text and all unrelated metadata stay intact.
     tx.execute(
         "UPDATE mono_blocks SET block_json = json_set(block_json, '$.artifactCards',
@@ -449,7 +449,7 @@ mod tests {
             ..session.clone()
         };
         upsert_session(&conn, &mono).unwrap();
-        crate::mono_transcript::migrate_transcript(&conn, "mono").unwrap();
+        crate::pulse_agent_transcript::migrate_transcript(&conn, "mono").unwrap();
         delete_artifact(&conn, "remove").unwrap();
         delete_artifact(&conn, "remove").unwrap();
         delete_artifact(&conn, "personal").unwrap();

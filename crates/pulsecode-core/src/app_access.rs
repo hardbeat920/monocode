@@ -1,5 +1,5 @@
-//! Shared project actions for ordinary Operator threads and resident Monos.
-//! Visibility and Mono-only capabilities belong to the caller, not launch JSON.
+//! Shared project actions for ordinary Operator threads and resident Pulses.
+//! Visibility and Pulse-only capabilities belong to the caller, not launch JSON.
 use crate::{
     agent::{AccessMode, Settings},
     catalog::{Model, ModelControl},
@@ -34,7 +34,7 @@ pub fn validate_operator(action: &str, input: &Value) -> Result<(), String> {
     ) {
         return Err("Unknown Operator action. Run app help for project actions; memory, habits and artifacts require a Pulse.".into());
     }
-    crate::mono::api::validate(action, input)?;
+    crate::pulse_agent::api::validate(action, input)?;
     if input["notifyOnComplete"] == true {
         return Err("Completion notifications are only available in a Pulse's chat".into());
     }
@@ -60,12 +60,12 @@ pub fn prompt(input: &Value) -> Result<String, String> {
     Ok(prompt)
 }
 pub fn fingerprint(action: &str, input: &Value) -> String {
-    crate::mono::files::content_hash(&format!("{action}:{input}"))
+    crate::pulse_agent::files::content_hash(&format!("{action}:{input}"))
 }
 pub fn receipt_key(caller: i64, request: &str) -> String {
     format!(
         "operator-app-receipt:{caller}:{}",
-        crate::mono::files::content_hash(request)
+        crate::pulse_agent::files::content_hash(request)
     )
 }
 
@@ -154,7 +154,7 @@ pub fn models_catalog(profiles: Vec<(Kind, crate::accounts::Profile)>) -> Result
 }
 
 /// Account choice is supplied by the caller; transports and credentials are never
-/// inherited from a Mono or an Operator grant into its child.
+/// inherited from a Pulse or an Operator grant into its child.
 pub fn launch_settings(
     input: &Value,
     source_provider: &str,
@@ -162,7 +162,7 @@ pub fn launch_settings(
     kind: Kind,
     models: &[Model],
 ) -> Result<Settings, String> {
-    crate::mono::api::validate("sessions.start", input)?;
+    crate::pulse_agent::api::validate("sessions.start", input)?;
     let requested =
         optional_text(input, "model", 512)?.and_then(|m| crate::store::native_model(&m, kind.id()));
     let changing = source_provider != kind.id()
@@ -248,8 +248,8 @@ pub fn launch_settings(
         return Err("worktreeCwd requires workspaceMode current".into());
     }
     settings.mono = None;
-    settings.mono_message_id = None;
-    settings.mono_sent_at = None;
+    settings.pulse_agent_message_id = None;
+    settings.pulse_agent_sent_at = None;
     settings.operator = false;
     settings.operator_enabled = false;
     settings.orchestrator = false;
@@ -476,7 +476,7 @@ pub fn notes_action(
     let id = current.map(|n| n.id.clone()).or(id).unwrap_or_else(|| {
         format!(
             "app-note-{caller}-{}",
-            crate::mono::files::content_hash(request)
+            crate::pulse_agent::files::content_hash(request)
         )
     });
     let note = store.upsert_note(&crate::notes::NoteUpsert {

@@ -163,7 +163,7 @@ fn delivery_receipt_is_saved_with_the_user_message() {
 
 #[test]
 fn context_shows_how_to_delegate_without_running_help() {
-    let mono = Mono {
+    let mono = PulseAgent {
         projects: vec!["/repo".into()],
         ..Default::default()
     };

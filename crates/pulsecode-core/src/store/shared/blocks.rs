@@ -197,25 +197,27 @@ fn project_block(block: &Value) -> Result<Vec<Row>, String> {
             &block["attachments"],
         ));
     }
-    for card in crate::mono::work::document_cards(block) {
+    for card in crate::pulse_agent::work::document_cards(block) {
         rows.push(metadata_row("mono-document", &card));
     }
     if let Some(id) = block["noteCard"]["id"].as_str() {
         rows.push(metadata_row("mono-note", &json!({"id":format!("note:{id}"),"type":"document","documentId":id,"title":block["noteCard"]["title"],"kind":"document","note":true})));
     }
-    for launch in crate::mono::work::block_launches(std::slice::from_ref(block))
+    for launch in crate::pulse_agent::work::block_launches(std::slice::from_ref(block))
         .into_iter()
         .flatten()
     {
         let mut launch = launch;
-        launch["sessionId"] = json!(crate::mono::work::session_handle(&launch["sessionId"]));
+        launch["sessionId"] = json!(crate::pulse_agent::work::session_handle(
+            &launch["sessionId"]
+        ));
         rows.push(metadata_row("mono-launch", &launch));
     }
     if block["monoCard"].is_object() {
         let mut card = block["monoCard"].clone();
         card["id"] = block["id"].clone();
         if card["type"] == "session" {
-            card["sessionId"] = json!(crate::mono::work::session_handle(&card["sessionId"]));
+            card["sessionId"] = json!(crate::pulse_agent::work::session_handle(&card["sessionId"]));
         }
         let mut row = metadata_row("mono-card", &card);
         row.sent_at = block["sentAt"].as_u64().or(block["startedAt"].as_u64());
@@ -233,7 +235,7 @@ pub(crate) fn project(blocks: &[Value]) -> Result<Vec<Row>, String> {
 fn update(old: Option<&Value>, rows: &[Row]) -> Result<Value, String> {
     let mut block = old
         .cloned()
-        .unwrap_or_else(|| json!({"id":format!("gpui-{}",crate::mono::new_id())}));
+        .unwrap_or_else(|| json!({"id":format!("gpui-{}",crate::pulse_agent::new_id())}));
     let role = rows[0].role.as_str();
     let text = rows.iter().map(|r| r.text.as_str()).collect::<String>();
     // Reuse the complete original object for unchanged display rows. In

@@ -831,7 +831,7 @@ mod tests {
         let view = cx.new(|cx| Conversation::new(summary, store.clone(), cx));
         cx.run_until_parked();
         view.update(cx, |v, cx| {
-            v.settings.mono = Some(pulsecode_core::agent::MonoContext {
+            v.settings.mono = Some(pulsecode_core::agent::PulseAgentContext {
                 mono: Default::default(),
                 root: "/fixture".into(),
                 executable: "/fixture/binary".into(),

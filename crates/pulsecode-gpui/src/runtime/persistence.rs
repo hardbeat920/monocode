@@ -295,7 +295,7 @@ mod tests {
             "Unsent".into(),
             Settings {
                 worktree_removed: true,
-                mono_message_id: Some("not-accepted".into()),
+                pulse_agent_message_id: Some("not-accepted".into()),
                 ..Default::default()
             },
             controls,
@@ -321,7 +321,7 @@ mod tests {
     fn worktree_creation_follows_message_acceptance_and_reports_the_checkout_in_the_final_update() {
         let root = std::env::temp_dir().join(format!(
             "monocode-optimistic-worktree-{}",
-            pulsecode_core::mono::new_id()
+            pulsecode_core::pulse_agent::new_id()
         ));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();

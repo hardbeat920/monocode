@@ -39,7 +39,7 @@ impl Monos {
             .collect()
     }
     /// The Mono a session belongs to: its own chat or one of its habit runs.
-    pub(crate) fn notification_mono(&self, id: i64) -> Option<&Mono> {
+    pub(crate) fn notification_mono(&self, id: i64) -> Option<&PulseAgent> {
         self.roster
             .monos
             .iter()

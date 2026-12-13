@@ -98,7 +98,7 @@ impl Shell {
             Ok::<_, String>(
                 missing
                     .into_iter()
-                    .filter_map(|id| store.mono_session(id).ok().flatten())
+                    .filter_map(|id| store.pulse_agent_session(id).ok().flatten())
                     .collect::<Vec<_>>(),
             )
         });

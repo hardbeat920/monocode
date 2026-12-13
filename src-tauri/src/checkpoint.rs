@@ -1918,7 +1918,7 @@ mod tests {
     }
 
     #[test]
-    fn mono_changes_in_two_repositories_can_be_kept_independently() {
+    fn pulse_agent_changes_in_two_repositories_can_be_kept_independently() {
         let home = tmp("mono-multiple-repos");
         for name in ["a", "b"] {
             let repo = home.0.join(name);

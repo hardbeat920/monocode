@@ -1,10 +1,10 @@
 use super::*;
-use mono::memory;
+use pulse_agent::memory;
 
 impl Monos {
     pub(super) fn memory_page(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -159,7 +159,7 @@ impl Monos {
     }
     fn memory_editor(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         original: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -169,7 +169,7 @@ impl Monos {
                 format!(
                     "memory-edit:{}:{}",
                     mono.id,
-                    mono::files::content_hash(line)
+                    pulse_agent::files::content_hash(line)
                 )
             })
             .unwrap_or_else(|| "memory-fact".into());
@@ -238,7 +238,7 @@ impl Monos {
     }
     pub(super) fn memory_facts(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -318,7 +318,7 @@ impl Monos {
                                 let key = format!(
                                     "memory-edit:{}:{}",
                                     this.active.as_deref().unwrap_or_default(),
-                                    mono::files::content_hash(&edit)
+                                    pulse_agent::files::content_hash(&edit)
                                 );
                                 let field =
                                     this.field(&key, "Edit memory", memory::fact(&edit), false, cx);
@@ -348,7 +348,7 @@ impl Monos {
                                             let key = format!(
                                                 "memory-edit:{}:{}",
                                                 this.active.as_deref().unwrap_or_default(),
-                                                mono::files::content_hash(&edit_button)
+                                                pulse_agent::files::content_hash(&edit_button)
                                             );
                                             let field = this.field(
                                                 &key,

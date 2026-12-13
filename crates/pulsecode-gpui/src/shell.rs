@@ -560,7 +560,7 @@ enum PaneMark {
     /// A file's name, or `None` for changes and commits.
     File(Option<String>),
     /// A Mono's mascot and colour.
-    Mono(String, u32),
+    PulseAgent(String, u32),
     /// A terminal pulled out of its dock.
     Terminal,
 }
@@ -612,7 +612,7 @@ pub(crate) struct Shell {
     monos: Option<Entity<crate::monos::Monos>>,
     quick_open: Option<quick_open::Open>,
     image_lightbox: Option<(Entity<crate::image_lightbox::ImageLightbox>, Subscription)>,
-    app_bridge: Option<pulsecode_core::mono::bridge::Server>,
+    app_bridge: Option<pulsecode_core::pulse_agent::bridge::Server>,
     mobile: mobile_host::Mobile,
     app_results: HashMap<(i64, String), (String, Result<serde_json::Value, String>)>,
     app_pending: HashSet<(i64, String)>,
@@ -1222,7 +1222,7 @@ impl Shell {
                 .scope_focus
                 .get(&this.tab_scope())
                 .and_then(|tab| match tab {
-                    TitleTab::Mono { id, .. } => Some(id.clone()),
+                    TitleTab::PulseAgent { id, .. } => Some(id.clone()),
                     _ => None,
                 });
         let monos = cx.new(|cx| {
@@ -2397,7 +2397,7 @@ impl Shell {
                             this.review_focused = false;
                             this.focus_pane(id, window, cx);
                             // A terminal splits off a fresh shell; a chat or a
-                            // Mono, a new session with its provider.
+                            // PulseAgent, a new session with its provider.
                             if this.workspace.terminal_panes.contains_key(&id) {
                                 this.split_title_terminal_toward(dir, window, cx);
                             } else {
@@ -5537,7 +5537,7 @@ impl Shell {
                             TitleTab::Session(id) => title(id),
                             TitleTab::Search => "Search".into(),
                             TitleTab::App(view) => view.label().into(),
-                            TitleTab::Mono { id, .. } => self
+                            TitleTab::PulseAgent { id, .. } => self
                                 .monos
                                 .as_ref()
                                 .and_then(|m| m.read(cx).roster.get(id))
@@ -5645,7 +5645,7 @@ impl Shell {
                             ProjectPicked::Project(path) => {
                                 this.select_project(path.clone(), window, cx)
                             }
-                            ProjectPicked::Mono(id) => {
+                            ProjectPicked::PulseAgent(id) => {
                                 if let Some(monos) = this.monos.clone() {
                                     monos.update(cx, |m, cx| m.open(id, window, cx));
                                 }
@@ -5685,7 +5685,7 @@ impl Shell {
                             ProjectPicked::Project(path) if *path != this.workspace.project => {
                                 this.select_project(path.clone(), window, cx)
                             }
-                            ProjectPicked::Project(_) | ProjectPicked::Mono(_) => {}
+                            ProjectPicked::Project(_) | ProjectPicked::PulseAgent(_) => {}
                             ProjectPicked::New => this.open_project(cx),
                             ProjectPicked::Remote => {
                                 this.open_remote_project(window, cx);
@@ -7362,7 +7362,7 @@ impl Shell {
             }
             PaneMark::File(None) => icon("git-compare", 14.).text_color(ink).into_any_element(),
             PaneMark::Terminal => icon("terminal", 14.).text_color(ink).into_any_element(),
-            PaneMark::Mono(mascot, color) => div()
+            PaneMark::PulseAgent(mascot, color) => div()
                 .opacity(if active { 1. } else { 0.55 })
                 .child(crate::monos::avatar::avatar(
                     mascot, *color, "idle", 14., true,
@@ -7721,7 +7721,7 @@ impl Shell {
         let own = self.active_title_tab(cx).as_ref() == Some(&id);
         let source = match &id {
             TitleTab::Session(tab) => Some(DragSource::Tab(*tab)),
-            TitleTab::Mono { .. } => Some(DragSource::MonoTab),
+            TitleTab::PulseAgent { .. } => Some(DragSource::MonoTab),
             TitleTab::Search | TitleTab::App(_) => None,
         };
         let was = self.pane_drag.is_some();
@@ -7748,13 +7748,13 @@ impl Shell {
                 d.over.is_some()
                     && match d.source {
                         DragSource::Tab(tab) => drag.id.session() == Some(tab),
-                        DragSource::MonoTab => matches!(drag.id, TitleTab::Mono { .. }),
+                        DragSource::MonoTab => matches!(drag.id, TitleTab::PulseAgent { .. }),
                         _ => false,
                     }
             });
             if onto_pane {
                 self.skip_tab_click = true;
-                if matches!(drag.id, TitleTab::Mono { .. }) {
+                if matches!(drag.id, TitleTab::PulseAgent { .. }) {
                     self.drop_mono_tab(drag.id, window, cx);
                 } else {
                     self.finish_pane_drag(window, cx);
@@ -8291,7 +8291,7 @@ impl Shell {
                         element.into_any_element()
                     })
                 }
-                TitleTab::Mono { id, .. } => {
+                TitleTab::PulseAgent { id, .. } => {
                     let manager = self.monos.clone()?;
                     let w = tab_width(tab);
                     let element = manager.update(cx, |m, cx| m.title_tab(id, w, cx))?;
@@ -8968,7 +8968,7 @@ impl Render for Shell {
                     this.close_app_search(window, cx);
                     return;
                 }
-                if let Some(TitleTab::Mono { id, .. }) = this.active_title_tab(cx) {
+                if let Some(TitleTab::PulseAgent { id, .. }) = this.active_title_tab(cx) {
                     this.close_mono_tab(&id, window, cx);
                     return;
                 }

@@ -198,7 +198,7 @@ fn main() {
         return;
     }
     if cli_args.first().is_some_and(|a| a == "app-mcp") {
-        if let Err(error) = pulsecode_core::mono::bridge::mcp_stdio() {
+        if let Err(error) = pulsecode_core::pulse_agent::bridge::mcp_stdio() {
             eprintln!("{error}");
             std::process::exit(1);
         }
@@ -220,7 +220,7 @@ fn main() {
         return;
     }
     if cli_args.first().is_some_and(|a| a == "app") {
-        match pulsecode_core::mono::bridge::client(&cli_args[1..]) {
+        match pulsecode_core::pulse_agent::bridge::client(&cli_args[1..]) {
             Ok(value) => {
                 println!("{value}");
                 if value.get("ok") == Some(&serde_json::Value::Bool(false)) {

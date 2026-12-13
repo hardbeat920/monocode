@@ -37,7 +37,7 @@ pub(super) struct Action {
     destructive: bool,
 }
 
-/// The actions below the Monos, each in its own group. Each gets a circle
+/// The actions below the Pulses, each in its own group. Each gets a circle
 /// like a portrait's so every title in the menu shares one column.
 pub(super) const ACTIONS: [Action; 2] = [
     Action {
@@ -121,7 +121,7 @@ fn show_image(item: &NSMenuItem) {
     }
 }
 
-/// An SF Symbol in a faint circle the size of a Mono portrait. As a template
+/// An SF Symbol in a faint circle the size of a Pulse portrait. As a template
 /// image it follows the menu's text color, including when highlighted; a
 /// destructive action keeps its red instead.
 fn action_icon(action: &Action) -> Option<Retained<NSImage>> {

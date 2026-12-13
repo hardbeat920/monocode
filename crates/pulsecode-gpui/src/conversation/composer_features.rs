@@ -224,7 +224,7 @@ impl Conversation {
             for image in images {
                 let path = root.join(format!(
                     "pasted-{}.{}",
-                    pulsecode_core::mono::new_id(),
+                    pulsecode_core::pulse_agent::new_id(),
                     image.format().extension()
                 ));
                 std::fs::write(&path, image.bytes()).map_err(|e| e.to_string())?;

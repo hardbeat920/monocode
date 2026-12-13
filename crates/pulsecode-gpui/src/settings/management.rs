@@ -292,7 +292,7 @@ impl SettingsView {
         let mut rows = Vec::new();
         match &target {
             Target::ResetMono(mono) => {
-                let default = pulsecode_core::mono::Mono {
+                let default = pulsecode_core::pulse_agent::PulseAgent {
                     name: String::new(),
                     mascot: mono.mascot.clone(),
                     ..Default::default()

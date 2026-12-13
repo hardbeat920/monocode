@@ -145,7 +145,7 @@ fn mono_new_turn_keeps_its_pending_message_below_the_previous_answer(cx: &mut Te
             view.submit_prompt(
                 "Next prompt",
                 &pulsecode_core::agent::Settings {
-                    mono_message_id: Some("next".into()),
+                    pulse_agent_message_id: Some("next".into()),
                     ..Default::default()
                 },
                 cx,
@@ -244,7 +244,7 @@ fn mono_pending_messages_show_thinking_and_keep_the_same_height_on_delivery(
                     view.submit_prompt(
                         "Next prompt",
                         &pulsecode_core::agent::Settings {
-                            mono_message_id: Some("next".into()),
+                            pulse_agent_message_id: Some("next".into()),
                             ..Default::default()
                         },
                         cx,

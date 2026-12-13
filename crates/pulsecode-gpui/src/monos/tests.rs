@@ -72,7 +72,7 @@ fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation
     };
     db.configure_agent(session.id, "codex", &settings).unwrap();
     let mut roster = Roster::default();
-    roster.monos.push(Mono {
+    roster.monos.push(PulseAgent {
         id: "desktop-original-mono".into(),
         session_id: Some(session.id),
         name: "Big Boss".into(),
@@ -124,8 +124,8 @@ fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation
 #[gpui::test]
 fn settings_reset_restores_only_mono_soul_and_name(cx: &mut TestAppContext) {
     let s = setup(cx);
-    mono::files::save(&s.root, &s.id, None, "SOUL.md", "# Custom soul", None).unwrap();
-    mono::files::save(&s.root, &s.id, None, "MEMORY.md", "Keep this memory", None).unwrap();
+    pulse_agent::files::save(&s.root, &s.id, None, "SOUL.md", "# Custom soul", None).unwrap();
+    pulse_agent::files::save(&s.root, &s.id, None, "MEMORY.md", "Keep this memory", None).unwrap();
     let before = cx.update(|cx| {
         s.manager.update(cx, |m, cx| {
             m.roster.get_mut(&s.id).unwrap().name = "Custom name".into();
@@ -142,8 +142,8 @@ fn settings_reset_restores_only_mono_soul_and_name(cx: &mut TestAppContext) {
     assert_eq!(after.session_id, before.session_id);
     assert_eq!(after.projects, before.projects);
     assert_eq!(after.habit_sessions, before.habit_sessions);
-    let files = mono::files::load(&s.root, &s.id, None).unwrap();
-    assert_eq!(files.soul.as_deref(), Some(mono::DEFAULT_SOUL));
+    let files = pulse_agent::files::load(&s.root, &s.id, None).unwrap();
+    assert_eq!(files.soul.as_deref(), Some(pulse_agent::DEFAULT_SOUL));
     assert_eq!(files.memory, "Keep this memory");
 }
 
@@ -167,7 +167,7 @@ fn detail_pages_slide_over_the_overview_and_back_without_recreating_content(
                         .get_mut(&s.id)
                         .unwrap()
                         .documents
-                        .push(mono::Document {
+                        .push(pulse_agent::Document {
                             id: "slide-document".into(),
                             kind: kind.into(),
                             title: "Slide document".into(),
@@ -415,7 +415,7 @@ fn a_card_switching_monos_shows_the_target_monos_habits(cx: &mut TestAppContext)
             m.habits.iter().map(|h| h.id.clone()).collect::<Vec<_>>()
         })
     };
-    // Back on the first Mono, then a card from the second's chat switches over.
+    // Back on the first PulseAgent, then a card from the second's chat switches over.
     s.window
         .update(cx, |_, w, cx| {
             s.manager.update(cx, |m, cx| m.open(&s.id, w, cx))
@@ -479,7 +479,7 @@ fn a_document_deleted_by_the_desktop_while_its_mono_is_inactive_returns_to_docum
     };
     assert!(listed(cx), "the chat's card lists the saved document");
 
-    // Open it on this Mono, then switch to another.
+    // Open it on this PulseAgent, then switch to another.
     let action = json!({"type":"document", "documentId":doc});
     s.manager
         .update(cx, |m, cx| m.card_action(&s.id, &action, cx));
@@ -575,7 +575,7 @@ fn setup_shared(cx: &mut TestAppContext) -> Setup {
     setup_with(cx, |path| Store::open_monocode(path).unwrap())
 }
 fn setup_with(cx: &mut TestAppContext, open: impl FnOnce(&std::path::Path) -> Store) -> Setup {
-    let dir = std::env::temp_dir().join(format!("native-monos-{}", mono::new_id()));
+    let dir = std::env::temp_dir().join(format!("native-monos-{}", pulse_agent::new_id()));
     std::fs::create_dir_all(&dir).unwrap();
     let project = dir.to_string_lossy().to_string();
     let store = Arc::new(Mutex::new(open(&dir.join("native.sqlite"))));
@@ -658,7 +658,7 @@ fn call(
     cx: &mut TestAppContext,
 ) -> mpsc::Receiver<Result<Value, String>> {
     let (reply, rx) = mpsc::channel();
-    let call = mono::bridge::Call {
+    let call = pulse_agent::bridge::Call {
         session: s.session,
         request_id: request.into(),
         action: action.into(),
@@ -782,7 +782,7 @@ fn memory_editor_saves_with_enter_and_stays_open_for_the_next_fact(cx: &mut Test
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert!(
-        mono::files::read(&s.root, &s.id, None, "MEMORY.md")
+        pulse_agent::files::read(&s.root, &s.id, None, "MEMORY.md")
             .unwrap()
             .text
             .unwrap()
@@ -996,7 +996,7 @@ fn identity_and_context_editors_survive_switches_and_save_to_their_own_files(
     });
     cx.run_until_parked();
     assert_eq!(
-        mono::files::read(&s.root, &s.id, None, "SOUL.md")
+        pulse_agent::files::read(&s.root, &s.id, None, "SOUL.md")
             .unwrap()
             .text
             .as_deref(),
@@ -1045,7 +1045,7 @@ fn app_receipt_lookup_does_not_wait_for_storage_on_the_ui_thread(cx: &mut TestAp
     });
     acquired.recv().unwrap();
     let (reply, response) = mpsc::channel();
-    let call = mono::bridge::Call {
+    let call = pulse_agent::bridge::Call {
         session: s.session,
         request_id: "contended-lookup".into(),
         action: "sessions.list".into(),
@@ -1100,7 +1100,7 @@ fn durable_app_receipts_survive_cache_eviction_and_invalid_receipts_do_not_repea
     let key = format!(
         "mono-app-receipt:{}:{}",
         s.session,
-        mono::files::content_hash("corrupt-habit")
+        pulse_agent::files::content_hash("corrupt-habit")
     );
     locked(&s.store)
         .unwrap()
@@ -1580,7 +1580,7 @@ fn mono_app_launch_visibility_can_be_toggled_and_survives_roster_reload(cx: &mut
         assert!(s.manager.read(cx).is_mono_session(s.session));
     });
     assert!(
-        mono::Roster::load(&locked(&s.store).unwrap())
+        pulse_agent::Roster::load(&locked(&s.store).unwrap())
             .unwrap()
             .get(&s.id)
             .unwrap()
@@ -1591,7 +1591,7 @@ fn mono_app_launch_visibility_can_be_toggled_and_survives_roster_reload(cx: &mut
     cx.run_until_parked();
     cx.update(|cx| assert!(s.manager.read(cx).hidden_session(child)));
     assert!(
-        !mono::Roster::load(&locked(&s.store).unwrap())
+        !pulse_agent::Roster::load(&locked(&s.store).unwrap())
             .unwrap()
             .get(&s.id)
             .unwrap()
@@ -1601,7 +1601,7 @@ fn mono_app_launch_visibility_can_be_toggled_and_survives_roster_reload(cx: &mut
 #[gpui::test]
 fn queued_messages_are_saved_before_dispatch_and_do_not_run_while_blocked(cx: &mut TestAppContext) {
     let s = setup(cx);
-    let message = mono::new_id();
+    let message = pulse_agent::new_id();
     cx.update(|cx| {
         s.manager.update(cx, |m, cx| {
             m.roster.get_mut(&s.id).unwrap().outbox.push(Message {
@@ -2422,7 +2422,7 @@ fn sidebar_right_click_opens_mono_menu_outside_the_mono_and_edits_its_look(
     cx.update(input::bind);
     let s = setup(cx);
     cx.update(|cx| cx.set_reduce_motion(true));
-    // Leave the Mono, as when a session is open: only the rail remains.
+    // Leave the PulseAgent, as when a session is open: only the rail remains.
     s.window
         .update(cx, |_, _, cx| {
             s.manager.update(cx, |m, cx| {
@@ -2473,7 +2473,7 @@ fn sidebar_right_click_opens_mono_menu_outside_the_mono_and_edits_its_look(
     let color = s
         .manager
         .read_with(visual, |m, _| m.roster.get(&s.id).unwrap().color);
-    assert_eq!(color, mono::COLORS_MONO[4]);
+    assert_eq!(color, pulse_agent::COLORS_PULSE_AGENT[4]);
     // Enter in the name field commits and closes the menu.
     let name = visual.debug_bounds("mono-options-name").unwrap();
     visual.simulate_click(name.center(), Default::default());
@@ -2506,7 +2506,7 @@ fn habits_and_documents_search_like_sessions(cx: &mut TestAppContext) {
         h.id = id.into();
         h
     };
-    let document = |id: &str, title: &str| mono::Document {
+    let document = |id: &str, title: &str| pulse_agent::Document {
         id: id.into(),
         kind: "markdown".into(),
         title: title.into(),
@@ -2594,7 +2594,7 @@ fn completion_report_flags_an_interrupted_child_and_names_its_project(cx: &mut T
         });
         let mono = m.roster.get_mut(&s.id).unwrap();
         mono.projects.push("/elsewhere/other".into());
-        mono.launches.push(pulsecode_core::mono::Launch {
+        mono.launches.push(pulsecode_core::pulse_agent::Launch {
             session_id: child,
             cwd: s.project.clone(),
             title: "Child".into(),
@@ -2626,7 +2626,7 @@ fn completion_report_flags_an_interrupted_child_and_names_its_project(cx: &mut T
         let json = &report[report.find("sessions.read {").unwrap() + "sessions.read ".len()..];
         let json = &json[..=json.find('}').unwrap()];
         let input: Value = serde_json::from_str(json).unwrap();
-        pulsecode_core::mono::api::validate("sessions.read", &input).unwrap();
+        pulsecode_core::pulse_agent::api::validate("sessions.read", &input).unwrap();
         assert_eq!(mono.project(input["project"].as_str()).unwrap(), s.project);
         assert_eq!(input["sessionId"], child);
     });
@@ -2688,7 +2688,7 @@ fn completion_is_held_until_the_child_settles(
             .get_mut(&s.id)
             .unwrap()
             .launches
-            .push(pulsecode_core::mono::Launch {
+            .push(pulsecode_core::pulse_agent::Launch {
                 session_id: child,
                 cwd: s.project.clone(),
                 title: "Child".into(),
@@ -2785,7 +2785,7 @@ fn completion_report_flags_a_child_stopped_before_a_restart(cx: &mut TestAppCont
             .get_mut(&s.id)
             .unwrap()
             .launches
-            .push(pulsecode_core::mono::Launch {
+            .push(pulsecode_core::pulse_agent::Launch {
                 session_id: child,
                 cwd: s.project.clone(),
                 title: "Child".into(),

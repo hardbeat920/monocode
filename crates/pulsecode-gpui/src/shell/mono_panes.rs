@@ -4,13 +4,13 @@
 //! stands alone.
 use super::*;
 
-/// The drop target standing for the visible Mono, before it becomes a pane.
+/// The drop target standing for the visible PulseAgent, before it becomes a pane.
 pub(super) const MONO_VIEW: i64 = i64::MIN + 1;
 
 impl Shell {
     pub(super) fn mono_pane_id(&self, id: i64) -> Option<&str> {
         match self.workspace.mono_panes.get(&id)? {
-            TitleTab::Mono { id, .. } => Some(id),
+            TitleTab::PulseAgent { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -43,7 +43,7 @@ impl Shell {
         }
         let Some(mono) = self
             .active_title_tab(cx)
-            .filter(|tab| matches!(tab, TitleTab::Mono { .. }))
+            .filter(|tab| matches!(tab, TitleTab::PulseAgent { .. }))
         else {
             return target;
         };
@@ -215,7 +215,7 @@ impl Shell {
     pub(super) fn mono_pane_mark(&self, pane: i64, cx: &App) -> Option<PaneMark> {
         let id = self.mono_pane_id(pane)?;
         let mono = self.monos.as_ref()?.read(cx).roster.get(id)?.clone();
-        Some(PaneMark::Mono(mono.mascot, mono.color))
+        Some(PaneMark::PulseAgent(mono.mascot, mono.color))
     }
 }
 
@@ -262,7 +262,7 @@ mod tests {
                 mono
             })
             .unwrap();
-        let TitleTab::Mono { id, .. } = mono.clone() else {
+        let TitleTab::PulseAgent { id, .. } = mono.clone() else {
             panic!("expected a Mono");
         };
         let visual = &mut VisualTestContext::from_window(window.into(), cx);
@@ -346,7 +346,7 @@ mod tests {
                 shell.active_title_tab(cx).unwrap()
             })
             .unwrap();
-        let TitleTab::Mono { id, .. } = mono.clone() else {
+        let TitleTab::PulseAgent { id, .. } = mono.clone() else {
             panic!("expected a Mono");
         };
         let visual = &mut VisualTestContext::from_window(window.into(), cx);

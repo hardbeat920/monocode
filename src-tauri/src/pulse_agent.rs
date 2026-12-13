@@ -1,10 +1,10 @@
-//! Each Mono keeps its files in the app's data folder, never in a repo: it
+//! Each Pulse keeps its files in the app's data folder, never in a repo: it
 //! works in repos with full file access, so a soul kept there could be
 //! rewritten outside the app's controlled CLI or by a pull request.
 //!
 //! ```text
 //! <app data>/monos/
-//! ├── index.json            from when each project had its own Mono:
+//! ├── index.json            from when each project had its own Pulse:
 //! │                         folder id → the project keys it answered for
 //! └── <mono id>/
 //!     ├── SOUL.md           who it is; edited by the user or at their request
@@ -13,8 +13,8 @@
 //!     └── memory/           topic notes read on demand, and archive.md
 //! ```
 //!
-//! A Mono is not tied to a project, so its folder is named by its own id. One
-//! that was a project's Mono passes that project along until its old folder
+//! A Pulse is not tied to a project, so its folder is named by its own id. One
+//! that was a project's Pulse passes that project along until its old folder
 //! has moved under its id.
 
 use std::path::{Path, PathBuf};
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
-const MONOS_DIR: &str = "monos";
-/// Where Monos lived before they had their name; moved on first use.
+const PULSE_AGENTS_DIR: &str = "monos";
+/// Where Pulses lived before they had their name; moved on first use.
 const LEGACY_DIR: &str = "agents";
 const INDEX_FILE: &str = "index.json";
 const SOUL_FILE: &str = "SOUL.md";
@@ -37,7 +37,7 @@ const HABITS_FILE: &str = "habits.json";
 const FILE_MAX: usize = 256 * 1024;
 pub const CONFLICT: &str = "conflict";
 
-/// Serializes index updates, so two Monos opening at once cannot both read
+/// Serializes index updates, so two Pulses opening at once cannot both read
 /// the old index and drop each other's entry.
 static INDEX_LOCK: Mutex<()> = Mutex::new(());
 
@@ -54,7 +54,7 @@ struct AgentIndex {
 #[derive(Debug, Serialize, Deserialize)]
 struct AgentEntry {
     id: String,
-    /// Project keys (normalized paths) its project's Mono answered for.
+    /// Project keys (normalized paths) its project's Pulse answered for.
     projects: Vec<String>,
 }
 
@@ -123,9 +123,9 @@ fn topics(dir: &Path) -> Vec<String> {
     names
 }
 
-fn monos_root(app: &AppHandle) -> Result<PathBuf, String> {
+fn pulse_agents_root(app: &AppHandle) -> Result<PathBuf, String> {
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let root = data.join(MONOS_DIR);
+    let root = data.join(PULSE_AGENTS_DIR);
     let legacy = data.join(LEGACY_DIR);
     if !root.exists() && legacy.join(INDEX_FILE).is_file() {
         let _ = std::fs::rename(&legacy, &root);
@@ -191,7 +191,7 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
-/// The Mono's folder, created with an empty memory on first use. A Mono that
+/// The Pulse's folder, created with an empty memory on first use. A Pulse that
 /// was a project's own takes over that project's folder the first time.
 fn agent_dir(root: &Path, mono: &str, legacy_project: Option<&str>) -> Result<PathBuf, String> {
     if !valid_id(mono) {
@@ -210,8 +210,8 @@ fn agent_dir(root: &Path, mono: &str, legacy_project: Option<&str>) -> Result<Pa
     Ok(dir)
 }
 
-/// Moves the folder the project's Mono had to `dir`, once, and drops it from
-/// the index so no other Mono can take it too.
+/// Moves the folder the project's Pulse had to `dir`, once, and drops it from
+/// the index so no other Pulse can take it too.
 fn adopt_legacy_folder(root: &Path, dir: &Path, project: &str) -> Result<(), String> {
     let _guard = INDEX_LOCK.lock().map_err(|e| e.to_string())?;
     let mut index = read_index(root);
@@ -299,7 +299,7 @@ pub async fn mono_load(
     mono: String,
     legacy_project: Option<String>,
 ) -> Result<AgentFiles, String> {
-    let root = monos_root(&app)?;
+    let root = pulse_agents_root(&app)?;
     tauri::async_runtime::spawn_blocking(move || load(&root, &mono, legacy_project.as_deref()))
         .await
         .map_err(|e| e.to_string())?
@@ -312,7 +312,7 @@ pub async fn mono_read(
     legacy_project: Option<String>,
     path: String,
 ) -> Result<AgentFile, String> {
-    let root = monos_root(&app)?;
+    let root = pulse_agents_root(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         read(&root, &mono, legacy_project.as_deref(), &path)
     })
@@ -329,7 +329,7 @@ pub async fn mono_save(
     text: String,
     expected_hash: Option<String>,
 ) -> Result<String, String> {
-    let root = monos_root(&app)?;
+    let root = pulse_agents_root(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         save(
             &root,
@@ -384,7 +384,7 @@ mod tests {
         let adopted = load(&root, "mono-a", Some("/code/app")).unwrap();
         assert_eq!(adopted.memory, "- kept");
         assert!(!old.exists());
-        // Another Mono naming the same project starts fresh.
+        // Another Pulse naming the same project starts fresh.
         let other = load(&root, "mono-b", Some("/code/app")).unwrap();
         assert_eq!(other.memory, "");
         std::fs::remove_dir_all(root).unwrap();

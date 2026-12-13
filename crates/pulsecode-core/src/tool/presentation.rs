@@ -382,7 +382,7 @@ pub fn app_tool(name: &str) -> bool {
         })
 }
 
-/// The action of a Mono's app CLI call in a shell command:
+/// The action of a Pulse's app CLI call in a shell command:
 /// `'/Applications/PulseCode.app/…/pulsecode-gpui' app memory.add --json …`.
 pub fn app_cli_action(command: &str) -> Option<&str> {
     let words: Vec<&str> = command.split_whitespace().collect();
@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn mono_app_calls_read_as_what_they_do() {
+    fn pulse_agent_app_calls_read_as_what_they_do() {
         assert!(app_tool("mcp__pulsecode_app__app"));
         assert!(app_tool("pulsecode_app.app"));
         // Saved tool calls from before the rename keep reading as the app tool.

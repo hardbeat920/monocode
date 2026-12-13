@@ -30,7 +30,7 @@ pub(super) struct Shared {
     extras: RefCell<BTreeMap<String, String>>,
     extras_db: Option<Connection>,
     snapshots: RefCell<HashMap<i64, HistoryRevision>>,
-    /// The first block sequence of each indexed Mono's row numbering.
+    /// The first block sequence of each indexed Pulse's row numbering.
     windows: RefCell<HashMap<i64, i64>>,
     queues: RefCell<HashMap<i64, String>>,
     account_source: RefCell<Option<crate::accounts::Book>>,
@@ -562,8 +562,8 @@ impl Store {
             });
         }
         // Keep the source sidebar's compatibility exception for hidden
-        // /operator launches. A Mono's own hidden conversation cannot be a
-        // listed caller. The UI also checks project/worktree and Mono scope.
+        // /operator launches. A Pulse's own hidden conversation cannot be a
+        // listed caller. The UI also checks project/worktree and Pulse scope.
         let shown: HashMap<_, _> = result
             .iter()
             .filter(|s| !hidden.contains(&s.id) && s.has_messages)
@@ -978,7 +978,7 @@ impl Store {
             window: window.filter(|w| *w > 0).map(|w| w as u64),
         }))
     }
-    /// The blocks whose rows this store numbers: an indexed Mono's window, or
+    /// The blocks whose rows this store numbers: an indexed Pulse's window, or
     /// the whole history of one stored as a blob.
     pub(super) fn shared_blocks(&self, id: i64) -> Result<Vec<Value>, String> {
         let original = self.persisted_session_id(id)?;
@@ -996,7 +996,7 @@ impl Store {
     pub(super) fn shared_load(&self, id: i64) -> Result<Transcript, String> {
         let original = self.persisted_session_id(id)?;
         if let Some(from) = self.shared_window(id, &original)? {
-            // Project one source block at a time. A long Mono must not retain
+            // Project one source block at a time. A long Pulse must not retain
             // a second complete JSON history alongside its display rows.
             // The scalar count and the rows share one SQLite read snapshot.
             let mut query = sql(self.conn.prepare(

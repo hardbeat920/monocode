@@ -552,7 +552,7 @@ impl Protocol {
                             params["developerInstructions"] = format!(
                                 "{}\n\n{}",
                                 params["developerInstructions"].as_str().unwrap_or_default(),
-                                crate::mono::instructions(&mono.mono, &mono.executable)
+                                crate::pulse_agent::instructions(&mono.mono, &mono.executable)
                             )
                             .into();
                         }
@@ -1436,14 +1436,14 @@ fn run_operation(
         Kind::Codex => {
             command.arg("app-server");
             crate::visual_bridge::configure_codex(&mut command, &request.settings.environment);
-            crate::mono::bridge::configure_codex(
+            crate::pulse_agent::bridge::configure_codex(
                 &mut command,
                 request.settings.mono.as_ref(),
                 &request.settings.environment,
             );
             if let Some(mono) = &request.settings.mono {
                 if let Some(home) =
-                    crate::mono::codex_home(&mono.root, &request.settings.account.id)?
+                    crate::pulse_agent::codex_home(&mono.root, &request.settings.account.id)?
                 {
                     let sqlite_home = serde_json::to_string(&home).map_err(|e| e.to_string())?;
                     command
@@ -1493,17 +1493,23 @@ fn run_operation(
             }
             let app_server = (!settings.text_only)
                 .then(|| {
-                    crate::mono::bridge::mcp_server(settings.mono.as_ref(), &settings.environment)
+                    crate::pulse_agent::bridge::mcp_server(
+                        settings.mono.as_ref(),
+                        &settings.environment,
+                    )
                 })
                 .flatten();
             let mut servers = serde_json::Map::new();
             if let Some(server) = app_server {
-                servers.insert(crate::mono::bridge::MCP_SERVER.into(), server);
-                allowed.push(crate::mono::bridge::CLAUDE_ALLOWED_TOOLS);
+                servers.insert(crate::pulse_agent::bridge::MCP_SERVER.into(), server);
+                allowed.push(crate::pulse_agent::bridge::CLAUDE_ALLOWED_TOOLS);
             }
             let mut system = Vec::new();
             if let Some(mono) = settings.mono.as_ref().filter(|_| !settings.text_only) {
-                system.push(crate::mono::instructions(&mono.mono, &mono.executable));
+                system.push(crate::pulse_agent::instructions(
+                    &mono.mono,
+                    &mono.executable,
+                ));
             }
             if let Some(server) = visual_server {
                 servers.insert("pulsecode_visual".into(), server);
@@ -1933,8 +1939,8 @@ mod tests {
     #[test]
     fn a_monos_rules_reach_codex_as_developer_instructions() {
         let mut p = protocol(Kind::Codex);
-        p.request.settings.mono = Some(crate::agent::MonoContext {
-            mono: crate::mono::Mono {
+        p.request.settings.mono = Some(crate::agent::PulseAgentContext {
+            mono: crate::pulse_agent::PulseAgent {
                 projects: vec!["/repo".into()],
                 ..Default::default()
             },

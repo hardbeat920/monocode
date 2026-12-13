@@ -55,7 +55,7 @@ impl ProjectChanges {
             .get(mono)
             .map_or(0, |s| s.projects.iter().map(Project::count).sum())
     }
-    fn projects(&self, mono: &Mono) -> Vec<Project> {
+    fn projects(&self, mono: &PulseAgent) -> Vec<Project> {
         let saved = self.summaries.get(&mono.id).map(|s| &s.projects);
         mono.projects
             .iter()
@@ -73,7 +73,7 @@ impl ProjectChanges {
             })
             .collect()
     }
-    fn selected_root(&self, mono: &Mono, projects: &[Project]) -> Option<String> {
+    fn selected_root(&self, mono: &PulseAgent, projects: &[Project]) -> Option<String> {
         selected_root(self.selected.get(&mono.id).map(String::as_str), projects)
     }
 }
@@ -206,7 +206,7 @@ fn group_files(
 impl Monos {
     /// The badge reads one session recording, not the full indexes of all its
     /// assigned repositories. Coalesced, cached and always off the UI thread.
-    pub(super) fn ensure_changes_summary(&mut self, mono: &Mono, cx: &mut Context<Self>) {
+    pub(super) fn ensure_changes_summary(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) {
         let chat = self.chats.get(&mono.id).map(|v| v.read(cx));
         let source = Source {
             session: chat.as_ref().map(|v| v.summary.id).or(mono.session_id),
@@ -319,7 +319,7 @@ impl Monos {
 
     pub(super) fn ensure_changes(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -568,7 +568,7 @@ impl Monos {
         cx.notify();
     }
 
-    pub(super) fn changes_list(&self, mono: &Mono, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn changes_list(&self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let projects = self.project_changes.projects(mono);
         if projects.is_empty() {
             return div()
@@ -826,12 +826,12 @@ mod tests {
     #[test]
     fn a_monos_selection_and_badge_do_not_leak_to_another_mono() {
         let mut state = ProjectChanges::default();
-        let a = Mono {
+        let a = PulseAgent {
             id: "first".into(),
             projects: vec!["/a".into(), "/b".into()],
             ..Default::default()
         };
-        let b = Mono {
+        let b = PulseAgent {
             id: "second".into(),
             projects: a.projects.clone(),
             ..Default::default()

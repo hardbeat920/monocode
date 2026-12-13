@@ -1426,7 +1426,7 @@ impl ModelList {
 
 pub(crate) enum ProjectPicked {
     Project(String),
-    Mono(String),
+    PulseAgent(String),
     New,
     Remote,
 }
@@ -1544,7 +1544,7 @@ impl ProjectPicker {
     fn pick(&mut self, ix: usize, cx: &mut Context<Self>) {
         let monos = self.matching_monos(cx);
         if let Some(mono) = monos.get(ix) {
-            cx.emit(ProjectPicked::Mono(mono.id.clone()));
+            cx.emit(ProjectPicked::PulseAgent(mono.id.clone()));
         } else if let Some(path) = self
             .matches(cx)
             .into_iter()

@@ -189,7 +189,7 @@ fn run_turn_using(
             transcript.rows[start].sent_at = Some(at);
         }
         if settings.mono.is_some()
-            && let Some(at) = settings.mono_sent_at
+            && let Some(at) = settings.pulse_agent_sent_at
         {
             transcript.rows[start].sent_at = Some(at);
         }
@@ -205,7 +205,7 @@ fn run_turn_using(
             summary.id,
             start,
             &transcript.rows[start..],
-            settings.mono_message_id.as_deref(),
+            settings.pulse_agent_message_id.as_deref(),
         )?;
         let mut info =
             settings
@@ -225,7 +225,7 @@ fn run_turn_using(
             .map_or(0, |at| at + 1);
         persistence::save_turn_receipt(&store, summary.id, turn, info.clone())?;
         turn_receipt = Some((turn, info));
-        initial_delivery = settings.mono_message_id.clone();
+        initial_delivery = settings.pulse_agent_message_id.clone();
         let creating_worktree = settings.new_worktree && settings.worktree_cwd.is_none();
         publish(
             &tx,
@@ -237,7 +237,7 @@ fn run_turn_using(
                 turn_ready: false,
                 follow_up_delivered: Vec::new(),
                 follow_up_errors: Vec::new(),
-                delivered: settings.mono_message_id.clone(),
+                delivered: settings.pulse_agent_message_id.clone(),
                 start,
                 rows: transcript.rows[start..].to_vec(),
                 provider_id: None,
@@ -441,32 +441,32 @@ fn run_turn_using(
         let prompt = if raw_native_command {
             prompt
         } else if let Some(mono) = &settings.mono {
-            let files = pulsecode_core::mono::load_files(&mono.root, &mono.mono)?;
+            let files = pulsecode_core::pulse_agent::load_files(&mono.root, &mono.mono)?;
             let rotated = provider_id.is_some() && context.ratio().is_some_and(|r| r >= 0.8);
             if rotated {
                 provider_id = None;
                 locked(&store)?.reset_provider_id(summary.id)?;
             }
             let receipt = locked(&store)?.setting(&format!("mono-context:{}", summary.id))?;
-            let rules = pulsecode_core::mono::files::content_hash(
-                &pulsecode_core::mono::instructions(&mono.mono, &mono.executable),
+            let rules = pulsecode_core::pulse_agent::files::content_hash(
+                &pulsecode_core::pulse_agent::instructions(&mono.mono, &mono.executable),
             );
             let held_rules = receipt
                 .as_deref()
                 .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
                 .and_then(|r| r["rules"].as_str().map(str::to_owned));
-            let added = pulsecode_core::mono::context(
+            let added = pulsecode_core::pulse_agent::context(
                 &mono.mono,
                 &files,
                 &mono.executable,
-                pulsecode_core::mono::rules_in_system(
+                pulsecode_core::pulse_agent::rules_in_system(
                     kind,
                     provider_id.is_some(),
                     held_rules.as_deref(),
                     &rules,
                 ),
             );
-            let fingerprint = pulsecode_core::mono::files::content_hash(&added);
+            let fingerprint = pulsecode_core::pulse_agent::files::content_hash(&added);
             mono_fingerprint = Some((fingerprint.clone(), rules.clone()));
             let expected =
                 serde_json::json!({"provider":provider_id,"hash":fingerprint,"rules":rules})
@@ -477,7 +477,7 @@ fn run_turn_using(
                 String::new()
             };
             let brief = if provider_id.is_none() && turn_start > 0 {
-                pulsecode_core::mono::rotation_brief(&transcript.rows[..turn_start])
+                pulsecode_core::pulse_agent::rotation_brief(&transcript.rows[..turn_start])
             } else {
                 String::new()
             };

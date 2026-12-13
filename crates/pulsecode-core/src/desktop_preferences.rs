@@ -80,7 +80,7 @@ impl DesktopPreferences {
             let merged = merge_projects(baseline.get("projects"), &current, &source);
             object.insert("projects".into(), merged.clone());
             next.insert("projects".into(), source);
-            // A stale sidecar selection may point at an internal Mono chat.
+            // A stale sidecar selection may point at an internal Pulse chat.
             if !merged
                 .as_array()
                 .is_some_and(|paths| paths.iter().any(|p| Some(p) == object.get("project")))

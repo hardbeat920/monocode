@@ -1,5 +1,5 @@
-//! Desktop work references belong to conversation blocks, not the Mono roster.
-//! Keep projection separate from persistence so opening a Mono never rewrites it.
+//! Desktop work references belong to conversation blocks, not the Pulse roster.
+//! Keep projection separate from persistence so opening a Pulse never rewrites it.
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -245,14 +245,14 @@ pub(crate) fn block_launches(blocks: &[Value]) -> Vec<Vec<Value>> {
     result
 }
 
-impl super::Mono {
+impl super::PulseAgent {
     /// Refresh references without discarding native-created documents or launch
     /// monitoring state. Removed desktop references disappear on the next read.
     pub fn refresh_work(&mut self, store: &crate::store::Store) -> Result<bool, String> {
         let Some(session) = self.session_id else {
             return Ok(false);
         };
-        let Some((documents, launches)) = store.mono_work(session)? else {
+        let Some((documents, launches)) = store.pulse_agent_work(session)? else {
             return Ok(false);
         };
         self.apply_work(documents, launches)
@@ -368,7 +368,7 @@ mod tests {
     }
     #[test]
     fn reconcile_work_retains_native_documents_monitoring_and_desktop_removals() {
-        let mut mono = super::super::Mono::default();
+        let mut mono = super::super::PulseAgent::default();
         let document = super::super::Document {
             id: "desktop".into(),
             kind: "html".into(),

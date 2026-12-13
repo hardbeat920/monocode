@@ -1,7 +1,7 @@
 use super::panels::{button, empty_state, matches_query, search_bar};
 use super::*;
-use pulsecode_core::mono::habits::{Run, Schedule};
-use pulsecode_core::mono::heartbeat;
+use pulsecode_core::pulse_agent::habits::{Run, Schedule};
+use pulsecode_core::pulse_agent::heartbeat;
 use pulsecode_core::time::now_ms;
 
 enum Claimed {
@@ -10,13 +10,13 @@ enum Claimed {
 }
 /// What a worker needs to decide whether a Mono's heartbeat is due.
 struct HeartbeatCandidate {
-    mono: Mono,
+    mono: PulseAgent,
     /// The Mono's own chat, habit runs and other app-hidden sessions.
     skip: HashSet<i64>,
 }
 /// The user's inbox across the Mono's projects. Fetched without holding the
 /// database: providers are network calls.
-fn fetch_inbox(store: &Database, mono: &Mono) -> Vec<pulsecode_core::inbox::Item> {
+fn fetch_inbox(store: &Database, mono: &PulseAgent) -> Vec<pulsecode_core::inbox::Item> {
     let Some(cwd) = mono.projects.first() else {
         return Vec::new();
     };
@@ -42,7 +42,7 @@ fn prepare_heartbeat(
     root: &std::path::Path,
     beat: &HeartbeatCandidate,
     now: u64,
-    inbox: fn(&Database, &Mono) -> Vec<pulsecode_core::inbox::Item>,
+    inbox: fn(&Database, &PulseAgent) -> Vec<pulsecode_core::inbox::Item>,
 ) -> Result<Option<String>, String> {
     let mono = &beat.mono;
     let state = heartbeat::load(root, &mono.id)?;
@@ -55,7 +55,7 @@ fn prepare_heartbeat(
         let db = locked(store)?;
         let chat = mono
             .session_id
-            .map(|id| db.mono_session(id))
+            .map(|id| db.pulse_agent_session(id))
             .transpose()?
             .flatten();
         let activity = chat.as_ref().map_or(0, |s| s.updated_at);
@@ -98,7 +98,7 @@ fn prepare_heartbeat(
     let since = state.last_run_at;
     heartbeat::update(root, &mono.id, |s| s.last_run_at = now)?;
     let inbox = heartbeat::changed_inbox(&inbox(store, mono), &mono.projects, since, now);
-    let files = mono::load_files(root, mono)?;
+    let files = pulse_agent::load_files(root, mono)?;
     let standing = files
         .soul
         .as_deref()
@@ -317,7 +317,7 @@ impl Monos {
             || habit.run_requested
             || habit.enabled && habit.next_run_at <= now_ms()
     }
-    pub(super) fn habits_list(&mut self, mono: &Mono, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn habits_list(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.field(
             "mono-habit-search",
             "Search habits…",
@@ -362,7 +362,7 @@ impl Monos {
             .child(list)
             .into_any_element()
     }
-    fn habit_row(&self, h: &Habit, mono: &Mono, cx: &mut Context<Self>) -> AnyElement {
+    fn habit_row(&self, h: &Habit, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let id = h.id.clone();
         let since = self.habit_running_since(h);
         let subtitle = if let Some(since) = since {
@@ -551,7 +551,7 @@ impl Monos {
     }
     pub(super) fn habit_page(
         &mut self,
-        mono: &Mono,
+        mono: &PulseAgent,
         id: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -577,7 +577,7 @@ impl Monos {
         }
         self.new_habit_page(window, cx)
     }
-    fn habit_detail(&self, mono: &Mono, h: Habit, cx: &mut Context<Self>) -> AnyElement {
+    fn habit_detail(&self, mono: &PulseAgent, h: Habit, cx: &mut Context<Self>) -> AnyElement {
         let since = self.habit_running_since(&h);
         let mut info = div()
             .w_full()
@@ -687,7 +687,7 @@ impl Monos {
     }
     fn habit_run_row(
         &self,
-        mono: &Mono,
+        mono: &PulseAgent,
         h: &Habit,
         run: &Run,
         cx: &mut Context<Self>,
@@ -1609,7 +1609,7 @@ impl Monos {
                         this.save(cx);
                         let message = Message {
                             sent_at: Some(pulsecode_core::time::now_ms()),
-                            id: mono::new_id(),
+                            id: pulse_agent::new_id(),
                             text,
                             internal: true,
                             error: None,
@@ -1641,7 +1641,7 @@ impl Monos {
         }) {
             let view = self.running[&session].view.clone();
             let message = Message {
-                id: mono::new_id(),
+                id: pulse_agent::new_id(),
                 text,
                 sent_at: Some(pulsecode_core::time::now_ms()),
                 internal: true,
@@ -1770,7 +1770,7 @@ mod tests {
 
     #[test]
     fn heartbeat_seeds_waits_for_quiet_then_raises_a_left_session_once() {
-        let dir = std::env::temp_dir().join(format!("mono-heartbeat-{}", mono::new_id()));
+        let dir = std::env::temp_dir().join(format!("mono-heartbeat-{}", pulse_agent::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let project = dir.to_string_lossy().to_string();
         let store: Database = std::sync::Arc::new(std::sync::Mutex::new(
@@ -1791,14 +1791,15 @@ mod tests {
             (chat.id, left.id)
         };
         let beat = HeartbeatCandidate {
-            mono: Mono {
+            mono: PulseAgent {
                 session_id: Some(chat),
                 projects: vec![project.clone()],
                 ..Default::default()
             },
             skip: HashSet::from([chat]),
         };
-        let no_inbox: fn(&Database, &Mono) -> Vec<pulsecode_core::inbox::Item> = |_, _| Vec::new();
+        let no_inbox: fn(&Database, &PulseAgent) -> Vec<pulsecode_core::inbox::Item> =
+            |_, _| Vec::new();
         let t = now_ms();
         let min = 60_000;
         let prepare = |at| prepare_heartbeat(&store, &root, &beat, at, no_inbox).unwrap();

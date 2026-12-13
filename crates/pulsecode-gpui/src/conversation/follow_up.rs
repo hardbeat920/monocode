@@ -374,9 +374,9 @@ impl Conversation {
             }
             self.follow_ups.sending = Some(message.id.clone());
             let message_id = message.id.clone();
-            self.settings.mono_message_id = Some(message.id.clone());
+            self.settings.pulse_agent_message_id = Some(message.id.clone());
             self.launch_message(message, cx);
-            self.settings.mono_message_id = None;
+            self.settings.pulse_agent_message_id = None;
             if !self.busy {
                 self.fail_follow_up(&message_id, self.status.clone(), cx);
             }

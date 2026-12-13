@@ -35,7 +35,7 @@ pub(crate) enum TitleTab {
     Session(i64),
     Search,
     App(AppView),
-    Mono {
+    PulseAgent {
         id: String,
         project: String,
         worktree: String,
@@ -46,7 +46,7 @@ impl TitleTab {
     pub fn session(&self) -> Option<i64> {
         match self {
             Self::Session(id) => Some(*id),
-            Self::Mono { .. } | Self::Search | Self::App(_) => None,
+            Self::PulseAgent { .. } | Self::Search | Self::App(_) => None,
         }
     }
 }
@@ -480,7 +480,7 @@ impl Workspace {
         known.extend(state.review_owners.keys().copied());
         let owners = &state.review_owners;
         state.mono_panes.retain(|id, mono| {
-            *id < 0 && !owners.contains_key(id) && matches!(mono, TitleTab::Mono { .. })
+            *id < 0 && !owners.contains_key(id) && matches!(mono, TitleTab::PulseAgent { .. })
         });
         known.extend(state.mono_panes.keys().copied());
         let (owners, monos) = (&state.review_owners, &state.mono_panes);
@@ -739,11 +739,11 @@ impl Workspace {
     }
     pub fn mono_pane(&self, mono: &str) -> Option<i64> {
         self.mono_panes.iter().find_map(|(pane, tab)| {
-            matches!(tab, TitleTab::Mono { id, .. } if id == mono).then_some(*pane)
+            matches!(tab, TitleTab::PulseAgent { id, .. } if id == mono).then_some(*pane)
         })
     }
     /// The pane that scopes a tab to a project: its focus, unless that is a
-    /// Mono, which works across projects.
+    /// PulseAgent, which works across projects.
     pub fn scope_pane(&self, tab: i64) -> i64 {
         let focus = self.tab_focus(tab);
         if !self.mono_panes.contains_key(&focus) {
@@ -967,7 +967,7 @@ impl Workspace {
     }
     /// A Mono tab dropped on a pane edge leaves the strip for the split.
     pub fn place_mono(&mut self, mono: TitleTab, target: i64, edge: Edge) -> Option<i64> {
-        if !matches!(mono, TitleTab::Mono { .. }) || self.tab_of(target).is_none() {
+        if !matches!(mono, TitleTab::PulseAgent { .. }) || self.tab_of(target).is_none() {
             return None;
         }
         let pane = self.next_pane_id();
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(h.back.len(), 50);
     }
     fn mono(id: &str) -> TitleTab {
-        TitleTab::Mono {
+        TitleTab::PulseAgent {
             id: id.into(),
             project: "/work".into(),
             worktree: "/work".into(),

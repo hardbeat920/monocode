@@ -202,14 +202,16 @@ fn conversation_pages_read_a_long_message_through_char_offsets() {
         rest["text"].as_str().unwrap()
     );
     assert_eq!(joined, long);
-    assert!(
-        crate::mono::api::validate("sessions.read", &json!({"sessionId":1,"charOffset":"x"}))
-            .is_err()
-    );
-    assert!(
-        crate::mono::api::validate("sessions.read", &json!({"sessionId":1,"charOffset":10}))
-            .is_ok()
-    );
+    assert!(crate::pulse_agent::api::validate(
+        "sessions.read",
+        &json!({"sessionId":1,"charOffset":"x"})
+    )
+    .is_err());
+    assert!(crate::pulse_agent::api::validate(
+        "sessions.read",
+        &json!({"sessionId":1,"charOffset":10})
+    )
+    .is_ok());
 }
 
 #[test]
@@ -265,7 +267,7 @@ fn char_offsets_without_a_limit_read_on_in_the_latest_message() {
 #[test]
 fn completion_report_read_calls_reach_the_cut_text_in_both_stores() {
     use crate::response::{completion_report, read_call, TurnEnd};
-    let mono = crate::mono::Mono {
+    let mono = crate::pulse_agent::PulseAgent {
         projects: vec!["/work/other".into(), "/work/repo".into()],
         ..Default::default()
     };
@@ -311,8 +313,8 @@ fn completion_report_read_calls_reach_the_cut_text_in_both_stores() {
         )));
         let json = &marker[marker.find('{').unwrap()..=marker.find('}').unwrap()];
         let mut input: Value = serde_json::from_str(json).unwrap();
-        // The host's path: validate, resolve the Mono project, filter by cwd.
-        crate::mono::api::validate("sessions.read", &input).unwrap();
+        // The host's path: validate, resolve the Pulse project, filter by cwd.
+        crate::pulse_agent::api::validate("sessions.read", &input).unwrap();
         let project = mono.project(input["project"].as_str()).unwrap();
         assert!(store
             .sessions()
@@ -327,12 +329,12 @@ fn completion_report_read_calls_reach_the_cut_text_in_both_stores() {
             let message = &page["turns"][0]["assistant"];
             read.push_str(message["text"].as_str().unwrap());
             input["charOffset"] = message["nextCharOffset"].clone();
-            crate::mono::api::validate("sessions.read", &input).unwrap();
+            crate::pulse_agent::api::validate("sessions.read", &input).unwrap();
         }
         let cut: String = read.chars().take(omitted).collect();
         assert_eq!(format!("{cut}{tail}"), expected, "shared store: {shared}");
     }
-    // A session outside the Mono's projects can't be read, so no call is offered.
+    // A session outside the Pulse's projects can't be read, so no call is offered.
     assert_eq!(mono.session_project("/elsewhere"), None);
     assert_eq!(
         mono.session_project("repo"),

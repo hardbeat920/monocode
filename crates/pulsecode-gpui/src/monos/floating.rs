@@ -85,7 +85,7 @@ impl Floating {
         hide(window);
         self.owner.update(cx, |_, cx| cx.notify());
     }
-    fn rail(&self, roster: Vec<Mono>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn rail(&self, roster: Vec<PulseAgent>, cx: &mut Context<Self>) -> impl IntoElement {
         let owner = self.owner.read(cx);
         let states: HashMap<String, String> = roster
             .iter()
@@ -217,7 +217,7 @@ impl Floating {
     }
     fn header(
         &self,
-        mono: &Mono,
+        mono: &PulseAgent,
         state: &str,
         busy: bool,
         cx: &mut Context<Self>,
@@ -437,7 +437,11 @@ impl Monos {
         })
     }
     /// Stands in for a chat that a floating panel is showing.
-    pub(super) fn floating_placeholder(&self, mono: &Mono, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn floating_placeholder(
+        &self,
+        mono: &PulseAgent,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = mono.id.clone();
         div()
             .flex_1()
@@ -471,7 +475,7 @@ impl Monos {
             )
             .into_any_element()
     }
-    /// Hide every panel showing this Mono, so the workspace can draw it.
+    /// Hide every panel showing this PulseAgent, so the workspace can draw it.
     pub(super) fn hide_floating(&mut self, id: &str, cx: &mut Context<Self>) {
         for window in self.floating.clone() {
             if let Some(window) = window.downcast::<Floating>() {
@@ -505,7 +509,7 @@ impl Monos {
             return;
         }
         self.ensure_chat(&id, cx);
-        // Bring back the panel already on this Mono, else reuse a hidden one.
+        // Bring back the panel already on this PulseAgent, else reuse a hidden one.
         let mut hidden = None;
         let mut shown = 0;
         for existing in &self.floating {

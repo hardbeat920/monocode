@@ -639,7 +639,7 @@ mod usage_tests {
         });
         view.update(cx, |v, cx| {
             v.loaded = true;
-            v.settings.mono = Some(pulsecode_core::agent::MonoContext {
+            v.settings.mono = Some(pulsecode_core::agent::PulseAgentContext {
                 mono: Default::default(),
                 root: "/fixture".into(),
                 executable: "/fixture/binary".into(),
