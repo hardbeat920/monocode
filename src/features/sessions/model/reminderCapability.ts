@@ -21,9 +21,9 @@ export function reminderAppContext(options: { cli: string; now: Date }): string 
   return [
     "<pulsecode_reminders>",
     "You can schedule a one-time reminder in this conversation.",
-    `  "${cli}" app reminders.set --json '{"dueAt":"<ISO-8601 date-time with offset>"}'`,
-    `  "${cli}" app reminders.list --json '{}'`,
-    `  "${cli}" app reminders.clear --json '{"sessionId":"...","expectedDueAt":123}'`,
+    `  ${cli} reminders.set --json '{"dueAt":"<ISO-8601 date-time with offset>"}'`,
+    `  ${cli} reminders.list --json '{}'`,
+    `  ${cli} reminders.clear --json '{"sessionId":"...","expectedDueAt":123}'`,
     `Current time: ${time}.`,
     "Set one when the user asks for a reminder or clearly commits to revisiting something at a time; ask when the date or",
     "time is ambiguous. Reminders are one-time only: for recurring schedules, tell the user to create an Automation.",

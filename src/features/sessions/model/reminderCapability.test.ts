@@ -11,9 +11,10 @@ describe("reminderAppContext", () => {
     const block = reminderAppContext({ cli, now });
     expect(block.startsWith("<pulsecode_reminders>")).toBe(true);
     expect(block.endsWith("</pulsecode_reminders>")).toBe(true);
-    expect(block).toContain(`"${cli}" app reminders.set`);
-    expect(block).toContain(`"${cli}" app reminders.list`);
-    expect(block).toContain(`"${cli}" app reminders.clear`);
+    expect(block).toContain(`${cli} reminders.set`);
+    expect(block).toContain(`${cli} reminders.list`);
+    expect(block).toContain(`${cli} reminders.clear`);
+    expect(block).not.toContain("app app");
     expect(block).toContain("Current time: 2026-12-13T10:15:00");
     expect(block).toMatch(/Current time: 2026-12-13T10:15:00[+-]\d{2}:\d{2}/);
     expect(block).toContain("one-time only");
