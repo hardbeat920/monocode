@@ -342,11 +342,9 @@ pub(crate) fn init(app: &AppHandle) {
             continue;
         }
         let store = app.state::<SessionStore>();
-        let due = store
-            .lock_conn()
-            .and_then(|mut conn| {
-                take_due_for_dispatch(&mut conn, now_millis()).map_err(|error| error.to_string())
-            });
+        let due = store.lock_conn().and_then(|mut conn| {
+            take_due_for_dispatch(&mut conn, now_millis()).map_err(|error| error.to_string())
+        });
         let due = match due {
             Ok(due) => due,
             Err(error) => {
