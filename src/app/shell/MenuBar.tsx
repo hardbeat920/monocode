@@ -149,9 +149,13 @@ export function MenuBar({
         return;
       }
       setOpen(false);
+      closeMenu();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setOpen(false);
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setOpen(false);
+        closeMenu();
+      }
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown, true);
@@ -159,7 +163,7 @@ export function MenuBar({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, activeMenu]);
+  }, [open, activeMenu, closeMenu]);
 
   const handlePick = useCallback(
     (id: string) => {
