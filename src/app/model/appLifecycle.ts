@@ -43,7 +43,13 @@ import {
 } from "../../features/workspace/model/workspaceSnapshot";
 import { loadWindowTransfer } from "./windowTransferBootstrap";
 import type { WindowTransferPayload } from "./windowTransfer";
-import { lastProjectPath, normalizeProjectPath, sameProjectPath } from "../../features/projects/model/recents";
+import {
+  lastProjectPath,
+  looksLikeProject,
+  normalizeProjectPath,
+  sameProjectPath,
+  setBlockedProjectDirs,
+} from "../../features/projects/model/recents";
 import type { ProjectReturnMemory } from "../../features/projects/model/projectReturn";
 
 export type { ResumedWorkspace };
@@ -58,6 +64,21 @@ export type BootWorkspace = {
 };
 
 let resumedPromise: Promise<ResumedWorkspace | null> | null = null;
+
+/**
+ * The install folder is the installed binary's cwd, so it must be known
+ * before any restored project path is validated as a real project.
+ */
+let installDirsPrimed: Promise<void> | null = null;
+
+function primeInstallDirs(): Promise<void> {
+  if (!installDirsPrimed) {
+    installDirsPrimed = invoke<string[]>("app_install_dirs")
+      .then((dirs) => setBlockedProjectDirs(dirs))
+      .catch(() => undefined);
+  }
+  return installDirsPrimed;
+}
 let bootPromise: Promise<BootWorkspace> | null = null;
 let quitting = false;
 let quitDialogOpen = false;
@@ -238,17 +259,29 @@ export function loadResumedWorkspace(): Promise<ResumedWorkspace | null> {
 export function loadBootWorkspace(): Promise<BootWorkspace> {
   if (!bootPromise) {
     bootPromise = (async () => {
+      await primeInstallDirs();
       const hintedCwd = lastProjectPath();
+      // A restored project the app owns (its install folder) is not a
+      // project: fall back to the last real one, else home.
+      const fallbackCwd = hintedCwd ?? "~";
       const historyHint = listProjectHistory(hintedCwd);
       const windowTransfer = await loadWindowTransfer();
       if (windowTransfer) {
+        const projectCwd =
+          windowTransfer.projectCwd && looksLikeProject(windowTransfer.projectCwd)
+            ? windowTransfer.projectCwd
+            : fallbackCwd;
+        const transfer =
+          projectCwd === windowTransfer.projectCwd
+            ? windowTransfer
+            : { ...windowTransfer, projectCwd };
         const listed = await historyForCwd(
-          windowTransfer.projectCwd,
+          projectCwd,
           hintedCwd,
           historyHint,
         );
         return {
-          windowTransfer,
+          windowTransfer: transfer,
           resumed: null,
           history: listed?.rows ?? [],
           historyCwd: listed?.cwd ?? null,
@@ -258,14 +291,22 @@ export function loadBootWorkspace(): Promise<BootWorkspace> {
         loadResumedWorkspace(),
         historyHint,
       ]);
+      const projectCwd =
+        resumed?.projectCwd && looksLikeProject(resumed.projectCwd)
+          ? resumed.projectCwd
+          : fallbackCwd;
+      const restored =
+        resumed && projectCwd !== resumed.projectCwd
+          ? { ...resumed, projectCwd }
+          : resumed;
       const listed = await historyForCwd(
-        resumed?.projectCwd ?? hintedCwd,
+        projectCwd,
         hintedCwd,
         Promise.resolve(hinted),
       );
       return {
         windowTransfer: null,
-        resumed,
+        resumed: restored,
         history: listed?.rows ?? [],
         historyCwd: listed?.cwd ?? null,
       };

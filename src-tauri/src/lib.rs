@@ -75,15 +75,47 @@ mod worktrees;
 // Phase 1 seam: spawn / kill harness children per MonoCode thread.
 // Adapters own the protocol; this host only supervises processes.
 
+/// Directories this app owns. They are never projects: the installed binary
+/// starts with its install folder as cwd, which used to leak in as a project
+/// and reopen there on every launch.
+#[tauri::command]
+fn app_install_dirs() -> Vec<String> {
+    install_dir()
+        .map(|dir| vec![fs::path_to_js(&dir)])
+        .unwrap_or_default()
+}
+
+fn install_dir() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()))
+}
+
+/// A cwd inside the install tree is the app's own folder, not a project;
+/// anything else (a checkout launched with `cargo run`) is kept.
+fn usable_default_cwd(cwd: &std::path::Path, install: Option<&std::path::Path>) -> bool {
+    match install {
+        Some(dir) => !cwd.starts_with(dir),
+        None => true,
+    }
+}
+
 /// Project directory for new sessions — prefer cwd, else home.
 #[tauri::command]
 fn default_cwd() -> String {
-    if let Ok(cwd) = std::env::current_dir() {
-        return fs::path_to_js(&cwd);
+    let home = || {
+        dirs_home()
+            .map(|home| fs::path_to_js(std::path::Path::new(&home)))
+            .unwrap_or_else(|| "~".into())
+    };
+    let Ok(cwd) = std::env::current_dir() else {
+        return home();
+    };
+    if usable_default_cwd(&cwd, install_dir().as_deref()) {
+        fs::path_to_js(&cwd)
+    } else {
+        home()
     }
-    dirs_home()
-        .map(|home| fs::path_to_js(std::path::Path::new(&home)))
-        .unwrap_or_else(|| "~".into())
 }
 
 #[tauri::command]
@@ -353,6 +385,7 @@ pub fn run() {
             control::control_authorize_turn,
             control::control_turn_finished,
             control::app_cli_path,
+            app_install_dirs,
             default_cwd,
             home_dir,
             notifications::notification_permission,
@@ -776,7 +809,22 @@ fn reap_harness_children(handle: &tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::should_request_quit;
+    use super::{should_request_quit, usable_default_cwd};
+
+    #[test]
+    fn default_cwd_never_points_into_the_install_tree() {
+        let install = std::path::Path::new("/opt/PulseCode");
+        assert!(!usable_default_cwd(install, Some(install)));
+        assert!(!usable_default_cwd(
+            &install.join("resources"),
+            Some(install)
+        ));
+        assert!(usable_default_cwd(
+            std::path::Path::new("/work/repo"),
+            Some(install)
+        ));
+        assert!(usable_default_cwd(std::path::Path::new("/work/repo"), None));
+    }
 
     #[test]
     fn explicit_exit_requests_quit() {

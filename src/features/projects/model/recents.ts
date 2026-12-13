@@ -28,6 +28,39 @@ function normalize(path: string): string {
   return normalizeProjectPath(path);
 }
 
+/**
+ * Folders the app owns (its install directory). The installed binary starts
+ * with that folder as cwd, so it must never be remembered as a project.
+ */
+const blockedProjectDirs = new Set<string>();
+
+/** Register the folders the app owns before any project path is validated. */
+export function setBlockedProjectDirs(paths: readonly string[]): void {
+  const next = new Set(
+    paths.filter((path) => Boolean(path)).map((path) => pathKey(normalize(path))),
+  );
+  if (
+    next.size === blockedProjectDirs.size &&
+    [...next].every((key) => blockedProjectDirs.has(key))
+  ) {
+    return;
+  }
+  blockedProjectDirs.clear();
+  for (const key of next) blockedProjectDirs.add(key);
+  // Drop a stale entry a previous launch saved; `loadRecents` persists it.
+  loadRecents();
+}
+
+function isBlockedProjectPath(path: string): boolean {
+  if (blockedProjectDirs.size === 0) return false;
+  const key = pathKey(normalize(path));
+  if (blockedProjectDirs.has(key)) return true;
+  for (const dir of blockedProjectDirs) {
+    if (key.startsWith(`${dir}/`)) return true;
+  }
+  return false;
+}
+
 export function sameProjectPath(a: string, b: string): boolean {
   return pathKey(a) === pathKey(b);
 }
@@ -49,7 +82,9 @@ export function loadRecents(): RecentProject[] {
           : 0;
       out.push({ path: normalize(rec.path), openedAt });
     }
-    return out;
+    const kept = out.filter((item) => !isBlockedProjectPath(item.path));
+    if (kept.length !== out.length) save(kept);
+    return kept;
   } catch {
     return [];
   }
@@ -67,6 +102,7 @@ function save(next: RecentProject[]) {
 export function rememberProject(path: string): RecentProject[] {
   const normalized = normalize(path);
   if (normalized === "~") return loadRecents();
+  if (isBlockedProjectPath(normalized)) return loadRecents();
   dropArchived(normalized);
   const prev = loadRecents().filter((p) => !sameProjectPath(p.path, normalized));
   const next = [{ path: normalized, openedAt: Date.now() }, ...prev].slice(
@@ -410,6 +446,7 @@ export function isLocalProject(path: string): boolean {
 
 export function looksLikeProject(path: string): boolean {
   if (!path || path === "/" || path === "~") return false;
+  if (isBlockedProjectPath(path)) return false;
   const normalized = slash(path).replace(/\/+$/, "") || "/";
   if (/^[A-Za-z]:$/.test(normalized) || normalized === "/") return false;
   // Home itself arrives expanded (`/Users/me`), so the `~` check above misses
