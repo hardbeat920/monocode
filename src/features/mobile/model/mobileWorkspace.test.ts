@@ -1,10 +1,23 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import {
+  mobileCatalog,
   mobileChoice,
   mobileQuestionReply,
   mobileSessionWaiting,
 } from "./mobileWorkspace";
 import { newSession } from "../../sessions/model/session";
+import { createPulseAgent } from "../../pulses/model/mono";
+
+describe("mobile catalog wire shape", () => {
+  it("publishes the roster under pulses and the legacy monos key", async () => {
+    createPulseAgent(["/code/app"]);
+    const catalog = await mobileCatalog([]);
+    expect(catalog.pulses.length).toBeGreaterThan(0);
+    expect(catalog.monos).toEqual(catalog.pulses);
+    expect(catalog).not.toHaveProperty("pulseAgents");
+  });
+});
 
 describe("mobile choice validation", () => {
   it("accepts built-in and custom harnesses", () => {

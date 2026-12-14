@@ -122,7 +122,7 @@ it("remembers a completion report without overwriting the answer to the user's c
       role: "user",
       text: "Hidden notification instructions",
       internal: true,
-      pulseAgentSessionCompletion: {
+      monoSessionCompletion: {
         sessionId: "worker",
         title: "API fix",
         status: "completed",

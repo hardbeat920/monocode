@@ -53,7 +53,7 @@ export function canSteerQueuedHead(session: Session): boolean {
   const head = queuedHead(session);
   return (
     !!head &&
-    !head.pulseAgentSessionCompletion &&
+    !head.monoSessionCompletion &&
     !!session.busy &&
     !!session.turnReady &&
     !session.worktreePreparing &&
@@ -82,7 +82,7 @@ export function queuedMessageForSubmit(
     (entry) => entry.id === messageId,
   );
   if (!message) return undefined;
-  if (mode === "steer") return message.pulseAgentSessionCompletion ? undefined : message;
+  if (mode === "steer") return message.monoSessionCompletion ? undefined : message;
   if (queuedHead(session)?.id !== messageId) return undefined;
   if (!canDispatchQueuedHead(session)) return undefined;
   return message;

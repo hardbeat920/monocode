@@ -30,7 +30,7 @@ const report: Block = {
   id: "report",
   role: "assistant",
   text: "CI failed on main.",
-  pulseAgentHabit: { id: "habit", name: "Morning check", at: postedAt },
+  monoHabit: { id: "habit", name: "Morning check", at: postedAt },
 };
 
 beforeEach(() => {
@@ -125,7 +125,7 @@ it.each(["current", "older"])(
       cards: {
         internal: true,
         appRequestId: notification.id,
-        pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion,
+        monoSessionCompletion: notification.monoSessionCompletion,
       },
     });
     session = applyHarnessEvent(session, {
@@ -138,7 +138,7 @@ it.each(["current", "older"])(
         ...session,
         blocks: session.blocks.map((block) =>
           block.id === notification.id
-            ? { ...block, pulseAgentSessionCompletion: undefined }
+            ? { ...block, monoSessionCompletion: undefined }
             : block,
         ),
       };
@@ -229,7 +229,7 @@ it.each(["current", "older"])(
           internal: true,
           appRequestId: notification.id,
           ...(version === "current"
-            ? { pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion }
+            ? { monoSessionCompletion: notification.monoSessionCompletion }
             : {}),
         },
       },
@@ -325,7 +325,7 @@ it("keeps a posted report actionable while the conversation is still running", a
 });
 
 it("renders the identity and actions for older standalone reports missing their habit tag", () => {
-  const { pulseAgentHabit: _habit, ...legacy } = report;
+  const { monoHabit: _habit, ...legacy } = report;
   render([legacy]);
   expect(container.querySelector(".pixel-mascot")).not.toBeNull();
   expect(container.textContent).toContain("Captain Awesome");

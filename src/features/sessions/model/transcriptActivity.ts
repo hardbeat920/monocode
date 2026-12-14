@@ -353,7 +353,7 @@ function groupTranscriptTurns(
       }
       continue;
     }
-    if (block.role === "handoff" || block.pulseAgentHabit) {
+    if (block.role === "handoff" || block.monoHabit) {
       if (current.length > 0) turns.push(current);
       turns.push([block]);
       current = [];
@@ -391,7 +391,7 @@ export function isPulseAgentCompletionPrompt(block: Block): boolean {
   // Older completion deliveries lost their marker but kept the receipt ID.
   return (
     !!block.internal &&
-    (!!block.pulseAgentSessionCompletion ||
+    (!!block.monoSessionCompletion ||
       (block.role === "user" &&
         !!block.appRequestId?.startsWith("mono-completion-")))
   );
@@ -411,7 +411,7 @@ export function opensNewStretch(at: number, previousAt?: number): boolean {
 
 /** When the latest run in a Mono turn started, for measuring the gap after it. */
 export function pulseAgentTurnLatestStart(turn: Block[]): number | undefined {
-  let latest = turn[0].pulseAgentHabit?.at ?? turn[0].startedAt;
+  let latest = turn[0].monoHabit?.at ?? turn[0].startedAt;
   for (const block of turn) {
     if (
       block.role === "user" &&
@@ -439,7 +439,7 @@ export function groupPulseAgentChatTurns(
     const at = turn[0].startedAt;
     if (
       previous &&
-      !previous[0].pulseAgentHabit &&
+      !previous[0].monoHabit &&
       previous[0].role !== "handoff" &&
       isPulseAgentCompletionPrompt(turn[0]) &&
       (at == null || !opensNewStretch(at, pulseAgentTurnLatestStart(previous)))

@@ -47,7 +47,7 @@ it("labels a combined report without exposing the app prompt", () => {
     prompt: "Review",
     outcome: { status: "completed", text: "Done" },
   });
-  message.pulseAgentSessionCompletion!.sessionCount = 3;
+  message.monoSessionCompletion!.sessionCount = 3;
   const markup = renderToStaticMarkup(
     createElement(MessageQueue, { messages: [message] }),
   );

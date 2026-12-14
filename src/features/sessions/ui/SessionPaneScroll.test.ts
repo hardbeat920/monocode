@@ -197,7 +197,7 @@ it("routes a launched session's card to the Mono, its turn and the session", () 
   const pane = props();
   pane.session.blocks[0] = {
     ...pane.session.blocks[0],
-    pulseAgentSpawnedSessions: [
+    monoSpawnedSessions: [
       {
         sessionId: "app-review",
         cwd: "/repo",

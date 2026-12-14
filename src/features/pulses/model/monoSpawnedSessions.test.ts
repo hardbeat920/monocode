@@ -27,8 +27,8 @@ it("attaches accepted launches to their originating turn without mutating or dup
     { id: "second", role: "user", text: "Another task" },
   ];
   const updated = recordPulseAgentSpawnedSession(pulseAgent, "first", launch);
-  expect(pulseAgent.blocks[0].pulseAgentSpawnedSessions).toBeUndefined();
-  expect(updated.blocks[0].pulseAgentSpawnedSessions).toEqual([launch]);
+  expect(pulseAgent.blocks[0].monoSpawnedSessions).toBeUndefined();
+  expect(updated.blocks[0].monoSpawnedSessions).toEqual([launch]);
   expect(updated.blocks[2]).toBe(pulseAgent.blocks[2]);
   expect(pulseAgentSpawnedSessions(updated.blocks.slice(0, 2))).toEqual([launch]);
   expect(pulseAgentSpawnedSessions(updated.blocks.slice(2))).toEqual([]);
@@ -65,7 +65,7 @@ it("recovers confirmed launches from older chats, including shell wrappers, and 
         id: "user",
         role: "user",
         text: "Review",
-        pulseAgentSpawnedSessions: [launch],
+        monoSpawnedSessions: [launch],
       },
       receipt(),
       receipt(),

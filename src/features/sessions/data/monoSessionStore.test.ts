@@ -106,7 +106,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce({ ...payload, createdAt: 1, updatedAt: 2 });
     const restored = (await getSession(session.id))!;
     expect(
-      restored.queuedMessages?.[0].pulseAgentSessionCompletion?.sessionCount,
+      restored.queuedMessages?.[0].monoSessionCompletion?.sessionCount,
     ).toBe(2);
     expect(restored.queuedMessages?.[0].text).toContain("Finished first");
     expect(restored.queuedMessages?.[0].text).toContain("Finished second");
@@ -116,14 +116,14 @@ describe("Mono database pagination and writes", () => {
       text: notification.text,
       internal: true,
       appRequestId: notification.id,
-      pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion,
+      monoSessionCompletion: notification.monoSessionCompletion,
     });
     call.mockResolvedValueOnce(saved(restored));
     await upsertSession(restored);
     const delivered = (
       call.mock.calls.at(-1)![1] as { session: Session }
     ).session.blocks.at(-1)!;
-    expect(delivered.pulseAgentSessionCompletion?.sessionCount).toBe(2);
+    expect(delivered.monoSessionCompletion?.sessionCount).toBe(2);
   });
 
   it("keeps completion notifications idle-only across persistence and reload", async () => {
@@ -167,7 +167,7 @@ describe("Mono database pagination and writes", () => {
         text: notification.text,
         internal: true,
         appRequestId: notification.id,
-        pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion,
+        monoSessionCompletion: notification.monoSessionCompletion,
       },
     ];
     call.mockResolvedValueOnce(saved(restored));
@@ -178,7 +178,7 @@ describe("Mono database pagination and writes", () => {
     expect(delivered).toMatchObject({
       internal: true,
       appRequestId: notification.id,
-      pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion,
+      monoSessionCompletion: notification.monoSessionCompletion,
     });
   });
 
@@ -271,12 +271,12 @@ describe("Mono database pagination and writes", () => {
       id: "report",
       role: "assistant" as const,
       text: "CI failed.",
-      pulseAgentHabit,
+      monoHabit: pulseAgentHabit,
     };
     const stored = { ...record(), blocks: [report] };
     call.mockResolvedValueOnce(stored);
     const session = (await getSession(stored.id))!;
-    expect(session.blocks[0].pulseAgentHabit).toEqual(pulseAgentHabit);
+    expect(session.blocks[0].monoHabit).toEqual(pulseAgentHabit);
 
     session.blocks = [...session.blocks, { ...report, id: "next-report" }];
     call.mockResolvedValueOnce(saved(session));
@@ -285,7 +285,7 @@ describe("Mono database pagination and writes", () => {
       "pulse_agent_session_upsert",
       expect.objectContaining({
         session: expect.objectContaining({
-          blocks: [expect.objectContaining({ id: "next-report", pulseAgentHabit })],
+          blocks: [expect.objectContaining({ id: "next-report", monoHabit: pulseAgentHabit })],
         }),
       }),
     );
@@ -296,7 +296,7 @@ describe("Mono database pagination and writes", () => {
       hasNewer: true,
     });
     const page = await getPulseAgentTranscriptPage(session.id, { before: 1_000 });
-    expect(page.blocks[0].pulseAgentHabit).toEqual(pulseAgentHabit);
+    expect(page.blocks[0].monoHabit).toEqual(pulseAgentHabit);
   });
 
   it("preserves a Mono after removing its only loaded draft and appends to the saved tail", async () => {

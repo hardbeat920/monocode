@@ -56,7 +56,7 @@ export function recordPulseAgentSpawnedSession(
   if (index < 0) return pulseAgent;
   const block = pulseAgent.blocks[index];
   if (
-    block.pulseAgentSpawnedSessions?.some(
+    block.monoSpawnedSessions?.some(
       (entry) => entry.sessionId === launched.sessionId,
     )
   )
@@ -64,7 +64,7 @@ export function recordPulseAgentSpawnedSession(
   const blocks = pulseAgent.blocks.slice();
   blocks[index] = {
     ...block,
-    pulseAgentSpawnedSessions: [...(block.pulseAgentSpawnedSessions ?? []), launched],
+    monoSpawnedSessions: [...(block.monoSpawnedSessions ?? []), launched],
   };
   return { ...pulseAgent, blocks };
 }
@@ -82,7 +82,7 @@ function sessionReceipt(block: Block): SessionReceipt {
   const cached = blockReceipts.get(block);
   if (cached) return cached;
   const found: SessionReceipt = {
-    launches: sanitizePulseAgentSpawnedSessions(block.pulseAgentSpawnedSessions),
+    launches: sanitizePulseAgentSpawnedSessions(block.monoSpawnedSessions),
     listed: [],
   };
   if (

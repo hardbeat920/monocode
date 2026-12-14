@@ -75,7 +75,7 @@ it("keeps completion activity separate from the previous reply before any output
     text: "Hidden completion prompt",
     internal: true,
     startedAt: 2_000,
-    pulseAgentSessionCompletion: {
+    monoSessionCompletion: {
       sessionId: "worker",
       title: "Review",
       status: "completed",

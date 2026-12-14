@@ -89,7 +89,7 @@ export function pulseAgentMessageDeliveries(
 ): ReadonlyMap<string, MessageDelivery> {
   return new Map(
     (session.queuedMessages ?? [])
-      .filter((message) => !message.pulseAgentSessionCompletion)
+      .filter((message) => !message.monoSessionCompletion)
       .map((message) => [
         message.blockId ?? message.id,
         {
@@ -110,7 +110,7 @@ export function visiblePulseAgentCompletionMessages(
 ): QueuedMessage[] {
   const ready = canDispatchQueuedHead(session);
   return (session.queuedMessages ?? []).filter(
-    (message) => !!message.pulseAgentSessionCompletion && (!ready || !!message.error),
+    (message) => !!message.monoSessionCompletion && (!ready || !!message.error),
   );
 }
 
@@ -121,7 +121,7 @@ export function pulseAgentPendingTranscriptBlocks(
   blocks: Block[],
 ): Block[] {
   const messages = session.queuedMessages?.filter(
-    (message) => !message.pulseAgentSessionCompletion,
+    (message) => !message.monoSessionCompletion,
   );
   if (!messages?.length) return blocks;
   const byBlock = new Map(

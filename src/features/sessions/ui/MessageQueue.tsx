@@ -100,10 +100,10 @@ export function MessageQueue({
           const sending = sendingId === message.id;
           const editing = editingId === message.id;
           const label =
-            (message.pulseAgentSessionCompletion
-              ? message.pulseAgentSessionCompletion.sessionCount
-                ? `${message.pulseAgentSessionCompletion.sessionCount} sessions finished`
-                : `Session ${message.pulseAgentSessionCompletion.status}: ${message.pulseAgentSessionCompletion.title}`
+            (message.monoSessionCompletion
+              ? message.monoSessionCompletion.sessionCount
+                ? `${message.monoSessionCompletion.sessionCount} sessions finished`
+                : `Session ${message.monoSessionCompletion.status}: ${message.monoSessionCompletion.title}`
               : message.text.trim()) ||
             message.noteCard?.title ||
             message.handoffCard?.brief ||
@@ -170,7 +170,7 @@ export function MessageQueue({
                       </p>
                     ) : null}
                   </div>
-                  {onSteer && !message.pulseAgentSessionCompletion ? (
+                  {onSteer && !message.monoSessionCompletion ? (
                     <button
                       type="button"
                       disabled={sending}
@@ -185,7 +185,7 @@ export function MessageQueue({
                     type="button"
                     title="Edit queued message"
                     aria-label="Edit queued message"
-                    disabled={sending || !!message.pulseAgentSessionCompletion}
+                    disabled={sending || !!message.monoSessionCompletion}
                     onClick={() => startEdit(message)}
                     className="grid size-6 shrink-0 place-items-center rounded-md text-content/40 transition-colors hover:bg-content/8 hover:text-content/90 disabled:opacity-40"
                   >

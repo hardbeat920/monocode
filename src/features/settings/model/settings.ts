@@ -27,7 +27,7 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
-  | "pulseAgents"
+  | "monos"
   | "inbox"
   | "worktrees"
   | "archive";
@@ -121,7 +121,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "skill instructions prompt",
   },
   {
-    id: "pulseAgents",
+    id: "monos",
     group: "agents",
     label: "Pulses",
     description:
@@ -196,19 +196,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "monos-enabled",
-    section: "pulseAgents",
+    section: "monos",
     label: "Show pulses",
     keywords: "pulse mono agent rail hide",
   },
   {
     id: "rail-monos-pinned",
-    section: "pulseAgents",
+    section: "monos",
     label: "Pin pulses to the icon rail",
     keywords: "pulse mono rail compact collapsed icons top divider project picker",
   },
   {
     id: "mono-list",
-    section: "pulseAgents",
+    section: "monos",
     label: "Your pulses",
     keywords:
       "pulse mono reset soul name projects sessions sidebar visibility hidden show",

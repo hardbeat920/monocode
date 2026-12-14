@@ -168,7 +168,7 @@ describe("groupMonoChatTurns", () => {
         id: "habit",
         role: "assistant",
         text: "Morning report",
-        pulseAgentHabit: { id: "h", name: "Morning", at: at + 2 * minute },
+        monoHabit: { id: "h", name: "Morning", at: at + 2 * minute },
       },
       completion("review", at + 3 * minute),
       note("cancelled", "The review was cancelled."),
@@ -661,9 +661,9 @@ describe("groupTurns", () => {
     const turns = groupTurns([
       { id: "user", role: "user", text: "Review" },
       { id: "answer", role: "assistant", text: "Reviewed." },
-      { id: "report", role: "assistant", text: "CI failed.", pulseAgentHabit },
-      { id: "approval", role: "approval", text: "Allow command", pulseAgentHabit },
-      { id: "next-report", role: "assistant", text: "CI passed.", pulseAgentHabit },
+      { id: "report", role: "assistant", text: "CI failed.", monoHabit: pulseAgentHabit },
+      { id: "approval", role: "approval", text: "Allow command", monoHabit: pulseAgentHabit },
+      { id: "next-report", role: "assistant", text: "CI passed.", monoHabit: pulseAgentHabit },
       { id: "next-user", role: "user", text: "Thanks" },
     ]);
     expect(turns.map((turn) => turn.map((block) => block.id))).toEqual([

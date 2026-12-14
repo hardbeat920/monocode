@@ -204,9 +204,8 @@ export async function mobileCatalog(
   );
   return {
     projects,
-    // The phone reads `pulses`; keep the desktop type and the legacy `monos`
-    // key for one release so both sides of the relay agree.
-    pulseAgents,
+    // Only the wire keys cross the relay: `pulses` for this release and
+    // `monos` for one release of phone compatibility.
     pulses: pulseAgents,
     monos: pulseAgents,
     sessions: [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt),

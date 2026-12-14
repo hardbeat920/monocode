@@ -29,7 +29,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   providers: Bot,
   mcp: Globe,
   skills: Sparkles,
-  pulseAgents: Ghost,
+  monos: Ghost,
   inbox: Inbox,
   worktrees: FolderTree,
   archive: Archive,

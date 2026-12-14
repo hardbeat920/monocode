@@ -146,11 +146,13 @@ export async function handleMobilePulseAgentProfile(
 
 export function handleMobilePulseAgentCreate() {
   const pulseAgent = createPulseAgent();
-  return { pulseAgentId: pulseAgent.id };
+  // The phone sends and reads the legacy `monoId`; keep it alongside the
+  // internal `pulseAgentId` for one release.
+  return { monoId: pulseAgent.id, pulseAgentId: pulseAgent.id };
 }
 
 export function handleMobilePulseAgentUpdate(params: Record<string, unknown>) {
-  const pulseAgentId = String(params.pulseAgentId ?? "");
+  const pulseAgentId = String(params.monoId ?? params.pulseAgentId ?? "");
   const pulseAgent = findPulseAgent(pulseAgentId);
   if (!pulseAgent) throw new Error("Pulse is no longer available");
   if (typeof params.addProject === "string" && params.addProject) {
@@ -178,11 +180,15 @@ export function handleMobilePulseAgentUpdate(params: Record<string, unknown>) {
     }));
   }
   const updated = findPulseAgent(pulseAgentId);
-  return { pulseAgentId, ...(updated ? pulseAgentLook(updated) : {}) };
+  return {
+    monoId: pulseAgentId,
+    pulseAgentId,
+    ...(updated ? pulseAgentLook(updated) : {}),
+  };
 }
 
 export async function handleMobilePulseAgentFile(params: Record<string, unknown>) {
-  const pulseAgentId = String(params.pulseAgentId ?? "");
+  const pulseAgentId = String(params.monoId ?? params.pulseAgentId ?? "");
   if (!findPulseAgent(pulseAgentId)) throw new Error("Pulse is no longer available");
   const file = parsePulseAgentFile(params.file);
   const files = await loadPulseAgentFiles(pulseAgentId);
@@ -192,7 +198,7 @@ export async function handleMobilePulseAgentFile(params: Record<string, unknown>
 }
 
 export async function handleMobilePulseAgentSaveFile(params: Record<string, unknown>) {
-  const pulseAgentId = String(params.pulseAgentId ?? "");
+  const pulseAgentId = String(params.monoId ?? params.pulseAgentId ?? "");
   if (!findPulseAgent(pulseAgentId)) throw new Error("Pulse is no longer available");
   const file = parsePulseAgentFile(params.file);
   const text = typeof params.text === "string" ? params.text : "";

@@ -133,7 +133,7 @@ describe("settings pages", () => {
       container.querySelector<HTMLButtonElement>(
         `[role="switch"][aria-label="Show sessions started by ${pulseAgentLook(findPulseAgent(id)!).name} in sidebar"]`,
       )!;
-    await render("pulseAgents");
+    await render("monos");
     // Off until turned on: a Mono's sessions stay in its overview.
     expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("false");
     expect(toggle(other.id).getAttribute("aria-checked")).toBe("false");
@@ -142,7 +142,7 @@ describe("settings pages", () => {
     expect(findPulseAgent(pulseAgent.id)?.showStartedSessionsInSidebar).toBe(true);
     expect(toggle(other.id).getAttribute("aria-checked")).toBe("false");
     await render("general");
-    await render("pulseAgents");
+    await render("monos");
     expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("true");
     await act(async () => updatePulseAgent(pulseAgent.id, (entry) => ({
       ...entry,

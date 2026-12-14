@@ -990,7 +990,7 @@ type SubmitOptions = ComposerTurnOptions & {
   appRequestId?: string;
   /** An app request that may arrive mid-turn, steering or queuing as one typed here would. */
   followsUp?: boolean;
-  pulseAgentSessionCompletion?: Block["pulseAgentSessionCompletion"];
+  monoSessionCompletion?: Block["monoSessionCompletion"];
   onSettled?: (outcome: ControlOutcome) => void;
   /** Generate a fresh title even when this is not the session's first turn. */
   refreshTitle?: boolean;
@@ -8215,11 +8215,11 @@ function Workspace({
           ? { appRequestId: options.appRequestId }
           : {}),
         // The orchestrator writes these turns, not the user; hide them.
-        ...(options?.managed || options?.pulseAgentSessionCompletion
+        ...(options?.managed || options?.monoSessionCompletion
           ? { internal: true }
           : {}),
-        ...(options?.pulseAgentSessionCompletion
-          ? { pulseAgentSessionCompletion: options.pulseAgentSessionCompletion }
+        ...(options?.monoSessionCompletion
+          ? { monoSessionCompletion: options.monoSessionCompletion }
           : {}),
       };
       const live = isLiveHarness(current.harness);
@@ -9205,9 +9205,9 @@ function Workspace({
           id: crypto.randomUUID(),
           role: "assistant",
           text,
-          pulseAgentHabit: { id: habit.id, name: habit.name, at: Date.now() },
+          monoHabit: { id: habit.id, name: habit.name, at: Date.now() },
           ...(artifacts?.length ? { artifactCards: artifacts } : {}),
-          ...(launches?.length ? { pulseAgentSpawnedSessions: launches } : {}),
+          ...(launches?.length ? { monoSpawnedSessions: launches } : {}),
         },
         (posted) => {
           pulseAgentReplies.noteReply(pulseAgentId);
@@ -9233,7 +9233,7 @@ function Workspace({
         text: block.text,
         ...(block.tool ? { tool: block.tool } : {}),
         approval: { requestId },
-        pulseAgentHabit: { id: habit.id, name: habit.name, at: Date.now() },
+        monoHabit: { id: habit.id, name: habit.name, at: Date.now() },
       });
     },
     endApprovals: (runId) => {
@@ -9598,7 +9598,10 @@ function Workspace({
         return handleMobilePulseAgentDocument(params);
       }
       if (method === "mono.profile") {
-        return handleMobilePulseAgentProfile(String(params.pulseAgentId ?? ""), sessionsRef.current);
+        return handleMobilePulseAgentProfile(
+          String(params.monoId ?? params.pulseAgentId ?? ""),
+          sessionsRef.current,
+        );
       }
       if (method === "mono.update") {
         return handleMobilePulseAgentUpdate(params);
@@ -9610,15 +9613,17 @@ function Workspace({
         return handleMobilePulseAgentSaveFile(params);
       }
       if (method === "mono.reset") {
-        const pulseAgentTarget = findPulseAgent(String(params.pulseAgentId ?? ""));
+        const pulseAgentTarget = findPulseAgent(
+          String(params.monoId ?? params.pulseAgentId ?? ""),
+        );
         if (!pulseAgentTarget) throw new Error("Pulse is no longer available");
         if (pulseAgentTarget.sessionId) {
           await onResetPulseAgent(pulseAgentTarget.sessionId);
         }
-        return { pulseAgentId: pulseAgentTarget.id };
+        return { monoId: pulseAgentTarget.id, pulseAgentId: pulseAgentTarget.id };
       }
       if (method === "mono.delete") {
-        const pulseAgentId = String(params.pulseAgentId ?? "");
+        const pulseAgentId = String(params.monoId ?? params.pulseAgentId ?? "");
         const pulseAgentTarget = findPulseAgent(pulseAgentId);
         if (!pulseAgentTarget) throw new Error("Pulse is no longer available");
         if (pulseAgentTarget.sessionId) {
@@ -9633,7 +9638,7 @@ function Workspace({
         }
         removePulseAgent(pulseAgentId);
         if (lastPulseAgentIdRef.current === pulseAgentId) lastPulseAgentIdRef.current = undefined;
-        return { pulseAgentId };
+        return { monoId: pulseAgentId, pulseAgentId };
       }
       const text = typeof params.text === "string" ? params.text.trim() : "";
       if (
@@ -10004,9 +10009,9 @@ function Workspace({
                 noteCard: head.noteCard,
                 handoffCard: head.handoffCard,
                 intent: head.intent,
-                ...(head.pulseAgentSessionCompletion
+                ...(head.monoSessionCompletion
                   ? {
-                      pulseAgentSessionCompletion: head.pulseAgentSessionCompletion,
+                      monoSessionCompletion: head.monoSessionCompletion,
                       appRequestId: head.id,
                     }
                   : {}),
@@ -11607,7 +11612,7 @@ function Workspace({
       // Mono's chat: answer the run, and settle the question in the chat.
       if (isPulseAgentSession(sessionId)) {
         const asked = session.blocks.find(
-          (block) => block.pulseAgentHabit && block.approval?.requestId === requestId,
+          (block) => block.monoHabit && block.approval?.requestId === requestId,
         );
         if (asked) {
           const relay = takeRelayedApproval(sessionId, requestId);

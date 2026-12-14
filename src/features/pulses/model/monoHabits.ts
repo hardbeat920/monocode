@@ -378,7 +378,7 @@ export function unseenHabitPosts(blocks: readonly Block[]): Block[] {
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i];
     if (block.role === "user" && !block.draft && !block.internal) break;
-    if (block.pulseAgentHabit && block.text.trim()) posts.unshift(block);
+    if (block.monoHabit && block.text.trim()) posts.unshift(block);
   }
   return posts;
 }
@@ -388,7 +388,7 @@ export function habitPostsContext(posts: readonly Block[]): string {
   if (!posts.length) return "";
   const lines = posts.map((post) => {
     const text = post.text.replace(/\s+/g, " ").trim();
-    return `- ${new Date(post.pulseAgentHabit!.at).toLocaleString()} · ${post.pulseAgentHabit!.name}: ${
+    return `- ${new Date(post.monoHabit!.at).toLocaleString()} · ${post.monoHabit!.name}: ${
       text.length > 600 ? `${text.slice(0, 599)}…` : text
     }`;
   });

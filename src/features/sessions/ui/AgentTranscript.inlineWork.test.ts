@@ -165,7 +165,7 @@ it("shows launched sessions as cards with live status, only in their turn", () =
       role: "user",
       text: "Review",
       durationMs: 1000,
-      pulseAgentSpawnedSessions: launches,
+      monoSpawnedSessions: launches,
     },
     { id: "answer", role: "assistant", text: "Started your reviewer." },
   ];
@@ -230,7 +230,7 @@ it("keeps launched sessions under the reply that started them when the Mono repo
       text: "Write two articles",
       startedAt: 1000,
       durationMs: 1000,
-      pulseAgentSpawnedSessions: [launch],
+      monoSpawnedSessions: [launch],
     },
     tool("start"),
     { id: "started", role: "assistant", text: "Both are running." },
@@ -276,7 +276,7 @@ it("keeps launched session cards in place while the Mono's report back arrives",
     role: "user",
     text: "Write two articles",
     startedAt: 1000,
-    pulseAgentSpawnedSessions: [launch],
+    monoSpawnedSessions: [launch],
   };
   const started: Block = {
     id: "started",
@@ -433,7 +433,7 @@ it("waits for the final reply's reveal, then shows its artifact before the actio
     text: "Review",
     startedAt: 1000,
     artifactCards: [{ id: "review", kind: "document", title: "PR review" }],
-    pulseAgentSpawnedSessions: [
+    monoSpawnedSessions: [
       {
         sessionId: "app-review",
         cwd: "/repo",

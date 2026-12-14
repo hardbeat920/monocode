@@ -354,17 +354,17 @@ describe("sanitizeSessionForPersist", () => {
       model: "gpt-6",
     };
     session.blocks = [
-      { ...session.blocks[0], pulseAgentSpawnedSessions: [launch] },
+      { ...session.blocks[0], monoSpawnedSessions: [launch] },
       {
         id: "reply",
         role: "assistant",
         text: "Started",
-        pulseAgentSpawnedSessions: [launch],
+        monoSpawnedSessions: [launch],
       },
     ];
     const saved = sanitizeSessionForPersist(session);
-    expect(saved.blocks[0].pulseAgentSpawnedSessions).toEqual([launch]);
-    expect(saved.blocks[1].pulseAgentSpawnedSessions).toBeUndefined();
+    expect(saved.blocks[0].monoSpawnedSessions).toEqual([launch]);
+    expect(saved.blocks[1].monoSpawnedSessions).toBeUndefined();
     expect(persistFingerprint(session)).not.toBe(before);
     expect(
       sanitizeSessionForPersist({

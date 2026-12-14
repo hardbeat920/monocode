@@ -145,7 +145,7 @@ export function mobileTranscript(
   const turns = cache.group(blocks, false, inlineWork);
   const activeTurnIndex = turns.reduce(
     (latest, turn, index) =>
-      turn[0].pulseAgentHabit || turn[0].role === "handoff" ? latest : index,
+      turn[0].monoHabit || turn[0].role === "handoff" ? latest : index,
     -1,
   );
   const model = resolveModel(session.harness, session.model).name;
@@ -166,7 +166,7 @@ export function mobileTranscript(
       : turnUserBlock(turn);
     const lastRun =
       runs.length > 1 ? pulseAgentTurnUserBlock(runs[runs.length - 1]) : userBlock;
-    const habit = turn[0].pulseAgentHabit;
+    const habit = turn[0].monoHabit;
     const agentName = options.pulseAgent?.name;
     const standaloneReply =
       !userBlock && !!(agentName || habit) && turn.some(isProseBlock);
@@ -187,7 +187,7 @@ export function mobileTranscript(
       : inlineWork
         ? pulseAgentTurnLatestStart(previous)
         : (turnUserBlock(previous)?.startedAt ??
-          previous[0].pulseAgentHabit?.at ??
+          previous[0].monoHabit?.at ??
           previous[0].startedAt);
     const stampAt =
       inlineWork && startedAt != null && opensNewStretch(startedAt, previousAt)
@@ -200,7 +200,7 @@ export function mobileTranscript(
       items.every(
         (item) => item.type === "block" && item.block.role === "user",
       ) &&
-      items.some((item) => item.type === "block" && !!item.block.pulseAgentReaction);
+      items.some((item) => item.type === "block" && !!item.block.monoReaction);
     const fold = inlineWork ? undefined : foldableWork(items);
     const firstWork =
       habit || standaloneReply
@@ -390,7 +390,7 @@ function blockItem(block: Block, cwd: string): MobileTurnItem | null {
       id: block.id,
       text,
       at: block.sentAt ?? block.startedAt,
-      ...(block.pulseAgentReaction ? { reaction: block.pulseAgentReaction } : {}),
+      ...(block.monoReaction ? { reaction: block.monoReaction } : {}),
       ...(text && isEmojiOnlyMessage(text) ? { emojiOnly: true } : {}),
       ...(block.attachments?.length
         ? { attachments: block.attachments.length }

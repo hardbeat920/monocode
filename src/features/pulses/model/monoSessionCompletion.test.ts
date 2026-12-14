@@ -130,7 +130,7 @@ describe("Mono session completion notifications", () => {
     expect(message.text).toContain(options.prompt);
     expect(message.text).not.toContain("Unrelated answer");
     expect(message.text).not.toContain("private tool output");
-    expect(message.pulseAgentSessionCompletion).toEqual({
+    expect(message.monoSessionCompletion).toEqual({
       sessionId: "worker",
       title: "API fix",
       status: "completed",
@@ -144,7 +144,7 @@ describe("Mono session completion notifications", () => {
         ...options,
         outcome: { status, text: "Partial work", error: "Agent stopped" },
       });
-      expect(message.pulseAgentSessionCompletion?.status).toBe(status);
+      expect(message.monoSessionCompletion?.status).toBe(status);
       expect(message.text).toContain("Partial work");
       expect(message.text).toContain("Agent stopped");
     },
@@ -215,7 +215,7 @@ describe("Mono session completion notifications", () => {
     const next = dismissQueuedPulseAgentSessionCompletion(pulseAgent, "failed");
     const remaining = next.queuedMessages![0];
     expect(remaining.id).toBe(message.id);
-    expect(remaining.pulseAgentSessionCompletion).toEqual({
+    expect(remaining.monoSessionCompletion).toEqual({
       sessionId: "stopped",
       title: "2 session results",
       status: "cancelled",
@@ -229,7 +229,7 @@ describe("Mono session completion notifications", () => {
 
     const last = dismissQueuedPulseAgentSessionCompletion(next, "stopped");
     expect(last.queuedMessages![0].id).toBe(message.id);
-    expect(last.queuedMessages![0].pulseAgentSessionCompletion).toEqual({
+    expect(last.queuedMessages![0].monoSessionCompletion).toEqual({
       sessionId: "completed",
       title: "Agent session",
       status: "completed",

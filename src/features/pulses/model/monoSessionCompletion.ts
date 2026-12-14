@@ -105,7 +105,7 @@ function completionMessage(
   return {
     id,
     attachments: [],
-    pulseAgentSessionCompletion: {
+    monoSessionCompletion: {
       sessionId: first.sessionId,
       title,
       status,
@@ -254,7 +254,7 @@ function withoutSessionReport(
   message: QueuedMessage,
   sessionId: string,
 ): QueuedMessage | undefined {
-  const completion = message.pulseAgentSessionCompletion;
+  const completion = message.monoSessionCompletion;
   if (!completion) return message;
   if (!completion.sessionCount || completion.sessionCount === 1)
     return completion.sessionId === sessionId ? undefined : message;

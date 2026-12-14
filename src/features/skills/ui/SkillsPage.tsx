@@ -275,7 +275,7 @@ export function SkillsPage({
                   key={cwd}
                   query={query}
                   cwd={cwd}
-                  pulseAgentspace={false}
+                  monospace={false}
                   error={createError}
                   busy={busy}
                   onCancel={() => {

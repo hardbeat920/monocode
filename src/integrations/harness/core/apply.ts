@@ -451,7 +451,7 @@ type UserTurnExtra = {
   pulsecode?: boolean;
   intent?: Block["intent"];
   appRequestId?: string;
-  pulseAgentSessionCompletion?: Block["pulseAgentSessionCompletion"];
+  monoSessionCompletion?: Block["monoSessionCompletion"];
 };
 
 function userTurnFields(extra?: UserTurnExtra) {
@@ -463,8 +463,8 @@ function userTurnFields(extra?: UserTurnExtra) {
     ...(extra?.pulsecode ? { pulsecode: true } : {}),
     ...(extra?.intent ? { intent: extra.intent } : {}),
     ...(extra?.appRequestId ? { appRequestId: extra.appRequestId } : {}),
-    ...(extra?.pulseAgentSessionCompletion
-      ? { pulseAgentSessionCompletion: extra.pulseAgentSessionCompletion }
+    ...(extra?.monoSessionCompletion
+      ? { monoSessionCompletion: extra.monoSessionCompletion }
       : {}),
   };
 }

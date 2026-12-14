@@ -81,7 +81,7 @@ export function pulseAgentReactionBlocks(blocks: Block[]): Block[] {
       // would only draw an empty reply. Errors still show.
       const after = out.splice(target + 1);
       out.push(...after.filter((step) => step.role === "system" && step.notice));
-      out[target] = withReaction(out[target], emoji, "pulseAgentReaction");
+      out[target] = withReaction(out[target], emoji, "monoReaction");
     } else out.push(withReaction(block, emoji, "text"));
   }
   const result = changed ? out : blocks;

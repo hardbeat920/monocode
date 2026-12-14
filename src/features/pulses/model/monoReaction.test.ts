@@ -41,7 +41,7 @@ describe("Mono reactions", () => {
     ];
     const shown = pulseAgentReactionBlocks(blocks);
     expect(shown.map((block) => block.id)).toEqual(["a", "r1", "b"]);
-    expect(shown[2]).toMatchObject({ id: "b", pulseAgentReaction: "👍" });
+    expect(shown[2]).toMatchObject({ id: "b", monoReaction: "👍" });
     expect(shown[0]).toBe(blocks[0]);
     // The same input gives the same blocks, so turn caches hold.
     expect(pulseAgentReactionBlocks(blocks)).toBe(shown);
@@ -57,7 +57,7 @@ describe("Mono reactions", () => {
       reply("r", "<reaction>👍</reaction>"),
     ]);
     expect(shown.map((block) => block.id)).toEqual(["a", "err"]);
-    expect(shown[0].pulseAgentReaction).toBe("👍");
+    expect(shown[0].monoReaction).toBe("👍");
   });
 
   it("leaves chats without reactions untouched", () => {

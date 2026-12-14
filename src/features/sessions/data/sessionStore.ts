@@ -191,9 +191,9 @@ function persistableMeta(
 
 function sanitizePulseAgentSessionCompletion(
   value: unknown,
-): Block["pulseAgentSessionCompletion"] {
+): Block["monoSessionCompletion"] {
   if (!value || typeof value !== "object") return undefined;
-  const completion = value as NonNullable<Block["pulseAgentSessionCompletion"]>;
+  const completion = value as NonNullable<Block["monoSessionCompletion"]>;
   if (
     typeof completion.sessionId !== "string" ||
     !isPersistableId(completion.sessionId) ||
@@ -255,7 +255,7 @@ function sanitizeQueuedMessages(value: unknown): QueuedMessage[] {
       : [];
     const noteMeta = sanitizeNoteCard(message.noteCard);
     const completion = sanitizePulseAgentSessionCompletion(
-      message.pulseAgentSessionCompletion,
+      message.monoSessionCompletion,
     );
     const noteCard =
       noteMeta && typeof message.noteCard?.body === "string"
@@ -287,7 +287,7 @@ function sanitizeQueuedMessages(value: unknown): QueuedMessage[] {
         attachments,
         ...(noteCard ? { noteCard } : {}),
         ...(handoffCard ? { handoffCard } : {}),
-        ...(completion ? { pulseAgentSessionCompletion: completion } : {}),
+        ...(completion ? { monoSessionCompletion: completion } : {}),
         ...(["default", "plan", "build", "orchestrate"].includes(
           message.intent ?? "",
         )
@@ -964,17 +964,17 @@ function sanitizeBlock(
   if (block.durationMs != null) next.durationMs = block.durationMs;
   if (
     (block.role === "assistant" || block.role === "approval") &&
-    typeof block.pulseAgentHabit?.id === "string" &&
-    block.pulseAgentHabit.id.trim() &&
-    typeof block.pulseAgentHabit.name === "string" &&
-    block.pulseAgentHabit.name.trim() &&
-    typeof block.pulseAgentHabit.at === "number" &&
-    Number.isFinite(block.pulseAgentHabit.at)
+    typeof block.monoHabit?.id === "string" &&
+    block.monoHabit.id.trim() &&
+    typeof block.monoHabit.name === "string" &&
+    block.monoHabit.name.trim() &&
+    typeof block.monoHabit.at === "number" &&
+    Number.isFinite(block.monoHabit.at)
   ) {
-    next.pulseAgentHabit = {
-      id: block.pulseAgentHabit.id,
-      name: block.pulseAgentHabit.name,
-      at: block.pulseAgentHabit.at,
+    next.monoHabit = {
+      id: block.monoHabit.id,
+      name: block.monoHabit.name,
+      at: block.monoHabit.at,
     };
   }
   if (block.role === "user" && typeof block.sentAt === "number")
@@ -1009,12 +1009,12 @@ function sanitizeBlock(
   // Without this the transcript would show the app's orchestration turns as
   // the user's own after a reload.
   if (block.role === "user" && block.internal) next.internal = true;
-  const completion = sanitizePulseAgentSessionCompletion(block.pulseAgentSessionCompletion);
+  const completion = sanitizePulseAgentSessionCompletion(block.monoSessionCompletion);
   if (block.role === "user" && block.internal && completion)
-    next.pulseAgentSessionCompletion = completion;
-  const spawned = sanitizePulseAgentSpawnedSessions(block.pulseAgentSpawnedSessions);
+    next.monoSessionCompletion = completion;
+  const spawned = sanitizePulseAgentSpawnedSessions(block.monoSpawnedSessions);
   if (block.role === "user" && spawned.length)
-    next.pulseAgentSpawnedSessions = spawned;
+    next.monoSpawnedSessions = spawned;
   const turnMetrics = sanitizeTurnMetrics(block.turnMetrics);
   if (block.role === "user" && turnMetrics) next.turnMetrics = turnMetrics;
   if (block.tool) next.tool = block.tool;

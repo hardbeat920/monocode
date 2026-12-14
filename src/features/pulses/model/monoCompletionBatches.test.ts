@@ -46,7 +46,7 @@ describe("Mono completion batches", () => {
     expect(ready).toHaveBeenCalledOnce();
     const [pulseAgentId, message] = ready.mock.calls[0];
     expect(pulseAgentId).toBe("mono");
-    expect(message.pulseAgentSessionCompletion).toMatchObject({
+    expect(message.monoSessionCompletion).toMatchObject({
       sessionCount: 3,
       status: "completed",
     });
@@ -88,7 +88,7 @@ describe("Mono completion batches", () => {
     expect(ready).not.toHaveBeenCalled();
     succeeded(result("success"));
     const message = ready.mock.calls[0][1];
-    expect(message.pulseAgentSessionCompletion.status).toBe("failed");
+    expect(message.monoSessionCompletion.status).toBe("failed");
     expect(message.text).toContain("Launch failed");
     expect(message.text).toContain('"status":"cancelled"');
     expect(message.text).toContain('"status":"completed"');
@@ -150,13 +150,13 @@ describe("Mono completion batches", () => {
     batches.closeInactive(() => false);
     expect(ready.mock.calls[0][1]).toMatchObject({
       id: "mono-completion-request",
-      pulseAgentSessionCompletion: {
+      monoSessionCompletion: {
         sessionId: "worker",
         title: "Agent session",
         status: "completed",
       },
     });
-    expect(ready.mock.calls[0][1].pulseAgentSessionCompletion).not.toHaveProperty(
+    expect(ready.mock.calls[0][1].monoSessionCompletion).not.toHaveProperty(
       "sessionCount",
     );
   });
@@ -172,7 +172,7 @@ describe("Mono completion batches", () => {
     expect(ready).not.toHaveBeenCalled();
     retry(result("worker"));
     expect(ready).toHaveBeenCalledOnce();
-    expect(ready.mock.calls[0][1].pulseAgentSessionCompletion.status).toBe(
+    expect(ready.mock.calls[0][1].monoSessionCompletion.status).toBe(
       "completed",
     );
   });
@@ -188,7 +188,7 @@ describe("Mono completion batches", () => {
     expect(ready).not.toHaveBeenCalled();
     other(result("other-session"));
     expect(ready).toHaveBeenCalledOnce();
-    expect(ready.mock.calls[0][1].pulseAgentSessionCompletion).toEqual({
+    expect(ready.mock.calls[0][1].monoSessionCompletion).toEqual({
       sessionId: "other-session",
       title: "Agent session",
       status: "completed",
@@ -224,7 +224,7 @@ describe("Mono completion batches", () => {
       "another",
       "mono",
     ]);
-    expect(ready.mock.calls[1][1].pulseAgentSessionCompletion.status).toBe(
+    expect(ready.mock.calls[1][1].monoSessionCompletion.status).toBe(
       "completed",
     );
   });
@@ -315,7 +315,7 @@ describe("Mono completion batches", () => {
       expect(ready).not.toHaveBeenCalled();
       watched.accept();
       expect(ready).toHaveBeenCalledOnce();
-      expect(ready.mock.calls[0][1].pulseAgentSessionCompletion.status).toBe(status);
+      expect(ready.mock.calls[0][1].monoSessionCompletion.status).toBe(status);
       watched.accept();
       expect(ready).toHaveBeenCalledOnce();
     },
@@ -333,7 +333,7 @@ describe("Mono completion batches", () => {
     expect(ready).not.toHaveBeenCalled();
     rejected.discard();
     expect(ready).toHaveBeenCalledOnce();
-    expect(ready.mock.calls[0][1].pulseAgentSessionCompletion.sessionId).toBe(
+    expect(ready.mock.calls[0][1].monoSessionCompletion.sessionId).toBe(
       "accepted",
     );
     expect(ready.mock.calls[0][1].text).not.toContain('"sessionId":"rejected"');
@@ -351,7 +351,7 @@ describe("Mono completion batches", () => {
     expect(ready).not.toHaveBeenCalled();
     retry(result("worker"));
     expect(ready).toHaveBeenCalledOnce();
-    expect(ready.mock.calls[0][1].pulseAgentSessionCompletion.status).toBe(
+    expect(ready.mock.calls[0][1].monoSessionCompletion.status).toBe(
       "completed",
     );
   });
@@ -379,7 +379,7 @@ describe("Mono completion batches", () => {
       await waiting;
       if (retainOther) {
         expect(delivered).toHaveBeenCalledOnce();
-        expect(delivered.mock.calls[0][0].pulseAgentSessionCompletion).toEqual({
+        expect(delivered.mock.calls[0][0].monoSessionCompletion).toEqual({
           sessionId: "other",
           title: "Agent session",
           status: "completed",

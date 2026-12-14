@@ -65,11 +65,11 @@ describe("restoring a session whose repair cannot be persisted", () => {
       harness: "codex" as const,
       model: "gpt-6",
     };
-    record.blocks[0].pulseAgentSpawnedSessions = [launch];
+    record.blocks[0].monoSpawnedSessions = [launch];
     invoke.mockImplementation((cmd: string) =>
       Promise.resolve(cmd === "session_get" ? record : null),
     );
-    expect((await getSession("s1"))?.blocks[0].pulseAgentSpawnedSessions).toEqual([
+    expect((await getSession("s1"))?.blocks[0].monoSpawnedSessions).toEqual([
       launch,
     ]);
   });

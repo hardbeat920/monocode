@@ -65,13 +65,13 @@ function exchanges(blocks: readonly Block[], afterId?: string): Exchange[] {
     : -1;
   const out: Exchange[] = [];
   for (const block of blocks.slice(after + 1)) {
-    if (block.role === "user" && block.pulseAgentSessionCompletion) {
+    if (block.role === "user" && block.monoSessionCompletion) {
       out.push({
         id: block.id,
         at: block.startedAt,
         user: "",
         reply: "",
-        completion: block.pulseAgentSessionCompletion.title,
+        completion: block.monoSessionCompletion.title,
       });
       continue;
     }
@@ -85,13 +85,13 @@ function exchanges(blocks: readonly Block[], afterId?: string): Exchange[] {
       });
       continue;
     }
-    if (block.pulseAgentHabit && block.text.trim()) {
+    if (block.monoHabit && block.text.trim()) {
       out.push({
         id: block.id,
-        at: block.pulseAgentHabit.at,
+        at: block.monoHabit.at,
         user: "",
         reply: block.text.trim(),
-        habit: block.pulseAgentHabit.name,
+        habit: block.monoHabit.name,
       });
       continue;
     }

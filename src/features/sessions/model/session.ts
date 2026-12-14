@@ -312,7 +312,7 @@ export type QueuedMessage = {
   handoffCard?: HandoffComposerCard;
   intent?: TurnIntent;
   /** An app notification that must wait for an idle Mono, never steer its work. */
-  pulseAgentSessionCompletion?: PulseAgentSessionCompletion;
+  monoSessionCompletion?: PulseAgentSessionCompletion;
   /** Delivery failed; the message remains available to retry or edit. */
   error?: string;
 };
@@ -403,9 +403,9 @@ export type Block = {
    */
   internal?: boolean;
   /** Hidden app prompt that starts a separate completion report in a Mono chat. */
-  pulseAgentSessionCompletion?: PulseAgentSessionCompletion;
+  monoSessionCompletion?: PulseAgentSessionCompletion;
   /** Accepted session launches, kept on the originating user turn. */
-  pulseAgentSpawnedSessions?: PulseAgentSpawnedSession[];
+  monoSpawnedSessions?: PulseAgentSpawnedSession[];
   handoff?: HandoffMeta;
   secondOpinion?: SecondOpinionMeta;
   /** Independent read-only side conversations anchored to this user turn. */
@@ -424,14 +424,14 @@ export type Block = {
   notice?: "error" | "interrupt";
   statusKey?: string;
   /** Posted to a Mono's chat by one of its habits, outside any turn. */
-  pulseAgentHabit?: { id: string; name: string; at: number };
+  monoHabit?: { id: string; name: string; at: number };
   /** A card a Mono put in its chat; see `features/pulses/model/monoCards`. */
   pulseAgentCard?: import("../../pulses/model/monoCards").PulseAgentCard;
   /**
    * The emoji a Mono answered this user message with. Drawn from its reply
    * when the chat renders; see `features/pulses/model/monoReaction`.
    */
-  pulseAgentReaction?: string;
+  monoReaction?: string;
 };
 
 export type RuntimeMode =

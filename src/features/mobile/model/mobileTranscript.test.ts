@@ -119,7 +119,7 @@ describe("mobile transcript", () => {
     };
     const [turn] = mobileTranscript(
       session([
-        prompt("u", "Fix the build", { pulseAgentSpawnedSessions: [launch] }),
+        prompt("u", "Fix the build", { monoSpawnedSessions: [launch] }),
         reply("a", "Started a session on it."),
         reply("b", "It's done."),
       ]),

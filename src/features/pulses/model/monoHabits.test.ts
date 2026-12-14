@@ -116,7 +116,7 @@ it("hands the Mono what its habits posted since the user last wrote", () => {
     id,
     role: "assistant",
     text,
-    pulseAgentHabit: { id: "h1", name: "Morning CI check", at: at(5, 9) },
+    monoHabit: { id: "h1", name: "Morning CI check", at: at(5, 9) },
   });
   const blocks: Block[] = [
     post("old", "seen before the user replied"),

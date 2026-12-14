@@ -802,7 +802,7 @@ function AgentTranscriptComponent({
   // A scheduled update can land while the chat's own turn is still running.
   const activeTurnIndex = turns.reduce(
     (latest, turn, index) =>
-      turn[0].pulseAgentHabit || turn[0].role === "handoff" ? latest : index,
+      turn[0].monoHabit || turn[0].role === "handoff" ? latest : index,
     -1,
   );
   const firstVisibleTurn = Math.max(0, turns.length - visibleTurnCount);
@@ -1191,7 +1191,7 @@ function AgentTranscriptComponent({
             runs.length > 1
               ? pulseAgentTurnUserBlock(runs[runs.length - 1], messageDeliveries)
               : userBlock;
-          const habit = turn[0].pulseAgentHabit;
+          const habit = turn[0].monoHabit;
           // Older saved reports may have lost their habit tag. A Mono's
           // standalone reply still needs its identity and response actions.
           const standaloneReply =
@@ -1234,7 +1234,7 @@ function AgentTranscriptComponent({
             : inlineWork
               ? pulseAgentTurnLatestStart(previousTurn)
               : (turnUserBlock(previousTurn, managed)?.startedAt ??
-                previousTurn[0].pulseAgentHabit?.at ??
+                previousTurn[0].monoHabit?.at ??
                 previousTurn[0].startedAt);
           const stampAt =
             daySeparators &&
@@ -1344,7 +1344,7 @@ function AgentTranscriptComponent({
               (item) => item.type === "block" && item.block.role === "user",
             ) &&
             items.some(
-              (item) => item.type === "block" && !!item.block.pulseAgentReaction,
+              (item) => item.type === "block" && !!item.block.monoReaction,
             );
           const showFoldLine =
             !reactedOnly &&
@@ -2707,7 +2707,7 @@ function UserMessageBlock({
   const [overflows, setOverflows] = useState(false);
   const [singleLine, setSingleLine] = useState(false);
   // Only a reaction that arrives while the chat is open pops in.
-  const [reactionAtMount] = useState(block.pulseAgentReaction);
+  const [reactionAtMount] = useState(block.monoReaction);
   const textRef = useRef<HTMLElement>(null);
   const card = block.secondOpinion;
   const note = block.noteCard;
@@ -2860,10 +2860,10 @@ function UserMessageBlock({
           className="relative select-none font-sans text-6xl leading-none"
         >
           {displayText.trim()}
-          {block.pulseAgentReaction ? (
+          {block.monoReaction ? (
             <PulseAgentReactionBadge
-              emoji={block.pulseAgentReaction}
-              live={block.pulseAgentReaction !== reactionAtMount}
+              emoji={block.monoReaction}
+              live={block.monoReaction !== reactionAtMount}
             />
           ) : null}
         </div>
@@ -3037,10 +3037,10 @@ function UserMessageBlock({
                   startedAt={block.startedAt}
                 />
               ) : null}
-              {block.pulseAgentReaction ? (
+              {block.monoReaction ? (
                 <PulseAgentReactionBadge
-                  emoji={block.pulseAgentReaction}
-                  live={block.pulseAgentReaction !== reactionAtMount}
+                  emoji={block.monoReaction}
+                  live={block.monoReaction !== reactionAtMount}
                 />
               ) : null}
             </div>
@@ -5409,10 +5409,10 @@ function stacksAfterReaction(
   const start = next?.[0];
   return (
     !!start &&
-    turn.some((block) => !!block.pulseAgentReaction) &&
+    turn.some((block) => !!block.monoReaction) &&
     start.role === "user" &&
     !start.internal &&
-    !start.pulseAgentHabit &&
+    !start.monoHabit &&
     !(
       daySeparators &&
       start.startedAt != null &&
