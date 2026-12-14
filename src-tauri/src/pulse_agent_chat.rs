@@ -749,7 +749,10 @@ pub fn pulse_agent_chat_publish(
 }
 
 #[tauri::command]
-pub fn pulse_agent_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Vec<Request>, String> {
+pub fn pulse_agent_chat_take(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Vec<Request>, String> {
     workspace(&window)?;
     Ok(app
         .state::<PulseAgentChatState>()
@@ -764,7 +767,11 @@ pub fn pulse_agent_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Ve
 }
 
 #[tauri::command]
-pub fn pulse_agent_chat_accept(app: AppHandle, window: WebviewWindow, id: u32) -> Result<bool, String> {
+pub fn pulse_agent_chat_accept(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: u32,
+) -> Result<bool, String> {
     workspace(&window)?;
     Ok(app
         .state::<PulseAgentChatState>()

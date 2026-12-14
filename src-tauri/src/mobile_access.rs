@@ -1339,10 +1339,8 @@ mod tests {
     }
     #[test]
     fn mono_requests_resolve_agents_published_under_pulses() {
-        let catalogs = HashMap::from([(
-            "main".into(),
-            json!({"pulses":[{"id":"m"}],"sessions":[]}),
-        )]);
+        let catalogs =
+            HashMap::from([("main".into(), json!({"pulses":[{"id":"m"}],"sessions":[]}))]);
         assert_eq!(
             pick_owner(&catalogs, "mono.profile", "mono:m").as_deref(),
             Some("main")
