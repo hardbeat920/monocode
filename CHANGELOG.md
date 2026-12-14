@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **PulseCode Naming Throughout**: Crates, binaries, commands, and prompts now use PulseCode and Pulse names, and CLI help and documentation match. Desktop bundles still ship the old `monocode-*` command aliases for one release; the next release removes them.
+- **Pulse Agents And Automatic Migration**: Agent sessions and chats are Pulse agents. Saved tabs, the transcript database, and the `monos/` data folder migrate automatically on first launch. A `pulsecode.db.bak-<timestamp>` copy is written before the transcript tables are renamed: downgrading to an older build is not supported after this update, and the backup is for a manual rollback.
+- **Settings Keys Keep Working**: Old settings and localStorage keys still resolve, and the app writes the new keys from then on.
+- **Mobile And Companion Compatibility**: The mobile and companion event and catalog keys use the new names and fall back to the legacy `monos` keys for one release.
+
 ## [0.1.9] - 2026-12-13
 
 ### Added
