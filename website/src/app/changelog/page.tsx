@@ -19,8 +19,29 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.1.9 — Installed Web Companion, Desktop Audit Pass & Tokenized Releases",
+    version: "v0.2.0 — Pulse Agents, Automatic Migration & Per-CLI Permissions",
     tag: "Latest",
+    date: "2026-12-15",
+    highlights: [
+      "Agent sessions and chats are Pulse agents. Existing tabs, transcripts, and agent files migrate automatically, with a backup written before the update.",
+      "Access modes now follow each CLI: Full access, Auto-accept edits, and Supervised behave consistently, and Auto appears only where the CLI has a native reviewer.",
+      "Editing the last message works with OMP, and Devin's Full access no longer falls back to its default permission mode.",
+      "If the desktop window freezes, a local diagnostic report is written so the hang can be inspected without sending data anywhere.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.0",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.0",
+      },
+    ],
+  },
+  {
+    version: "v0.1.9 — Installed Web Companion, Desktop Audit Pass & Tokenized Releases",
+    tag: "Release",
     date: "2026-12-13",
     highlights: [
       "The installed Web Companion keeps its asset folders, so the bundled companion opens instead of a blank screen.",
