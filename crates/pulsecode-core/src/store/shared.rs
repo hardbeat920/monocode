@@ -278,6 +278,16 @@ impl Store {
                 ));
             }
         }
+        if !read_only && super::legacy_transcript_tables_exist(&conn).map_err(|e| e.to_string())? {
+            // The desktop app and this store open the same file. Rename the
+            // pre-rebrand transcript tables here too, so whichever binary
+            // starts first upgrades the database and the other sees the new
+            // names. The app records its own migration version later.
+            super::backup_legacy_database(&conn).map_err(|e| e.to_string())?;
+            let tx = sql(conn.unchecked_transaction())?;
+            sql(super::rename_legacy_transcript_tables(&tx))?;
+            sql(tx.commit())?;
+        }
         let (extras, extras_db) = settings::open(path, read_only)?;
         let store = Self {
             conn,

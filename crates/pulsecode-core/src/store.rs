@@ -1176,6 +1176,78 @@ impl Store {
     }
 }
 
+/// The transcript tables as the pre-rebrand build wrote them, parents first so
+/// a rename keeps foreign keys pointing at the renamed table.
+const LEGACY_TRANSCRIPT_TABLES: [(&str, &str); 3] = [
+    ("mono_transcripts", "pulse_agent_transcripts"),
+    ("mono_turns", "pulse_agent_turns"),
+    ("mono_blocks", "pulse_agent_blocks"),
+];
+
+fn table_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
+}
+
+/// True while any pre-rebrand transcript table is still in the database.
+pub fn legacy_transcript_tables_exist(conn: &Connection) -> rusqlite::Result<bool> {
+    for (legacy, _) in LEGACY_TRANSCRIPT_TABLES {
+        if table_exists(conn, legacy)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Rename whatever pre-rebrand transcript tables remain, checking each table on
+/// its own so a partially migrated database heals. The caller owns the
+/// transaction: this function only issues the ALTERs and drops the old index,
+/// and `pulse_agent_transcript::ensure_tables` recreates its replacement.
+pub fn rename_legacy_transcript_tables(conn: &Connection) -> rusqlite::Result<bool> {
+    let mut renamed = false;
+    for (legacy, current) in LEGACY_TRANSCRIPT_TABLES {
+        if !table_exists(conn, legacy)? || table_exists(conn, current)? {
+            continue;
+        }
+        conn.execute(&format!("ALTER TABLE {legacy} RENAME TO {current}"), [])?;
+        renamed = true;
+    }
+    conn.execute("DROP INDEX IF EXISTS mono_blocks_user", [])?;
+    Ok(renamed)
+}
+
+/// A consistent copy of the database beside it, taken before the table rename
+/// so an upgrade can be rolled back by hand. `VACUUM INTO` snapshots the live
+/// database (including its WAL) instead of copying a file out from under it.
+/// In-memory databases have no file to copy and return `None`.
+pub fn backup_legacy_database(conn: &Connection) -> rusqlite::Result<Option<std::path::PathBuf>> {
+    let mut statement = conn.prepare("PRAGMA database_list")?;
+    let paths = statement
+        .query_map([], |row| row.get::<_, String>(2))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    let Some(path) = paths.into_iter().find(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default();
+    let mut backup = format!("{path}.bak-{stamp}");
+    // VACUUM INTO refuses an existing destination; millisecond stamps collide
+    // only when two opens land together, so number the retry.
+    let mut attempt = 0;
+    while std::path::Path::new(&backup).exists() {
+        attempt += 1;
+        backup = format!("{path}.bak-{stamp}-{attempt}");
+    }
+    conn.execute("VACUUM INTO ?1", [&backup])?;
+    Ok(Some(backup.into()))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

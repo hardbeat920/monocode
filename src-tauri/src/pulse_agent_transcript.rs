@@ -189,7 +189,7 @@ fn search_text(block: &Value) -> String {
     .to_lowercase()
 }
 
-fn page(
+pub(crate) fn page(
     conn: &Connection,
     id: &str,
     before: Option<i64>,
@@ -326,7 +326,7 @@ pub fn pulse_agent_session_find(
 
 /// Replace only the changed suffix. Anchors prevent a partially loaded client
 /// from ever deleting history outside its window. Missing anchors fail closed.
-fn upsert_with_mode(
+pub(crate) fn upsert_with_mode(
     conn: &Connection,
     session: &SessionUpsert,
     after: Option<&str>,

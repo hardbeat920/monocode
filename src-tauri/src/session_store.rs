@@ -967,29 +967,22 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
 
     if current < 20 {
-        // Rename the pre-rebrand transcript tables in place. The guard matters
-        // on a fresh database, where the tables below have not been created yet
-        // and there is nothing to rename. `ensure_tables` runs either way and
-        // creates the new schema, so a later call stays harmless.
-        let has_legacy: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master
-              WHERE type = 'table' AND name = 'mono_transcripts')",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_legacy {
-            conn.execute_batch(
-                "ALTER TABLE mono_transcripts RENAME TO pulse_agent_transcripts;
-                 ALTER TABLE mono_turns RENAME TO pulse_agent_turns;
-                 ALTER TABLE mono_blocks RENAME TO pulse_agent_blocks;
-                 DROP INDEX IF EXISTS mono_blocks_user;",
-            )?;
+        // Rename the pre-rebrand transcript tables in place, one table at a
+        // time so a partial earlier run heals. Only real legacy data needs the
+        // backup; a fresh database has nothing to rename. `ensure_tables` runs
+        // either way and creates the new schema, so a later call is harmless.
+        // The rename, the schema creation and the version row commit together.
+        if pulsecode_core::store::legacy_transcript_tables_exist(conn)? {
+            pulsecode_core::store::backup_legacy_database(conn)?;
         }
-        crate::pulse_agent_transcript::ensure_tables(conn)?;
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        pulsecode_core::store::rename_legacy_transcript_tables(&tx)?;
+        crate::pulse_agent_transcript::ensure_tables(&tx)?;
+        tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (20, ?1)",
             params![now_millis()],
         )?;
+        tx.commit()?;
     }
     // Create even when a version row already exists (another build may have
     // used the same numbers, or a previous run recorded the version without
@@ -4304,12 +4297,21 @@ mod tests {
     fn migrates_legacy_mono_transcript_tables() {
         let file =
             std::env::temp_dir().join(format!("pulsecode-legacy-{}.db", uuid::Uuid::new_v4()));
+        let mut session = sample("legacy", "/tmp/a", "Legacy");
+        session.blocks = json!([
+            {"id":"u0","role":"user","text":"First question"},
+            {"id":"a0","role":"assistant","text":"First answer"},
+            {"id":"u1","role":"user","text":"Second question"},
+            {"id":"a1","role":"assistant","text":"Second answer"}
+        ]);
 
-        // Start from a real (new) store, then rewind the three tables and the
-        // version row to their pre-rename state.
+        // Seed a real transcript, then rewind the three tables and the version
+        // row to their pre-rename state.
         {
             let store = SessionStore::open(file.clone()).unwrap();
             let conn = store.lock_conn().unwrap();
+            upsert_session(&conn, &session).unwrap();
+            crate::pulse_agent_transcript::migrate_transcript(&conn, &session.id).unwrap();
             conn.execute_batch(
                 "DROP INDEX IF EXISTS pulse_agent_blocks_user;
                  ALTER TABLE pulse_agent_blocks RENAME TO mono_blocks;
@@ -4323,6 +4325,20 @@ mod tests {
 
         let store = SessionStore::open(file.clone()).unwrap();
         let conn = store.lock_conn().unwrap();
+        // The rename preserved the rows, and the page reader sees them.
+        let page = crate::pulse_agent_transcript::page(&conn, &session.id, None, None).unwrap();
+        assert_eq!(page.blocks.len(), 4);
+        assert_eq!(page.blocks[0]["id"], "u0");
+        assert_eq!(page.blocks[3]["id"], "a1");
+        // One more write round-trips through the renamed tables.
+        let mut appended = session.clone();
+        appended.blocks = json!([{"id":"u2","role":"user","text":"Third question"}]);
+        crate::pulse_agent_transcript::upsert_with_mode(&conn, &appended, None, None, true, true)
+            .unwrap();
+        let grown = crate::pulse_agent_transcript::page(&conn, &session.id, None, None).unwrap();
+        assert_eq!(grown.blocks.len(), 5);
+        assert_eq!(grown.blocks.last().unwrap()["id"], "u2");
+
         let table: String = conn
             .query_row(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pulse_agent_blocks'",
@@ -4331,6 +4347,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(table, "pulse_agent_blocks");
+        let old_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'index' AND name = 'mono_blocks_user'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_index, 0);
+        let new_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'index' AND name = 'pulse_agent_blocks_user'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(new_index, 1);
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
                 row.get(0)
@@ -4339,6 +4373,26 @@ mod tests {
         assert_eq!(version, 20);
         drop(conn);
         drop(store);
+
+        // The pre-migration copy still holds the legacy tables and their rows.
+        let prefix = format!("{}.bak-", file.file_name().unwrap().to_string_lossy());
+        let backups = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().starts_with(&prefix))
+                    .unwrap_or(false)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(backups.len(), 1, "one backup for one upgrade: {backups:?}");
+        let backup = Connection::open(&backups[0]).unwrap();
+        let legacy_rows: i64 = backup
+            .query_row("SELECT COUNT(*) FROM mono_blocks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(legacy_rows, 4);
+        drop(backup);
 
         // Idempotent on the next launch.
         let store = SessionStore::open(file.clone()).unwrap();
@@ -4352,7 +4406,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(legacy, 0);
+        drop(conn);
+        drop(store);
 
+        for path in backups {
+            let _ = std::fs::remove_file(path);
+        }
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
         }
