@@ -21,6 +21,7 @@ const LEGACY_PREFIX: &str = "monocode";
 
 /// Keys renamed beyond the brand prefix, newest first.
 const PRIOR_KEYS: &[(&str, &str)] = &[
+    ("pulsecode.pulseAgentsEnabled", "pulsecode.monosEnabled"),
     (
         "pulsecode.railPulseAgentsPinned",
         "pulsecode.railMonosPinned",
@@ -569,6 +570,40 @@ mod tests {
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn reads_legacy_branded_and_renamed_preferences() {
+        let preferences = DesktopPreferences {
+            available: true,
+            values: BTreeMap::from([
+                (
+                    format!("{LEGACY_PREFIX}.recentProjects"),
+                    "[\"/old\"]".to_string(),
+                ),
+                ("pulsecode.monosEnabled".to_string(), "1".to_string()),
+                (format!("{LEGACY_PREFIX}:mono-roster"), "[]".to_string()),
+            ]),
+        };
+        assert_eq!(
+            preferences.get("pulsecode.recentProjects"),
+            Some("[\"/old\"]")
+        );
+        assert_eq!(preferences.get("pulsecode.pulseAgentsEnabled"), Some("1"));
+        assert_eq!(preferences.get("pulsecode:pulse-roster"), Some("[]"));
+        assert_eq!(preferences.get("pulsecode.unset"), None);
+    }
+
+    #[test]
+    fn a_canonical_preference_wins_over_its_legacy_spelling() {
+        let preferences = prefs(&[
+            ("pulsecode.recentProjects", json!(["/new"])),
+            ("monocode.recentProjects", json!(["/old"])),
+        ]);
+        assert_eq!(
+            preferences.get("pulsecode.recentProjects"),
+            Some("[\"/new\"]")
+        );
     }
     fn origin(scheme: &str, host: &str) -> Vec<u8> {
         let mut bytes = Vec::new();

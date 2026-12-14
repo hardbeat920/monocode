@@ -413,7 +413,7 @@ impl TranscriptView {
             .height;
         if (fresh - retained).abs() > px(0.5) {
             eprintln!(
-                "monocode: row {:?} reused height {retained:?} but measures {fresh:?}",
+                "pulsecode: row {:?} reused height {retained:?} but measures {fresh:?}",
                 self.rows[ix].key
             );
         }

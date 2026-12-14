@@ -383,7 +383,9 @@ impl Workspace {
             })?;
             stored.as_str().and_then(|s| serde_json::from_str(s).ok())
         };
-        if let Some(value) = read("monocode.railMonosPinned") {
+        if let Some(value) =
+            read("pulsecode.railPulseAgentsPinned").or_else(|| read("pulsecode.railMonosPinned"))
+        {
             self.project_rail_monos_pinned = value.as_bool().unwrap_or(false);
         }
         if self.classic_sidebar_tab_order.is_empty()
