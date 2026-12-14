@@ -3,7 +3,7 @@
 //! rewritten outside the app's controlled CLI or by a pull request.
 //!
 //! ```text
-//! <app data>/monos/
+//! <app data>/pulses/
 //! ├── index.json            from when each project had its own Pulse:
 //! │                         folder id → the project keys it answered for
 //! └── <mono id>/
@@ -24,9 +24,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
-const PULSE_AGENTS_DIR: &str = "monos";
-/// Where Pulses lived before they had their name; moved on first use.
-const LEGACY_DIR: &str = "agents";
 const INDEX_FILE: &str = "index.json";
 const SOUL_FILE: &str = "SOUL.md";
 const MEMORY_FILE: &str = "MEMORY.md";
@@ -125,12 +122,7 @@ fn topics(dir: &Path) -> Vec<String> {
 
 fn pulse_agents_root(app: &AppHandle) -> Result<PathBuf, String> {
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let root = data.join(PULSE_AGENTS_DIR);
-    let legacy = data.join(LEGACY_DIR);
-    if !root.exists() && legacy.join(INDEX_FILE).is_file() {
-        let _ = std::fs::rename(&legacy, &root);
-    }
-    Ok(root)
+    Ok(pulsecode_core::pulse_agent::files::pulse_data_root(&data))
 }
 
 pub fn content_hash(text: &str) -> String {
@@ -487,6 +479,35 @@ mod tests {
         assert_eq!(saved.text.as_ref(), Some(&winners[0].0));
         assert_eq!(saved.hash, content_hash(&winners[0].0));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copies_legacy_monos_into_pulses_once() {
+        use pulsecode_core::pulse_agent::files::migrate_legacy_pulse_dir;
+
+        let base = std::env::temp_dir().join(format!("pulsecode-dir-{}", uuid::Uuid::new_v4()));
+        let old = base.join("monos");
+        std::fs::create_dir_all(old.join("m1")).unwrap();
+        std::fs::write(old.join("m1").join("SOUL.md"), "soul").unwrap();
+        std::fs::write(old.join("index.json"), "[]").unwrap();
+
+        migrate_legacy_pulse_dir(&base).unwrap();
+        let new = base.join("pulses");
+        assert_eq!(
+            std::fs::read_to_string(new.join("m1/SOUL.md")).unwrap(),
+            "soul"
+        );
+        assert!(new.join(".migrated-from-monos").exists());
+        assert!(old.join("m1/SOUL.md").exists(), "legacy data stays");
+
+        // Rerun must not overwrite a newer pulses/ tree.
+        std::fs::write(new.join("m1/SOUL.md"), "edited").unwrap();
+        migrate_legacy_pulse_dir(&base).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(new.join("m1/SOUL.md")).unwrap(),
+            "edited"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

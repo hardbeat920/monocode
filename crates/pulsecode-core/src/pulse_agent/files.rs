@@ -3,7 +3,7 @@
 //! rewritten outside the app's controlled CLI or by a pull request.
 //!
 //! ```text
-//! <app data>/monos/
+//! <app data>/pulses/
 //! ├── index.json            from when each project had its own Pulse:
 //! │                         folder id → the project keys it answered for
 //! └── <mono id>/
@@ -24,7 +24,12 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Where Pulses lived before they had their name; moved on first use.
+const PULSES_DIR: &str = "pulses";
+/// Where Pulses lived before they had their name; copied on first use.
+const LEGACY_MONOS_DIR: &str = "monos";
+/// The folder Pulses lived in before that; moved to `monos/` on first use.
+const LEGACY_AGENTS_DIR: &str = "agents";
+const MIGRATED_MARKER: &str = ".migrated-from-monos";
 const INDEX_FILE: &str = "index.json";
 const SOUL_FILE: &str = "SOUL.md";
 const MEMORY_FILE: &str = "MEMORY.md";
@@ -120,6 +125,64 @@ fn topics(dir: &Path) -> Vec<String> {
         .unwrap_or_default();
     names.sort();
     names
+}
+
+/// Copies the old `monos/` folder to `pulses/` once and leaves the original in
+/// place, so a failed copy can never lose a Pulse's soul or memory. A crash
+/// leaves a staging folder, never a half-filled `pulses/`.
+pub fn migrate_legacy_pulse_dir(data: &Path) -> Result<(), String> {
+    let next = data.join(PULSES_DIR);
+    let legacy = data.join(LEGACY_MONOS_DIR);
+    if next.join(MIGRATED_MARKER).exists() || !legacy.is_dir() || next.exists() {
+        return Ok(());
+    }
+    let staging = data.join(format!("pulses.tmp-{}", crate::pulse_agent::new_id()));
+    let copied = copy_dir_all(&legacy, &staging)
+        .and_then(|()| {
+            std::fs::write(staging.join(MIGRATED_MARKER), "1").map_err(|e| e.to_string())
+        })
+        .and_then(|()| std::fs::rename(&staging, &next).map_err(|e| e.to_string()));
+    if copied.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    // Another process may have finished the same copy first; use that one.
+    if next.exists() {
+        Ok(())
+    } else {
+        copied
+    }
+}
+
+fn copy_dir_all(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let target = to.join(entry.file_name());
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// The app's Pulse folder. Moves the pre-`monos/` folder into place once, copies
+/// `monos/` into `pulses/`, and falls back to the old folder only when the copy
+/// cannot be made, so an unwritable folder never hides existing Pulses.
+pub fn pulse_data_root(data: &Path) -> PathBuf {
+    let modern = data.join(LEGACY_AGENTS_DIR);
+    let legacy = data.join(LEGACY_MONOS_DIR);
+    if !legacy.exists() && modern.join(INDEX_FILE).is_file() {
+        let _ = std::fs::rename(&modern, &legacy);
+    }
+    let _ = migrate_legacy_pulse_dir(data);
+    let next = data.join(PULSES_DIR);
+    if next.exists() || !legacy.exists() {
+        next
+    } else {
+        legacy
+    }
 }
 
 pub fn content_hash(text: &str) -> String {
@@ -290,6 +353,65 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mono-{}", crate::pulse_agent::new_id()));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    fn seed_legacy(base: &Path, dir: &str) {
+        std::fs::create_dir_all(base.join(dir).join("m1")).unwrap();
+        std::fs::write(base.join(dir).join("m1").join("SOUL.md"), "soul").unwrap();
+        std::fs::write(base.join(dir).join("index.json"), "[]").unwrap();
+    }
+
+    #[test]
+    fn copies_legacy_monos_into_pulses_leaving_the_original() {
+        let base = temp_root();
+        seed_legacy(&base, "monos");
+
+        migrate_legacy_pulse_dir(&base).unwrap();
+        let next = base.join("pulses");
+        assert_eq!(
+            std::fs::read_to_string(next.join("m1/SOUL.md")).unwrap(),
+            "soul"
+        );
+        assert!(next.join(MIGRATED_MARKER).exists());
+        assert!(base.join("monos/m1/SOUL.md").is_file(), "legacy data stays");
+
+        std::fs::write(next.join("m1/SOUL.md"), "edited").unwrap();
+        migrate_legacy_pulse_dir(&base).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(next.join("m1/SOUL.md")).unwrap(),
+            "edited"
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn pulse_root_folds_the_old_agents_folder_and_reads_the_copy() {
+        let base = temp_root();
+        seed_legacy(&base, "agents");
+
+        let root = pulse_data_root(&base);
+        assert_eq!(root, base.join("pulses"));
+        assert!(!base.join("agents").exists(), "moved, not duplicated");
+        assert!(base.join("monos/m1/SOUL.md").is_file());
+
+        // A second process starts with the marker already there and reads it.
+        assert_eq!(pulse_data_root(&base), base.join("pulses"));
+        let files = load(&root, "m1", None).unwrap();
+        assert_eq!(files.soul.as_deref(), Some("soul"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn pulse_root_keeps_the_old_folder_when_there_is_nothing_to_copy() {
+        let base = temp_root();
+        // A `monos` file (not folder) cannot be copied; its path is still used.
+        std::fs::write(base.join("monos"), "not a folder").unwrap();
+        assert_eq!(pulse_data_root(&base), base.join("monos"));
+        // A fresh install asks for pulses/, which load() then creates.
+        let fresh = temp_root();
+        assert_eq!(pulse_data_root(&fresh), fresh.join("pulses"));
+        std::fs::remove_dir_all(base).unwrap();
+        std::fs::remove_dir_all(fresh).unwrap();
     }
 
     #[test]

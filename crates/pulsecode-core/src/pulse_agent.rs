@@ -337,9 +337,8 @@ impl Roster {
 pub fn root(store: &Store) -> PathBuf {
     store
         .data_dir()
-        .map(Path::to_path_buf)
+        .map(files::pulse_data_root)
         .unwrap_or_else(|| std::env::temp_dir().join(format!("monocode-test-{}", new_id())))
-        .join("monos")
 }
 pub fn load_files(root: &Path, pulse_agent: &PulseAgent) -> Result<files::AgentFiles, String> {
     let mut files = files::load(root, &pulse_agent.id, None)?;
