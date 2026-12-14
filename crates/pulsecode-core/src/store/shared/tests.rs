@@ -1258,3 +1258,73 @@ fn a_steer_with_an_earlier_turns_start_still_joins_the_running_turn() {
     assert_eq!(turns[&5].joined_turn, Some(3));
     assert_eq!(turns[&5].started_at, None);
 }
+
+#[test]
+fn opening_a_legacy_database_renames_the_transcript_tables() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("pulsecode.db");
+    {
+        // A fresh desktop database, rewound to the pre-rebrand transcript
+        // tables this store can meet before the desktop app upgrades it.
+        let store = Store::open_monocode(&path).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "CREATE TABLE mono_transcripts (
+                   session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+                 );
+                 CREATE TABLE mono_turns (
+                   session_id TEXT NOT NULL,
+                   seq INTEGER NOT NULL,
+                   PRIMARY KEY (session_id, seq)
+                 );
+                 CREATE TABLE mono_blocks (
+                   session_id TEXT NOT NULL,
+                   seq INTEGER NOT NULL,
+                   block_id TEXT NOT NULL,
+                   block_json TEXT NOT NULL,
+                   search_text TEXT NOT NULL,
+                   is_user INTEGER NOT NULL,
+                   is_draft INTEGER NOT NULL,
+                   PRIMARY KEY (session_id, seq)
+                 );
+                 CREATE INDEX mono_blocks_user ON mono_blocks(session_id, is_user, is_draft);",
+            )
+            .unwrap();
+    }
+
+    let store = Store::open_monocode(&path).unwrap();
+    for current in [
+        "pulse_agent_transcripts",
+        "pulse_agent_turns",
+        "pulse_agent_blocks",
+    ] {
+        assert!(
+            has_table(&store.conn, current).unwrap(),
+            "{current} missing"
+        );
+    }
+    for legacy in ["mono_transcripts", "mono_turns", "mono_blocks"] {
+        assert!(
+            !has_table(&store.conn, legacy).unwrap(),
+            "{legacy} still present"
+        );
+    }
+    let backups = std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("pulsecode.db.bak-"))
+        .collect::<Vec<_>>();
+    assert_eq!(backups.len(), 1, "backup before the rename: {backups:?}");
+    let backup = rusqlite::Connection::open(directory.path().join(&backups[0])).unwrap();
+    let kept_legacy: bool = backup
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+              WHERE type = 'table' AND name = 'mono_blocks')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(kept_legacy, "backup keeps the pre-migration tables");
+}
