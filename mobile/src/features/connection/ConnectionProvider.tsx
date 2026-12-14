@@ -158,7 +158,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         !Array.isArray(next.sessions)
       )
         throw new Error("Desktop sent an invalid workspace");
-      const catalog: Catalog = { ...next, monos: catalogAgents(next) };
+      const { pulses: _pulses, ...rest } = next;
+      const catalog: Catalog = { ...rest, monos: catalogAgents(next) };
       if (next.addresses?.length) {
         value.desktop.addresses = next.addresses;
         await Storage.setItem(PAIRING, JSON.stringify(value.desktop));

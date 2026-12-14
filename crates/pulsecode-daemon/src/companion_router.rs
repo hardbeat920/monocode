@@ -485,14 +485,10 @@ fn headless_workspace_list(state: &Arc<DaemonState>) -> Result<Value, (i64, Stri
         })
         .collect();
 
-    let pulses =
-        crate::pulse_supervisor::PulseSupervisor::list(state, None, None, true).unwrap_or_default();
-
     Ok(json!({
         "projects": projects,
         "monos": [],
         "sessions": sessions,
-        "pulses": pulses,
         "headless": true,
     }))
 }
@@ -990,6 +986,9 @@ mod tests {
             .unwrap();
         assert_eq!(ws["headless"], true);
         assert_eq!(ws["sessions"][0]["id"], "s-1");
+        // `pulses` in a workspace catalog means the agents; the daemon's
+        // scheduled runs have their own `pulses.list` method.
+        assert!(ws.get("pulses").is_none());
 
         let read_ok = dispatch_companion_rpc(
             &state,

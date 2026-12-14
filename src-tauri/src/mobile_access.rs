@@ -753,11 +753,13 @@ fn valid_catalog(catalog: &Value) -> bool {
 /// Keep every window's agents under `pulses`; a window that has not moved to
 /// the new key yet still publishes them as `monos`.
 fn normalized_catalog(mut catalog: Value) -> Value {
+    let legacy = catalog
+        .as_object_mut()
+        .and_then(|catalog| catalog.remove("monos"));
     if !catalog["pulses"].is_array() {
-        catalog["pulses"] = catalog["monos"].clone();
-    }
-    if let Some(catalog) = catalog.as_object_mut() {
-        catalog.remove("monos");
+        if let Some(legacy) = legacy {
+            catalog["pulses"] = legacy;
+        }
     }
     catalog
 }
@@ -1326,6 +1328,7 @@ mod tests {
             merged["pulses"],
             serde_json::json!([{"id": "p1", "name": "Pulse"}])
         );
+        assert!(merged.get("monos").is_none());
         let moved = serde_json::json!({
             "projects": [],
             "pulses": [{"id": "p2", "name": "Pulse"}],
@@ -1333,6 +1336,17 @@ mod tests {
         });
         assert!(valid_catalog(&moved));
         assert_eq!(normalized_catalog(moved)["pulses"][0]["id"], "p2");
+    }
+    #[test]
+    fn mono_requests_resolve_agents_published_under_pulses() {
+        let catalogs = HashMap::from([(
+            "main".into(),
+            json!({"pulses":[{"id":"m"}],"sessions":[]}),
+        )]);
+        assert_eq!(
+            pick_owner(&catalogs, "mono.profile", "mono:m").as_deref(),
+            Some("main")
+        );
     }
     #[test]
     fn approval_responses_are_allowed_from_the_phone() {
