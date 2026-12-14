@@ -327,7 +327,10 @@ mod tests {
                 store.conn.execute_batch("CREATE TABLE pulse_agent_transcripts(session_id TEXT PRIMARY KEY); CREATE TABLE pulse_agent_blocks(session_id TEXT,seq INTEGER,block_json TEXT);").unwrap();
                 store
                     .conn
-                    .execute("INSERT INTO mono_transcripts VALUES(?1)", [&original])
+                    .execute(
+                        "INSERT INTO pulse_agent_transcripts VALUES(?1)",
+                        [&original],
+                    )
                     .unwrap();
                 for (seq, block) in blocks.as_array().unwrap().iter().enumerate() {
                     store
