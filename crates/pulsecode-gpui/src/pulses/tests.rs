@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, mpsc};
 struct Setup {
     window: WindowHandle<Shell>,
-    manager: Entity<Monos>,
+    manager: Entity<Pulses>,
     id: String,
     project: String,
     session: i64,
@@ -59,7 +59,7 @@ fn missing_document_uses_error_cards_without_moving_content(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation(
+fn saved_desktop_pulse_opens_in_actual_manager_without_replacing_its_conversation(
     cx: &mut TestAppContext,
 ) {
     let db = Store::open_monocode(std::path::Path::new(":memory:")).unwrap();
@@ -93,7 +93,7 @@ fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation
     });
     cx.run_until_parked();
     let manager = window
-        .update(cx, |shell, _, _| shell.mono_manager())
+        .update(cx, |shell, _, _| shell.pulse_manager())
         .unwrap();
     window
         .update(cx, |_, window, cx| {
@@ -104,12 +104,12 @@ fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation
     cx.update(|cx| {
         manager.update(cx, |m, cx| {
             m.ensure_chat("desktop-original-mono", cx);
-            let mono = m.current().unwrap();
-            assert_eq!(mono.id, "desktop-original-mono");
-            assert_eq!(mono.session_id, Some(session.id));
-            assert_eq!(mono.name, "Big Boss");
-            assert_eq!(mono.mascot, "ghost");
-            let chat = m.chats[&mono.id].read(cx);
+            let pulse = m.current().unwrap();
+            assert_eq!(pulse.id, "desktop-original-mono");
+            assert_eq!(pulse.session_id, Some(session.id));
+            assert_eq!(pulse.name, "Big Boss");
+            assert_eq!(pulse.mascot, "ghost");
+            let chat = m.chats[&pulse.id].read(cx);
             assert_eq!(chat.summary.id, session.id);
             assert_eq!(chat.summary.provider, "codex");
             assert_eq!(chat.settings.model.as_deref(), Some("gpt-6.1-sol"));
@@ -122,7 +122,7 @@ fn saved_desktop_mono_opens_in_actual_manager_without_replacing_its_conversation
 }
 
 #[gpui::test]
-fn settings_reset_restores_only_mono_soul_and_name(cx: &mut TestAppContext) {
+fn settings_reset_restores_only_pulse_soul_and_name(cx: &mut TestAppContext) {
     let s = setup(cx);
     pulse_agent::files::save(&s.root, &s.id, None, "SOUL.md", "# Custom soul", None).unwrap();
     pulse_agent::files::save(&s.root, &s.id, None, "MEMORY.md", "Keep this memory", None).unwrap();
@@ -234,7 +234,7 @@ fn detail_pages_slide_over_the_overview_and_back_without_recreating_content(
                 .upgrade()
                 .unwrap()
                 .read(cx)
-                .mono_session_entity(session)
+                .pulse_session_entity(session)
                 .unwrap()
                 .entity_id(),
             _ => m.documents["slide-document"].entity_id(),
@@ -280,7 +280,7 @@ fn detail_pages_slide_over_the_overview_and_back_without_recreating_content(
                     .upgrade()
                     .unwrap()
                     .read(cx)
-                    .mono_session_entity(session)
+                    .pulse_session_entity(session)
                     .unwrap()
                     .entity_id(),
                 _ => m.documents["slide-document"].entity_id(),
@@ -305,13 +305,13 @@ fn detail_pages_slide_over_the_overview_and_back_without_recreating_content(
         assert_eq!(
             visual.debug_bounds(page).unwrap().left(),
             stack.left(),
-            "returning to a Mono shows its remembered page in place, without sliding"
+            "returning to a Pulse shows its remembered page in place, without sliding"
         );
         assert_eq!(s.manager.read_with(visual, |m, _| m.overview_tab), tab);
     }
 }
 #[gpui::test]
-fn each_mono_remembers_its_details_tab_and_open_session(cx: &mut TestAppContext) {
+fn each_pulse_remembers_its_details_tab_and_open_session(cx: &mut TestAppContext) {
     let s = setup(cx);
     let session = s
         .window
@@ -353,11 +353,11 @@ fn each_mono_remembers_its_details_tab_and_open_session(cx: &mut TestAppContext)
             Some(Route::Session(session))
         )
     );
-    // An archived session falls back to the list; the other Mono keeps its tab.
+    // An archived session falls back to the list; the other Pulse keeps its tab.
     s.window
         .update(cx, |shell, w, cx| {
             s.manager.update(cx, |m, cx| m.open(&other, w, cx));
-            shell.mono_remove(session, false, w, cx);
+            shell.pulse_remove(session, false, w, cx);
         })
         .unwrap();
     cx.run_until_parked();
@@ -369,7 +369,7 @@ fn each_mono_remembers_its_details_tab_and_open_session(cx: &mut TestAppContext)
         .unwrap();
     cx.run_until_parked();
     assert_eq!(view(cx), (s.id.clone(), OverviewTab::Sessions, None));
-    // A card from another Mono's chat switches to that Mono's own view and
+    // A card from another Pulse's chat switches to that Pulse's own view and
     // leaves the one it came from intact.
     let pr = json!({"type":"pr", "repo":"o/r", "number":1});
     s.manager.update(cx, |m, cx| m.card_action(&other, &pr, cx));
@@ -383,7 +383,7 @@ fn each_mono_remembers_its_details_tab_and_open_session(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_card_switching_monos_shows_the_target_monos_habits(cx: &mut TestAppContext) {
+fn a_card_switching_pulses_shows_the_target_pulses_habits(cx: &mut TestAppContext) {
     let s = setup(cx);
     let mut h = Habit::new(
         "Daily review".into(),
@@ -427,7 +427,7 @@ fn a_card_switching_monos_shows_the_target_monos_habits(cx: &mut TestAppContext)
     s.manager.update(cx, |m, cx| m.card_action(&other, &pr, cx));
     assert!(
         ids(cx).is_empty(),
-        "the previous Mono's habits must not linger"
+        "the previous Pulse's habits must not linger"
     );
     cx.run_until_parked();
     assert_eq!(
@@ -438,7 +438,7 @@ fn a_card_switching_monos_shows_the_target_monos_habits(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_document_deleted_by_the_desktop_while_its_mono_is_inactive_returns_to_documents(
+fn a_document_deleted_by_the_desktop_while_its_pulse_is_inactive_returns_to_documents(
     cx: &mut TestAppContext,
 ) {
     let s = setup_shared(cx);
@@ -501,7 +501,7 @@ fn a_document_deleted_by_the_desktop_while_its_mono_is_inactive_returns_to_docum
     assert_ne!(other, s.id);
 
     // The desktop deletes the artifact (src-tauri/src/artifacts.rs). Its card
-    // stays in the transcript, so the Mono keeps a placeholder entry.
+    // stays in the transcript, so the Pulse keeps a placeholder entry.
     desktop
         .execute(
             "DELETE FROM notes WHERE id = ?1 AND content_kind = 'artifact'",
@@ -592,7 +592,7 @@ fn setup_with(cx: &mut TestAppContext, open: impl FnOnce(&std::path::Path) -> St
         .update(cx, |shell, _, cx| {
             shell.workspace.right_panel_open = true;
             cx.notify();
-            shell.mono_manager()
+            shell.pulse_manager()
         })
         .unwrap();
     let handle: gpui::AnyWindowHandle = window.into();
@@ -604,8 +604,8 @@ fn setup_with(cx: &mut TestAppContext, open: impl FnOnce(&std::path::Path) -> St
     cx.run_until_parked();
     let (id, session, root) = cx.update(|cx| {
         let m = manager.read(cx);
-        let mono = m.current().unwrap();
-        (mono.id.clone(), mono.session_id.unwrap(), m.root.clone())
+        let pulse = m.current().unwrap();
+        (pulse.id.clone(), pulse.session_id.unwrap(), m.root.clone())
     });
     Setup {
         window,
@@ -619,7 +619,7 @@ fn setup_with(cx: &mut TestAppContext, open: impl FnOnce(&std::path::Path) -> St
 }
 
 #[gpui::test]
-fn heartbeat_runs_keep_the_monos_selected_permissions(cx: &mut TestAppContext) {
+fn heartbeat_runs_keep_the_pulses_selected_permissions(cx: &mut TestAppContext) {
     for mode in [
         AccessMode::ReadOnly,
         AccessMode::Supervised,
@@ -936,7 +936,7 @@ fn floating_chat_leaves_the_workspace_selection_alone(cx: &mut TestAppContext) {
             let id = m.create_floating(Vec::new(), cx);
             assert_eq!(
                 m.active, before,
-                "a panel's new Mono stays out of the workspace"
+                "a panel's new Pulse stays out of the workspace"
             );
             m.open_floating(id.clone(), cx);
             assert_eq!(m.active, before);
@@ -985,8 +985,8 @@ fn identity_and_context_editors_survive_switches_and_save_to_their_own_files(
     cx.update(|cx| {
         s.manager.update(cx, |m, cx| {
             m.settings = Some(SettingsSection::Soul);
-            let mono = m.current().unwrap().clone();
-            let _ = m.soul_page(&mono, cx);
+            let pulse = m.current().unwrap().clone();
+            let _ = m.soul_page(&pulse, cx);
             let key = format!("file:{}:SOUL.md", s.id);
             m.fields[&key].update(cx, |f, cx| {
                 f.set_text("# Soul\nKeep replies concise.\n".into(), cx)
@@ -1016,12 +1016,12 @@ fn identity_and_context_editors_survive_switches_and_save_to_their_own_files(
     cx.run_until_parked();
     cx.update(|cx| {
         s.manager.update(cx, |m, cx| {
-            let mono = m.current().unwrap().clone();
-            assert_ne!(mono.id, s.id);
-            assert_ne!(mono.mascot, m.roster.get(&s.id).unwrap().mascot);
+            let pulse = m.current().unwrap().clone();
+            assert_ne!(pulse.id, s.id);
+            assert_ne!(pulse.mascot, m.roster.get(&s.id).unwrap().mascot);
             m.settings = Some(SettingsSection::Soul);
-            let _ = m.soul_page(&mono, cx);
-            let key = format!("file:{}:SOUL.md", mono.id);
+            let _ = m.soul_page(&pulse, cx);
+            let key = format!("file:{}:SOUL.md", pulse.id);
             assert!(
                 !m.fields[&key]
                     .read(cx)
@@ -1149,7 +1149,7 @@ fn app_actions_are_project_scoped_and_mutation_retries_are_idempotent(cx: &mut T
         let m = s.manager.read(cx);
         assert_eq!(m.roster.get(&s.id).unwrap().launches.len(), 1);
         let owner = m.owner.upgrade().unwrap();
-        let view = owner.read(cx).mono_session_entity(child).unwrap();
+        let view = owner.read(cx).pulse_session_entity(child).unwrap();
         assert!(view.read(cx).has_saved_draft());
         assert_eq!(
             locked(&s.store)
@@ -1166,7 +1166,7 @@ fn app_actions_are_project_scoped_and_mutation_retries_are_idempotent(cx: &mut T
     });
 }
 #[gpui::test]
-fn mono_launches_ignore_tab_reveal_and_keep_the_current_chat(cx: &mut TestAppContext) {
+fn pulse_launches_ignore_tab_reveal_and_keep_the_current_chat(cx: &mut TestAppContext) {
     let s = setup(cx);
     let before = s
         .window
@@ -1195,10 +1195,10 @@ fn mono_launches_ignore_tab_reveal_and_keep_the_current_chat(cx: &mut TestAppCon
                 assert_eq!(
                     shell.workspace.open_sessions(),
                     before,
-                    "a Mono launch must not create or select a tab"
+                    "a Pulse launch must not create or select a tab"
                 );
                 assert!(
-                    shell.mono_session_entity(child).is_some(),
+                    shell.pulse_session_entity(child).is_some(),
                     "the background session still exists"
                 );
                 let m = s.manager.read(cx);
@@ -1515,7 +1515,7 @@ fn failed_completion_keyboard_recovery_reveals_controls(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn sidebar_hidden_launches_still_list_in_the_mono_panel_after_a_restart(cx: &mut TestAppContext) {
+fn sidebar_hidden_launches_still_list_in_the_pulse_panel_after_a_restart(cx: &mut TestAppContext) {
     let s = setup(cx);
     let started = call(
         &s,
@@ -1531,11 +1531,11 @@ fn sidebar_hidden_launches_still_list_in_the_mono_panel_after_a_restart(cx: &mut
     let owner = cx.update(|cx| s.manager.read(cx).owner.upgrade().unwrap());
     cx.update(|cx| {
         assert!(s.manager.read(cx).hidden_session(child));
-        owner.update(cx, |shell, _| shell.mono_forget_session(child));
+        owner.update(cx, |shell, _| shell.pulse_forget_session(child));
         assert!(
             !owner
                 .read(cx)
-                .mono_session_views(cx)
+                .pulse_session_views(cx)
                 .iter()
                 .any(|v| v.id == child)
         );
@@ -1543,7 +1543,7 @@ fn sidebar_hidden_launches_still_list_in_the_mono_panel_after_a_restart(cx: &mut
     s.manager.update(cx, |m, cx| m.configure_chat(&s.id, cx));
     cx.run_until_parked();
     cx.update(|cx| {
-        let views = owner.read(cx).mono_session_views(cx);
+        let views = owner.read(cx).pulse_session_views(cx);
         let view = views
             .iter()
             .find(|v| v.id == child)
@@ -1551,14 +1551,14 @@ fn sidebar_hidden_launches_still_list_in_the_mono_panel_after_a_restart(cx: &mut
         assert!(view.title.contains("Quiet review"), "{}", view.title);
         assert!(
             owner
-                .update(cx, |shell, cx| shell.mono_ensure_session(child, cx))
+                .update(cx, |shell, cx| shell.pulse_ensure_session(child, cx))
                 .is_some()
         );
         assert!(s.manager.read(cx).hidden_session(child));
     });
 }
 #[gpui::test]
-fn mono_app_launch_visibility_can_be_toggled_and_survives_roster_reload(cx: &mut TestAppContext) {
+fn pulse_app_launch_visibility_can_be_toggled_and_survives_roster_reload(cx: &mut TestAppContext) {
     let s = setup(cx);
     let started = call(
         &s,
@@ -1577,7 +1577,7 @@ fn mono_app_launch_visibility_can_be_toggled_and_survives_roster_reload(cx: &mut
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(!s.manager.read(cx).hidden_session(child));
-        assert!(s.manager.read(cx).is_mono_session(s.session));
+        assert!(s.manager.read(cx).is_pulse_session(s.session));
     });
     assert!(
         pulse_agent::Roster::load(&locked(&s.store).unwrap())
@@ -1707,7 +1707,7 @@ fn chat_composer_matches_the_session_box_and_opens_the_model_list(cx: &mut TestA
         .unwrap();
     visual.run_until_parked();
     visual.update(|_, cx| {
-        let (models, menu) = chat.read(cx).mono_menus_open();
+        let (models, menu) = chat.read(cx).pulse_menus_open();
         assert!(models, "the trigger opens the model list itself");
         assert!(!menu, "not the session composer's settings menu");
     });
@@ -1850,7 +1850,7 @@ fn titlebar_details_tabs_switch_pages_and_keep_activity_and_habit_actions(cx: &m
 }
 
 #[gpui::test]
-fn titlebar_divider_resizes_mono_details_and_closed_panels_keep_the_corner(
+fn titlebar_divider_resizes_pulse_details_and_closed_panels_keep_the_corner(
     cx: &mut TestAppContext,
 ) {
     let s = setup(cx);
@@ -1886,7 +1886,7 @@ fn titlebar_divider_resizes_mono_details_and_closed_panels_keep_the_corner(
         let toggle = visual.debug_bounds("toggle-right-panel").unwrap();
         assert!(
             activity.right() < toggle.left(),
-            "Mono controls fit the session sidebar's minimum width"
+            "Pulse controls fit the session sidebar's minimum width"
         );
     }
     let start = visual
@@ -1975,7 +1975,7 @@ fn opening_a_session_card_uses_the_shared_sidebar_state(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_session_open_in_mono_details_keeps_its_history(cx: &mut TestAppContext) {
+fn a_session_open_in_pulse_details_keeps_its_history(cx: &mut TestAppContext) {
     let s = setup(cx);
     cx.update(|cx| cx.set_reduce_motion(true));
     let session = s
@@ -1999,11 +1999,11 @@ fn a_session_open_in_mono_details_keeps_its_history(cx: &mut TestAppContext) {
         .unwrap();
     visual.run_until_parked();
     // The details panel shows this session, so memory trimming must not
-    // release its transcript while the Mono view is active.
+    // release its transcript while the Pulse view is active.
     s.window
         .update(visual, |shell, _, cx| {
             assert!(shell.workspace.right_panel_open);
-            let chat = shell.mono_ensure_session(session, cx).unwrap();
+            let chat = shell.pulse_ensure_session(session, cx).unwrap();
             assert!(chat.read(cx).history_loaded());
             assert!(!chat.update(cx, |chat, cx| chat.unload_history(cx)));
         })
@@ -2303,7 +2303,7 @@ fn new_habit_click_transfers_composer_focus_after_the_animated_page_mounts(
 }
 
 #[gpui::test]
-fn sidebar_mono_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hover(
+fn sidebar_pulse_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hover(
     cx: &mut TestAppContext,
 ) {
     let s = setup(cx);
@@ -2329,7 +2329,7 @@ fn sidebar_mono_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hove
     let row = visual.debug_bounds(row_selector).unwrap();
     assert!(visual.debug_bounds(unread_selector).is_none());
     assert!(visual.debug_bounds(options_selector).is_none());
-    // Check the painted output too: an idle Mono used to paint a gray
+    // Check the painted output too: an idle Pulse used to paint a gray
     // status dot here, even with no unread reply and no pointer over it.
     s.window
         .update(visual, |_, window, _| {
@@ -2350,7 +2350,7 @@ fn sidebar_mono_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hove
         s.window
             .update(visual, |_, _, cx| {
                 let chat = s.manager.read(cx).chats[&s.id].clone();
-                chat.update(cx, |v, cx| v.mono_post(role, text.into(), cx))
+                chat.update(cx, |v, cx| v.pulse_post(role, text.into(), cx))
                     .unwrap();
             })
             .unwrap();
@@ -2380,8 +2380,8 @@ fn sidebar_mono_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hove
     visual.simulate_click(options.center(), Default::default());
     visual.run_until_parked();
     s.manager.read_with(visual, |m, _| {
-        assert!(m.menu.is_some(), "the hover action opens Mono options");
-        assert!(m.active.is_none(), "options must not open the Mono");
+        assert!(m.menu.is_some(), "the hover action opens Pulse options");
+        assert!(m.active.is_none(), "options must not open the Pulse");
     });
 
     s.window
@@ -2401,7 +2401,7 @@ fn sidebar_mono_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hove
             s.manager.update(cx, |m, cx| {
                 assert_eq!(
                     m.roster.get(&s.id).unwrap().seen_rows,
-                    m.chats[&s.id].read(cx).mono_rows(cx).len()
+                    m.chats[&s.id].read(cx).pulse_rows(cx).len()
                 );
                 m.close(cx);
             });
@@ -2411,12 +2411,12 @@ fn sidebar_mono_only_marks_unread_replies_and_swaps_the_mark_for_options_on_hove
     visual.refresh().unwrap();
     assert!(
         visual.debug_bounds(unread_selector).is_none(),
-        "a reply stays read when the Mono closes"
+        "a reply stays read when the Pulse closes"
     );
 }
 
 #[gpui::test]
-fn sidebar_right_click_opens_mono_menu_outside_the_mono_and_edits_its_look(
+fn sidebar_right_click_opens_pulse_menu_outside_the_pulse_and_edits_its_look(
     cx: &mut TestAppContext,
 ) {
     cx.update(input::bind);
@@ -2437,7 +2437,7 @@ fn sidebar_right_click_opens_mono_menu_outside_the_mono_and_edits_its_look(
     let row = s
         .manager
         .read_with(visual, |m, _| m.rail_bounds[&s.id].get())
-        .expect("the sidebar lists the Mono");
+        .expect("the sidebar lists the Pulse");
     let at = row.center();
     visual.simulate_event(gpui::MouseDownEvent {
         position: at,
@@ -2453,11 +2453,11 @@ fn sidebar_right_click_opens_mono_menu_outside_the_mono_and_edits_its_look(
         click_count: 1,
     });
     visual.run_until_parked();
-    // MonoMenu opens beside the pointer with ten mascots and nine presets
+    // PulseMenu opens beside the pointer with ten mascots and nine presets
     // plus the custom swatch, all in single rows.
     let first = visual
         .debug_bounds("mono-mascot-0")
-        .expect("right-click opens the Mono's menu");
+        .expect("right-click opens the Pulse's menu");
     let last = visual.debug_bounds("mono-mascot-9").unwrap();
     assert_eq!(first.top(), last.top());
     assert_eq!(first.size.height, px(32.));
@@ -2556,7 +2556,7 @@ fn habits_and_documents_search_like_sessions(cx: &mut TestAppContext) {
 
 /// A delegated session interrupted by an app restart reports its turn as
 /// unfinished, and the read call it offers names the project a multi-project
-/// Mono needs.
+/// Pulse needs.
 #[gpui::test]
 fn completion_report_flags_an_interrupted_child_and_names_its_project(cx: &mut TestAppContext) {
     let s = setup(cx);
@@ -2592,9 +2592,9 @@ fn completion_report_flags_an_interrupted_child_and_names_its_project(cx: &mut T
         m.chats[&s.id].update(cx, |chat, _| {
             chat.settings.usage_limit = Some(Default::default())
         });
-        let mono = m.roster.get_mut(&s.id).unwrap();
-        mono.projects.push("/elsewhere/other".into());
-        mono.launches.push(pulsecode_core::pulse_agent::Launch {
+        let pulse = m.roster.get_mut(&s.id).unwrap();
+        pulse.projects.push("/elsewhere/other".into());
+        pulse.launches.push(pulsecode_core::pulse_agent::Launch {
             session_id: child,
             cwd: s.project.clone(),
             title: "Child".into(),
@@ -2609,14 +2609,14 @@ fn completion_report_flags_an_interrupted_child_and_names_its_project(cx: &mut T
     });
     cx.run_until_parked();
     s.manager.read_with(cx, |m, _| {
-        let mono = m.roster.get(&s.id).unwrap();
-        assert!(mono.launches.iter().all(|l| l.completed));
-        let report = mono
+        let pulse = m.roster.get(&s.id).unwrap();
+        assert!(pulse.launches.iter().all(|l| l.completed));
+        let report = pulse
             .outbox
             .iter()
             .find(|message| message.text.starts_with("[Delegated work completed]"))
             .map(|message| message.text.clone())
-            .expect("the completion report is queued for the Mono");
+            .expect("the completion report is queued for the Pulse");
         assert!(
             report.contains(&format!(
                 "Session {child}: Child\n(its latest turn did not finish: the app quit or restarted while it was running. This is the last message it wrote, not a final answer:)"
@@ -2627,7 +2627,7 @@ fn completion_report_flags_an_interrupted_child_and_names_its_project(cx: &mut T
         let json = &json[..=json.find('}').unwrap()];
         let input: Value = serde_json::from_str(json).unwrap();
         pulsecode_core::pulse_agent::api::validate("sessions.read", &input).unwrap();
-        assert_eq!(mono.project(input["project"].as_str()).unwrap(), s.project);
+        assert_eq!(pulse.project(input["project"].as_str()).unwrap(), s.project);
         assert_eq!(input["sessionId"], child);
     });
 }
@@ -2654,17 +2654,17 @@ fn completion_is_held_until_the_child_settles(
     };
     s.window
         .update(cx, |shell, _, cx| {
-            shell.mono_track_sessions(vec![child], cx)
+            shell.pulse_track_sessions(vec![child], cx)
         })
         .unwrap();
     cx.run_until_parked();
     let view = s
         .window
-        .update(cx, |shell, _, cx| shell.mono_ensure_session(child, cx))
+        .update(cx, |shell, _, cx| shell.pulse_ensure_session(child, cx))
         .unwrap()
         .unwrap();
     cx.run_until_parked();
-    let delivered = |m: &Monos| {
+    let delivered = |m: &Pulses| {
         m.roster
             .get(&s.id)
             .unwrap()
@@ -2672,7 +2672,7 @@ fn completion_is_held_until_the_child_settles(
             .iter()
             .any(|message| message.text.starts_with("[Delegated work completed]"))
     };
-    let completed = |m: &Monos| {
+    let completed = |m: &Pulses| {
         m.roster
             .get(&s.id)
             .unwrap()
@@ -2744,8 +2744,8 @@ fn completion_drops_a_report_when_a_newer_turn_ran_while_it_was_read(cx: &mut Te
 fn completion_waits_for_a_stop_to_settle(cx: &mut TestAppContext) {
     completion_is_held_until_the_child_settles(
         cx,
-        |chat| chat.mono_set_stopping(true),
-        |chat| chat.mono_set_stopping(false),
+        |chat| chat.pulse_set_stopping(true),
+        |chat| chat.pulse_set_stopping(false),
     );
 }
 
@@ -2808,7 +2808,7 @@ fn completion_report_flags_a_child_stopped_before_a_restart(cx: &mut TestAppCont
             .iter()
             .find(|message| message.text.starts_with("[Delegated work completed]"))
             .map(|message| message.text.clone())
-            .expect("the completion report is queued for the Mono");
+            .expect("the completion report is queued for the Pulse");
         assert!(
             report.ends_with(&format!(
                 "Session {child}: Child\n(its latest turn did not finish: it was stopped. This is the last message it wrote, not a final answer:)\n\n{progress}"

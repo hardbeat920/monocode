@@ -619,7 +619,7 @@ mod usage_tests {
     }
 
     #[gpui::test]
-    fn mobile_controls_persist_the_desktop_preference_and_use_its_mono_resume_and_scheduler(
+    fn mobile_controls_persist_the_desktop_preference_and_use_its_pulse_resume_and_scheduler(
         cx: &mut gpui::TestAppContext,
     ) {
         let store = Arc::new(std::sync::Mutex::new(

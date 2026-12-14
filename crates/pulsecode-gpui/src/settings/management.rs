@@ -10,7 +10,7 @@ pub(super) enum Target {
     Skill,
     Worktree,
     DeleteTree(data::Tree),
-    ResetMono(super::MonoSetting),
+    ResetPulse(super::PulseSetting),
 }
 pub(super) struct Editor {
     pub target: Target,
@@ -79,7 +79,7 @@ impl SettingsView {
         let previous = window.focused(cx);
         if matches!(
             target,
-            Target::Cli(_) | Target::DeleteTree(_) | Target::ResetMono(_)
+            Target::Cli(_) | Target::DeleteTree(_) | Target::ResetPulse(_)
         ) {
             window.focus(&self.focus, cx);
         } else {
@@ -229,8 +229,8 @@ impl SettingsView {
         }
         editor.busy = true;
         editor.error = None;
-        if let Target::ResetMono(mono) = target {
-            cx.emit(SettingsEvent::ResetMono(mono.id));
+        if let Target::ResetPulse(pulse) = target {
+            cx.emit(SettingsEvent::ResetPulse(pulse.id));
             cx.notify();
             return;
         }
@@ -291,10 +291,10 @@ impl SettingsView {
         let inspection = e.inspection.clone();
         let mut rows = Vec::new();
         match &target {
-            Target::ResetMono(mono) => {
+            Target::ResetPulse(pulse) => {
                 let default = pulsecode_core::pulse_agent::PulseAgent {
                     name: String::new(),
-                    mascot: mono.mascot.clone(),
+                    mascot: pulse.mascot.clone(),
                     ..Default::default()
                 }
                 .label();
@@ -729,11 +729,11 @@ impl SettingsView {
                 }
             }
             Target::Worktree => "Create worktree",
-            Target::ResetMono(_) => {
+            Target::ResetPulse(_) => {
                 if busy {
                     "Resetting…"
                 } else {
-                    "Reset Mono"
+                    "Reset Pulse"
                 }
             }
             Target::DeleteTree(_) => {
@@ -754,7 +754,7 @@ impl SettingsView {
             )
             .child(
                 crate::modal::disabled(
-                    if matches!(target, Target::DeleteTree(_) | Target::ResetMono(_)) {
+                    if matches!(target, Target::DeleteTree(_) | Target::ResetPulse(_)) {
                         crate::modal::danger_button("submit-management", label)
                     } else {
                         crate::modal::primary_button("submit-management", label)
@@ -785,7 +785,7 @@ impl SettingsView {
             Target::Mcp => "Add MCP server".into(),
             Target::Worktree => "Create worktree".into(),
             Target::DeleteTree(_) => "Delete worktree?".into(),
-            Target::ResetMono(ref mono) => format!("Reset {} to its defaults?", mono.name),
+            Target::ResetPulse(ref pulse) => format!("Reset {} to its defaults?", pulse.name),
             _ => String::new(),
         };
         let form = self.management_form(cx);

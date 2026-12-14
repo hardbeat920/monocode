@@ -8,8 +8,8 @@ mod inbox;
 mod keybindings;
 mod mcp;
 mod mobile;
-mod monos;
 mod providers;
+mod pulses;
 mod skills;
 mod worktrees;
 
@@ -39,7 +39,7 @@ impl SettingsView {
             Section::Providers => self.providers_page(cx),
             Section::Mcp => self.mcp_page(cx),
             Section::Skills => self.skills_page(cx),
-            Section::Monos => self.monos_page(cx),
+            Section::Pulses => self.pulses_page(cx),
             Section::Inbox => self.inbox_page(cx),
             Section::Archive => self.archive_page(cx),
             Section::Worktrees => self.worktrees_page(cx),

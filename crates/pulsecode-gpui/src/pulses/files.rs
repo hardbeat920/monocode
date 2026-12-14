@@ -1,7 +1,7 @@
 use super::*;
 use pulsecode_core::pulse_agent::files;
 
-impl Monos {
+impl Pulses {
     pub(crate) fn reset_defaults(
         &mut self,
         id: &str,
@@ -25,8 +25,8 @@ impl Monos {
         cx.spawn(async move |this, cx| {
             let files = work.await?;
             this.update(cx, |this, cx| {
-                let mono = this.roster.get_mut(&id).ok_or("Pulse no longer exists")?;
-                mono.name.clear();
+                let pulse = this.roster.get_mut(&id).ok_or("Pulse no longer exists")?;
+                pulse.name.clear();
                 let key = format!("{id}:SOUL.md");
                 this.fields.remove(&format!("file:{key}"));
                 this.file_versions.remove(&key);
@@ -66,7 +66,7 @@ impl Monos {
             .or_insert((text.clone(), hash));
         self.field(&field_key, "Markdown", text, true, cx)
     }
-    pub(super) fn soul_page(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn soul_page(&mut self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let body = if let Some(files) = self.files.clone() {
             let editor = self.file_editor(
                 "SOUL.md",
@@ -103,7 +103,7 @@ impl Monos {
                 .child("Loading…")
                 .into_any_element()
         };
-        let _ = mono;
+        let _ = pulse;
         div()
             .id("mono-soul-page")
             .debug_selector(|| "mono-soul-page".into())
@@ -235,21 +235,21 @@ impl Monos {
         })
         .detach();
     }
-    /// Starts the Mono's chat afresh, once confirmed here or on the phone.
+    /// Starts the Pulse's chat afresh, once confirmed here or on the phone.
     pub(super) fn clear_conversation(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(view) = self.chats.remove(id) {
-            view.update(cx, |v, cx| v.mono_stop(cx));
+            view.update(cx, |v, cx| v.pulse_stop(cx));
         }
-        if let Some(mono) = self.roster.get_mut(id) {
-            mono.session_id = None;
-            mono.unavailable_session = None;
-            mono.seen_rows = 0;
-            mono.outbox.clear();
+        if let Some(pulse) = self.roster.get_mut(id) {
+            pulse.session_id = None;
+            pulse.unavailable_session = None;
+            pulse.seen_rows = 0;
+            pulse.outbox.clear();
         }
         self.save(cx);
         self.ensure_chat(id, cx);
     }
-    pub(super) fn delete_mono(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn delete_pulse(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = window.prompt(
             gpui::PromptLevel::Warning,
             "Delete pulse?",
@@ -262,17 +262,17 @@ impl Monos {
             if prompt.await.ok() != Some(1) {
                 return;
             }
-            let _ = this.update(cx, |this, cx| this.remove_mono(&id, cx));
+            let _ = this.update(cx, |this, cx| this.remove_pulse(&id, cx));
         })
         .detach();
     }
-    /// Takes the Mono off the roster, once confirmed here or on the phone.
-    pub(super) fn remove_mono(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Takes the Pulse off the roster, once confirmed here or on the phone.
+    pub(super) fn remove_pulse(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(view) = self.chats.remove(id) {
-            view.update(cx, |v, cx| v.mono_stop(cx));
+            view.update(cx, |v, cx| v.pulse_stop(cx));
         }
-        for run in self.running.values().filter(|r| r.mono == id) {
-            run.view.update(cx, |v, cx| v.mono_stop(cx));
+        for run in self.running.values().filter(|r| r.pulse == id) {
+            run.view.update(cx, |v, cx| v.pulse_stop(cx));
         }
         self.roster.pulse_agents.retain(|m| m.id != id);
         self.panel_views.remove(id);

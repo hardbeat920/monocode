@@ -20,9 +20,9 @@ impl Shell {
         archived.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
         let mut catalogs = HashMap::new();
         let active = self
-            .monos
+            .pulses
             .as_ref()
-            .filter(|_| self.mono_active(cx))
+            .filter(|_| self.pulse_active(cx))
             .and_then(|m| m.read(cx).chat())
             .or_else(|| {
                 self.workspace.active.and_then(|id| {
@@ -85,15 +85,15 @@ impl Shell {
                     )
                 })
                 .collect(),
-            monos: self
-                .monos
+            pulses: self
+                .pulses
                 .as_ref()
                 .map(|m| {
                     m.read(cx)
                         .roster
                         .pulse_agents
                         .iter()
-                        .map(|m| crate::settings::MonoSetting {
+                        .map(|m| crate::settings::PulseSetting {
                             id: m.id.clone(),
                             name: m.label(),
                             mascot: m.mascot.clone(),
@@ -220,8 +220,8 @@ impl Shell {
                     cx,
                 ),
                 SettingsEvent::ChooseBackground => this.choose_chat_background(cx),
-                SettingsEvent::ResetMono(id) => {
-                    if let Some(m) = this.monos.clone() {
+                SettingsEvent::ResetPulse(id) => {
+                    if let Some(m) = this.pulses.clone() {
                         let reset = m.update(cx, |m, cx| m.reset_defaults(id, cx));
                         cx.spawn(async move |this, cx| {
                             let result = reset.await;
@@ -235,8 +235,8 @@ impl Shell {
                         .detach();
                     }
                 }
-                SettingsEvent::MonoSidebar(id, show, folders) => {
-                    if let Some(m) = this.monos.clone() {
+                SettingsEvent::PulseSidebar(id, show, folders) => {
+                    if let Some(m) = this.pulses.clone() {
                         m.update(cx, |m, cx| m.sidebar_preferences(id, *show, *folders, cx));
                     }
                     this.sync_settings(cx);
@@ -365,9 +365,9 @@ impl Shell {
         pulsecode_core::accounts::set_claude_entrypoint(
             self.workspace.preferences.claude_entrypoint,
         );
-        if let Some(monos) = &self.monos {
+        if let Some(pulses) = &self.pulses {
             let prefs = self.workspace.preferences.clone();
-            monos.update(cx, |m, cx| m.set_preferences(prefs, cx));
+            pulses.update(cx, |m, cx| m.set_preferences(prefs, cx));
         }
         crate::settings::apply_keybindings(&self.workspace.preferences, cx);
         // After the keymap, so the menu shows rebound shortcuts.

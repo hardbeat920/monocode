@@ -1,4 +1,4 @@
-//! MonoChangesView: assigned-project tabs with a retained commit/review surface
+//! PulseChangesView: assigned-project tabs with a retained commit/review surface
 //! per checkout. Only the selected checkout owns a live Git poller.
 use super::*;
 use crate::popover::{MenuAction, MenuItem};
@@ -50,14 +50,15 @@ pub(super) struct ProjectChanges {
     surfaces: HashMap<(String, String), Surface>,
 }
 impl ProjectChanges {
-    pub(super) fn count(&self, mono: &str) -> usize {
+    pub(super) fn count(&self, pulse: &str) -> usize {
         self.summaries
-            .get(mono)
+            .get(pulse)
             .map_or(0, |s| s.projects.iter().map(Project::count).sum())
     }
-    fn projects(&self, mono: &PulseAgent) -> Vec<Project> {
-        let saved = self.summaries.get(&mono.id).map(|s| &s.projects);
-        mono.projects
+    fn projects(&self, pulse: &PulseAgent) -> Vec<Project> {
+        let saved = self.summaries.get(&pulse.id).map(|s| &s.projects);
+        pulse
+            .projects
             .iter()
             .map(|path| {
                 saved
@@ -73,8 +74,8 @@ impl ProjectChanges {
             })
             .collect()
     }
-    fn selected_root(&self, mono: &PulseAgent, projects: &[Project]) -> Option<String> {
-        selected_root(self.selected.get(&mono.id).map(String::as_str), projects)
+    fn selected_root(&self, pulse: &PulseAgent, projects: &[Project]) -> Option<String> {
+        selected_root(self.selected.get(&pulse.id).map(String::as_str), projects)
     }
 }
 
@@ -203,13 +204,13 @@ fn group_files(
     projects
 }
 
-impl Monos {
+impl Pulses {
     /// The badge reads one session recording, not the full indexes of all its
     /// assigned repositories. Coalesced, cached and always off the UI thread.
-    pub(super) fn ensure_changes_summary(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) {
-        let chat = self.chats.get(&mono.id).map(|v| v.read(cx));
+    pub(super) fn ensure_changes_summary(&mut self, pulse: &PulseAgent, cx: &mut Context<Self>) {
+        let chat = self.chats.get(&pulse.id).map(|v| v.read(cx));
         let source = Source {
-            session: chat.as_ref().map(|v| v.summary.id).or(mono.session_id),
+            session: chat.as_ref().map(|v| v.summary.id).or(pulse.session_id),
             cwd: chat
                 .as_ref()
                 .map(|v| {
@@ -219,14 +220,14 @@ impl Monos {
                         .unwrap_or(&v.summary.cwd)
                         .clone()
                 })
-                .unwrap_or_else(|| mono.projects.first().cloned().unwrap_or_default()),
+                .unwrap_or_else(|| pulse.projects.first().cloned().unwrap_or_default()),
             updated: chat.as_ref().map_or(0, |v| v.summary.updated_at),
-            projects: mono.projects.clone(),
+            projects: pulse.projects.clone(),
         };
         let summary = self
             .project_changes
             .summaries
-            .entry(mono.id.clone())
+            .entry(pulse.id.clone())
             .or_default();
         if summary.source.as_ref() != Some(&source) {
             if summary
@@ -254,7 +255,7 @@ impl Monos {
         summary.loading = true;
         let revision = summary.revision;
         let previous = summary.projects.clone();
-        let id = mono.id.clone();
+        let id = pulse.id.clone();
         let work_source = source.clone();
         let database = self.store.clone();
         let work = cx.background_executor().spawn(async move {
@@ -319,19 +320,19 @@ impl Monos {
 
     pub(super) fn ensure_changes(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let projects = self.project_changes.projects(mono);
-        let Some(root) = self.project_changes.selected_root(mono, &projects) else {
+        let projects = self.project_changes.projects(pulse);
+        let Some(root) = self.project_changes.selected_root(pulse, &projects) else {
             self.pause_changes(cx);
             return;
         };
         self.project_changes
             .selected
-            .insert(mono.id.clone(), root.clone());
-        let key = (mono.id.clone(), root.clone());
+            .insert(pulse.id.clone(), root.clone());
+        let key = (pulse.id.clone(), root.clone());
         for (other, surface) in &mut self.project_changes.surfaces {
             if other != &key && surface.enabled {
                 surface.enabled = false;
@@ -362,7 +363,7 @@ impl Monos {
                     }
                 },
             );
-            let summary_id = mono.id.clone();
+            let summary_id = pulse.id.clone();
             let git_event = cx.subscribe(
                 &git,
                 move |this, _, _: &crate::git_status::GitChanged, cx| {
@@ -370,8 +371,8 @@ impl Monos {
                         summary.loaded = None;
                         summary.revision += 1;
                     }
-                    if let Some(mono) = this.roster.get(&summary_id).cloned() {
-                        this.ensure_changes_summary(&mono, cx);
+                    if let Some(pulse) = this.roster.get(&summary_id).cloned() {
+                        this.ensure_changes_summary(&pulse, cx);
                     }
                     cx.notify();
                 },
@@ -403,7 +404,7 @@ impl Monos {
         staged: bool,
         cx: &mut Context<Self>,
     ) {
-        // A retained surface never follows another Mono's current selection.
+        // A retained surface never follows another Pulse's current selection.
         if self.active.as_ref() != Some(&key.0)
             || self.project_changes.selected.get(&key.0) != Some(&key.1)
         {
@@ -474,13 +475,13 @@ impl Monos {
 
     fn select_change_project(
         &mut self,
-        mono: &str,
+        pulse: &str,
         project: &str,
         root: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(m) = self.roster.get(mono).cloned() else {
+        let Some(m) = self.roster.get(pulse).cloned() else {
             return;
         };
         let projects = self.project_changes.projects(&m);
@@ -492,24 +493,24 @@ impl Monos {
         }
         self.project_changes
             .selected
-            .insert(mono.into(), root.into());
+            .insert(pulse.into(), root.into());
         self.project_changes
             .last_roots
-            .insert((mono.into(), project.into()), root.into());
+            .insert((pulse.into(), project.into()), root.into());
         self.ensure_changes(&m, window, cx);
         cx.notify();
     }
 
     fn pick_change_checkout(
         &mut self,
-        mono: String,
+        pulse: String,
         project: String,
         checkouts: Vec<Checkout>,
         anchor: AnchorSlot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selected = self.project_changes.selected.get(&mono);
+        let selected = self.project_changes.selected.get(&pulse);
         let items: Vec<MenuItem> = checkouts
             .iter()
             .enumerate()
@@ -544,15 +545,15 @@ impl Monos {
                 // overview render, which also activates exactly one poller.
                 if this
                     .roster
-                    .get(&mono)
+                    .get(&pulse)
                     .is_some_and(|m| m.projects.contains(&project))
                 {
                     this.project_changes
                         .selected
-                        .insert(mono.clone(), checkout.root.clone());
+                        .insert(pulse.clone(), checkout.root.clone());
                     this.project_changes
                         .last_roots
-                        .insert((mono.clone(), project.clone()), checkout.root.clone());
+                        .insert((pulse.clone(), project.clone()), checkout.root.clone());
                     this.pause_changes(cx);
                 }
             }
@@ -568,8 +569,8 @@ impl Monos {
         cx.notify();
     }
 
-    pub(super) fn changes_list(&self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
-        let projects = self.project_changes.projects(mono);
+    pub(super) fn changes_list(&self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+        let projects = self.project_changes.projects(pulse);
         if projects.is_empty() {
             return div()
                 .px_4()
@@ -578,11 +579,11 @@ impl Monos {
                 .text_color(content(0.45))
                 .child(format!(
                     "Give {} a project to work on, and its changes show up here to commit.",
-                    mono.label()
+                    pulse.label()
                 ))
                 .into_any_element();
         }
-        let selected = self.project_changes.selected_root(mono, &projects);
+        let selected = self.project_changes.selected_root(pulse, &projects);
         let tabs = div()
             .id("mono-changes-projects")
             .debug_selector(|| "mono-changes-projects".into())
@@ -618,7 +619,7 @@ impl Monos {
                 let remembered = self
                     .project_changes
                     .last_roots
-                    .get(&(mono.id.clone(), project.path.clone()));
+                    .get(&(pulse.id.clone(), project.path.clone()));
                 let target = project
                     .checkouts
                     .iter()
@@ -632,14 +633,14 @@ impl Monos {
                     .unwrap_or(&project.checkouts[0])
                     .root
                     .clone();
-                let mono_id = mono.id.clone();
+                let pulse_id = pulse.id.clone();
                 let path = project.path.clone();
                 let title = format!(
                     "{label}, {count} pending changes{}",
                     if active { ", selected" } else { "" }
                 );
                 let checkouts = project.checkouts.clone();
-                let picker_mono = mono.id.clone();
+                let picker_pulse = pulse.id.clone();
                 let picker_project = project.path.clone();
                 let anchor = AnchorSlot::default();
                 div()
@@ -676,7 +677,7 @@ impl Monos {
                                 d.child(div().text_color(content(0.4)).child(count.to_string()))
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select_change_project(&mono_id, &path, &target, window, cx)
+                                this.select_change_project(&pulse_id, &path, &target, window, cx)
                             })),
                     )
                     .when(project.checkouts.len() > 1, |d| {
@@ -696,7 +697,7 @@ impl Monos {
                                 .child(icon("chevron-down", 12.))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.pick_change_checkout(
-                                        picker_mono.clone(),
+                                        picker_pulse.clone(),
                                         picker_project.clone(),
                                         checkouts.clone(),
                                         anchor.clone(),
@@ -717,13 +718,13 @@ impl Monos {
             .child(tabs)
             .when_some(
                 selected
-                    .and_then(|root| self.project_changes.surfaces.get(&(mono.id.clone(), root))),
+                    .and_then(|root| self.project_changes.surfaces.get(&(pulse.id.clone(), root))),
                 |d, surface| d.child(div().flex_1().min_h_0().child(surface.changes.clone())),
             )
             .when_some(
                 self.project_changes
                     .summaries
-                    .get(&mono.id)
+                    .get(&pulse.id)
                     .and_then(|s| s.error.clone()),
                 |d, error| {
                     d.child(
@@ -824,7 +825,7 @@ mod tests {
         assert_eq!(selected_root(None, &[]), None);
     }
     #[test]
-    fn a_monos_selection_and_badge_do_not_leak_to_another_mono() {
+    fn a_pulses_selection_and_badge_do_not_leak_to_another_pulse() {
         let mut state = ProjectChanges::default();
         let a = PulseAgent {
             id: "first".into(),

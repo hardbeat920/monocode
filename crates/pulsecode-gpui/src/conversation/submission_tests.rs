@@ -24,13 +24,13 @@ fn conversation(cx: &mut TestAppContext) -> WindowHandle<Conversation> {
 }
 
 #[gpui::test]
-fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut TestAppContext) {
+fn pulse_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut TestAppContext) {
     let window = conversation(cx);
     let (send, receive) = std::sync::mpsc::channel();
     window
         .update(cx, |view, _, cx| {
             view.summary.provider = "codex".into();
-            view.configure_mono(
+            view.configure_pulse(
                 pulsecode_core::pulse_agent::PulseAgent::default(),
                 "/tmp".into(),
                 Default::default(),
@@ -47,11 +47,11 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
                 attachments: vec!["/tmp/image.png".into()],
             };
             assert!(
-                !view.mono_dispatch(&message, cx),
+                !view.pulse_dispatch(&message, cx),
                 "wait for provider readiness"
             );
             view.follow_ups.ready = true;
-            assert!(view.mono_dispatch(&message, cx));
+            assert!(view.pulse_dispatch(&message, cx));
             let control = receive.try_recv().unwrap();
             let Decision::Steer(steer) = control.decision else {
                 panic!("expected a real steer");
@@ -65,26 +65,26 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
             );
             assert!(view.busy);
             assert!(
-                !view.mono_dispatch(&message, cx),
+                !view.pulse_dispatch(&message, cx),
                 "do not send twice while acknowledgement is pending"
             );
             assert!(receive.try_recv().is_err());
-            view.mono_message_delivered(message.id.clone(), cx);
+            view.pulse_message_delivered(message.id.clone(), cx);
             assert!(
-                !view.mono_dispatch(&message, cx),
+                !view.pulse_dispatch(&message, cx),
                 "an acknowledged message cannot be resent"
             );
             let second = pulsecode_core::pulse_agent::Message {
                 id: "next".into(),
                 ..message
             };
-            assert!(view.mono_dispatch(&second, cx));
-            view.mono_message_failed(second.id.clone(), "Could not steer".into());
+            assert!(view.pulse_dispatch(&second, cx));
+            view.pulse_message_failed(second.id.clone(), "Could not steer".into());
             assert_eq!(
-                view.mono_take_failures(),
+                view.pulse_take_failures(),
                 vec![(second.id, "Could not steer".into())]
             );
-            assert!(view.mono_ui.sending.is_none());
+            assert!(view.pulse_ui.sending.is_none());
         })
         .unwrap();
 }

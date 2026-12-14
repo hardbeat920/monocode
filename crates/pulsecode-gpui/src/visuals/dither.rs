@@ -105,15 +105,15 @@ pub(crate) enum Align {
 pub(crate) struct Label {
     pub size: f32,
     pub color: Hsla,
-    pub mono: bool,
+    pub pulse: bool,
     pub weight: FontWeight,
 }
 impl Label {
-    pub fn mono(size: f32, color: Hsla) -> Self {
+    pub fn pulse(size: f32, color: Hsla) -> Self {
         Self {
             size,
             color,
-            mono: true,
+            pulse: true,
             weight: FontWeight::NORMAL,
         }
     }
@@ -121,13 +121,13 @@ impl Label {
         Self {
             size,
             color,
-            mono: false,
+            pulse: false,
             weight,
         }
     }
     fn shape(&self, text: &str, window: &mut Window) -> gpui::ShapedLine {
         let mut font = window.text_style().font();
-        if self.mono {
+        if self.pulse {
             font.family = crate::fonts::mono().into();
         }
         font.weight = self.weight;
@@ -232,9 +232,9 @@ pub(crate) fn readout(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let head = Label::mono(10., content(0.55));
+    let head = Label::pulse(10., content(0.55));
     let name = Label::sans(12., content(0.75), gpui::FontWeight::NORMAL);
-    let value = Label::mono(12., content(1.));
+    let value = Label::pulse(12., content(1.));
     let pad = 10.;
     let line = 20.;
     let names = rows

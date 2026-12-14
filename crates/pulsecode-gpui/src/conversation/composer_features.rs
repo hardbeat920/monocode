@@ -478,7 +478,7 @@ impl Conversation {
             || self.loading
             || (!self.history_actions.is_empty() && self.history_ready())
             || self.editing_last_turn.pending()
-            || self.mono_external_pending()
+            || self.pulse_external_pending()
     }
     /// An evicted history can be restored for a managed run; a user's draft
     /// or an already accepted message must keep ownership of this composer.
@@ -489,7 +489,7 @@ impl Conversation {
             && !self.attaching
             && !self.account_switching
             && !self.editing_last_turn.pending()
-            && !self.mono_external_pending()
+            && !self.pulse_external_pending()
             && self.input.read(cx).content.is_empty()
             && self.attachments.is_empty()
             && self.follow_ups.state.messages.is_empty()

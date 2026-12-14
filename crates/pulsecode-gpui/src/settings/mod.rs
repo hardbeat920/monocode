@@ -46,7 +46,7 @@ pub(crate) struct ArchivedSession {
 pub(crate) struct SettingsContext {
     /// The desktop's shared remote connection and SSH setup service.
     pub remote: Option<std::sync::Arc<pulsecode_core::remote::Connections>>,
-    pub monos: Vec<MonoSetting>,
+    pub pulses: Vec<PulseSetting>,
     pub classic: bool,
     pub new_layout_boxy: bool,
     /// The selected project, or empty outside one.
@@ -73,7 +73,7 @@ impl PartialEq for SettingsContext {
             (None, Some(_)) | (Some(_), None) => return false,
             _ => {}
         }
-        self.monos == other.monos
+        self.pulses == other.pulses
             && self.classic == other.classic
             && self.new_layout_boxy == other.new_layout_boxy
             && self.cwd == other.cwd
@@ -90,7 +90,7 @@ impl PartialEq for SettingsContext {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MonoSetting {
+pub(crate) struct PulseSetting {
     pub id: String,
     pub name: String,
     pub mascot: String,
@@ -121,8 +121,8 @@ pub(crate) enum SettingsEvent {
         path: String,
         delete_sessions: bool,
     },
-    ResetMono(String),
-    MonoSidebar(String, bool, bool),
+    ResetPulse(String),
+    PulseSidebar(String, bool, bool),
     /// Read mobile access again: the router and pairing change on their own.
     MobileRefresh,
     MobileConfigure {

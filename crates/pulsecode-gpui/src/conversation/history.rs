@@ -76,7 +76,7 @@ impl Conversation {
             || self.orchestration_progress.is_some()
             || self.settings.usage_limit.is_some()
             || !self.history_actions.is_empty()
-            || self.mono_ui.external.is_some()
+            || self.pulse_ui.external.is_some()
             || self.controls.is_some()
             || self.needs_approval()
             || self.attaching
@@ -117,7 +117,7 @@ impl Conversation {
         self.loading = true;
         let id = self.summary.id;
         let store = self.store.clone();
-        let mono = self.settings.pulse_agent.is_some();
+        let pulse = self.settings.pulse_agent.is_some();
         let work = cx.background_executor().spawn(async move {
             let (history, turns, before) = {
                 let store = locked(&store)?;
@@ -128,7 +128,7 @@ impl Conversation {
                 )
             };
             Ok::<_, String>((
-                crate::transcript::PreparedHistory::new(history.rows, mono),
+                crate::transcript::PreparedHistory::new(history.rows, pulse),
                 turns,
                 before,
             ))
@@ -154,7 +154,7 @@ impl Conversation {
                         }
                         this.run_history_actions(cx);
                         this.pump_follow_ups(cx);
-                        this.mono_flush_external(cx);
+                        this.pulse_flush_external(cx);
                     }
                     Err(error) => this.status = error,
                 }
@@ -260,7 +260,7 @@ mod tests {
             assert_eq!(chat.input.read(cx).content, "Unsent draft");
             assert_eq!(chat.history_actions.len(), 1);
             assert!(!chat.ready_for_external(cx));
-            assert!(chat.mono_post("assistant", "Report".into(), cx).is_err());
+            assert!(chat.pulse_post("assistant", "Report".into(), cx).is_err());
             assert!(chat.transcript.read(cx).source_rows().is_empty());
             // Replace the launch intent with observable, provider-free work to
             // verify FIFO actions cannot run against the empty suspended view.

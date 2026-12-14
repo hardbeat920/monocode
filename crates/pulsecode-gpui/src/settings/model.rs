@@ -14,7 +14,7 @@ pub(crate) enum Section {
     Providers,
     Mcp,
     Skills,
-    Monos,
+    Pulses,
     Inbox,
     Archive,
     Worktrees,
@@ -37,7 +37,7 @@ pub(crate) const GROUPS: [(&str, &[Section]); 3] = [
             Section::Providers,
             Section::Mcp,
             Section::Skills,
-            Section::Monos,
+            Section::Pulses,
         ],
     ),
     (
@@ -56,7 +56,7 @@ impl Section {
         Section::Providers,
         Section::Mcp,
         Section::Skills,
-        Section::Monos,
+        Section::Pulses,
         Section::Inbox,
         Section::Archive,
         Section::Worktrees,
@@ -71,7 +71,7 @@ impl Section {
             Section::Providers => "providers",
             Section::Mcp => "mcp",
             Section::Skills => "skills",
-            Section::Monos => "monos",
+            Section::Pulses => "monos",
             Section::Inbox => "inbox",
             Section::Archive => "archive",
             Section::Worktrees => "worktrees",
@@ -87,7 +87,7 @@ impl Section {
             Section::Providers => "Providers",
             Section::Mcp => "MCP",
             Section::Skills => "Skills",
-            Section::Monos => "Pulses",
+            Section::Pulses => "Pulses",
             Section::Inbox => "Inbox",
             Section::Archive => "Archive",
             Section::Worktrees => "Worktrees",
@@ -115,7 +115,7 @@ impl Section {
             Section::Skills => {
                 "Discover and manage file skills from project, personal, and harness folders."
             }
-            Section::Monos => "The resident agent beside your tabs, and which projects have one.",
+            Section::Pulses => "The resident agent beside your tabs, and which projects have one.",
             Section::Inbox => {
                 "Manage Inbox services and notification preferences for each project."
             }
@@ -141,7 +141,7 @@ impl Section {
                 "tools servers connections oauth authenticate login claude codex cursor opencode"
             }
             Section::Skills => "skill instructions prompt",
-            Section::Monos => "pulse mono resident agent icon claim project title bar",
+            Section::Pulses => "pulse mono resident agent icon claim project title bar",
             Section::Inbox => {
                 "github gitlab linear jira atlassian azure devops connect token integration"
             }
@@ -160,7 +160,7 @@ impl Section {
             Section::Providers => "bot",
             Section::Mcp => "globe",
             Section::Skills => "sparkles",
-            Section::Monos => "ghost",
+            Section::Pulses => "ghost",
             Section::Inbox => "inbox-hi",
             Section::Archive => "archive",
             Section::Worktrees => "folder-tree",
@@ -196,19 +196,19 @@ pub(crate) const INDEX: &[(&str, Section, &str, &str)] = &[
     ),
     (
         "monos-enabled",
-        Section::Monos,
+        Section::Pulses,
         "Show pulses",
         "pulse mono agent rail hide",
     ),
     (
         "rail-monos-pinned",
-        Section::Monos,
+        Section::Pulses,
         "Pin pulses to the icon rail",
         "pulse mono rail compact collapsed icons top divider project picker",
     ),
     (
         "mono-list",
-        Section::Monos,
+        Section::Pulses,
         "Your pulses",
         "pulse mono reset soul name projects sessions sidebar visibility hidden show",
     ),

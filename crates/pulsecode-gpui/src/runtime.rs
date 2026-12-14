@@ -138,7 +138,7 @@ fn run_turn_using(
     let mut provider_id = summary.provider_id.clone();
     let mut turn_start = 0;
     let mut turn_receipt: Option<(usize, pulsecode_core::agent::TurnInfo)> = None;
-    let mut mono_fingerprint = None;
+    let mut pulse_fingerprint = None;
     let mut visual_introduction = None;
     let mut prepared_handoff = None;
     let mut handoff_accepted = false;
@@ -440,8 +440,8 @@ fn run_turn_using(
                 .starts_with('/');
         let prompt = if raw_native_command {
             prompt
-        } else if let Some(mono) = &settings.pulse_agent {
-            let files = pulsecode_core::pulse_agent::load_files(&mono.root, &mono.pulse_agent)?;
+        } else if let Some(pulse) = &settings.pulse_agent {
+            let files = pulsecode_core::pulse_agent::load_files(&pulse.root, &pulse.pulse_agent)?;
             let rotated = provider_id.is_some() && context.ratio().is_some_and(|r| r >= 0.8);
             if rotated {
                 provider_id = None;
@@ -449,16 +449,16 @@ fn run_turn_using(
             }
             let receipt = locked(&store)?.setting(&format!("mono-context:{}", summary.id))?;
             let rules = pulsecode_core::pulse_agent::files::content_hash(
-                &pulsecode_core::pulse_agent::instructions(&mono.pulse_agent, &mono.executable),
+                &pulsecode_core::pulse_agent::instructions(&pulse.pulse_agent, &pulse.executable),
             );
             let held_rules = receipt
                 .as_deref()
                 .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
                 .and_then(|r| r["rules"].as_str().map(str::to_owned));
             let added = pulsecode_core::pulse_agent::context(
-                &mono.pulse_agent,
+                &pulse.pulse_agent,
                 &files,
-                &mono.executable,
+                &pulse.executable,
                 pulsecode_core::pulse_agent::rules_in_system(
                     kind,
                     provider_id.is_some(),
@@ -467,7 +467,7 @@ fn run_turn_using(
                 ),
             );
             let fingerprint = pulsecode_core::pulse_agent::files::content_hash(&added);
-            mono_fingerprint = Some((fingerprint.clone(), rules.clone()));
+            pulse_fingerprint = Some((fingerprint.clone(), rules.clone()));
             let expected =
                 serde_json::json!({"provider":provider_id,"hash":fingerprint,"rules":rules})
                     .to_string();
@@ -916,7 +916,7 @@ fn run_turn_using(
             })
         });
         if result.is_ok()
-            && let Some((fingerprint, rules)) = &mono_fingerprint
+            && let Some((fingerprint, rules)) = &pulse_fingerprint
         {
             locked(&store)?.save_setting(
                 &format!("mono-context:{}", summary.id),

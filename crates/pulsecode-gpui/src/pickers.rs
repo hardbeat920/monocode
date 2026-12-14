@@ -1431,7 +1431,7 @@ pub(crate) enum ProjectPicked {
     Remote,
 }
 
-pub(crate) struct PickerMono {
+pub(crate) struct PickerPulse {
     pub id: String,
     pub name: String,
     pub mascot: String,
@@ -1444,8 +1444,8 @@ pub(crate) struct ProjectPicker {
     appearance:
         std::collections::HashMap<String, pulsecode_core::project_appearance::ProjectAppearance>,
     projects: Vec<String>,
-    monos: Vec<PickerMono>,
-    active_mono: Option<String>,
+    pulses: Vec<PickerPulse>,
+    active_pulse: Option<String>,
     current: String,
     active: usize,
     allow_remote: bool,
@@ -1468,8 +1468,8 @@ impl ProjectPicker {
         Self {
             appearance: Default::default(),
             projects,
-            monos: Vec::new(),
-            active_mono: None,
+            pulses: Vec::new(),
+            active_pulse: None,
             current: current.into(),
             active: 0,
             allow_remote: false,
@@ -1494,26 +1494,26 @@ impl ProjectPicker {
         self.appearance = appearance;
         self
     }
-    pub(crate) fn monos(
+    pub(crate) fn pulses(
         mut self,
-        monos: Vec<PickerMono>,
+        pulses: Vec<PickerPulse>,
         active: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        self.active_mono = active.filter(|id| monos.iter().any(|mono| &mono.id == id));
-        if !monos.is_empty() {
+        self.active_pulse = active.filter(|id| pulses.iter().any(|pulse| &pulse.id == id));
+        if !pulses.is_empty() {
             self.search.update(cx, |search, cx| {
-                search.set_placeholder("Search monos and projects...", cx)
+                search.set_placeholder("Search pulses and projects...", cx)
             });
         }
-        self.monos = monos;
+        self.pulses = pulses;
         self
     }
-    fn matching_monos(&self, cx: &gpui::App) -> Vec<&PickerMono> {
+    fn matching_pulses(&self, cx: &gpui::App) -> Vec<&PickerPulse> {
         let query = self.search.read(cx).content.trim().to_lowercase();
-        self.monos
+        self.pulses
             .iter()
-            .filter(|mono| mono.name.to_lowercase().contains(&query))
+            .filter(|pulse| pulse.name.to_lowercase().contains(&query))
             .collect()
     }
     fn label(&self, path: &str) -> String {
@@ -1535,20 +1535,20 @@ impl ProjectPicker {
             .collect()
     }
     fn step(&mut self, direction: isize, cx: &mut Context<Self>) {
-        let count = self.matching_monos(cx).len() + self.matches(cx).len();
+        let count = self.matching_pulses(cx).len() + self.matches(cx).len();
         if count > 0 {
             self.active = (self.active as isize + direction).clamp(0, count as isize - 1) as usize;
             cx.notify();
         }
     }
     fn pick(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let monos = self.matching_monos(cx);
-        if let Some(mono) = monos.get(ix) {
-            cx.emit(ProjectPicked::PulseAgent(mono.id.clone()));
+        let pulses = self.matching_pulses(cx);
+        if let Some(pulse) = pulses.get(ix) {
+            cx.emit(ProjectPicked::PulseAgent(pulse.id.clone()));
         } else if let Some(path) = self
             .matches(cx)
             .into_iter()
-            .nth(ix.saturating_sub(monos.len()))
+            .nth(ix.saturating_sub(pulses.len()))
         {
             cx.emit(ProjectPicked::Project(path));
         }
@@ -1571,22 +1571,22 @@ impl Render for ProjectPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let matches = self.matches(cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
-        let matching_monos = self.matching_monos(cx);
-        let mono_count = matching_monos.len();
-        let mut rows: Vec<AnyElement> = matching_monos
+        let matching_pulses = self.matching_pulses(cx);
+        let pulse_count = matching_pulses.len();
+        let mut rows: Vec<AnyElement> = matching_pulses
             .into_iter()
             .enumerate()
-            .map(|(ix, mono)| {
+            .map(|(ix, pulse)| {
                 let active = self.active == ix;
-                let current = self.active_mono.as_ref() == Some(&mono.id);
+                let current = self.active_pulse.as_ref() == Some(&pulse.id);
                 div()
                     .id(("project-picker-mono", ix))
                     .debug_selector({
-                        let id = mono.id.clone();
+                        let id = pulse.id.clone();
                         move || format!("project-picker-mono-{id}")
                     })
                     .role(Role::ListBoxOption)
-                    .aria_label(format!("{}, Mono", mono.name))
+                    .aria_label(format!("{}, Pulse", pulse.name))
                     .aria_selected(current)
                     .cursor_pointer()
                     .flex_shrink_0()
@@ -1613,9 +1613,9 @@ impl Render for ProjectPicker {
                                     .text_color(content(1.))
                                     .into_any_element()
                             } else {
-                                crate::monos::avatar::avatar(
-                                    &mono.mascot,
-                                    mono.color,
+                                crate::pulses::avatar::avatar(
+                                    &pulse.mascot,
+                                    pulse.color,
                                     "idle",
                                     16.,
                                     true,
@@ -1629,14 +1629,14 @@ impl Render for ProjectPicker {
                             .truncate()
                             .text_size(px(13.))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(mono.name.clone()),
+                            .child(pulse.name.clone()),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
                             .text_size(px(11.))
                             .text_color(content(0.4))
-                            .child("Mono"),
+                            .child("Pulse"),
                     )
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
@@ -1649,9 +1649,9 @@ impl Render for ProjectPicker {
             })
             .collect();
         rows.extend(matches.into_iter().enumerate().map(|(project_ix, path)| {
-            let ix = mono_count + project_ix;
+            let ix = pulse_count + project_ix;
             let active = self.active == ix;
-            let current = self.active_mono.is_none() && path == self.current;
+            let current = self.active_pulse.is_none() && path == self.current;
             div()
                 .id(("project-option", ix))
                 .debug_selector(move || format!("project-picker-project-{project_ix}"))
@@ -1772,10 +1772,10 @@ impl Render for ProjectPicker {
                 div()
                     .id("project-list")
                     .role(Role::ListBox)
-                    .aria_label(if self.monos.is_empty() {
+                    .aria_label(if self.pulses.is_empty() {
                         "Projects"
                     } else {
-                        "Monos and projects"
+                        "Pulses and projects"
                     })
                     .flex_1()
                     .min_h_0()
@@ -1792,10 +1792,10 @@ impl Render for ProjectPicker {
                                 .justify_center()
                                 .text_size(px(12.))
                                 .text_color(content(0.45))
-                                .child(if self.monos.is_empty() {
+                                .child(if self.pulses.is_empty() {
                                     "No projects found"
                                 } else {
-                                    "No monos or projects found"
+                                    "No pulses or projects found"
                                 }),
                         )
                     })

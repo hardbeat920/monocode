@@ -14,9 +14,9 @@ use gpui::{
 };
 use pulsecode_core::visual::{ChartKind, Series, Slice, ThemeColor};
 
-/// Axis type: the shared mono caption.
+/// Axis type: the shared pulse caption.
 fn axis() -> Label {
-    Label::mono(10., content(0.45))
+    Label::pulse(10., content(0.45))
 }
 
 fn faint(color: Hsla, alpha: f32) -> Hsla {
@@ -426,7 +426,7 @@ fn bar_marks(
         && hovered.is_none()
         && let Some(value) = s.values.get(last)
     {
-        Label::mono(10., content(0.9)).paint(
+        Label::pulse(10., content(0.9)).paint(
             &compact(*value, scale.step / 10.),
             grid.origin + point(px(band * (last as f32 + 0.5)), px(top as f32 * CELL - 9.)),
             Align::Center,

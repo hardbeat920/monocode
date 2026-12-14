@@ -1,26 +1,26 @@
-//! Monos share the session pane tree: a Mono tab pulled onto a pane joins
-//! its split, and a tab dropped on the visible Mono splits beside it. A Mono
+//! Pulses share the session pane tree: a Pulse tab pulled onto a pane joins
+//! its split, and a tab dropped on the visible Pulse splits beside it. A Pulse
 //! pane renders the same chat as its tab, and becomes that tab again once it
 //! stands alone.
 use super::*;
 
 /// The drop target standing for the visible PulseAgent, before it becomes a pane.
-pub(super) const MONO_VIEW: i64 = i64::MIN + 1;
+pub(super) const PULSE_VIEW: i64 = i64::MIN + 1;
 
 impl Shell {
-    pub(super) fn mono_pane_id(&self, id: i64) -> Option<&str> {
+    pub(super) fn pulse_pane_id(&self, id: i64) -> Option<&str> {
         match self.workspace.mono_panes.get(&id)? {
             TitleTab::PulseAgent { id, .. } => Some(id),
             _ => None,
         }
     }
 
-    /// The visible Mono as a drop target: its whole view, by edge.
-    pub(super) fn mono_view_hit(&self, position: Point<Pixels>, cx: &App) -> Option<(i64, Edge)> {
-        if !self.mono_active(cx) || self.app_view_open() {
+    /// The visible Pulse as a drop target: its whole view, by edge.
+    pub(super) fn pulse_view_hit(&self, position: Point<Pixels>, cx: &App) -> Option<(i64, Edge)> {
+        if !self.pulse_active(cx) || self.app_view_open() {
             return None;
         }
-        let bounds = self.mono_bounds.get()?;
+        let bounds = self.pulse_bounds.get()?;
         if !bounds.contains(&position) {
             return None;
         }
@@ -32,31 +32,31 @@ impl Shell {
         };
         let x = (position.x - bounds.left()).as_f32();
         let y = (position.y - bounds.top()).as_f32();
-        Some((MONO_VIEW, crate::pane_layout::edge_from_point(x, y, rect)))
+        Some((PULSE_VIEW, crate::pane_layout::edge_from_point(x, y, rect)))
     }
 
-    /// A drop on the visible Mono first turns it into a lone pane in its own
+    /// A drop on the visible Pulse first turns it into a lone pane in its own
     /// tab, so the drop can split beside it like any other pane.
-    pub(super) fn resolve_mono_target(&mut self, target: i64, cx: &mut Context<Self>) -> i64 {
-        if target != MONO_VIEW {
+    pub(super) fn resolve_pulse_target(&mut self, target: i64, cx: &mut Context<Self>) -> i64 {
+        if target != PULSE_VIEW {
             return target;
         }
-        let Some(mono) = self
+        let Some(pulse) = self
             .active_title_tab(cx)
             .filter(|tab| matches!(tab, TitleTab::PulseAgent { .. }))
         else {
             return target;
         };
-        if let Some(monos) = self.monos.clone() {
-            monos.update(cx, |m, cx| m.close(cx));
+        if let Some(pulses) = self.pulses.clone() {
+            pulses.update(cx, |m, cx| m.close(cx));
         }
-        self.workspace.mono_tab_pane(mono)
+        self.workspace.pulse_tab_pane(pulse)
     }
 
-    /// A Mono tab released over a pane, or over another visible Mono.
-    pub(super) fn drop_mono_tab(
+    /// A Pulse tab released over a pane, or over another visible Pulse.
+    pub(super) fn drop_pulse_tab(
         &mut self,
-        mono: TitleTab,
+        pulse: TitleTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -64,31 +64,31 @@ impl Shell {
             return;
         };
         self.tabs_frame.update(cx, |_, cx| cx.notify());
-        let target = self.resolve_mono_target(target, cx);
+        let target = self.resolve_pulse_target(target, cx);
         let before = self.active_leaves();
-        let Some(pane) = self.workspace.place_mono(mono, target, edge) else {
+        let Some(pane) = self.workspace.place_pulse(pulse, target, edge) else {
             return;
         };
         self.begin_pane_motion(before, cx);
         self.fit_sidebar(cx);
-        self.open_mono_pane(pane, window, cx);
+        self.open_pulse_pane(pane, window, cx);
     }
 
-    /// Focus a Mono's pane, showing the tab that holds it.
-    pub(super) fn open_mono_pane(
+    /// Focus a Pulse's pane, showing the tab that holds it.
+    pub(super) fn open_pulse_pane(
         &mut self,
         pane: i64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.mono_pane_id(pane).map(str::to_owned) else {
+        let Some(id) = self.pulse_pane_id(pane).map(str::to_owned) else {
             return;
         };
         let Some(tab) = self.workspace.tab_of(pane) else {
             return;
         };
-        if let Some(monos) = self.monos.clone() {
-            monos.update(cx, |m, cx| {
+        if let Some(pulses) = self.pulses.clone() {
+            pulses.update(cx, |m, cx| {
                 m.close(cx);
                 m.pane_chat(&id, cx);
             });
@@ -107,54 +107,56 @@ impl Shell {
         cx.notify();
     }
 
-    /// The focused Mono pane's composer.
-    pub(super) fn focus_mono_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// The focused Pulse pane's composer.
+    pub(super) fn focus_pulse_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(id) = self
             .workspace
             .active
-            .and_then(|pane| self.mono_pane_id(pane))
+            .and_then(|pane| self.pulse_pane_id(pane))
         else {
             return false;
         };
-        match self.monos.as_ref().and_then(|m| m.read(cx).open_chat(id)) {
+        match self.pulses.as_ref().and_then(|m| m.read(cx).open_chat(id)) {
             Some(chat) => window.focus(&chat.read(cx).input.focus_handle(cx), cx),
             None => window.focus(&self.focus, cx),
         }
         true
     }
 
-    /// Opening a Mono that lives in a split focuses its pane instead of
+    /// Opening a Pulse that lives in a split focuses its pane instead of
     /// showing the same chat a second time.
-    pub(super) fn redirect_mono_to_pane(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        let Some(pane) = self.workspace.mono_pane(id) else {
+    pub(super) fn redirect_pulse_to_pane(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.workspace.pulse_pane(id) else {
             return false;
         };
-        if let Some(monos) = self.monos.clone() {
-            monos.update(cx, |m, cx| m.close(cx));
+        if let Some(pulses) = self.pulses.clone() {
+            pulses.update(cx, |m, cx| m.close(cx));
         }
         cx.spawn(async move |this, cx| {
-            let _ = this.update_in(cx, |this, window, cx| this.open_mono_pane(pane, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_pulse_pane(pane, window, cx)
+            });
         })
         .detach();
         true
     }
 
-    pub(super) fn mono_panes_unsettled(&self, cx: &App) -> bool {
+    pub(super) fn pulse_panes_unsettled(&self, cx: &App) -> bool {
         self.workspace.mono_panes.keys().any(|pane| {
             self.workspace
                 .tab_of(*pane)
                 .is_none_or(|tab| !self.workspace.layout(tab).is_split())
-                || self.mono_pane_id(*pane).is_none_or(|id| {
-                    self.monos
+                || self.pulse_pane_id(*pane).is_none_or(|id| {
+                    self.pulses
                         .as_ref()
                         .is_none_or(|m| m.read(cx).roster.get(id).is_none())
                 })
         })
     }
 
-    /// Panes whose Mono was deleted close; a Mono left alone in its tab
-    /// becomes its Mono tab again, shown when it had focus.
-    pub(super) fn settle_mono_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Panes whose Pulse was deleted close; a Pulse left alone in its tab
+    /// becomes its Pulse tab again, shown when it had focus.
+    pub(super) fn settle_pulse_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.mono_panes.is_empty() {
             return;
         }
@@ -164,8 +166,8 @@ impl Shell {
             .keys()
             .copied()
             .filter(|pane| {
-                self.mono_pane_id(*pane).is_none_or(|id| {
-                    self.monos
+                self.pulse_pane_id(*pane).is_none_or(|id| {
+                    self.pulses
                         .as_ref()
                         .is_none_or(|m| m.read(cx).roster.get(id).is_none())
                 })
@@ -175,24 +177,24 @@ impl Shell {
             self.workspace.close_pane(pane);
             self.workspace.mono_panes.remove(&pane);
         }
-        let Some(mono) = self.workspace.settle_mono_panes() else {
+        let Some(pulse) = self.workspace.settle_pulse_panes() else {
             return;
         };
         self.pane_motion = None;
-        self.open_title_tab(&mono, window, cx);
+        self.open_title_tab(&pulse, window, cx);
         self.persist(cx);
     }
 
-    /// A Mono pane: its split header over the Mono's chat.
-    pub(super) fn mono_pane_surface(
+    /// A Pulse pane: its split header over the Pulse's chat.
+    pub(super) fn pulse_pane_surface(
         &mut self,
         pane: i64,
         split: Option<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let chat = self
-            .mono_pane_id(pane)
-            .and_then(|id| self.monos.as_ref()?.read(cx).open_chat(id));
+            .pulse_pane_id(pane)
+            .and_then(|id| self.pulses.as_ref()?.read(cx).open_chat(id));
         if let Some(chat) = &chat {
             chat.update(cx, |chat, cx| chat.set_beside_pane(split.is_some(), cx));
         }
@@ -207,15 +209,15 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn mono_pane_title(&self, pane: i64, cx: &App) -> Option<String> {
-        let id = self.mono_pane_id(pane)?;
-        Some(self.monos.as_ref()?.read(cx).roster.get(id)?.label())
+    pub(super) fn pulse_pane_title(&self, pane: i64, cx: &App) -> Option<String> {
+        let id = self.pulse_pane_id(pane)?;
+        Some(self.pulses.as_ref()?.read(cx).roster.get(id)?.label())
     }
 
-    pub(super) fn mono_pane_mark(&self, pane: i64, cx: &App) -> Option<PaneMark> {
-        let id = self.mono_pane_id(pane)?;
-        let mono = self.monos.as_ref()?.read(cx).roster.get(id)?.clone();
-        Some(PaneMark::PulseAgent(mono.mascot, mono.color))
+    pub(super) fn pulse_pane_mark(&self, pane: i64, cx: &App) -> Option<PaneMark> {
+        let id = self.pulse_pane_id(pane)?;
+        let pulse = self.pulses.as_ref()?.read(cx).roster.get(id)?.clone();
+        Some(PaneMark::PulseAgent(pulse.mascot, pulse.color))
     }
 }
 
@@ -241,29 +243,29 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_mono_tab_pulled_onto_a_pane_splits_and_returns_to_its_tab(cx: &mut TestAppContext) {
+    fn a_pulse_tab_pulled_onto_a_pane_splits_and_returns_to_its_tab(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
         let (window, _, first) = window(cx);
         window
             .update(cx, |shell, w, cx| {
                 shell
-                    .mono_manager()
+                    .pulse_manager()
                     .update(cx, |m, cx| m.create(Vec::new(), w, cx));
             })
             .unwrap();
         cx.run_until_parked();
-        let mono = window
+        let pulse = window
             .update(cx, |shell, w, cx| {
-                let mono = shell.active_title_tab(cx).unwrap();
+                let pulse = shell.active_title_tab(cx).unwrap();
                 shell
-                    .mono_manager()
+                    .pulse_manager()
                     .update(cx, |m, cx| m.dismiss_settings(w, cx));
                 shell.open(first, w, cx);
-                mono
+                pulse
             })
             .unwrap();
-        let TitleTab::PulseAgent { id, .. } = mono.clone() else {
-            panic!("expected a Mono");
+        let TitleTab::PulseAgent { id, .. } = pulse.clone() else {
+            panic!("expected a Pulse");
         };
         let visual = &mut VisualTestContext::from_window(window.into(), cx);
         visual.run_until_parked();
@@ -275,18 +277,18 @@ mod tests {
             .update(visual, |shell, _, _| shell.pane_bounds.get().unwrap())
             .unwrap();
         pull(visual, tab, point(pane.right() - px(20.), pane.center().y));
-        let mono_pane = window
+        let pulse_pane = window
             .update(visual, |shell, w, cx| {
                 let pane = shell
                     .workspace
-                    .mono_pane(&id)
-                    .expect("the Mono joined the split");
+                    .pulse_pane(&id)
+                    .expect("the Pulse joined the split");
                 assert_eq!(shell.workspace.layout(first).leaf_ids(), [first, pane]);
                 assert_eq!(shell.workspace.active, Some(pane));
-                assert!(!shell.mono_active(cx));
+                assert!(!shell.pulse_active(cx));
                 assert_eq!(shell.visible_tabs(cx), [TitleTab::Session(first)]);
                 assert_eq!(shell.tab_copy(first, cx).panes.len(), 2);
-                let chat = shell.mono_manager().read(cx).open_chat(&id).unwrap();
+                let chat = shell.pulse_manager().read(cx).open_chat(&id).unwrap();
                 assert!(chat.read(cx).input.focus_handle(cx).is_focused(w));
                 pane
             })
@@ -294,25 +296,25 @@ mod tests {
         assert!(
             visual
                 .debug_bounds(Box::leak(
-                    format!("split-header-{mono_pane}").into_boxed_str()
+                    format!("split-header-{pulse_pane}").into_boxed_str()
                 ))
                 .is_some()
         );
-        // Opening the Mono from elsewhere focuses its pane instead.
+        // Opening the Pulse from elsewhere focuses its pane instead.
         window
             .update(visual, |shell, w, cx| {
                 shell.open(first, w, cx);
-                shell.mono_manager().update(cx, |m, cx| m.open(&id, w, cx));
+                shell.pulse_manager().update(cx, |m, cx| m.open(&id, w, cx));
             })
             .unwrap();
         visual.run_until_parked();
         window
             .update(visual, |shell, _, cx| {
-                assert!(!shell.mono_active(cx));
-                assert_eq!(shell.workspace.active, Some(mono_pane));
+                assert!(!shell.pulse_active(cx));
+                assert_eq!(shell.workspace.active, Some(pulse_pane));
             })
             .unwrap();
-        // Closing the conversation's pane leaves the Mono as its own tab.
+        // Closing the conversation's pane leaves the Pulse as its own tab.
         window
             .update(visual, |shell, w, cx| shell.close_pane(first, w, cx))
             .unwrap();
@@ -320,34 +322,34 @@ mod tests {
         window
             .update(visual, |shell, _, cx| {
                 assert!(shell.workspace.mono_panes.is_empty());
-                assert_eq!(shell.active_title_tab(cx), Some(mono.clone()));
-                assert!(shell.visible_tabs(cx).contains(&mono));
+                assert_eq!(shell.active_title_tab(cx), Some(pulse.clone()));
+                assert!(shell.visible_tabs(cx).contains(&pulse));
             })
             .unwrap();
     }
 
     #[gpui::test]
-    fn a_tab_pulled_onto_the_visible_mono_splits_beside_it(cx: &mut TestAppContext) {
+    fn a_tab_pulled_onto_the_visible_pulse_splits_beside_it(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
         let (window, _, first) = window(cx);
         window
             .update(cx, |shell, w, cx| {
                 shell
-                    .mono_manager()
+                    .pulse_manager()
                     .update(cx, |m, cx| m.create(Vec::new(), w, cx));
             })
             .unwrap();
         cx.run_until_parked();
-        let mono = window
+        let pulse = window
             .update(cx, |shell, w, cx| {
                 shell
-                    .mono_manager()
+                    .pulse_manager()
                     .update(cx, |m, cx| m.dismiss_settings(w, cx));
                 shell.active_title_tab(cx).unwrap()
             })
             .unwrap();
-        let TitleTab::PulseAgent { id, .. } = mono.clone() else {
-            panic!("expected a Mono");
+        let TitleTab::PulseAgent { id, .. } = pulse.clone() else {
+            panic!("expected a Pulse");
         };
         let visual = &mut VisualTestContext::from_window(window.into(), cx);
         visual.run_until_parked();
@@ -356,26 +358,26 @@ mod tests {
             .unwrap()
             .center();
         let view = window
-            .update(visual, |shell, _, _| shell.mono_bounds.get().unwrap())
+            .update(visual, |shell, _, _| shell.pulse_bounds.get().unwrap())
             .unwrap();
         pull(visual, tab, point(view.left() + px(20.), view.center().y));
         window
             .update(visual, |shell, _, cx| {
                 let pane = shell
                     .workspace
-                    .mono_pane(&id)
-                    .expect("the Mono became a pane");
+                    .pulse_pane(&id)
+                    .expect("the Pulse became a pane");
                 let key = shell.workspace.tab_of(first).unwrap();
                 assert_eq!(shell.workspace.layout(key).leaf_ids(), [first, pane]);
                 assert_eq!(shell.workspace.active, Some(first));
-                assert!(!shell.mono_active(cx));
+                assert!(!shell.pulse_active(cx));
                 assert_eq!(shell.visible_tabs(cx), [TitleTab::Session(key)]);
             })
             .unwrap();
-        // Its header pulls it back onto the strip as the Mono tab.
+        // Its header pulls it back onto the strip as the Pulse tab.
         let pane = window
             .update(visual, |shell, _, _| {
-                shell.workspace.mono_pane(&id).unwrap()
+                shell.workspace.pulse_pane(&id).unwrap()
             })
             .unwrap();
         let grip = visual
@@ -407,9 +409,9 @@ mod tests {
                 assert!(!shell.workspace.layout(key).is_split());
                 assert_eq!(
                     shell.visible_tabs(cx),
-                    [TitleTab::Session(key), mono.clone()]
+                    [TitleTab::Session(key), pulse.clone()]
                 );
-                assert_eq!(shell.active_title_tab(cx), Some(mono.clone()));
+                assert_eq!(shell.active_title_tab(cx), Some(pulse.clone()));
             })
             .unwrap();
     }

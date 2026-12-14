@@ -24,7 +24,7 @@ mod status;
 mod tests;
 mod work;
 use crate::{
-    conversation::{Conversation, MonoSubmitted, SessionChanged},
+    conversation::{Conversation, PulseSubmitted, SessionChanged},
     input::{self, Input},
     popover::{Anchor, AnchorSlot, Menu, MenuEvent, menu_popover, popover},
     runtime::{Database, locked},
@@ -63,7 +63,7 @@ pub(crate) struct OverviewChrome {
     counts: (usize, usize, usize, usize),
 }
 struct RunningHabit {
-    mono: String,
+    pulse: String,
     habit: String,
     view: Entity<Conversation>,
     started: u64,
@@ -73,7 +73,7 @@ struct RunningHabit {
     cards: Vec<serde_json::Value>,
     mailbox: Vec<String>,
 }
-pub(crate) struct Monos {
+pub(crate) struct Pulses {
     #[cfg(all(target_os = "macos", not(test)))]
     status: Option<status::Status>,
     parent_window: Option<gpui::AnyWindowHandle>,
@@ -165,10 +165,10 @@ pub(crate) struct Monos {
     app_results: HashMap<(i64, String), (String, Result<serde_json::Value, String>)>,
     app_pending: HashSet<(i64, String)>,
 }
-impl EventEmitter<Changed> for Monos {}
-impl EventEmitter<TabOpened> for Monos {}
-impl EventEmitter<ShowDetails> for Monos {}
-impl Monos {
+impl EventEmitter<Changed> for Pulses {}
+impl EventEmitter<TabOpened> for Pulses {}
+impl EventEmitter<ShowDetails> for Pulses {}
+impl Pulses {
     pub(crate) fn resource_sessions(
         &self,
         cx: &App,
@@ -227,7 +227,7 @@ impl Monos {
                             app.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, cx| {
                                     let _ =
-                                        owner.update(cx, |o, cx| o.mono_quick_compose(window, cx));
+                                        owner.update(cx, |o, cx| o.pulse_quick_compose(window, cx));
                                 });
                             });
                         }
@@ -238,14 +238,14 @@ impl Monos {
                     }
                 });
             });
-            let monos = self
+            let pulses = self
                 .roster
                 .pulse_agents
                 .iter()
                 .map(|m| (m.id.clone(), m.label()))
                 .collect::<Vec<_>>();
             if let Some(status) = &mut self.status {
-                status.update(&monos, run);
+                status.update(&pulses, run);
             }
         }
     }
@@ -429,7 +429,7 @@ impl Monos {
         }
         this
     }
-    pub(crate) fn is_mono_session(&self, id: i64) -> bool {
+    pub(crate) fn is_pulse_session(&self, id: i64) -> bool {
         self.roster.hidden_sessions.contains(&id)
             || self.roster.of_session(id).is_some()
             || self
@@ -439,7 +439,7 @@ impl Monos {
                 .any(|m| m.habit_sessions.contains(&id))
     }
     pub(crate) fn hidden_session(&self, id: i64) -> bool {
-        self.is_mono_session(id)
+        self.is_pulse_session(id)
             || self.roster.pulse_agents.iter().any(|m| {
                 !m.show_started_sessions_in_sidebar && m.launches.iter().any(|l| l.session_id == id)
             })
@@ -473,12 +473,12 @@ impl Monos {
         }
     }
     pub(crate) fn overview_chrome(&self) -> OverviewChrome {
-        let counts = self.current().map_or((0, 0, 0, 0), |mono| {
+        let counts = self.current().map_or((0, 0, 0, 0), |pulse| {
             (
-                mono.launches.len(),
-                mono.documents.len(),
+                pulse.launches.len(),
+                pulse.documents.len(),
                 self.habits.len(),
-                self.project_changes.count(&mono.id),
+                self.project_changes.count(&pulse.id),
             )
         });
         OverviewChrome {
@@ -493,15 +493,15 @@ impl Monos {
             cx.emit(ShowDetails(id));
         }
     }
-    /// TitleBar.tsx's MonoTitle, used by the original full-width PulseAgent view.
+    /// TitleBar.tsx's PulseTitle, used by the original full-width PulseAgent view.
     pub(crate) fn original_title(&self, inset: f32, cx: &App) -> AnyElement {
-        let Some(mono) = self.current() else {
+        let Some(pulse) = self.current() else {
             return div().flex_1().min_w_0().into_any_element();
         };
         let state = self
             .chats
-            .get(&mono.id)
-            .map(|chat| chat.read(cx).mono_status())
+            .get(&pulse.id)
+            .map(|chat| chat.read(cx).pulse_status())
             .unwrap_or("idle");
         let status = match state {
             "working" => "Working",
@@ -520,8 +520,8 @@ impl Monos {
             .items_center()
             .gap_2()
             .child(avatar::avatar(
-                &mono.mascot,
-                mono.color,
+                &pulse.mascot,
+                pulse.color,
                 state,
                 16.,
                 state == "idle",
@@ -534,7 +534,7 @@ impl Monos {
                     .text_size(px(13.))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(content(1.))
-                    .child(mono.label()),
+                    .child(pulse.label()),
             )
             .child(
                 div()
@@ -674,7 +674,7 @@ impl Monos {
         if self.chats.contains_key(id) || !self.loading_chats.insert(id.into()) {
             return;
         }
-        let Some(mono) = self.roster.get(id).cloned() else {
+        let Some(pulse) = self.roster.get(id).cloned() else {
             return;
         };
         let store = self.store.clone();
@@ -682,13 +682,13 @@ impl Monos {
         let id = id.to_string();
         let work = cx.background_executor().spawn(async move {
             let db = locked(&store)?;
-            if let Some(missing) = &mono.unavailable_session {
+            if let Some(missing) = &pulse.unavailable_session {
                 return Err(format!("This PulseAgent's saved conversation ({missing}) is unavailable. Its identity and history have been preserved."));
             }
-            if let Some(session) = mono.session_id {
+            if let Some(session) = pulse.session_id {
                 let summary = db.pulse_agent_session(session)?
                     .ok_or("This PulseAgent's saved conversation is unavailable. Reset its conversation explicitly to start a new one.")?;
-                let delivered = mono
+                let delivered = pulse
                     .outbox
                     .iter()
                     .filter(|q| {
@@ -710,11 +710,11 @@ impl Monos {
                 .and_then(Kind::parse)
                 .unwrap_or(Kind::Codex);
             let mut summary = db.create(provider.id(), &home)?;
-            summary.title = mono.label();
+            summary.title = pulse.label();
             db.title(summary.id, &summary.title)?;
             // A PulseAgent's chat is conversation: it answers quickly at low effort
             // and hands heavy work to background sessions. Only new chats get
-            // this; existing Monos keep whatever effort they already have.
+            // this; existing Pulses keep whatever effort they already have.
             let settings = Settings {
                 access: AccessMode::Auto,
                 model: prefs.default_models.get(provider.id()).cloned(),
@@ -739,12 +739,12 @@ impl Monos {
                 if !this.roster.hidden_sessions.contains(&summary.id) {
                     this.roster.hidden_sessions.push(summary.id);
                 }
-                let Some(mono) = this.roster.get_mut(&id) else {
+                let Some(pulse) = this.roster.get_mut(&id) else {
                     return;
                 };
-                mono.session_id = Some(summary.id);
-                mono.outbox.retain(|q| !delivered.contains(&q.id));
-                let mono = mono.clone();
+                pulse.session_id = Some(summary.id);
+                pulse.outbox.retain(|q| !delivered.contains(&q.id));
+                let pulse = pulse.clone();
                 let view = cx.new(|cx| Conversation::new(summary, this.store.clone(), cx));
                 let root = this.root.clone();
                 let env = this
@@ -753,7 +753,7 @@ impl Monos {
                     .map(|b| b.environment(view.read(cx).summary.id))
                     .unwrap_or_default();
                 view.update(cx, |view, cx| {
-                    view.configure_mono(mono, root, env, cx);
+                    view.configure_pulse(pulse, root, env, cx);
                     if let Some(settings) = settings {
                         let config = view.settings.pulse_agent.take();
                         let env = std::mem::take(&mut view.settings.environment);
@@ -766,7 +766,7 @@ impl Monos {
                 let source = id.clone();
                 this.observations.push(cx.subscribe(
                     &view,
-                    move |this, _, event: &MonoSubmitted, cx| {
+                    move |this, _, event: &PulseSubmitted, cx| {
                         this.enqueue(
                             &source,
                             event.text.clone(),
@@ -801,8 +801,8 @@ impl Monos {
                                 cx,
                             );
                         } else {
-                            if let Some(mono) = this.roster.get_mut(&source) {
-                                for message in &mut mono.outbox {
+                            if let Some(pulse) = this.roster.get_mut(&source) {
+                                for message in &mut pulse.outbox {
                                     message.error = None;
                                 }
                             }
@@ -822,7 +822,7 @@ impl Monos {
                 let source = id.clone();
                 this.observations.push(cx.subscribe(
                     &view,
-                    move |this, _, event: &crate::conversation::MonoQueueChanged, cx| {
+                    move |this, _, event: &crate::conversation::PulseQueueChanged, cx| {
                         this.queue_changed(&source, &event.id, event.remove, cx)
                     },
                 ));
@@ -831,25 +831,25 @@ impl Monos {
                 let source = id.clone();
                 this.observations.push(cx.subscribe(
                     &transcript,
-                    move |this, _, event: &crate::transcript::MonoResponseAction, cx| match event {
-                        crate::transcript::MonoResponseAction::Queue { id, remove } => {
+                    move |this, _, event: &crate::transcript::PulseResponseAction, cx| match event {
+                        crate::transcript::PulseResponseAction::Queue { id, remove } => {
                             this.queue_changed(&source, id, *remove, cx)
                         }
-                        crate::transcript::MonoResponseAction::Activity(turn) => {
+                        crate::transcript::PulseResponseAction::Activity(turn) => {
                             this.activity_turn = Some(*turn);
                             this.show_overview(cx);
                             this.route = None;
                             this.overview_tab = OverviewTab::Activity;
                             cx.notify();
                         }
-                        crate::transcript::MonoResponseAction::Quote { text, window } => {
+                        crate::transcript::PulseResponseAction::Quote { text, window } => {
                             let target = target.clone();
                             let text = text.clone();
                             let handle = *window;
                             let app: &mut App = cx;
                             app.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, cx| {
-                                    target.update(cx, |v, cx| v.mono_quote(&text, window, cx))
+                                    target.update(cx, |v, cx| v.pulse_quote(&text, window, cx))
                                 });
                             });
                         }
@@ -886,10 +886,10 @@ impl Monos {
     }
     /// Retry clears a queued message's error; discard drops it.
     fn queue_changed(&mut self, source: &str, id: &str, remove: bool, cx: &mut Context<Self>) {
-        if let Some(mono) = self.roster.get_mut(source) {
+        if let Some(pulse) = self.roster.get_mut(source) {
             if remove {
-                mono.outbox.retain(|m| m.id != id);
-            } else if let Some(message) = mono.outbox.iter_mut().find(|m| m.id == id) {
+                pulse.outbox.retain(|m| m.id != id);
+            } else if let Some(message) = pulse.outbox.iter_mut().find(|m| m.id == id) {
                 message.error = None;
             }
         }
@@ -898,15 +898,15 @@ impl Monos {
     }
     fn configure_chat(&mut self, id: &str, cx: &mut Context<Self>) {
         self.refresh_work(id, cx);
-        if let Some(mono) = self.roster.get(id) {
+        if let Some(pulse) = self.roster.get(id) {
             // The shell may be mid-update when this runs; reach it afterwards.
-            let launches = mono.launches.iter().map(|l| l.session_id).collect();
+            let launches = pulse.launches.iter().map(|l| l.session_id).collect();
             let owner = self.owner.clone();
             cx.defer(move |cx| {
-                let _ = owner.update(cx, |shell, cx| shell.mono_track_sessions(launches, cx));
+                let _ = owner.update(cx, |shell, cx| shell.pulse_track_sessions(launches, cx));
             });
         }
-        if let (Some(mono), Some(view)) =
+        if let (Some(pulse), Some(view)) =
             (self.roster.get(id).cloned(), self.chats.get(id).cloned())
         {
             let env = self
@@ -915,7 +915,7 @@ impl Monos {
                 .map(|b| b.environment(view.read(cx).summary.id))
                 .unwrap_or_default();
             let root = self.root.clone();
-            view.update(cx, |view, cx| view.configure_mono(mono, root, env, cx));
+            view.update(cx, |view, cx| view.configure_pulse(pulse, root, env, cx));
         }
     }
     fn enqueue(
@@ -926,8 +926,8 @@ impl Monos {
         internal: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(mono) = self.roster.get_mut(id) {
-            mono.outbox.push(Message {
+        if let Some(pulse) = self.roster.get_mut(id) {
+            pulse.outbox.push(Message {
                 id: pulse_agent::new_id(),
                 text,
                 sent_at: Some(pulsecode_core::time::now_ms()),
@@ -944,22 +944,23 @@ impl Monos {
         let delivered = self
             .chats
             .get(id)
-            .map(|v| v.read(cx).mono_delivered().clone())
+            .map(|v| v.read(cx).pulse_delivered().clone())
             .unwrap_or_default();
         let failures = self
             .chats
             .get(id)
             .cloned()
-            .map(|view| view.update(cx, |view, _| view.mono_take_failures()))
+            .map(|view| view.update(cx, |view, _| view.pulse_take_failures()))
             .unwrap_or_default();
         let mut changed = false;
-        if let Some(mono) = self.roster.get_mut(id) {
-            let before = mono.outbox.len();
-            mono.outbox
+        if let Some(pulse) = self.roster.get_mut(id) {
+            let before = pulse.outbox.len();
+            pulse
+                .outbox
                 .retain(|message| !delivered.contains(&message.id));
-            changed = before != mono.outbox.len();
+            changed = before != pulse.outbox.len();
             for (id, error) in failures {
-                if let Some(message) = mono.outbox.iter_mut().find(|m| m.id == id) {
+                if let Some(message) = pulse.outbox.iter_mut().find(|m| m.id == id) {
                     message.error = Some(error);
                     changed = true;
                 }
@@ -998,7 +999,7 @@ impl Monos {
                             .trim()
                             .to_owned()
                     });
-                    if let Err(error) = view.update(cx, |v, cx| v.mono_post(role, text, cx)) {
+                    if let Err(error) = view.update(cx, |v, cx| v.pulse_post(role, text, cx)) {
                         self.error = Some(error);
                         self.failed_reports.insert(id.into());
                         failed.push(report);
@@ -1007,8 +1008,8 @@ impl Monos {
                         cx.emit(NotificationPosted { session, body });
                     }
                 }
-                if let Some(mono) = self.roster.get_mut(id) {
-                    mono.pending_reports.extend(failed);
+                if let Some(pulse) = self.roster.get_mut(id) {
+                    pulse.pending_reports.extend(failed);
                 }
                 self.save(cx);
             }
@@ -1026,7 +1027,7 @@ impl Monos {
         else {
             return;
         };
-        if view.update(cx, |v, cx| v.mono_dispatch(&message, cx)) && !busy {
+        if view.update(cx, |v, cx| v.pulse_dispatch(&message, cx)) && !busy {
             self.inflight.insert(id.into(), message);
         }
     }
@@ -1035,7 +1036,7 @@ impl Monos {
             return;
         };
         let view = view.read(cx);
-        let row_count = view.mono_rows(cx).len();
+        let row_count = view.pulse_rows(cx).len();
         let finished = !view.busy;
         let completion =
             (finished && self.inflight.contains_key(id)).then(|| NotificationFinished {
@@ -1049,21 +1050,21 @@ impl Monos {
             cx.emit(completion);
         }
         if self.active.as_deref() == Some(id)
-            && let Some(mono) = self.roster.get_mut(id)
+            && let Some(pulse) = self.roster.get_mut(id)
         {
-            mono.seen_rows = row_count;
+            pulse.seen_rows = row_count;
         }
         if finished {
             if let Some(mut sent) = self.inflight.remove(id) {
                 let (ok, status) = self.chats[id].read(cx).external_outcome(cx);
                 if !ok && !status.starts_with("Stopped") {
-                    if let Some(mono) = self.roster.get_mut(id) {
-                        if let Some(queued) = mono.outbox.iter_mut().find(|m| m.id == sent.id) {
+                    if let Some(pulse) = self.roster.get_mut(id) {
+                        if let Some(queued) = pulse.outbox.iter_mut().find(|m| m.id == sent.id) {
                             queued.error = Some(status);
                         } else {
                             sent.id = pulse_agent::new_id();
                             sent.error = Some(status);
-                            mono.outbox.insert(0, sent);
+                            pulse.outbox.insert(0, sent);
                         }
                     }
                     self.save(cx);
@@ -1085,9 +1086,9 @@ impl Monos {
         cx.emit(TabOpened(id.into()));
         self.focus_active(window, cx);
         if let Some(view) = self.chats.get(id) {
-            let count = view.read(cx).mono_rows(cx).len();
-            if let Some(mono) = self.roster.get_mut(id) {
-                mono.seen_rows = count;
+            let count = view.read(cx).pulse_rows(cx).len();
+            if let Some(pulse) = self.roster.get_mut(id) {
+                pulse.seen_rows = count;
             }
         }
         self.save(cx);
@@ -1176,15 +1177,15 @@ impl Monos {
         }
         self.file_load_revision += 1;
         let revision = self.file_load_revision;
-        let Some(mono) = self.roster.get(id).cloned() else {
+        let Some(pulse) = self.roster.get(id).cloned() else {
             return;
         };
         let root = self.root.clone();
         let id = id.to_string();
         let work = cx.background_executor().spawn(async move {
             Ok::<_, String>((
-                pulse_agent::load_files(&root, &mono)?,
-                habits::load(&root, &mono.id)?,
+                pulse_agent::load_files(&root, &pulse)?,
+                habits::load(&root, &pulse.id)?,
             ))
         });
         cx.spawn(async move |this, cx| {
@@ -1208,7 +1209,7 @@ impl Monos {
         self.rail_impl(project, false, false, cx)
     }
     /// Original navigation lists every PulseAgent, before the projects; the inset
-    /// layout continues to list only the current project's Monos.
+    /// layout continues to list only the current project's Pulses.
     pub(crate) fn project_navigation_rail(
         &mut self,
         compact: bool,
@@ -1234,8 +1235,8 @@ impl Monos {
             .cloned()
             .collect();
         self.rail_ids = roster.iter().map(|m| m.id.clone()).collect();
-        for mono in &roster {
-            self.rail_bounds.entry(mono.id.clone()).or_default();
+        for pulse in &roster {
+            self.rail_bounds.entry(pulse.id.clone()).or_default();
         }
         let count = roster.len();
         let has = count > 0;
@@ -1263,7 +1264,7 @@ impl Monos {
                             .text_size(px(12.))
                             .line_height(px(20.))
                             .text_color(content(0.5))
-                            .child("Monos"),
+                            .child("Pulses"),
                     )
                 })
         } else {
@@ -1315,41 +1316,41 @@ impl Monos {
                         })),
                 )
             })
-            .children(roster.into_iter().enumerate().map(|(index, mono)| {
-                let active = self.active.as_deref() == Some(&mono.id);
+            .children(roster.into_iter().enumerate().map(|(index, pulse)| {
+                let active = self.active.as_deref() == Some(&pulse.id);
                 let state = self
                     .chats
-                    .get(&mono.id)
-                    .map(|v| v.read(cx).mono_status())
+                    .get(&pulse.id)
+                    .map(|v| v.read(cx).pulse_status())
                     .unwrap_or("idle");
                 let unread = self
                     .chats
-                    .get(&mono.id)
+                    .get(&pulse.id)
                     .map(|v| {
                         v.read(cx)
-                            .mono_rows(cx)
+                            .pulse_rows(cx)
                             .iter()
-                            .skip(mono.seen_rows)
+                            .skip(pulse.seen_rows)
                             .filter(|r| {
                                 r.role == "assistant" && r.first && !r.text.trim().is_empty()
                             })
                             .count()
                     })
                     .unwrap_or(0);
-                // Like MonoRailSection, an open PulseAgent has already been seen.
+                // Like PulseRailSection, an open PulseAgent has already been seen.
                 // Activity belongs on the mascot, rather than an idle dot at
                 // the end of every row.
                 let unread = if active { 0 } else { unread };
                 let label = if unread == 0 {
-                    format!("{}, {state}", mono.label())
+                    format!("{}, {state}", pulse.label())
                 } else {
                     format!(
                         "{}, {state}, {unread} new {}",
-                        mono.label(),
+                        pulse.label(),
                         if unread == 1 { "reply" } else { "replies" }
                     )
                 };
-                let id = mono.id.clone();
+                let id = pulse.id.clone();
                 let options = id.clone();
                 let context = id.clone();
                 let drag = id.clone();
@@ -1381,7 +1382,7 @@ impl Monos {
                             .size(px(16.))
                             .relative()
                             .flex_shrink_0()
-                            .child(avatar::avatar(&mono.mascot, mono.color, state, 16., true))
+                            .child(avatar::avatar(&pulse.mascot, pulse.color, state, 16., true))
                             .when(original, |d| {
                                 d.child(
                                     div()
@@ -1393,7 +1394,7 @@ impl Monos {
                                         .border_1()
                                         .border_color(rgb(crate::right_panel::BACKGROUND_BASE))
                                         .bg(if state == "working" {
-                                            rgb(mono.color).into()
+                                            rgb(pulse.color).into()
                                         } else if state == "needs-you" {
                                             accent_color()
                                         } else {
@@ -1412,7 +1413,7 @@ impl Monos {
                                 .group_hover("mono-rail-row", |s| s.pr(px(24.)))
                                 .text_size(px(14.))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(mono.label()),
+                                .child(pulse.label()),
                         )
                     })
                     .when(unread > 0 && !compact, |d| {
@@ -1429,7 +1430,7 @@ impl Monos {
                                 .child(
                                     div()
                                         .debug_selector({
-                                            let id = mono.id.clone();
+                                            let id = pulse.id.clone();
                                             move || format!("mono-rail-unread-{id}")
                                         })
                                         .when(!original, |d| d.size(px(6.)))
@@ -1469,7 +1470,7 @@ impl Monos {
                                         "more-horizontal",
                                     )
                                     .debug_selector({
-                                        let id = mono.id.clone();
+                                        let id = pulse.id.clone();
                                         move || format!("mono-rail-options-{id}")
                                     })
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -1505,7 +1506,7 @@ impl Monos {
                         }),
                     )
             }))
-            // MonoRailSection owns its menu and background dialog; the PulseAgent
+            // PulseRailSection owns its menu and background dialog; the PulseAgent
             // view paints them instead while it is open.
             .when(self.current().is_none(), |d| {
                 d.children(self.options_surface(cx))
@@ -1514,8 +1515,8 @@ impl Monos {
             .into_any_element()
     }
     pub(crate) fn title_tab(&self, id: &str, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
-        self.roster.get(id).map(|mono| {
-            let id = mono.id.clone();
+        self.roster.get(id).map(|pulse| {
+            let id = pulse.id.clone();
             let close = id.clone();
             let active = self.active.as_deref() == Some(&id);
             let selector = format!("mono-title-tab-{id}");
@@ -1524,7 +1525,7 @@ impl Monos {
                 .id(SharedString::from(format!("mono-title-{id}")))
                 .debug_selector(move || selector.clone())
                 .role(Role::Tab)
-                .aria_label(mono.label())
+                .aria_label(pulse.label())
                 .aria_selected(active)
                 .h(px(TITLE_BAR_HEIGHT))
                 .w(px(width))
@@ -1545,7 +1546,7 @@ impl Monos {
                         .child(crate::tab_tile::mark_tile(
                             &crate::tab_tile::TAB_TILE,
                             crate::tab_tile::Face::Neutral,
-                            avatar::avatar(&mono.mascot, mono.color, "idle", 14., true),
+                            avatar::avatar(&pulse.mascot, pulse.color, "idle", 14., true),
                         ))
                         .child(
                             div()
@@ -1555,7 +1556,7 @@ impl Monos {
                                 .text_size(px(TITLE_TAB_TEXT_SIZE))
                                 .text_color(content(if active { 1. } else { 0.5 }))
                                 .group_hover(group.clone(), |s| s.text_color(content(1.)))
-                                .child(crate::tab_label::tab_label(mono.label())),
+                                .child(crate::tab_label::tab_label(pulse.label())),
                         ),
                 )
                 .child(
@@ -1563,7 +1564,7 @@ impl Monos {
                         .id("close-mono-tab")
                         .debug_selector(|| "close-mono-tab-button".into())
                         .role(Role::Button)
-                        .aria_label("Close PulseAgent tab")
+                        .aria_label("Close Pulse tab")
                         .absolute()
                         .right_1()
                         .top(px(10.))
@@ -1583,7 +1584,7 @@ impl Monos {
                             let close = close.clone();
                             window.defer(cx, move |window, cx| {
                                 let _ = owner.update(cx, |shell, cx| {
-                                    shell.close_mono_tab(&close, window, cx)
+                                    shell.close_pulse_tab(&close, window, cx)
                                 });
                             });
                         })),
@@ -1598,7 +1599,7 @@ impl Monos {
                             let id = id.clone();
                             window.defer(cx, move |window, cx| {
                                 let _ = owner
-                                    .update(cx, |shell, cx| shell.close_mono_tab(&id, window, cx));
+                                    .update(cx, |shell, cx| shell.close_pulse_tab(&id, window, cx));
                             });
                         }
                     }),
@@ -1607,28 +1608,28 @@ impl Monos {
                     let owner = this.owner.clone();
                     let id = id.clone();
                     w.defer(cx, move |w, cx| {
-                        let _ = owner.update(cx, |shell, cx| shell.click_mono_tab(&id, w, cx));
+                        let _ = owner.update(cx, |shell, cx| shell.click_pulse_tab(&id, w, cx));
                     });
                 }))
                 .into_any_element()
         })
     }
 }
-impl gpui::Render for Monos {
+impl gpui::Render for Pulses {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hide_html(cx);
-        let Some(mono) = self.current().cloned() else {
+        let Some(pulse) = self.current().cloned() else {
             return div().into_any_element();
         };
-        self.ensure_changes_summary(&mono, cx);
+        self.ensure_changes_summary(&pulse, cx);
         let bg = self
             .backgrounds
-            .entry(mono.id.clone())
+            .entry(pulse.id.clone())
             .or_insert_with(|| cx.new(|_| crate::project_background::ProjectBackground::default()))
             .clone();
         let empty = self.chat().is_none_or(|v| !v.read(cx).summary.has_messages);
         bg.update(cx, |bg, cx| {
-            bg.configure(mono.background.clone(), empty, None, cx)
+            bg.configure(pulse.background.clone(), empty, None, cx)
         });
         div()
             .size_full()
@@ -1663,22 +1664,22 @@ impl gpui::Render for Monos {
                     .relative()
                     .child(bg)
                     .children(
-                        self.attention_views(&mono.id, cx)
+                        self.attention_views(&pulse.id, cx)
                             .into_iter()
-                            .map(|view| view.update(cx, |v, cx| v.mono_attention(window, cx))),
+                            .map(|view| view.update(cx, |v, cx| v.pulse_attention(window, cx))),
                     )
                     .map(|d| {
-                        if self.floating_shows(&mono.id, cx) {
-                            d.child(self.floating_placeholder(&mono, cx))
+                        if self.floating_shows(&pulse.id, cx) {
+                            d.child(self.floating_placeholder(&pulse, cx))
                         } else if let Some(chat) = self.chat() {
                             d.child(div().flex_1().min_h_0().child(chat))
                         } else {
                             d
                         }
                     })
-                    .when(!self.original_chrome, |d| d.child(self.topbar(&mono, cx))),
+                    .when(!self.original_chrome, |d| d.child(self.topbar(&pulse, cx))),
             )
-            .children(self.settings_modal(&mono, window, cx))
+            .children(self.settings_modal(&pulse, window, cx))
             .children(self.picker_surface(cx))
             .children(self.options_surface(cx))
             .children(self.background_modal())

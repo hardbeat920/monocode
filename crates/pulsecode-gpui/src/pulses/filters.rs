@@ -16,7 +16,7 @@ impl Filters {
     pub(super) fn matches(
         &self,
         launch: &pulse_agent::Launch,
-        view: Option<&crate::shell::monos::MonoSession>,
+        view: Option<&crate::shell::pulses::PulseSession>,
     ) -> bool {
         if self.show_unavailable {
             return view.is_none();
@@ -45,7 +45,7 @@ impl Filters {
                 || self.done && !view.busy && !view.needs_input && view.has_messages)
     }
 }
-impl Monos {
+impl Pulses {
     pub(super) fn filter_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let f = &self.session_filters;
         let mut items: Vec<MenuItem> = vec![
@@ -96,7 +96,7 @@ impl Monos {
         }
         items.push(MenuItem::Separator);
         items.push(MenuAction::new("reset", "Reset filters").into());
-        let menu = cx.new(|cx| Menu::new("Filter Mono sessions", items, window, cx).width(228.));
+        let menu = cx.new(|cx| Menu::new("Filter Pulse sessions", items, window, cx).width(228.));
         let events = cx.subscribe(&menu, |this, _, event: &MenuEvent, cx| {
             if let MenuEvent::Picked(id, _) = event {
                 let f = &mut this.session_filters;

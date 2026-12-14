@@ -86,9 +86,9 @@ pub(crate) const BINDINGS: &[Binding] = &[
         fixed: false,
     },
     Binding {
-        command: "App: Toggle Mono",
+        command: "App: Toggle Pulse",
         keys: "⌘I",
-        when: "Project with a mono",
+        when: "Project with a Pulse",
         fixed: false,
     },
     Binding {

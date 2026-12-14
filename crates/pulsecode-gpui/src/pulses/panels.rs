@@ -41,7 +41,7 @@ impl Route {
         }
     }
 }
-/// What a Mono's details panel showed when another Mono was opened.
+/// What a Pulse's details panel showed when another Pulse was opened.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PanelView {
     pub(super) tab: OverviewTab,
@@ -68,7 +68,7 @@ impl PanelView {
         self
     }
 }
-impl Monos {
+impl Pulses {
     pub(super) fn remember_panel_view(&mut self) {
         if let Some(id) = self.active.clone() {
             let view = PanelView {
@@ -85,17 +85,17 @@ impl Monos {
     /// store while `id` was inactive, so its record is checked there too.
     pub(super) fn restore_panel_view(&mut self, id: &str, cx: &mut Context<Self>) {
         let saved = self.panel_views.get(id).cloned().unwrap_or_default();
-        let mono = self.roster.get(id);
+        let pulse = self.roster.get(id);
         let view = saved.restored(|route: &Route| match route {
             Route::Session(_) => true,
             Route::Document(document) => {
-                mono.is_some_and(|m| m.documents.iter().any(|d| &d.id == document))
+                pulse.is_some_and(|m| m.documents.iter().any(|d| &d.id == document))
             }
             _ => false,
         });
         self.panel_check = None;
         if let Some(Route::Document(document)) = view.route.clone()
-            && !mono.is_some_and(|m| super::work::inline_document(m, &document))
+            && !pulse.is_some_and(|m| super::work::inline_document(m, &document))
         {
             let store = self.store.clone();
             let target = document.clone();
@@ -116,7 +116,7 @@ impl Monos {
                     let live = this.owner.upgrade().is_some_and(|owner| {
                         owner
                             .read(cx)
-                            .mono_session_views(cx)
+                            .pulse_session_views(cx)
                             .iter()
                             .any(|v| v.id == session && !v.archived)
                     });
@@ -278,7 +278,7 @@ struct SubAgent<'a> {
     branch: bool,
     state: AgentState,
 }
-/// A sub-agent the Mono started: who it is (model and provider) first, then
+/// A sub-agent the Pulse started: who it is (model and provider) first, then
 /// what it was asked to do and where.
 fn sub_agent_card(agent: SubAgent) -> Stateful<Div> {
     let kind = Kind::from_id(agent.harness);
@@ -418,7 +418,7 @@ fn card() -> Div {
         .flex()
         .flex_col()
 }
-/// MonoOverview's search row above the Sessions, Habits and Documents lists.
+/// PulseOverview's search row above the Sessions, Habits and Documents lists.
 pub(super) fn search_bar(field: Entity<Input>) -> Div {
     div()
         .h(px(36.))
@@ -472,12 +472,12 @@ fn empty(message: &str) -> AnyElement {
         .into_any_element()
 }
 struct LookChanged {
-    mono: PulseAgent,
+    pulse: PulseAgent,
 }
-/// Enter in the name field: MonoMenu commits the name and closes.
+/// Enter in the name field: PulseMenu commits the name and closes.
 struct LookSubmitted;
 struct LookEditor {
-    mono: PulseAgent,
+    pulse: PulseAgent,
     name: Entity<Input>,
     color: Entity<Input>,
     settings: bool,
@@ -489,36 +489,36 @@ struct LookEditor {
 impl EventEmitter<LookChanged> for LookEditor {}
 impl EventEmitter<LookSubmitted> for LookEditor {}
 impl LookEditor {
-    fn new(mono: PulseAgent, cx: &mut Context<Self>) -> Self {
+    fn new(pulse: PulseAgent, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| {
-            let mut f = Input::field("Mono name", mono.label(), content(0.45), cx);
-            f.set_text(mono.name.clone(), cx);
+            let mut f = Input::field("Pulse name", pulse.label(), content(0.45), cx);
+            f.set_text(pulse.name.clone(), cx);
             f
         });
         let color = cx.new(|cx| {
-            let mut f = Input::field("Custom Mono color", "#rrggbb", content(0.4), cx);
-            f.set_text(format!("#{:06x}", mono.color), cx);
+            let mut f = Input::field("Custom Pulse color", "#rrggbb", content(0.4), cx);
+            f.set_text(format!("#{:06x}", pulse.color), cx);
             f
         });
-        let custom = cx.new(|cx| super::color_picker::ColorPicker::new(mono.color, cx));
+        let custom = cx.new(|cx| super::color_picker::ColorPicker::new(pulse.color, cx));
         let events = vec![
             cx.subscribe(
                 &custom,
                 |this, _, event: &super::color_picker::Picked, cx| {
-                    this.mono.color = event.0;
+                    this.pulse.color = event.0;
                     this.color.update(cx, |field, cx| {
                         field.set_text(format!("#{:06x}", event.0), cx)
                     });
                     cx.emit(LookChanged {
-                        mono: this.mono.clone(),
+                        pulse: this.pulse.clone(),
                     });
                     cx.notify();
                 },
             ),
             cx.subscribe(&name, |this, input, _: &input::Changed, cx| {
-                this.mono.name = input.read(cx).content.chars().take(40).collect();
+                this.pulse.name = input.read(cx).content.chars().take(40).collect();
                 cx.emit(LookChanged {
-                    mono: this.mono.clone(),
+                    pulse: this.pulse.clone(),
                 });
             }),
             cx.subscribe(&name, |_, _, _: &input::Submitted, cx| {
@@ -529,18 +529,18 @@ impl LookEditor {
                 if text.len() == 7
                     && let Ok(color) = u32::from_str_radix(text.trim_start_matches('#'), 16)
                 {
-                    this.mono.color = color;
+                    this.pulse.color = color;
                     this.custom
                         .update(cx, |picker, cx| picker.set_color(color, cx));
                     cx.emit(LookChanged {
-                        mono: this.mono.clone(),
+                        pulse: this.pulse.clone(),
                     });
                     cx.notify();
                 }
             }),
         ];
         Self {
-            mono,
+            pulse,
             name,
             color,
             settings: false,
@@ -556,12 +556,12 @@ impl gpui::Render for LookEditor {
         if self.settings {
             return self.settings_controls(cx);
         }
-        // MonoMenu: the name, MascotPicker and the inline ColorPicker, each
+        // PulseMenu: the name, MascotPicker and the inline ColorPicker, each
         // ten columns wide.
         const COLOR_NAMES: [&str; 9] = [
             "Blue", "Coral", "Yellow", "Green", "Pink", "Purple", "Teal", "Orange", "Indigo",
         ];
-        let preset = pulse_agent::COLORS_PULSE_AGENT.contains(&self.mono.color);
+        let preset = pulse_agent::COLORS_PULSE_AGENT.contains(&self.pulse.color);
         let swatch = |id: gpui::ElementId, label: SharedString, ring: bool, dot: AnyElement| {
             div()
                 .id(id)
@@ -613,7 +613,7 @@ impl gpui::Render for LookEditor {
                             .flex()
                             .gap(px(2.))
                             .children(MASCOTS.iter().enumerate().map(|(ix, name)| {
-                                let selected = self.mono.mascot == *name;
+                                let selected = self.pulse.mascot == *name;
                                 div()
                                     .id(("mono-mascot", ix))
                                     .debug_selector(move || format!("mono-mascot-{ix}"))
@@ -633,15 +633,15 @@ impl gpui::Render for LookEditor {
                                     .when(!selected, |d| d.hover(|s| s.bg(content(0.06))))
                                     .child(avatar::avatar(
                                         name,
-                                        self.mono.color,
+                                        self.pulse.color,
                                         "idle",
                                         20.,
                                         !selected,
                                     ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.mono.mascot = (*name).into();
+                                        this.pulse.mascot = (*name).into();
                                         cx.emit(LookChanged {
-                                            mono: this.mono.clone(),
+                                            pulse: this.pulse.clone(),
                                         });
                                         cx.notify();
                                     }))
@@ -665,7 +665,7 @@ impl gpui::Render for LookEditor {
                                                 swatch(
                                                     ("mono-color", ix).into(),
                                                     COLOR_NAMES[ix].into(),
-                                                    self.mono.color == color,
+                                                    self.pulse.color == color,
                                                     div()
                                                         .size(px(14.))
                                                         .rounded_full()
@@ -674,13 +674,13 @@ impl gpui::Render for LookEditor {
                                                 )
                                                 .debug_selector(move || format!("mono-color-{ix}"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.mono.color = color;
+                                                    this.pulse.color = color;
                                                     this.custom_open = false;
                                                     this.custom.update(cx, |picker, cx| {
                                                         picker.set_color(color, cx)
                                                     });
                                                     cx.emit(LookChanged {
-                                                        mono: this.mono.clone(),
+                                                        pulse: this.pulse.clone(),
                                                     });
                                                     cx.notify();
                                                 }))
@@ -712,7 +712,7 @@ impl gpui::Render for LookEditor {
                                                                 .text_color(gpui::white()),
                                                         )
                                                     } else {
-                                                        d.bg(rgb(self.mono.color))
+                                                        d.bg(rgb(self.pulse.color))
                                                     }
                                                 })
                                                 .into_any_element(),
@@ -763,7 +763,7 @@ impl LookEditor {
                     .children(MASCOTS.chunks(5).enumerate().map(|(row, names)| {
                         div().flex().gap_1().children(names.iter().enumerate().map(
                             |(col, name)| {
-                                let selected = self.mono.mascot == *name;
+                                let selected = self.pulse.mascot == *name;
                                 div()
                                     .id(("settings-mascot", row * 5 + col))
                                     .role(Role::RadioButton)
@@ -782,15 +782,15 @@ impl LookEditor {
                                     .hover(|d| d.bg(content(0.06)))
                                     .child(avatar::avatar(
                                         name,
-                                        self.mono.color,
+                                        self.pulse.color,
                                         "idle",
                                         32.,
                                         !selected,
                                     ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.mono.mascot = (*name).into();
+                                        this.pulse.mascot = (*name).into();
                                         cx.emit(LookChanged {
-                                            mono: this.mono.clone(),
+                                            pulse: this.pulse.clone(),
                                         });
                                         cx.notify();
                                     }))
@@ -813,7 +813,7 @@ impl LookEditor {
                             let index = row * 5 + col;
                             if index < 9 {
                                 let color = pulse_agent::COLORS_PULSE_AGENT[index];
-                                let selected = self.mono.color == color;
+                                let selected = self.pulse.color == color;
                                 div()
                                     .id(("settings-color", index))
                                     .role(Role::Button)
@@ -842,7 +842,7 @@ impl LookEditor {
                                             ),
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.mono.color = color;
+                                        this.pulse.color = color;
                                         this.custom_open = false;
                                         this.custom
                                             .update(cx, |picker, cx| picker.set_color(color, cx));
@@ -850,7 +850,7 @@ impl LookEditor {
                                             f.set_text(format!("#{color:06x}"), cx)
                                         });
                                         cx.emit(LookChanged {
-                                            mono: this.mono.clone(),
+                                            pulse: this.pulse.clone(),
                                         });
                                         cx.notify();
                                     }))
@@ -871,12 +871,12 @@ impl LookEditor {
                                             .rounded_full()
                                             .when(
                                                 !pulse_agent::COLORS_PULSE_AGENT
-                                                    .contains(&self.mono.color),
-                                                |d| d.bg(rgb(self.mono.color)),
+                                                    .contains(&self.pulse.color),
+                                                |d| d.bg(rgb(self.pulse.color)),
                                             )
                                             .when(
                                                 pulse_agent::COLORS_PULSE_AGENT
-                                                    .contains(&self.mono.color),
+                                                    .contains(&self.pulse.color),
                                                 |d| {
                                                     d.child(
                                                         div()
@@ -911,23 +911,23 @@ impl LookEditor {
             .into_any_element()
     }
 }
-impl Monos {
+impl Pulses {
     fn open_settings_look(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mono) = self.roster.get(id).cloned() else {
+        let Some(pulse) = self.roster.get(id).cloned() else {
             return;
         };
         let editor = cx.new(|cx| {
-            let mut editor = LookEditor::new(mono, cx);
+            let mut editor = LookEditor::new(pulse, cx);
             editor.settings = true;
             editor
         });
         let focus = editor.read(cx).focus.clone();
         let changed = cx.subscribe(&editor, |this, _, event: &LookChanged, cx| {
-            if let Some(mono) = this.roster.get_mut(&event.mono.id) {
-                mono.mascot = event.mono.mascot.clone();
-                mono.color = event.mono.color;
+            if let Some(pulse) = this.roster.get_mut(&event.pulse.id) {
+                pulse.mascot = event.pulse.mascot.clone();
+                pulse.color = event.pulse.color;
             }
-            this.configure_chat(&event.mono.id, cx);
+            this.configure_chat(&event.pulse.id, cx);
             this.save(cx);
         });
         let menu = cx.new(|cx| {
@@ -988,8 +988,8 @@ impl Monos {
                 if key_owned == "mono-name" {
                     let name = input.read(cx).content.trim().chars().take(40).collect();
                     if let Some(id) = this.active.clone() {
-                        if let Some(mono) = this.roster.get_mut(&id) {
-                            mono.name = name;
+                        if let Some(pulse) = this.roster.get_mut(&id) {
+                            pulse.name = name;
                         }
                         this.configure_chat(&id, cx);
                         this.save(cx);
@@ -1007,8 +1007,8 @@ impl Monos {
             .map(|f| f.read(cx).content.to_string())
             .unwrap_or_default()
     }
-    pub(super) fn topbar(&self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
-        let id = mono.id.clone();
+    pub(super) fn topbar(&self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+        let id = pulse.id.clone();
         div()
             .absolute()
             .top_0()
@@ -1017,7 +1017,7 @@ impl Monos {
             .flex()
             .items_center()
             .child(
-                icon_button("mono-settings", "Mono settings", "settings")
+                icon_button("mono-settings", "Pulse settings", "settings")
                     .debug_selector(|| "mono-settings".into())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.settings = Some(SettingsSection::General);
@@ -1047,7 +1047,7 @@ impl Monos {
             cx.notify();
         }
     }
-    /// MonoSidebarHeader lives in the base page, so routed pages replace its
+    /// PulseSidebarHeader lives in the base page, so routed pages replace its
     /// tabs and close control together with the overview body.
     pub(super) fn original_overview_header(
         &self,
@@ -1060,7 +1060,7 @@ impl Monos {
             .debug_selector(|| "original-mono-overview-header".into())
             .h(px(40.))
             .flex_shrink_0()
-            // MonoSidebarHeader's pl-4 and OverviewTabs' -ml-2 combine
+            // PulseSidebarHeader's pl-4 and OverviewTabs' -ml-2 combine
             // into an 8px inset, keeping the tab icons aligned with actions.
             .pl(px(8.))
             // The window's top-right corner: clear of client-drawn controls.
@@ -1092,7 +1092,7 @@ impl Monos {
                         let owner = owner.clone();
                         cx.spawn(async move |_, cx| {
                             let _ = owner.update_in(cx, |shell, window, cx| {
-                                shell.close_mono_overview(window, cx)
+                                shell.close_pulse_overview(window, cx)
                             });
                         })
                         .detach();
@@ -1106,7 +1106,7 @@ impl Monos {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(mono) = self.current() else {
+        let Some(pulse) = self.current() else {
             return div().into_any_element();
         };
         let progress = self
@@ -1119,27 +1119,27 @@ impl Monos {
                 OverviewTab::Sessions,
                 "Sub-agents",
                 "message-multiple",
-                mono.launches.len(),
+                pulse.launches.len(),
             ),
             (
                 OverviewTab::Documents,
                 "Documents",
                 "file",
-                mono.documents.len(),
+                pulse.documents.len(),
             ),
             (OverviewTab::Habits, "Habits", "clock", self.habits.len()),
             (
                 OverviewTab::Changes,
                 "Changes",
                 "file-diff",
-                self.project_changes.count(&mono.id),
+                self.project_changes.count(&pulse.id),
             ),
         ];
         div()
             .id("mono-overview-tabs")
             .debug_selector(|| "mono-overview-tabs".into())
             .role(Role::TabList)
-            .aria_label("Mono details")
+            .aria_label("Pulse details")
             .h(px(TITLE_BAR_HEIGHT))
             .flex_1()
             .min_w_0()
@@ -1205,23 +1205,23 @@ impl Monos {
     }
     pub(super) fn overview_panel(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.ensure_changes_summary(mono, cx);
+        self.ensure_changes_summary(pulse, cx);
         if self.overview_tab == OverviewTab::Changes {
-            self.ensure_changes(mono, window, cx);
+            self.ensure_changes(pulse, window, cx);
         } else {
             self.pause_changes(cx);
         }
         let body = match self.overview_tab {
-            OverviewTab::Overview => self.dashboard(mono, window, cx),
-            OverviewTab::Sessions => self.session_list(mono, cx),
-            OverviewTab::Habits => self.habits_list(mono, cx),
-            OverviewTab::Documents => self.document_list(mono, cx),
-            OverviewTab::Changes => self.changes_list(mono, cx),
-            OverviewTab::Activity => self.activity_view(mono, cx),
+            OverviewTab::Overview => self.dashboard(pulse, window, cx),
+            OverviewTab::Sessions => self.session_list(pulse, cx),
+            OverviewTab::Habits => self.habits_list(pulse, cx),
+            OverviewTab::Documents => self.document_list(pulse, cx),
+            OverviewTab::Changes => self.changes_list(pulse, cx),
+            OverviewTab::Activity => self.activity_view(pulse, cx),
         };
         div()
             .size_full()
@@ -1230,7 +1230,7 @@ impl Monos {
             .child(body)
             .into_any_element()
     }
-    fn session_list(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+    fn session_list(&mut self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.field(
             "mono-session-search",
             "Search sub-agents…",
@@ -1242,9 +1242,9 @@ impl Monos {
         let views = self
             .owner
             .upgrade()
-            .map(|owner| owner.read(cx).mono_session_views(cx))
+            .map(|owner| owner.read(cx).pulse_session_views(cx))
             .unwrap_or_default();
-        let mut launches: Vec<_> = mono
+        let mut launches: Vec<_> = pulse
             .launches
             .iter()
             .rev()
@@ -1286,18 +1286,18 @@ impl Monos {
                 .child(self.session_filter_anchor.probe())
                 .on_click(cx.listener(|this, _, window, cx| this.filter_menu(window, cx))),
         );
-        let no_matches = launches.is_empty() && !mono.launches.is_empty();
+        let no_matches = launches.is_empty() && !pulse.launches.is_empty();
         div().size_full().flex().flex_col()
-            .when(!mono.launches.is_empty(),|d|d.child(search_bar))
+            .when(!pulse.launches.is_empty(),|d|d.child(search_bar))
             .child(div().id("mono-session-list").debug_selector(|| "mono-session-list".into()).flex_1().min_h_0().overflow_y_scroll().p_2().flex().flex_col().gap_1p5()
-                .when(mono.launches.is_empty(),|d|d.child(empty_state("message-multiple",&format!("Ask {} to hand work to a sub-agent on one of your projects, like a bug fix or a review, and it shows up here.",mono.label()))))
+                .when(pulse.launches.is_empty(),|d|d.child(empty_state("message-multiple",&format!("Ask {} to hand work to a sub-agent on one of your projects, like a bug fix or a review, and it shows up here.",pulse.label()))))
                 .when(no_matches,|d|d.child(empty_state("search-01",if query.trim().is_empty(){"No sub-agents match these filters."}else{"No sub-agents match this search."})))
                 .children(launches.into_iter().map(|launch|{
                     let id = launch.session_id;
                     let state = views.iter().find(|v| v.id == id);
                     let title = state.map(|s| s.title.clone()).unwrap_or(launch.title.clone());
                     let cwd = state.map(|s| &s.cwd).unwrap_or(&launch.cwd);
-                    let project = mono.projects.iter().find(|p| pulsecode_core::files::path_key(p) == pulsecode_core::files::path_key(cwd)).unwrap_or(cwd);
+                    let project = pulse.projects.iter().find(|p| pulsecode_core::files::path_key(p) == pulsecode_core::files::path_key(cwd)).unwrap_or(cwd);
                     let project = std::path::Path::new(project).file_name().map_or(project.clone(), |n| n.to_string_lossy().to_string());
                     let branch = state.and_then(|s| s.branch.clone());
                     sub_agent_card(SubAgent {
@@ -1321,7 +1321,7 @@ impl Monos {
                     }))
 }))).into_any_element()
     }
-    fn document_list(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+    fn document_list(&mut self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.field(
             "mono-document-search",
             "Search documents…",
@@ -1330,7 +1330,7 @@ impl Monos {
             cx,
         );
         let query = filter.read(cx).content.to_string();
-        let documents: Vec<_> = mono
+        let documents: Vec<_> = pulse
             .documents
             .iter()
             .rev()
@@ -1345,20 +1345,20 @@ impl Monos {
             .flex()
             .flex_col()
             .gap_1p5()
-            .when(mono.documents.is_empty(), |d| {
+            .when(pulse.documents.is_empty(), |d| {
                 d.child(empty_state(
                     "file",
                     &format!(
                         "Ask {} to write something up, like a plan or a summary, and it shows up here.",
-                        mono.label()
+                        pulse.label()
                     ),
                 ))
             })
-            .when(documents.is_empty() && !mono.documents.is_empty(), |d| {
+            .when(documents.is_empty() && !pulse.documents.is_empty(), |d| {
                 d.child(empty_state("search-01", "No documents match this search."))
             })
             .children(documents.into_iter().map(|document| {
-                // MonoOverview's DocumentRow: laid out like a habit.
+                // PulseOverview's DocumentRow: laid out like a habit.
                 let id = document.id.clone();
                 let visual = matches!(document.kind.as_str(), "html" | "visual");
                 let label = if visual { "Visual" } else { "Document" };
@@ -1428,7 +1428,7 @@ impl Monos {
             .size_full()
             .flex()
             .flex_col()
-            .when(!mono.documents.is_empty(), |d| d.child(search_bar(filter)))
+            .when(!pulse.documents.is_empty(), |d| d.child(search_bar(filter)))
             .child(list)
             .into_any_element()
     }
@@ -1464,7 +1464,7 @@ impl Monos {
     }
     pub(super) fn route_page(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         route: Route,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1482,7 +1482,7 @@ impl Monos {
                 .into_any_element(),
             Route::Session(id) => {
                 let view = self.owner.upgrade().and_then(|owner| {
-                    owner.update(cx, |owner, cx| owner.mono_ensure_session(id, cx))
+                    owner.update(cx, |owner, cx| owner.pulse_ensure_session(id, cx))
                 });
                 if let Some(view) = &view {
                     view.update(cx, |v, cx| v.load(cx));
@@ -1518,14 +1518,14 @@ impl Monos {
                     .documents
                     .get(&id)
                     .or_else(|| {
-                        mono.documents.iter().find(|d| {
+                        pulse.documents.iter().find(|d| {
                             d.id == id
-                                && (d.kind == "visual" || !mono.desktop_document_ids.contains(&id))
+                                && (d.kind == "visual" || !pulse.desktop_document_ids.contains(&id))
                         })
                     })
                     .cloned()
                 else {
-                    let title = mono
+                    let title = pulse
                         .documents
                         .iter()
                         .find(|d| d.id == id)
@@ -1619,11 +1619,11 @@ impl Monos {
                     .child(div().flex_1().min_h_0().child(view))
                     .into_any_element()
             }
-            Route::Habit(id) => self.habit_page(mono, Some(&id), window, cx),
-            Route::NewHabit => self.habit_page(mono, None, window, cx),
+            Route::Habit(id) => self.habit_page(pulse, Some(&id), window, cx),
+            Route::NewHabit => self.habit_page(pulse, None, window, cx),
         }
     }
-    fn activity_view(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+    fn activity_view(&mut self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.chat() else {
             return empty("Loading…");
         };
@@ -1634,7 +1634,7 @@ impl Monos {
                 "list-bullet",
                 &format!(
                     "Select the activity on one of {}’s messages to see each step it took.",
-                    mono.label()
+                    pulse.label()
                 ),
             );
         };
@@ -1667,7 +1667,7 @@ impl Monos {
     }
     pub(super) fn settings_modal(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1676,9 +1676,9 @@ impl Monos {
         let width = 880f32.min(size.width.as_f32() - 24.);
         let height = 680f32.min(size.height.as_f32() - 32.);
         let body = match section {
-            SettingsSection::General => self.general_settings(mono, window, cx),
-            SettingsSection::Soul => self.soul_page(mono, cx),
-            SettingsSection::Memory => self.memory_page(mono, window, cx),
+            SettingsSection::General => self.general_settings(pulse, window, cx),
+            SettingsSection::Soul => self.soul_page(pulse, cx),
+            SettingsSection::Memory => self.memory_page(pulse, window, cx),
         };
         self.bind_settings_blurs(window, cx);
         let weak = cx.weak_entity();
@@ -1729,7 +1729,7 @@ impl Monos {
                             .debug_selector(|| "mono-settings-dialog".into())
                             .role(Role::Dialog)
                             .track_focus(&self.settings_focus)
-                            .aria_label(format!("{} settings", mono.label()))
+                            .aria_label(format!("{} settings", pulse.label()))
                             .h_full()
                             .w_full()
                             .flex()
@@ -1856,7 +1856,7 @@ impl Monos {
                                 div().absolute().right_3().top_1p5().child(
                                     icon_button(
                                         "mono-settings-close",
-                                        "Close Mono settings",
+                                        "Close Pulse settings",
                                         "close",
                                     )
                                     .size(px(28.))
@@ -1876,24 +1876,24 @@ impl Monos {
     }
     fn general_settings(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = self.field("mono-name", "Name", mono.name.clone(), false, cx);
+        let name = self.field("mono-name", "Name", pulse.name.clone(), false, cx);
         name.update(cx, |f, cx| {
             f.set_font_size(15.);
             f.set_line_height(20.);
             f.set_centered(true);
-            f.set_placeholder(mono.label(), cx);
+            f.set_placeholder(pulse.label(), cx);
         });
-        let look = mono.id.clone();
-        let add = mono.id.clone();
-        let reset = mono.id.clone();
+        let look = pulse.id.clone();
+        let add = pulse.id.clone();
+        let reset = pulse.id.clone();
         let chat = self.chat();
         let model = chat
             .as_ref()
-            .map(|v| v.read(cx).mono_model_label())
+            .map(|v| v.read(cx).pulse_model_label())
             .unwrap_or_else(|| "Loading…".into());
         let provider = chat
             .as_ref()
@@ -1905,9 +1905,9 @@ impl Monos {
             .unwrap_or(AccessMode::Auto);
         let model_options = chat
             .as_ref()
-            .map(|v| v.read(cx).mono_model_options())
+            .map(|v| v.read(cx).pulse_model_options())
             .unwrap_or_default();
-        let sub = self.subsession_choice(mono, cx);
+        let sub = self.subsession_choice(pulse, cx);
         let access_icon = match mode {
             AccessMode::FullAccess => "shield-alert",
             AccessMode::Auto => "sparkles",
@@ -1940,7 +1940,7 @@ impl Monos {
                     .flex().items_center().justify_center().rounded_2xl().border_1().border_color(content(0.04))
                     .bg(content(0.04)).hover(|s|s.bg(content(0.08)))
                     .child(self.settings_anchor.probe())
-                    .child(avatar::avatar(&mono.mascot, mono.color, "idle", 48., false))
+                    .child(avatar::avatar(&pulse.mascot, pulse.color, "idle", 48., false))
                     .on_click(cx.listener(move |this, _, w, cx|this.open_settings_look(&look,w,cx))))
                 .child(div().id("mono-name-field").debug_selector(||"mono-name-field".into()).mt_3().h(px(32.)).w(px(256.)).max_w_full().px_2().py_1p5()
                     .rounded_md().font_weight(FontWeight::MEDIUM).hover(|s|s.bg(content(0.05))).child(name)))
@@ -1961,7 +1961,7 @@ impl Monos {
                         plain(SharedString::from(format!("mono-option-{}",option.id)),value).child(probe)
                             .on_click(cx.listener(move |this,_,w,cx| {
                                 if option.submenu.is_empty() {
-                                    if let Some(chat)=this.chat() && let Err(e)=chat.update(cx,|v,cx|v.mono_pick_model_option(&option.id,cx)) { this.error=Some(e); }
+                                    if let Some(chat)=this.chat() && let Err(e)=chat.update(cx,|v,cx|v.pulse_pick_model_option(&option.id,cx)) { this.error=Some(e); }
                                     this.changed(cx);
                                 } else { this.open_model_option(option.label.clone(),option.submenu.clone(),anchor.clone(),w,cx); }
                             })).into_any_element()).border_t_1().border_color(content(0.04)))
@@ -1976,7 +1976,7 @@ impl Monos {
                     .border_t_1().border_color(content(0.04))))
             .child(heading("Projects",Some("It can see every session, note and folder in these.")))
             .child(card()
-                .children(mono.projects.iter().enumerate().map(|(ix,project)| {
+                .children(pulse.projects.iter().enumerate().map(|(ix,project)| {
                     let remove=project.clone();
                     let appearance=self.owner.upgrade().and_then(|o|o.read(cx).workspace.project_appearance.get(project).cloned()).unwrap_or_default();
                     let label=appearance.label(project);
@@ -1997,16 +1997,16 @@ impl Monos {
                 }))
                 .child(div().id("mono-add-project").role(Role::Button).aria_label("Add project").h(px(44.)).px_3().flex().items_center().gap_3()
                     .text_size(px(13.)).text_color(content(0.55)).hover(|s|s.bg(content(0.04)).text_color(content(1.)))
-                    .when(!mono.projects.is_empty(),|d|d.border_t_1().border_color(content(0.04)))
+                    .when(!pulse.projects.is_empty(),|d|d.border_t_1().border_color(content(0.04)))
                     .child(self.projects_anchor.probe())
                     .child(div().size(px(32.)).rounded_lg().border_1().border_color(content(0.15)).flex().items_center().justify_center().child(icon("plus",14.)))
                     .child("Add project").on_click(cx.listener(move |this,_,w,cx|this.pick_project(&add,w,cx)))))
             .child(heading("Sessions it starts",None))
             .child(card()
                 .child(switch_setting("Show sessions in sidebar","Sessions it starts appear in your project sidebar. Hidden ones stay saved and open from its overview.",false,
-                    self.switch("mono-show-started",mono.show_started_sessions_in_sidebar,false,|m,on|m.show_started_sessions_in_sidebar=on,cx)))
-                .child(switch_setting("Group in a folder",&format!("Sessions it starts go in a “{}” folder in your project sidebar.",mono.label()),!mono.show_started_sessions_in_sidebar,
-                    self.switch("mono-group-started",mono.show_started_sessions_in_sidebar&&mono.use_sidebar_folders,!mono.show_started_sessions_in_sidebar,|m,on|m.use_sidebar_folders=on,cx))
+                    self.switch("mono-show-started",pulse.show_started_sessions_in_sidebar,false,|m,on|m.show_started_sessions_in_sidebar=on,cx)))
+                .child(switch_setting("Group in a folder",&format!("Sessions it starts go in a “{}” folder in your project sidebar.",pulse.label()),!pulse.show_started_sessions_in_sidebar,
+                    self.switch("mono-group-started",pulse.show_started_sessions_in_sidebar&&pulse.use_sidebar_folders,!pulse.show_started_sessions_in_sidebar,|m,on|m.use_sidebar_folders=on,cx))
                     .border_t_1().border_color(content(0.04)))
                 .child(setting("Model",Some("For sessions it starts without naming one."),
                     div().id("mono-subsession-model").role(Role::Button).aria_label(format!("Model for sessions it starts, {}",sub.model_label))
@@ -2023,22 +2023,22 @@ impl Monos {
             .child(heading("Heartbeat",Some("When it has been quiet for a while, it looks over its recent work, sessions you left, your notes and inbox, and suggests what to do next. It never acts without asking.")))
             .child(card()
                 .child(switch_setting("Check in on its own","Quiet check-ins leave nothing behind; you only hear from it when it has an idea.",false,
-                    self.switch("mono-heartbeat",mono.heartbeat_minutes>0,false,|m,on|m.heartbeat_minutes=if on {heartbeat::DEFAULT_MINUTES} else {0},cx)))
-                .child(setting("After it has been quiet for",None,self.heartbeat_intervals(mono,cx))
-                    .when(mono.heartbeat_minutes==0,|d|d.opacity(0.4)).border_t_1().border_color(content(0.04))))
+                    self.switch("mono-heartbeat",pulse.heartbeat_minutes>0,false,|m,on|m.heartbeat_minutes=if on {heartbeat::DEFAULT_MINUTES} else {0},cx)))
+                .child(setting("After it has been quiet for",None,self.heartbeat_intervals(pulse,cx))
+                    .when(pulse.heartbeat_minutes==0,|d|d.opacity(0.4)).border_t_1().border_color(content(0.04))))
             .child(heading("Conversation",None))
             .child(card().child(setting("Reset conversation",Some("Clear all messages and start fresh. Its soul, memory and habits stay."),
                 div().id("mono-reset").role(Role::Button).aria_label("Reset").flex().items_center().px_3().py_1p5().rounded_md().text_size(px(12.)).border_1().border_color(content(0.04)).text_color(rgb(0xff6467)).hover(|s|s.bg(rgb(0xfb2c36).opacity(0.1))).child("Reset")
                     .on_click(cx.listener(move |this,_,w,cx|this.reset_conversation(&reset,w,cx))).into_any_element())))
             .into_any_element()
     }
-    fn heartbeat_intervals(&self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = mono.heartbeat_minutes > 0;
+    fn heartbeat_intervals(&self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = pulse.heartbeat_minutes > 0;
         div()
             .flex()
             .gap_1()
             .children(heartbeat::INTERVALS.iter().map(|&minutes| {
-                let selected = enabled && mono.heartbeat_minutes == minutes;
+                let selected = enabled && pulse.heartbeat_minutes == minutes;
                 let label = if minutes < 60 {
                     format!("{minutes}m")
                 } else {
@@ -2112,7 +2112,7 @@ impl Monos {
             }))
             .into_any_element()
     }
-    /// MonoMenu, beside the row's options button or at a right-click.
+    /// PulseMenu, beside the row's options button or at a right-click.
     pub(super) fn open_options(
         &mut self,
         id: &str,
@@ -2120,18 +2120,18 @@ impl Monos {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mono) = self.roster.get(id).cloned() else {
+        let Some(pulse) = self.roster.get(id).cloned() else {
             return;
         };
-        let editor = cx.new(|cx| LookEditor::new(mono, cx));
+        let editor = cx.new(|cx| LookEditor::new(pulse, cx));
         let focus = editor.read(cx).name.focus_handle(cx);
         let changed = cx.subscribe(&editor, |this, _, event: &LookChanged, cx| {
-            if let Some(mono) = this.roster.get_mut(&event.mono.id) {
-                mono.name = event.mono.name.clone();
-                mono.mascot = event.mono.mascot.clone();
-                mono.color = event.mono.color;
+            if let Some(pulse) = this.roster.get_mut(&event.pulse.id) {
+                pulse.name = event.pulse.name.clone();
+                pulse.mascot = event.pulse.mascot.clone();
+                pulse.color = event.pulse.color;
             }
-            this.configure_chat(&event.mono.id, cx);
+            this.configure_chat(&event.pulse.id, cx);
             this.save(cx);
         });
         let submitted = cx.subscribe(&editor, |this, _, _: &LookSubmitted, cx| {
@@ -2164,7 +2164,7 @@ impl Monos {
             if let MenuEvent::Picked(action, _) = event {
                 match action.as_ref() {
                     "background" => this.open_background(&target, w, cx),
-                    "delete" => this.delete_mono(&target, w, cx),
+                    "delete" => this.delete_pulse(&target, w, cx),
                     _ => {}
                 }
             }
@@ -2209,7 +2209,7 @@ impl Monos {
         };
         let view = chat.read(cx);
         let provider = Kind::from_id(&view.summary.provider);
-        let model = view.mono_model();
+        let model = view.pulse_model();
         let project = view.summary.cwd.clone();
         let account = view.settings.account.clone();
         let list = cx.new(|cx| ModelList::new_for(provider, model, &project, account, cx));
@@ -2217,7 +2217,7 @@ impl Monos {
         let picked = cx.subscribe(&list, |this, _, picked: &ModelPicked, cx| {
             if let Some(view) = this.chat()
                 && let Err(e) = view.update(cx, |v, cx| {
-                    v.mono_config(picked.0, picked.1.clone(), HashMap::new(), cx)
+                    v.pulse_config(picked.0, picked.1.clone(), HashMap::new(), cx)
                 })
             {
                 this.error = Some(e);
@@ -2248,8 +2248,8 @@ impl Monos {
         cx.notify();
     }
     /// What sessions it starts run on, as its settings show it.
-    fn subsession_choice(&self, mono: &PulseAgent, cx: &App) -> SubsessionChoice {
-        let set = mono.subsessions.clone().unwrap_or_default();
+    fn subsession_choice(&self, pulse: &PulseAgent, cx: &App) -> SubsessionChoice {
+        let set = pulse.subsessions.clone().unwrap_or_default();
         let chat = self.chat();
         let own = chat
             .as_ref()
@@ -2266,11 +2266,11 @@ impl Monos {
             })
             .unwrap_or_default();
         let models = pulsecode_core::catalog::cached_models_for(kind, &profile).unwrap_or_default();
-        // Inherited, its effort levels are those of the Mono's own model.
+        // Inherited, its effort levels are those of the Pulse's own model.
         let model = if set.harness.is_some() {
             set.model.clone()
         } else {
-            chat.as_ref().and_then(|v| v.read(cx).mono_model())
+            chat.as_ref().and_then(|v| v.read(cx).pulse_model())
         };
         let entry = model
             .as_deref()
@@ -2282,7 +2282,7 @@ impl Monos {
                 .flatten()
         });
         let model_label = match &set.harness {
-            None => format!("Same as {}", mono.label()),
+            None => format!("Same as {}", pulse.label()),
             Some(_) => entry
                 .map(|m| m.name.clone())
                 .or(set.model.clone())
@@ -2297,7 +2297,7 @@ impl Monos {
                 .find(|(value, _)| value == effort)
                 .map(|(_, name)| name.clone())
                 .unwrap_or_else(|| effort.clone()),
-            None if set.harness.is_none() => format!("Same as {}", mono.label()),
+            None if set.harness.is_none() => format!("Same as {}", pulse.label()),
             None => "Model default".into(),
         };
         SubsessionChoice {
@@ -2316,24 +2316,24 @@ impl Monos {
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = self.active.clone()
-            && let Some(mono) = self.roster.get_mut(&id)
+            && let Some(pulse) = self.roster.get_mut(&id)
         {
-            let mut next = mono.subsessions.clone().unwrap_or_default();
+            let mut next = pulse.subsessions.clone().unwrap_or_default();
             change(&mut next);
-            mono.subsessions = next.normalized();
+            pulse.subsessions = next.normalized();
             self.save(cx);
             self.changed(cx);
         }
     }
     fn open_subsession_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mono) = self.current().cloned() else {
+        let Some(pulse) = self.current().cloned() else {
             return;
         };
-        let inherited = mono
+        let inherited = pulse
             .subsessions
             .as_ref()
             .is_none_or(|s| s.harness.is_none());
-        let choice = self.subsession_choice(&mono, cx);
+        let choice = self.subsession_choice(&pulse, cx);
         let project = self
             .chat()
             .map(|v| v.read(cx).summary.cwd.clone())
@@ -2360,7 +2360,7 @@ impl Monos {
             cx.notify();
         });
         let items = vec![
-            MenuAction::new("subsessions:inherit", format!("Same as {}", mono.label()))
+            MenuAction::new("subsessions:inherit", format!("Same as {}", pulse.label()))
                 .checked(inherited)
                 .into(),
             MenuItem::Separator,
@@ -2393,17 +2393,17 @@ impl Monos {
         cx.notify();
     }
     fn open_subsession_effort_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mono) = self.current().cloned() else {
+        let Some(pulse) = self.current().cloned() else {
             return;
         };
-        let choice = self.subsession_choice(&mono, cx);
-        let effort = mono.subsessions.as_ref().and_then(|s| s.effort.clone());
-        let unset = if mono
+        let choice = self.subsession_choice(&pulse, cx);
+        let effort = pulse.subsessions.as_ref().and_then(|s| s.effort.clone());
+        let unset = if pulse
             .subsessions
             .as_ref()
             .is_none_or(|s| s.harness.is_none())
         {
-            format!("Same as {}", mono.label())
+            format!("Same as {}", pulse.label())
         } else {
             "Model default".into()
         };
@@ -2456,7 +2456,7 @@ impl Monos {
         let picked = cx.subscribe(&menu, |this, _, event: &MenuEvent, cx| {
             if let MenuEvent::Picked(id, _) = event
                 && let Some(chat) = this.chat()
-                && let Err(e) = chat.update(cx, |v, cx| v.mono_pick_model_option(id, cx))
+                && let Err(e) = chat.update(cx, |v, cx| v.pulse_pick_model_option(id, cx))
             {
                 this.error = Some(e);
             }
@@ -2475,7 +2475,7 @@ impl Monos {
     fn open_access_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options = self
             .chat()
-            .map(|chat| chat.read(cx).mono_access_options())
+            .map(|chat| chat.read(cx).pulse_access_options())
             .unwrap_or_default();
         let menu = cx.new(|cx| {
             Menu::new("Permissions", options, window, cx)
@@ -2487,7 +2487,7 @@ impl Monos {
                 && let Some(view) = this.chat()
             {
                 view.update(cx, |v, cx| {
-                    v.mono_access(
+                    v.pulse_access(
                         AccessMode::from_id(id.strip_prefix("access:").unwrap_or(id)),
                         cx,
                     )
@@ -2511,7 +2511,7 @@ impl Monos {
             .upgrade()
             .map(|owner| owner.read(cx).workspace.projects.clone())
             .unwrap_or_default();
-        let mono = id.to_string();
+        let pulse = id.to_string();
         let paths = projects.clone();
         let mut items: Vec<MenuItem> = projects
             .into_iter()
@@ -2525,13 +2525,13 @@ impl Monos {
             this.picker = None;
             if let MenuEvent::Picked(action, _) = event {
                 if action == "browse" {
-                    this.browse_project(&mono, cx);
+                    this.browse_project(&pulse, cx);
                 } else if let Some(path) = action
                     .strip_prefix("project:")
                     .and_then(|n| n.parse::<usize>().ok())
                     .and_then(|ix| paths.get(ix))
                 {
-                    this.add_project(&mono, path.clone(), cx);
+                    this.add_project(&pulse, path.clone(), cx);
                 }
             }
             cx.notify();
@@ -2573,17 +2573,17 @@ impl Monos {
         .detach();
     }
     fn open_background(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
-        let Some(mono) = self.roster.get(id).cloned() else {
+        let Some(pulse) = self.roster.get(id).cloned() else {
             return;
         };
         let view = cx.new(|cx| {
             BackgroundDialog::new(
                 format!("mono:{id}"),
                 ProjectAppearance {
-                    name: mono.label(),
-                    color: Some(mono.color),
-                    mascot: Some(mono.mascot),
-                    background: mono.background,
+                    name: pulse.label(),
+                    color: Some(pulse.color),
+                    mascot: Some(pulse.mascot),
+                    background: pulse.background,
                     ..Default::default()
                 },
                 cx,
@@ -2594,8 +2594,8 @@ impl Monos {
             &view,
             move |this, _, event: &BackgroundEvent, cx| match event {
                 BackgroundEvent::Changed(appearance) => {
-                    if let Some(mono) = this.roster.get_mut(&id) {
-                        mono.background = appearance.background.clone();
+                    if let Some(pulse) = this.roster.get_mut(&id) {
+                        pulse.background = appearance.background.clone();
                     }
                     this.save(cx);
                 }
@@ -2641,7 +2641,7 @@ impl Monos {
     }
 }
 
-/// The model and effort for sessions a Mono starts, as its settings show it.
+/// The model and effort for sessions a Pulse starts, as its settings show it.
 struct SubsessionChoice {
     /// Set only when a provider is picked; inherited shows no logo.
     provider: Option<Kind>,

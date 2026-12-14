@@ -2,7 +2,7 @@ use super::*;
 
 /// Forward request-level changes even when the attention boolean is unchanged.
 pub(crate) struct NotificationChanged;
-impl EventEmitter<NotificationChanged> for Monos {}
+impl EventEmitter<NotificationChanged> for Pulses {}
 
 /// Capture before dispatch starts another queued turn or a finished run is
 /// removed. Consumers need no live entity borrow to deliver this completion.
@@ -12,17 +12,17 @@ pub(crate) struct NotificationFinished {
     pub habit: bool,
     pub was_cancelled: bool,
 }
-impl EventEmitter<NotificationFinished> for Monos {}
+impl EventEmitter<NotificationFinished> for Pulses {}
 
-/// A Mono wrote to its chat on its own, as a habit's or heartbeat's report.
+/// A Pulse wrote to its chat on its own, as a habit's or heartbeat's report.
 /// Its main chat session and what it said, for paired phones.
 pub(crate) struct NotificationPosted {
     pub session: i64,
     pub body: String,
 }
-impl EventEmitter<NotificationPosted> for Monos {}
+impl EventEmitter<NotificationPosted> for Pulses {}
 
-impl Monos {
+impl Pulses {
     pub(crate) fn dismiss_error(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.failed_reports.clear();
@@ -38,8 +38,8 @@ impl Monos {
             .cloned()
             .collect()
     }
-    /// The Mono a session belongs to: its own chat or one of its habit runs.
-    pub(crate) fn notification_mono(&self, id: i64) -> Option<&PulseAgent> {
+    /// The Pulse a session belongs to: its own chat or one of its habit runs.
+    pub(crate) fn notification_pulse(&self, id: i64) -> Option<&PulseAgent> {
         self.roster
             .pulse_agents
             .iter()
@@ -58,8 +58,8 @@ impl Monos {
             .find(|view| view.read(cx).summary.id == id)
             .cloned()
     }
-    /// Main Mono chats stay in their workspace. A habit run has no dedicated
-    /// Mono-chat surface: return false so the host opens that exact session.
+    /// Main Pulse chats stay in their workspace. A habit run has no dedicated
+    /// Pulse-chat surface: return false so the host opens that exact session.
     pub(crate) fn open_notification_session(
         &mut self,
         id: i64,
@@ -69,12 +69,12 @@ impl Monos {
         if !self.prefs.monos {
             return false;
         }
-        let Some(mono) = self.roster.of_session(id).map(|mono| mono.id.clone()) else {
+        let Some(pulse) = self.roster.of_session(id).map(|pulse| pulse.id.clone()) else {
             return false;
         };
         self.settings = None;
         self.route = None;
-        self.open(&mono, window, cx);
+        self.open(&pulse, window, cx);
         true
     }
 }

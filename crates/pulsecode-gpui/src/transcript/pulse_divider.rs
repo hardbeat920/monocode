@@ -1,4 +1,4 @@
-//! Text replies in a combined Mono turn get a small, angular halftone break.
+//! Text replies in a combined Pulse turn get a small, angular halftone break.
 use super::*;
 use crate::visuals::dither::{CELL, Grid, inked};
 
@@ -18,7 +18,7 @@ pub(super) fn insert(rows: &mut Vec<UiRow>, messages: &[Message], from: usize) {
         {
             rows.push(UiRow {
                 key: (row.key.0, 8),
-                body: Body::MonoDivider,
+                body: Body::PulseDivider,
                 message: row.message,
                 first: false,
                 last: false,

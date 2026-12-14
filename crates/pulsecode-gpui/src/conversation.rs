@@ -12,8 +12,8 @@ mod follow_up;
 pub(crate) mod git_actions;
 mod history;
 mod mobile;
-mod mono;
 mod notifications;
+mod pulse;
 mod remote;
 pub(crate) mod remote_plans;
 mod response_menu;
@@ -45,8 +45,8 @@ use gpui::{
 pub(crate) use mobile::{
     Waiting as MobileWaiting, mobile_access_modes, usage_state as mobile_usage_state,
 };
-pub(crate) use mono::QueueChanged as MonoQueueChanged;
-pub(crate) use mono::Submitted as MonoSubmitted;
+pub(crate) use pulse::QueueChanged as PulseQueueChanged;
+pub(crate) use pulse::Submitted as PulseSubmitted;
 use pulsecode_core::{
     agent::{AccessMode, Approval, Control, Decision, Settings},
     catalog::{self, Model},
@@ -112,7 +112,7 @@ enum ComposerMenu {
     Access,
     Account,
     Workspace,
-    /// A Mono's model setting pill: 0 is effort, then each model control.
+    /// A Pulse's model setting pill: 0 is effort, then each model control.
     Setting(usize),
     /// The commit pill's chevron above the composer.
     GitActions,
@@ -185,9 +185,9 @@ pub(crate) struct Conversation {
     model: Option<String>,
     resolved_model: Option<String>,
     pub(crate) settings: Settings,
-    pub(crate) mono_turn: u64,
+    pub(crate) pulse_turn: u64,
     pub(crate) submission_generation: u64,
-    mono_ui: mono::ChatState,
+    pulse_ui: pulse::ChatState,
     project_appearance: pulsecode_core::project_appearance::ProjectAppearance,
     classic_layout: bool,
     catalog: Vec<Model>,
@@ -596,9 +596,9 @@ impl Conversation {
             btw_home: (AnchorSlot::default(), 1.),
             _btw_observer: None,
             store,
-            mono_turn: 0,
+            pulse_turn: 0,
             submission_generation: 0,
-            mono_ui: mono::ChatState::default(),
+            pulse_ui: pulse::ChatState::default(),
             transcript,
             review,
             _review_events: review_events,
@@ -733,14 +733,14 @@ impl Conversation {
         self.refresh_catalog(cx);
         let store = self.store.clone();
         let id = self.summary.id;
-        let mono = self.settings.pulse_agent.is_some();
+        let pulse = self.settings.pulse_agent.is_some();
         let work = cx.background_executor().spawn(async move {
             let settings = locked(&store).and_then(|s| s.agent_settings(id));
             (
                 locked(&store)
                     .and_then(|s| {
                         let history = s.load(id)?;
-                        let edits = if mono {
+                        let edits = if pulse {
                             Vec::new()
                         } else {
                             git_actions::restored_session_edits(&s, id, &history.rows)?
@@ -749,7 +749,7 @@ impl Conversation {
                     })
                     .map(|(history, edits)| {
                         (
-                            crate::transcript::PreparedHistory::new(history.rows, mono),
+                            crate::transcript::PreparedHistory::new(history.rows, pulse),
                             edits,
                         )
                     }),
@@ -805,11 +805,11 @@ impl Conversation {
                             .unwrap_or_default();
                     }
                     this.model = settings.model.clone();
-                    let mono = this.settings.pulse_agent.take();
+                    let pulse = this.settings.pulse_agent.take();
                     let environment = std::mem::take(&mut this.settings.environment);
                     this.settings = settings;
                     this.attach_account(cx);
-                    this.settings.pulse_agent = mono;
+                    this.settings.pulse_agent = pulse;
                     this.settings.environment = environment;
                 }
                 match result {
@@ -837,7 +837,7 @@ impl Conversation {
                     this.git = Some(git);
                 }
                 this.load_git(cx);
-                this.mono_flush_external(cx);
+                this.pulse_flush_external(cx);
                 cx.emit(SessionChanged);
                 cx.notify();
             });
@@ -910,7 +910,7 @@ impl Conversation {
                 .unwrap_or_default();
             let attachments = std::mem::take(&mut self.attachments);
             if !text.trim().is_empty() || !attachments.is_empty() {
-                cx.emit(mono::Submitted { text, attachments });
+                cx.emit(pulse::Submitted { text, attachments });
                 cx.notify();
             }
             return;
@@ -1261,7 +1261,7 @@ impl Conversation {
                         let needed_approval = this.needs_approval();
                         let incoming_notification_input = !stopping
                             && (!update.approvals.is_empty() || !update.questions.is_empty());
-                        let mono_queue_changed = this.settings.pulse_agent.is_some()
+                        let pulse_queue_changed = this.settings.pulse_agent.is_some()
                             && (update.turn_ready
                                 || update.delivered.is_some()
                                 || !update.follow_up_delivered.is_empty()
@@ -1350,21 +1350,21 @@ impl Conversation {
                         }
                         for id in update.follow_up_delivered {
                             if this.settings.pulse_agent.is_some() {
-                                this.mono_message_delivered(id, cx);
+                                this.pulse_message_delivered(id, cx);
                             } else {
                                 this.follow_up_delivered(&id, cx);
                             }
                         }
                         for (id, error) in update.follow_up_errors {
                             if this.settings.pulse_agent.is_some() {
-                                this.mono_message_failed(id, error);
+                                this.pulse_message_failed(id, error);
                             } else {
                                 this.fail_follow_up(&id, error, cx);
                             }
                         }
                         if let Some(id) = update.delivered {
                             if this.settings.pulse_agent.is_some() {
-                                this.mono_message_delivered(id, cx);
+                                this.pulse_message_delivered(id, cx);
                             } else {
                                 this.follow_up_delivered(&id, cx);
                             }
@@ -1524,10 +1524,10 @@ impl Conversation {
                             this.save_settings(cx);
                             this.refresh_git(cx);
                             this.run_history_actions(cx);
-                            this.mono_flush_external(cx);
+                            this.pulse_flush_external(cx);
                             cx.emit(SessionChanged);
                         } else if incoming_notification_input
-                            || mono_queue_changed
+                            || pulse_queue_changed
                             || needed_approval != this.needs_approval()
                         {
                             cx.emit(SessionChanged);
@@ -1556,8 +1556,8 @@ impl Conversation {
         self.review
             .update(cx, |review, cx| review.set_busy(true, cx));
         self.follow_ups.ready = false;
-        self.mono_turn = self
-            .mono_turn
+        self.pulse_turn = self
+            .pulse_turn
             .wrapping_add(1)
             .max(pulsecode_core::time::now_ms() & 0xffff_ffff);
         self.summary.updated_at = pulsecode_core::time::now_ms();
@@ -1587,13 +1587,13 @@ impl Conversation {
         if self.needs_history_restore() || self.stopping {
             self.defer_history_action(
                 move |this, cx| {
-                    // Mono callers may configure their live context immediately
+                    // Pulse callers may configure their live context immediately
                     // after installing a transfer. Keep that context at replay.
-                    let mono = this.settings.pulse_agent.take();
+                    let pulse = this.settings.pulse_agent.take();
                     let environment = std::mem::take(&mut this.settings.environment);
                     let mut settings = settings;
                     if settings.pulse_agent.is_none() {
-                        settings.pulse_agent = mono;
+                        settings.pulse_agent = pulse;
                     }
                     settings.environment.extend(environment);
                     match prompt {
@@ -1641,7 +1641,7 @@ impl Conversation {
             ResponseRequest::RemotePlan { id, text, build } => {
                 self.remote_plan_request(id, text, *build, cx)
             }
-            ResponseRequest::QuoteSelection { text } => self.mono_quote(text, window, cx),
+            ResponseRequest::QuoteSelection { text } => self.pulse_quote(text, window, cx),
             ResponseRequest::EditLastTurn { turn } => self.begin_edit_last_turn(*turn, window, cx),
             ResponseRequest::Draft { send } => self.draft_action(*send, cx),
             ResponseRequest::SaveNote {
@@ -2376,7 +2376,7 @@ impl Conversation {
             ComposerMenu::Workspace => &self.workspace_anchor,
             ComposerMenu::GitActions => &self.git_action_anchor,
             ComposerMenu::Setting(ix) => self
-                .mono_ui
+                .pulse_ui
                 .setting_anchors
                 .get(ix)
                 .unwrap_or(&self.model_anchor),
@@ -2393,10 +2393,10 @@ impl Conversation {
                 .try_global::<crate::settings::Preferences>()
                 .is_some_and(|p| p.model_controls == "beside")
         {
-            self.toggle_mono_models(window, cx);
+            self.toggle_pulse_models(window, cx);
             return;
         }
-        self.mono_ui.models = None;
+        self.pulse_ui.models = None;
         if self.menu.as_ref().is_some_and(|open| open.kind == kind) {
             self.close_menu(window, cx);
             return;
@@ -2618,7 +2618,7 @@ impl Conversation {
                     .try_global::<crate::settings::Preferences>()
                     .is_none_or(|p| p.model_controls != "beside")
                 {
-                    self.mono_model_options()
+                    self.pulse_model_options()
                 } else {
                     Vec::new()
                 };
@@ -2649,17 +2649,17 @@ impl Conversation {
                 MenuStyle::Recent,
             ),
             ComposerMenu::Access => {
-                let items = self.mono_access_options();
+                let items = self.pulse_access_options();
                 ("Access", items, 288., MenuStyle::Access)
             }
-            ComposerMenu::Setting(ix) => self.mono_setting_menu(ix),
+            ComposerMenu::Setting(ix) => self.pulse_setting_menu(ix),
         }
     }
     /// The model trigger: the composer's model menu.
     #[cfg(test)]
     pub(crate) fn toggle_model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.pulse_agent.is_some() {
-            self.toggle_mono_models(window, cx);
+            self.toggle_pulse_models(window, cx);
             return;
         }
         self.toggle_menu(ComposerMenu::Model, window, cx);
@@ -2667,7 +2667,7 @@ impl Conversation {
     /// `App: Switch Model` (Cmd+.): toggles the recent models, as ModelPicker's
     /// hotkey does.
     pub(crate) fn toggle_recent_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mono_ui.models = None;
+        self.pulse_ui.models = None;
         self.toggle_menu(ComposerMenu::Recent, window, cx);
     }
     /// Right-clicking the model trigger opens the recent models over any menu.
@@ -2766,7 +2766,7 @@ impl Conversation {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<Entity<crate::composer_runner::Runner>> {
-        // A Mono already signs its turns with its own mascot.
+        // A Pulse already signs its turns with its own mascot.
         if self.settings.pulse_agent.is_some()
             || cx
                 .try_global::<crate::settings::Preferences>()
@@ -2990,7 +2990,7 @@ impl Conversation {
                                                     .unwrap_or_default()
                                             ))
                                             .child(self.model_anchor.probe())
-                                            .aria_expanded(self.menu_is(ComposerMenu::Model) || self.menu_is(ComposerMenu::Recent) || self.mono_ui.models.is_some())
+                                            .aria_expanded(self.menu_is(ComposerMenu::Model) || self.menu_is(ComposerMenu::Recent) || self.pulse_ui.models.is_some())
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.toggle_menu(ComposerMenu::Model, window, cx)
                                             }))
@@ -3825,7 +3825,7 @@ impl Render for Conversation {
             ));
         }
         if self.settings.pulse_agent.is_some() {
-            return self.render_mono(window, cx);
+            return self.render_pulse(window, cx);
         }
         if !self.summary.has_messages {
             return self.empty(window, cx);
@@ -4160,7 +4160,7 @@ mod menu_tests {
         window
             .update(visual, |view, _, _| {
                 assert!(
-                    view.mono_ui.setting_anchors[0].get().is_some(),
+                    view.pulse_ui.setting_anchors[0].get().is_some(),
                     "beside mode paints its effort control"
                 );
             })

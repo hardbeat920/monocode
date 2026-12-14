@@ -1,4 +1,4 @@
-//! Capability-checked app actions used by Mono provider subprocesses.
+//! Capability-checked app actions used by Pulse provider subprocesses.
 use super::*;
 use pulsecode_core::pulse_agent::{Document, Launch, bridge::Call, files, memory};
 use pulsecode_core::{app_access as app, session_groups::Groups, time::now_ms};
@@ -35,25 +35,25 @@ fn flag(v: &Value, key: &str, default: bool) -> bool {
 fn fingerprint(call: &Call) -> String {
     files::content_hash(&format!("{}:{}", call.action, call.input))
 }
-impl Monos {
+impl Pulses {
     fn app_caller(&self, call: &Call) -> Result<PulseAgent, String> {
-        let mono = self
+        let pulse = self
             .roster
             .of_session(call.session)
             .or_else(|| {
                 self.running
                     .get(&call.session)
-                    .and_then(|r| self.roster.get(&r.mono))
+                    .and_then(|r| self.roster.get(&r.pulse))
             })
             .cloned()
-            .ok_or("This Mono no longer owns an active app capability")?;
+            .ok_or("This Pulse no longer owns an active app capability")?;
         if call.action.starts_with("habits.")
             && call.action != "habits.list"
             && self.running.contains_key(&call.session)
         {
             return Err("A habit run cannot schedule more runs".into());
         }
-        Ok(mono)
+        Ok(pulse)
     }
     fn finish_call(&mut self, call: Call, result: Result<Value, String>, cx: &mut Context<Self>) {
         let key = (call.session, call.request_id.clone());
@@ -91,7 +91,7 @@ impl Monos {
     fn call_work(
         &mut self,
         call: Call,
-        mono_id: String,
+        pulse_id: String,
         work: impl FnOnce(Database) -> Result<(Value, Effect), String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -104,12 +104,12 @@ impl Monos {
                     match effect {
                         Effect::None => (),
                         Effect::Card(value) => {
-                            this.hold_card(call.session, &mono_id, value);
+                            this.hold_card(call.session, &pulse_id, value);
                             this.save(cx);
                         }
                         Effect::Groups(project, groups) => {
                             let _ = this.owner.update(cx, |owner, cx| {
-                                owner.mono_apply_groups(project, groups, cx)
+                                owner.pulse_apply_groups(project, groups, cx)
                             });
                         }
                         Effect::Start(summary, settings, _prompt, draft, placement) => {
@@ -120,10 +120,10 @@ impl Monos {
                                 .values()
                                 .chain(this.running.values().map(|r| &r.view))
                                 .find(|v| v.read(cx).summary.id == caller)
-                                .map(|v| v.read(cx).mono_turn)
+                                .map(|v| v.read(cx).pulse_turn)
                                 .unwrap_or(0);
-                            if let Some(mono) = this.roster.get_mut(&mono_id) {
-                                mono.launches.push(Launch {
+                            if let Some(pulse) = this.roster.get_mut(&pulse_id) {
+                                pulse.launches.push(Launch {
                                     session_id: id,
                                     cwd: summary.cwd.clone(),
                                     title: summary.title.clone(),
@@ -140,11 +140,11 @@ impl Monos {
                                 });
                             }
                             let _ = this.owner.update(cx, |owner, cx| {
-                                owner.mono_install_app(summary, *settings, draft, cx)
+                                owner.pulse_install_app(summary, *settings, draft, cx)
                             });
                             this.save(cx);
-                            this.group_launch(&mono_id, id, cx);
-                            // Like Tauri, Mono launches stay in the background
+                            this.group_launch(&pulse_id, id, cx);
+                            // Like Tauri, Pulse launches stay in the background
                             // even if the agent asks to reveal a tab. Only an
                             // explicit split places a new session in the workspace.
                             if placement.is_some() {
@@ -154,7 +154,7 @@ impl Monos {
                             }
                         }
                     }
-                    this.reload_files(&mono_id, cx);
+                    this.reload_files(&pulse_id, cx);
                     this.refresh_cards(cx);
                     this.changed(cx);
                     value
@@ -207,8 +207,8 @@ impl Monos {
             let stored = lookup.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // Capabilities may have been revoked while storage was busy.
-                let mono = match this.app_caller(&call) {
-                    Ok(mono) => mono,
+                let pulse = match this.app_caller(&call) {
+                    Ok(pulse) => pulse,
                     Err(error) => {
                         this.app_pending.remove(&key);
                         let _ = call.reply.send(Err(error));
@@ -217,7 +217,7 @@ impl Monos {
                 };
                 match stored {
                     Ok(None) => {
-                        this.app_call_ready(call, mono, window, cx);
+                        this.app_call_ready(call, pulse, window, cx);
                     }
                     Ok(Some((hash, result))) => {
                         this.app_pending.remove(&key);
@@ -243,7 +243,7 @@ impl Monos {
     fn app_call_ready(
         &mut self,
         call: Call,
-        mono: PulseAgent,
+        pulse: PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -256,17 +256,17 @@ impl Monos {
         // A session it starts without naming a model takes the one set for
         // its sessions, if any; the receipt still keys on what it sent.
         if action == "sessions.start"
-            && let Some(subsessions) = &mono.subsessions
+            && let Some(subsessions) = &pulse.subsessions
         {
             subsessions.fill(&mut input);
         }
         let root = self.root.clone();
-        let target = mono.id.clone();
+        let target = pulse.id.clone();
         let project = if action.starts_with("sessions.")
             || action.starts_with("folders.")
             || action.starts_with("worktrees.")
         {
-            match mono.project(input.get("project").and_then(Value::as_str)) {
+            match pulse.project(input.get("project").and_then(Value::as_str)) {
                 Ok(p) => p,
                 Err(e) => {
                     self.finish_call(call, Err(e), cx);
@@ -279,7 +279,7 @@ impl Monos {
         let hidden = self.roster.hidden_sessions.clone();
         let source = self
             .chats
-            .get(&mono.id)
+            .get(&pulse.id)
             .or_else(|| self.running.get(&call.session).map(|r| &r.view))
             .cloned();
         let result = match action.as_str() {
@@ -397,7 +397,7 @@ impl Monos {
                 let views = self
                     .owner
                     .upgrade()
-                    .map(|owner| owner.read(cx).mono_session_views(cx))
+                    .map(|owner| owner.read(cx).pulse_session_views(cx))
                     .unwrap_or_default();
                 self.call_work(call,target,move|store|{
                     let db=locked(&store)?;let all=db.sessions()?;
@@ -427,7 +427,7 @@ impl Monos {
                     .owner
                     .upgrade()
                     .and_then(|owner| {
-                        owner.update(cx, |owner, cx| owner.mono_ensure_session(session, cx))
+                        owner.update(cx, |owner, cx| owner.pulse_ensure_session(session, cx))
                     })
                     .filter(|v| {
                         pulsecode_core::files::path_key(&v.read(cx).summary.cwd)
@@ -443,7 +443,7 @@ impl Monos {
                 };
                 if action == "sessions.send" || action == "sessions.draft" {
                     if view.read(cx).busy
-                        || view.read(cx).mono_external_pending()
+                        || view.read(cx).pulse_external_pending()
                         || !view.read(cx).input.read(cx).content.trim().is_empty()
                     {
                         self.finish_call(
@@ -456,15 +456,15 @@ impl Monos {
                     match text(&input, "prompt", 65536) {
                         Ok(prompt) => {
                             let sent = view.update(cx, |v, cx| {
-                                v.mono_external_send(prompt, action == "sessions.draft", cx)
+                                v.pulse_external_send(prompt, action == "sessions.draft", cx)
                             });
                             if let Err(e) = sent {
                                 self.finish_call(call, Err(e), cx);
                                 return;
                             }
                             if flag(&input, "notifyOnComplete", false) {
-                                if let Some(m) = self.roster.get_mut(&mono.id) {
-                                    let origin = source.map(|v| v.read(cx).mono_turn).unwrap_or(0);
+                                if let Some(m) = self.roster.get_mut(&pulse.id) {
+                                    let origin = source.map(|v| v.read(cx).pulse_turn).unwrap_or(0);
                                     if let Some(launch) =
                                         m.launches.iter_mut().find(|l| l.session_id == session)
                                     {
@@ -479,7 +479,7 @@ impl Monos {
                                             cwd: summary.cwd.clone(),
                                             title: summary.title.clone(),
                                             harness: summary.provider.clone(),
-                                            model: view.read(cx).mono_model(),
+                                            model: view.read(cx).pulse_model(),
                                             origin_turn: ((call.session as u64) << 32) | origin,
                                             notify_on_complete: true,
                                             completed: false,
@@ -512,7 +512,7 @@ impl Monos {
                         app.defer(move |cx| {
                             let _ = handle.update(cx, |_, window, cx| {
                                 let _ = owner.update(cx, |owner, cx| {
-                                    owner.mono_remove(session, delete, window, cx)
+                                    owner.pulse_remove(session, delete, window, cx)
                                 });
                             });
                         });
@@ -523,7 +523,7 @@ impl Monos {
             "folders.list" => Ok(json!(
                 self.owner
                     .upgrade()
-                    .map(|o| o.read(cx).mono_groups(&project))
+                    .map(|o| o.read(cx).pulse_groups(&project))
                     .unwrap_or_default()
                     .folders
             )),
@@ -538,7 +538,7 @@ impl Monos {
                 let allowed = self
                     .owner
                     .upgrade()
-                    .and_then(|o| o.update(cx, |owner, cx| owner.mono_ensure_session(session, cx)))
+                    .and_then(|o| o.update(cx, |owner, cx| owner.pulse_ensure_session(session, cx)))
                     .is_some_and(|v| v.read(cx).summary.cwd == project);
                 if !allowed {
                     self.finish_call(call, Err("Session is outside this project".into()), cx);
@@ -547,7 +547,7 @@ impl Monos {
                 let mut groups = self
                     .owner
                     .upgrade()
-                    .map(|o| o.read(cx).mono_groups(&project))
+                    .map(|o| o.read(cx).pulse_groups(&project))
                     .unwrap_or_default();
                 if let Some(name) = input.get("newFolderName").and_then(Value::as_str) {
                     if let Some(folder) = groups.create_folder(&[session], pulse_agent::new_id()) {
@@ -574,7 +574,8 @@ impl Monos {
                 return;
             }
             "artifacts.list" => Ok(json!(
-                mono.documents
+                pulse
+                    .documents
                     .iter()
                     .filter(|d| input
                         .get("kind")
@@ -593,7 +594,7 @@ impl Monos {
             "artifacts.read" => input
                 .get("id")
                 .and_then(Value::as_str)
-                .and_then(|id| mono.documents.iter().find(|d| d.id == id))
+                .and_then(|id| pulse.documents.iter().find(|d| d.id == id))
                 .map(|d| json!(d))
                 .ok_or("Document not found".into()),
             "chat.card" => {
@@ -611,9 +612,9 @@ impl Monos {
                         .owner
                         .upgrade()
                         .and_then(|o| {
-                            o.update(cx, |owner, cx| owner.mono_ensure_session(session, cx))
+                            o.update(cx, |owner, cx| owner.pulse_ensure_session(session, cx))
                         })
-                        .filter(|v| mono.works_on(&v.read(cx).summary.cwd));
+                        .filter(|v| pulse.works_on(&v.read(cx).summary.cwd));
                     let Some(view) = view else {
                         self.finish_call(
                             call,
@@ -631,7 +632,7 @@ impl Monos {
                 }
                 if card["type"] == "pr" {
                     let cwd =
-                        mono.projects.first().cloned().unwrap_or_else(|| {
+                        pulse.projects.first().cloned().unwrap_or_else(|| {
                             std::env::var("HOME").unwrap_or_else(|_| ".".into())
                         });
                     self.call_work(
@@ -654,7 +655,7 @@ impl Monos {
                     );
                     return;
                 }
-                self.hold_card(call.session, &mono.id, card.clone());
+                self.hold_card(call.session, &pulse.id, card.clone());
                 self.save(cx);
                 Ok(card)
             }
@@ -691,7 +692,7 @@ impl Monos {
                                     .take(4000)
                                     .collect(),
                                 body,
-                                created_at: mono
+                                created_at: pulse
                                     .documents
                                     .iter()
                                     .find(|d| d.id == id)
@@ -699,7 +700,7 @@ impl Monos {
                                     .unwrap_or(now),
                                 updated_at: now,
                             };
-                            if let Some(m) = self.roster.get_mut(&mono.id) {
+                            if let Some(m) = self.roster.get_mut(&pulse.id) {
                                 if let Some(old) = m.documents.iter_mut().find(|d| d.id == id) {
                                     *old = document.clone();
                                 } else {
@@ -708,7 +709,7 @@ impl Monos {
                             }
                             self.documents.remove(&id);
                             self.html_documents.remove(&id);
-                            self.hold_card(call.session,&mono.id,json!({"id":pulse_agent::new_id(),"type":"document","documentId":id,"title":document.title,"summary":document.summary}));
+                            self.hold_card(call.session,&pulse.id,json!({"id":pulse_agent::new_id(),"type":"document","documentId":id,"title":document.title,"summary":document.summary}));
                             self.save(cx);
                             Ok(json!(document))
                         }
@@ -721,7 +722,7 @@ impl Monos {
             | "notes.write" | "worktrees.list" | "worktrees.create" => {
                 let caller = call.session;
                 let request = call.request_id.clone();
-                let projects = mono.projects.clone();
+                let projects = pulse.projects.clone();
                 self.call_work(call,target.clone(),move|store|{
                     let value=match action.as_str(){
                         "soul.read"=>json!(files::read(&root,&target,None,"SOUL.md")?),
@@ -748,7 +749,7 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
         self.finish_call(call, result, cx);
     }
     pub(super) fn group_launch(&mut self, id: &str, session: i64, cx: &mut Context<Self>) {
-        let Some(mono) = self
+        let Some(pulse) = self
             .roster
             .get(id)
             .filter(|m| m.show_started_sessions_in_sidebar && m.use_sidebar_folders)
@@ -756,32 +757,32 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
         else {
             return;
         };
-        let Some(launch) = mono.launches.iter().find(|l| l.session_id == session) else {
+        let Some(launch) = pulse.launches.iter().find(|l| l.session_id == session) else {
             return;
         };
         let project = launch.cwd.clone();
         let mut groups = self
             .owner
             .upgrade()
-            .map(|o| o.read(cx).mono_groups(&project))
+            .map(|o| o.read(cx).pulse_groups(&project))
             .unwrap_or_default();
         let folder = groups
             .folders
             .iter()
-            .find(|f| f.name == mono.label())
+            .find(|f| f.name == pulse.label())
             .map(|f| f.id.clone())
             .or_else(|| groups.create_folder(&[session], pulse_agent::new_id()));
         if let Some(folder) = folder {
-            groups.rename_folder(&folder, &mono.label());
+            groups.rename_folder(&folder, &pulse.label());
             let color = pulse_agent::COLORS_PULSE_AGENT
                 .iter()
-                .position(|c| *c == mono.color)
+                .position(|c| *c == pulse.color)
                 .map(|n| if n == 8 { 6 } else { n + 1 });
             groups.set_color(&folder, color);
             groups.add_to_folder(&folder, session);
         }
         let _ = self.owner.update(cx, |o, cx| {
-            o.mono_apply_groups(project.clone(), groups.clone(), cx)
+            o.pulse_apply_groups(project.clone(), groups.clone(), cx)
         });
         let store = self.store.clone();
         cx.background_executor()
@@ -794,11 +795,11 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
         let views = self
             .owner
             .upgrade()
-            .map(|o| o.read(cx).mono_session_views(cx))
+            .map(|o| o.read(cx).pulse_session_views(cx))
             .unwrap_or_default();
         let mut ready = Vec::new();
-        for mono in &self.roster.pulse_agents {
-            let groups: HashSet<_> = mono
+        for pulse in &self.roster.pulse_agents {
+            let groups: HashSet<_> = pulse
                 .launches
                 .iter()
                 .filter(|l| l.notify_on_complete && !l.completed && !l.dismissed)
@@ -814,7 +815,7 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
                 {
                     continue;
                 }
-                let children: Vec<_> = mono
+                let children: Vec<_> = pulse
                     .launches
                     .iter()
                     .filter(|l| {
@@ -831,15 +832,15 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
                             .find(|v| v.id == l.session_id)
                             .is_none_or(|v| !v.busy && v.has_messages)
                     })
-                    && !self.completion_work.contains(&(mono.id.clone(), group))
+                    && !self.completion_work.contains(&(pulse.id.clone(), group))
                 {
                     ready.push((
-                        mono.id.clone(),
+                        pulse.id.clone(),
                         group,
                         children
                             .iter()
                             .map(|l| {
-                                let project = mono.session_project(&l.cwd);
+                                let project = pulse.session_project(&l.cwd);
                                 // Any turn started or settled since bumps updated_at.
                                 let generation = views
                                     .iter()
@@ -893,9 +894,9 @@ if let Some(enabled)=input.get("enabled").and_then(Value::as_bool){h.enabled=ena
                     // The report describes the turns seen at the readiness check. If one
                     // is running, or a newer turn ran meanwhile, drop it: the next
                     // check rebuilds it from that turn once it settles.
-                    let views=this.owner.upgrade().map(|o|o.read(cx).mono_session_views(cx)).unwrap_or_default();
+                    let views=this.owner.upgrade().map(|o|o.read(cx).pulse_session_views(cx)).unwrap_or_default();
                     if generations.iter().any(|(s,seen)|views.iter().find(|v|v.id==*s).is_some_and(|v|v.busy||Some(v.updated_at)!=*seen)){return;}
-                    if let Some(mono)=this.roster.get_mut(&id){for launch in &mut mono.launches{if launch.origin_turn==group{launch.completed=true;}}}
+                    if let Some(pulse)=this.roster.get_mut(&id){for launch in &mut pulse.launches{if launch.origin_turn==group{launch.completed=true;}}}
                     let message=format!("[Delegated work completed]\nAll sessions in this group have stopped. Inspect their results and give an integrated update.\n\n{report}");
                     let source=(group>>32) as i64;
                     if let Some(run)=this.running.get_mut(&source){run.mailbox.push(message);this.save(cx);this.habit_changed(source,cx);}else{this.enqueue(&id,message,Vec::new(),true,cx);this.ensure_chat(&id,cx);}

@@ -79,17 +79,17 @@ pub(super) struct Frame {
     pub animating: bool,
 }
 pub(super) struct PanelStack {
-    mono: Option<String>,
+    pulse: Option<String>,
     route: Option<Route>,
     base: Motion,
     layers: Vec<Layer>,
-    /// Whether the next Mono's remembered page appears in place.
+    /// Whether the next Pulse's remembered page appears in place.
     restoring: bool,
 }
 impl Default for PanelStack {
     fn default() -> Self {
         Self {
-            mono: None,
+            pulse: None,
             route: None,
             base: Motion::still(Pose::SHOWN),
             layers: Vec::new(),
@@ -98,20 +98,20 @@ impl Default for PanelStack {
     }
 }
 impl PanelStack {
-    /// An empty stack whose first Mono shows its page without sliding.
+    /// An empty stack whose first Pulse shows its page without sliding.
     pub fn restoring() -> Self {
         Self {
             restoring: true,
             ..Self::default()
         }
     }
-    pub fn sync(&mut self, mono: &str, route: Option<Route>, now: Instant, reduced: bool) -> bool {
-        let switched = self.mono.as_deref() != Some(mono);
+    pub fn sync(&mut self, pulse: &str, route: Option<Route>, now: Instant, reduced: bool) -> bool {
+        let switched = self.pulse.as_deref() != Some(pulse);
         let changed = switched || self.route != route;
         let still = reduced || (switched && self.restoring);
         if switched {
             *self = Self {
-                mono: Some(mono.into()),
+                pulse: Some(pulse.into()),
                 ..Self::default()
             };
         }
@@ -120,7 +120,7 @@ impl PanelStack {
         } else {
             Pose::SHOWN
         };
-        // A Mono opened again shows its remembered page in place, not sliding in.
+        // A Pulse opened again shows its remembered page in place, not sliding in.
         if still {
             self.base = Motion::still(base);
             self.layers = route
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_and_switching_monos_discard_old_pages() {
+    fn reduced_motion_and_switching_pulses_discard_old_pages() {
         let mut stack = PanelStack::default();
         let now = Instant::now();
         stack.sync("a", Some(Route::Session(1)), now, false);
@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn a_restored_mono_shows_its_page_in_place_then_slides_again() {
+    fn a_restored_pulse_shows_its_page_in_place_then_slides_again() {
         let mut stack = PanelStack::restoring();
         let now = Instant::now();
         stack.sync("a", Some(Route::Session(1)), now, false);

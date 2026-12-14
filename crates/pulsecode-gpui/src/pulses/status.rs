@@ -13,12 +13,12 @@ struct Action {
 }
 define_class!(
     #[unsafe(super(NSMenuItem))]
-    #[name="MonocodeMonoMenuItem"]
+    #[name="MonocodePulseMenuItem"]
     #[thread_kind=MainThreadOnly]
     #[ivars=Action]
     struct Item;
     impl Item{
-        #[unsafe(method(runMonoAction:))]
+        #[unsafe(method(runPulseAction:))]
         fn run(&self,_:Option<&AnyObject>){(self.ivars().run)(&self.ivars().key);}
     }
 );
@@ -31,7 +31,7 @@ impl Item {
     ) -> Retained<Self> {
         let this = mtm.alloc().set_ivars(Action { key, run });
         let item: Retained<Self> = unsafe {
-            msg_send![super(this),initWithTitle:&*NSString::from_str(title),action:Some(sel!(runMonoAction:)),keyEquivalent:&*NSString::from_str("")]
+            msg_send![super(this),initWithTitle:&*NSString::from_str(title),action:Some(sel!(runPulseAction:)),keyEquivalent:&*NSString::from_str("")]
         };
         // The status menu retains each item for as long as it can be invoked.
         unsafe {
@@ -57,7 +57,7 @@ impl Status {
                 image.setTemplate(true);
                 button.setImage(Some(&image));
             } else {
-                button.setTitle(&NSString::from_str("Mono"));
+                button.setTitle(&NSString::from_str("Pulse"));
             }
             button.setToolTip(Some(&NSString::from_str("PulseCode Native")));
         }
@@ -66,7 +66,7 @@ impl Status {
             signature: String::new(),
         })
     }
-    pub(super) fn update(&mut self, monos: &[(String, String)], run: Rc<dyn Fn(&str)>) {
+    pub(super) fn update(&mut self, pulses: &[(String, String)], run: Rc<dyn Fn(&str)>) {
         let signature = format!("{monos:?}");
         if self.signature == signature {
             return;
@@ -77,13 +77,13 @@ impl Status {
         };
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
-        if monos.is_empty() {
+        if pulses.is_empty() {
             let title = NSMenuItem::new(mtm);
-            title.setTitle(&NSString::from_str("No monos yet"));
+            title.setTitle(&NSString::from_str("No pulses yet"));
             title.setEnabled(false);
             menu.addItem(&title);
         }
-        for (id, name) in monos {
+        for (id, name) in pulses {
             let item = Item::new(mtm, name, id.clone(), run.clone());
             menu.addItem(&item);
         }

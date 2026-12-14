@@ -5,7 +5,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 impl SettingsView {
-    pub(super) fn monos_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn pulses_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.prefs.clone();
         let mut rows=vec![
             self.row(Some("monos-enabled"),true,"Show pulses",Some("Agents of your own on the project rail. Each works on the projects you give it, remembers what matters and picks up habits it runs on its own. Turn this off to hide them.".into()),vec![self.toggle("monos-enabled","Show pulses",p.monos,false,cx,|this,on,cx|this.update(cx,|p|p.monos=on))]),
@@ -14,11 +14,11 @@ impl SettingsView {
             rows.push(self.row(Some("mono-menu-bar-icon"),false,"Menu bar icon",Some("Chat with a Pulse or open the quick composer from the macOS menu bar. Turn this off to hide the icon.".into()),vec![self.toggle("mono-menu-bar-icon","Menu bar icon",p.mono_menu_bar_icon,false,cx,|this,on,cx|this.update(cx,|p|p.mono_menu_bar_icon=on))]));
         }
         let mut roster = Vec::new();
-        for (ix, mono) in self.ctx.monos.clone().into_iter().enumerate() {
-            let show_id = mono.id.clone();
-            let show = mono.show;
-            let folders = mono.folders;
-            let description = match mono.projects.split_last() {
+        for (ix, pulse) in self.ctx.pulses.clone().into_iter().enumerate() {
+            let show_id = pulse.id.clone();
+            let show = pulse.show;
+            let folders = pulse.folders;
+            let description = match pulse.projects.split_last() {
                 None => "No projects yet".to_owned(),
                 Some((last, [])) => format!("Works on {last}"),
                 Some((last, others)) => format!("Works on {} and {last}", others.join(", ")),
@@ -33,9 +33,9 @@ impl SettingsView {
                         .debug_selector(|| "settings-mono-mascot".into())
                         .size(px(16.))
                         .flex_shrink_0()
-                        .child(crate::monos::avatar::avatar(
-                            &mono.mascot,
-                            mono.color,
+                        .child(crate::pulses::avatar::avatar(
+                            &pulse.mascot,
+                            pulse.color,
                             "idle",
                             16.,
                             true,
@@ -46,9 +46,9 @@ impl SettingsView {
                         .debug_selector(|| "settings-mono-name".into())
                         .min_w_0()
                         .truncate()
-                        .child(mono.name.clone()),
+                        .child(pulse.name.clone()),
                 );
-            let reset = mono.clone();
+            let reset = pulse.clone();
             let controls = vec![
                 div()
                     .text_size(px(12.))
@@ -61,18 +61,18 @@ impl SettingsView {
                     .flex_shrink_0()
                     .child(self.toggle(
                         "mono-sidebar-show",
-                        format!("Show sessions started by {} in sidebar", mono.name),
+                        format!("Show sessions started by {} in sidebar", pulse.name),
                         show,
                         false,
                         cx,
                         move |_, on, cx| {
-                            cx.emit(SettingsEvent::MonoSidebar(show_id.clone(), on, folders))
+                            cx.emit(SettingsEvent::PulseSidebar(show_id.clone(), on, folders))
                         },
                     ))
                     .into_any_element(),
                 icon_action(
                     "reset-mono",
-                    format!("Reset {} to defaults", mono.name),
+                    format!("Reset {} to defaults", pulse.name),
                     "rotate-ccw",
                     28.,
                     14.,
@@ -81,13 +81,13 @@ impl SettingsView {
                 )
                 .debug_selector(|| "settings-mono-reset".into())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_management(Target::ResetMono(reset.clone()), window, cx)
+                    this.open_management(Target::ResetPulse(reset.clone()), window, cx)
                 }))
                 .into_any_element(),
             ];
             roster.push(
                 div()
-                    .id(SharedString::from(format!("settings-mono-{}", mono.id)))
+                    .id(SharedString::from(format!("settings-mono-{}", pulse.id)))
                     .child(self.row(None, ix == 0, label, Some(description.into()), controls))
                     .into_any_element(),
             );

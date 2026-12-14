@@ -8,16 +8,16 @@ enum Claimed {
     Habit(Box<Habit>),
     Heartbeat(String),
 }
-/// What a worker needs to decide whether a Mono's heartbeat is due.
+/// What a worker needs to decide whether a Pulse's heartbeat is due.
 struct HeartbeatCandidate {
-    mono: PulseAgent,
-    /// The Mono's own chat, habit runs and other app-hidden sessions.
+    pulse: PulseAgent,
+    /// The Pulse's own chat, habit runs and other app-hidden sessions.
     skip: HashSet<i64>,
 }
-/// The user's inbox across the Mono's projects. Fetched without holding the
+/// The user's inbox across the Pulse's projects. Fetched without holding the
 /// database: providers are network calls.
-fn fetch_inbox(store: &Database, mono: &PulseAgent) -> Vec<pulsecode_core::inbox::Item> {
-    let Some(cwd) = mono.projects.first() else {
+fn fetch_inbox(store: &Database, pulse: &PulseAgent) -> Vec<pulsecode_core::inbox::Item> {
+    let Some(cwd) = pulse.projects.first() else {
         return Vec::new();
     };
     let Some((data_dir, state)) = locked(store).ok().and_then(|db| {
@@ -32,11 +32,11 @@ fn fetch_inbox(store: &Database, mono: &PulseAgent) -> Vec<pulsecode_core::inbox
         data_dir,
         cwd: cwd.into(),
     };
-    let projects: Vec<std::path::PathBuf> = mono.projects.iter().map(Into::into).collect();
+    let projects: Vec<std::path::PathBuf> = pulse.projects.iter().map(Into::into).collect();
     service.list(&projects, &state).items
 }
 /// Runs on a worker. Advances the cursor whenever a heartbeat is due, even when
-/// nothing changed, so a quiet Mono costs no model call.
+/// nothing changed, so a quiet Pulse costs no model call.
 fn prepare_heartbeat(
     store: &Database,
     root: &std::path::Path,
@@ -44,22 +44,22 @@ fn prepare_heartbeat(
     now: u64,
     inbox: fn(&Database, &PulseAgent) -> Vec<pulsecode_core::inbox::Item>,
 ) -> Result<Option<String>, String> {
-    let mono = &beat.mono;
-    let state = heartbeat::load(root, &mono.id)?;
+    let pulse = &beat.pulse;
+    let state = heartbeat::load(root, &pulse.id)?;
     if state.last_run_at == 0 {
         // Enabling heartbeats or a first launch is not inactivity.
-        heartbeat::update(root, &mono.id, |s| s.last_run_at = now)?;
+        heartbeat::update(root, &pulse.id, |s| s.last_run_at = now)?;
         return Ok(None);
     }
     let (rows, sessions, notes) = {
         let db = locked(store)?;
-        let chat = mono
+        let chat = pulse
             .session_id
             .map(|id| db.pulse_agent_session(id))
             .transpose()?
             .flatten();
         let activity = chat.as_ref().map_or(0, |s| s.updated_at);
-        if !heartbeat::due(mono.heartbeat_minutes, &state, activity, now) {
+        if !heartbeat::due(pulse.heartbeat_minutes, &state, activity, now) {
             return Ok(None);
         }
         let rows = chat
@@ -68,14 +68,14 @@ fn prepare_heartbeat(
             .map(|t| t.rows)
             .unwrap_or_default();
         if activity > state.last_run_at {
-            heartbeat::update(root, &mono.id, |s| s.quiet_streak = 0)?;
+            heartbeat::update(root, &pulse.id, |s| s.quiet_streak = 0)?;
         }
         let all = db.sessions()?;
         let since = state.last_run_at;
         let mut sessions = Vec::new();
         for s in heartbeat::idle_sessions(
             &all,
-            &mono.projects,
+            &pulse.projects,
             |id| beat.skip.contains(&id),
             since,
             now,
@@ -92,13 +92,13 @@ fn prepare_heartbeat(
                 agent,
             });
         }
-        let notes = heartbeat::changed_notes(&db.list_notes()?, &mono.projects, since, now);
+        let notes = heartbeat::changed_notes(&db.list_notes()?, &pulse.projects, since, now);
         (rows, sessions, notes)
     };
     let since = state.last_run_at;
-    heartbeat::update(root, &mono.id, |s| s.last_run_at = now)?;
-    let inbox = heartbeat::changed_inbox(&inbox(store, mono), &mono.projects, since, now);
-    let files = pulse_agent::load_files(root, mono)?;
+    heartbeat::update(root, &pulse.id, |s| s.last_run_at = now)?;
+    let inbox = heartbeat::changed_inbox(&inbox(store, pulse), &pulse.projects, since, now);
+    let files = pulse_agent::load_files(root, pulse)?;
     let standing = files
         .soul
         .as_deref()
@@ -275,10 +275,10 @@ fn habit_icon_button(
         .hover(|s| s.bg(content(0.08)).text_color(content(1.)))
         .child(icon(glyph, 14.))
 }
-impl Monos {
+impl Pulses {
     pub(super) fn attention_views(&self, id: &str, cx: &App) -> Vec<Entity<Conversation>> {
         let mut views = Vec::new();
-        for (&session, run) in self.running.iter().filter(|(_, r)| r.mono == id) {
+        for (&session, run) in self.running.iter().filter(|(_, r)| r.pulse == id) {
             if run.view.read(cx).needs_approval() {
                 views.push(run.view.clone());
             }
@@ -294,7 +294,7 @@ impl Monos {
                 {
                     if let Some(view) = owner
                         .read(cx)
-                        .mono_session_entity(launch.session_id)
+                        .pulse_session_entity(launch.session_id)
                         .filter(|v| v.read(cx).needs_approval())
                     {
                         views.push(view);
@@ -308,7 +308,7 @@ impl Monos {
     pub(super) fn habit_running_since(&self, habit: &Habit) -> Option<u64> {
         self.running
             .values()
-            .find(|r| r.habit == habit.id && self.active.as_deref() == Some(r.mono.as_str()))
+            .find(|r| r.habit == habit.id && self.active.as_deref() == Some(r.pulse.as_str()))
             .map(|r| r.launched)
             .or(habit.running_since)
     }
@@ -317,7 +317,7 @@ impl Monos {
             || habit.run_requested
             || habit.enabled && habit.next_run_at <= now_ms()
     }
-    pub(super) fn habits_list(&mut self, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn habits_list(&mut self, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.field(
             "mono-habit-search",
             "Search habits…",
@@ -347,11 +347,11 @@ impl Monos {
                 div().flex_1().min_h(px(160.)).flex().flex_col().items_center().justify_center()
                     .gap_3().px_6().py_10().text_center().text_size(px(12.)).line_height(px(18.))
                     .text_color(content(0.55)).child(icon("clock", 18.))
-                    .child(format!("Ask {} to put recurring work on a schedule, like a morning digest or a weekly report.", mono.label()))))
+                    .child(format!("Ask {} to put recurring work on a schedule, like a morning digest or a weekly report.", pulse.label()))))
             .children(["Up next today", "Done today", "Later"].into_iter().zip(groups).filter(|(_, items)| !items.is_empty()).map(|(title, items)| {
                 div().flex_shrink_0().w_full().min_w_0().flex().flex_col().gap_1p5()
                     .child(div().px_2().text_size(px(11.)).text_color(content(0.4)).child(title))
-                    .children(items.into_iter().map(|ix| self.habit_row(&self.habits[ix], mono, cx)))
+                    .children(items.into_iter().map(|ix| self.habit_row(&self.habits[ix], pulse, cx)))
             }));
         div()
             .size_full()
@@ -362,7 +362,7 @@ impl Monos {
             .child(list)
             .into_any_element()
     }
-    fn habit_row(&self, h: &Habit, mono: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
+    fn habit_row(&self, h: &Habit, pulse: &PulseAgent, cx: &mut Context<Self>) -> AnyElement {
         let id = h.id.clone();
         let since = self.habit_running_since(h);
         let subtitle = if let Some(since) = since {
@@ -410,7 +410,7 @@ impl Monos {
                                 div()
                                     .size(px(8.))
                                     .rounded_full()
-                                    .bg(rgb(mono.color))
+                                    .bg(rgb(pulse.color))
                                     .into_any_element()
                             } else {
                                 icon("clock", 14.)
@@ -525,14 +525,14 @@ impl Monos {
         self.habit_ui.revision = self.habit_ui.revision.wrapping_add(1);
     }
     pub(super) fn habit_toggle(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(mono) = self.active.clone() else {
+        let Some(pulse) = self.active.clone() else {
             return;
         };
         let root = self.root.clone();
-        let target = mono.clone();
+        let target = pulse.clone();
         let id = id.to_string();
         self.file_work(
-            mono,
+            pulse,
             move || {
                 habits::update(&root, &target, |all| {
                     let h = all
@@ -551,7 +551,7 @@ impl Monos {
     }
     pub(super) fn habit_page(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         id: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -573,11 +573,11 @@ impl Monos {
                     )
                     .into_any_element();
             };
-            return self.habit_detail(mono, h, cx);
+            return self.habit_detail(pulse, h, cx);
         }
         self.new_habit_page(window, cx)
     }
-    fn habit_detail(&self, mono: &PulseAgent, h: Habit, cx: &mut Context<Self>) -> AnyElement {
+    fn habit_detail(&self, pulse: &PulseAgent, h: Habit, cx: &mut Context<Self>) -> AnyElement {
         let since = self.habit_running_since(&h);
         let mut info = div()
             .w_full()
@@ -619,7 +619,7 @@ impl Monos {
                             .size(px(8.))
                             .flex_shrink_0()
                             .rounded_full()
-                            .bg(rgb(mono.color)),
+                            .bg(rgb(pulse.color)),
                     )
                     .child(div().flex_1().min_w_0().child("Running now"))
                     .child(
@@ -641,7 +641,7 @@ impl Monos {
             );
         }
         for run in &h.runs {
-            history = history.child(self.habit_run_row(mono, &h, run, cx));
+            history = history.child(self.habit_run_row(pulse, &h, run, cx));
         }
         div()
             .size_full()
@@ -687,7 +687,7 @@ impl Monos {
     }
     fn habit_run_row(
         &self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         h: &Habit,
         run: &Run,
         cx: &mut Context<Self>,
@@ -700,7 +700,7 @@ impl Monos {
             .or(run.error.as_ref())
             .is_some_and(|text| !text.is_empty());
         let (label, color) = match run.outcome.as_str() {
-            "posted" => ("Messaged you", rgb(mono.color).into()),
+            "posted" => ("Messaged you", rgb(pulse.color).into()),
             "quiet" => ("Nothing to report", content(0.25)),
             _ => ("Couldn't finish", rgb(0xf87171).into()),
         };
@@ -797,7 +797,7 @@ impl Monos {
                 {
                     crate::markdown::resolve_file_links(
                         &mut row,
-                        &mono.projects.first().cloned().unwrap_or_default(),
+                        &pulse.projects.first().cloned().unwrap_or_default(),
                     );
                     body = body.child(div().w_full().min_w_0().flex_shrink_0().child(
                         crate::markdown::body(
@@ -1184,7 +1184,7 @@ impl Monos {
         if self.habit_ui.saving || self.route != Some(Route::NewHabit) {
             return;
         }
-        let Some(mono) = self.active.clone() else {
+        let Some(pulse) = self.active.clone() else {
             return;
         };
         let name = self
@@ -1210,7 +1210,7 @@ impl Monos {
         self.habit_ui.saving = true;
         self.habit_ui.error = None;
         let root = self.root.clone();
-        let target = mono.clone();
+        let target = pulse.clone();
         let revision = self.habit_ui.revision;
         let work = cx.background_executor().spawn(async move {
             habits::update(&root, &target, |all| {
@@ -1224,8 +1224,8 @@ impl Monos {
                 this.habit_ui.saving = false;
                 match result {
                     Ok(()) => {
-                        this.reload_files(&mono, cx);
-                        if this.active.as_deref() == Some(&mono)
+                        this.reload_files(&pulse, cx);
+                        if this.active.as_deref() == Some(&pulse)
                             && this.route == Some(Route::NewHabit)
                             && this.habit_ui.revision == revision
                         {
@@ -1234,7 +1234,7 @@ impl Monos {
                         }
                     }
                     Err(error) => {
-                        if this.active.as_deref() == Some(&mono)
+                        if this.active.as_deref() == Some(&pulse)
                             && this.habit_ui.revision == revision
                         {
                             this.habit_ui.error = Some(error);
@@ -1256,11 +1256,11 @@ impl Monos {
         {
             return;
         }
-        let Some(mono) = self.active.clone() else {
+        let Some(pulse) = self.active.clone() else {
             return;
         };
         let root = self.root.clone();
-        let target = mono.clone();
+        let target = pulse.clone();
         let id = id.to_string();
         if let Some(h) = self.habits.iter_mut().find(|h| h.id == id) {
             h.run_requested = true;
@@ -1280,7 +1280,7 @@ impl Monos {
                 if let Err(error) = result {
                     this.error = Some(error);
                 }
-                this.reload_files(&mono, cx);
+                this.reload_files(&pulse, cx);
                 this.check_habits(cx);
                 this.changed(cx);
             });
@@ -1289,11 +1289,11 @@ impl Monos {
         cx.notify();
     }
     fn remove_habit(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(mono) = self.active.clone() else {
+        let Some(pulse) = self.active.clone() else {
             return;
         };
         let root = self.root.clone();
-        let target = mono.clone();
+        let target = pulse.clone();
         let id = id.to_string();
         let removed = id.clone();
         let work = cx.background_executor().spawn(async move {
@@ -1307,8 +1307,8 @@ impl Monos {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        this.reload_files(&mono, cx);
-                        if this.active.as_deref() == Some(&mono)
+                        this.reload_files(&pulse, cx);
+                        if this.active.as_deref() == Some(&pulse)
                             && this.route == Some(Route::Habit(removed.clone()))
                         {
                             this.route = None;
@@ -1322,7 +1322,7 @@ impl Monos {
         })
         .detach();
     }
-    /// Monos whose chat is idle with nothing queued; habits run first.
+    /// Pulses whose chat is idle with nothing queued; habits run first.
     fn heartbeat_candidates(&self, cx: &App) -> Vec<HeartbeatCandidate> {
         let mut skip: HashSet<i64> = self.roster.hidden_sessions.iter().copied().collect();
         for m in &self.roster.pulse_agents {
@@ -1336,14 +1336,14 @@ impl Monos {
             .filter(|m| !self.chats.get(&m.id).is_some_and(|v| v.read(cx).busy))
             .filter(|m| !self.inflight.contains_key(&m.id))
             .map(|m| HeartbeatCandidate {
-                mono: m.clone(),
+                pulse: m.clone(),
                 skip: skip.clone(),
             })
             .collect()
     }
     /// A quiet heartbeat leaves nothing behind: no hidden session, no history.
-    fn discard_quiet_heartbeat(&mut self, mono: &str, session: i64, cx: &mut Context<Self>) {
-        if let Some(m) = self.roster.get_mut(mono) {
+    fn discard_quiet_heartbeat(&mut self, pulse: &str, session: i64, cx: &mut Context<Self>) {
+        if let Some(m) = self.roster.get_mut(pulse) {
             m.habit_sessions.retain(|&s| s != session);
         }
         self.roster.hidden_sessions.retain(|&s| s != session);
@@ -1367,17 +1367,17 @@ impl Monos {
             self.refresh_work(&id, cx);
         }
         self.refresh_cards(cx);
-        let waiting_monos = self
+        let waiting_pulses = self
             .running
             .values()
-            .filter(|r| !self.attention_views(&r.mono, cx).is_empty())
-            .map(|r| r.mono.clone())
+            .filter(|r| !self.attention_views(&r.pulse, cx).is_empty())
+            .map(|r| r.pulse.clone())
             .collect::<HashSet<_>>();
         let timed_out: Vec<_> = self
             .running
             .iter_mut()
             .filter_map(|(&id, run)| {
-                let waiting = waiting_monos.contains(&run.mono);
+                let waiting = waiting_pulses.contains(&run.pulse);
                 if waiting {
                     let since = *run.waiting_since.get_or_insert(now);
                     (now.saturating_sub(since) > habits::APPROVAL_WAIT_MS).then_some(id)
@@ -1393,7 +1393,7 @@ impl Monos {
             if let Some(run) = self.running.get_mut(&id) {
                 run.failure = Some("Habit timed out while waiting for work or an answer".into());
                 run.mailbox.clear();
-                run.view.update(cx, |v, cx| v.mono_stop(cx));
+                run.view.update(cx, |v, cx| v.pulse_stop(cx));
             }
             let children = self
                 .roster
@@ -1408,7 +1408,7 @@ impl Monos {
                 .collect::<Vec<_>>();
             if let Some(owner) = self.owner.upgrade() {
                 for child in children {
-                    if let Some(view) = owner.read(cx).mono_session_entity(child) {
+                    if let Some(view) = owner.read(cx).pulse_session_entity(child) {
                         view.update(cx, |v, cx| v.stop_if_busy(cx));
                     }
                 }
@@ -1467,7 +1467,7 @@ impl Monos {
             }
             for beat in beats {
                 if let Some(text) = prepare_heartbeat(&store, &root, &beat, now, fetch_inbox)? {
-                    return Ok(Some((beat.mono.id.clone(), Claimed::Heartbeat(text))));
+                    return Ok(Some((beat.pulse.id.clone(), Claimed::Heartbeat(text))));
                 }
             }
             Ok(None)
@@ -1507,7 +1507,7 @@ impl Monos {
         );
     }
     /// Habits and heartbeats run alike: a hidden side session that reports
-    /// back into the Mono's chat only when it has something to say.
+    /// back into the Pulse's chat only when it has something to say.
     fn start_run(
         &mut self,
         id: &str,
@@ -1518,7 +1518,7 @@ impl Monos {
         cx: &mut Context<Self>,
     ) {
         self.active_run = Some(-1);
-        let Some(mono) = self.roster.get(id).cloned() else {
+        let Some(pulse) = self.roster.get(id).cloned() else {
             return;
         };
         self.ensure_chat(id, cx);
@@ -1538,11 +1538,11 @@ impl Monos {
             let db = locked(&store)?;
             let cwd = std::env::var("HOME").unwrap_or_else(|_| ".".into());
             let mut s = db.create(&provider, &cwd)?;
-            s.title = format!("{} · {}", mono.label(), name);
+            s.title = format!("{} · {}", pulse.label(), name);
             db.title(s.id, &s.title)?;
             drop(db);
             if triage && inherited.usage_limit.is_none() {
-                // The catalog is cached for a few minutes; a miss keeps the Mono's model.
+                // The catalog is cached for a few minutes; a miss keeps the Pulse's model.
                 let models = Kind::parse(&provider)
                     .and_then(|kind| {
                         pulsecode_core::catalog::models_for(kind, &inherited.account).ok()
@@ -1558,7 +1558,7 @@ impl Monos {
                     inherited.service_tier = None;
                 }
             }
-            Ok::<_, String>((s, mono, inherited))
+            Ok::<_, String>((s, pulse, inherited))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -1568,7 +1568,7 @@ impl Monos {
                         this.active_run = None;
                         this.error = Some(e);
                     }
-                    Ok((summary, mono, mut settings)) => {
+                    Ok((summary, pulse, mut settings)) => {
                         let session = summary.id;
                         let view = cx.new(|cx| Conversation::new(summary, this.store.clone(), cx));
                         let root = this.root.clone();
@@ -1585,7 +1585,7 @@ impl Monos {
                         settings.environment.clear();
                         view.update(cx, |v, cx| {
                             v.install_transfer(settings, None, cx);
-                            v.configure_mono(mono, root, env, cx);
+                            v.configure_pulse(pulse, root, env, cx);
                         });
                         this.observations.push(
                             cx.subscribe(&view, move |this, _, _: &SessionChanged, cx| {
@@ -1595,7 +1595,7 @@ impl Monos {
                         this.running.insert(
                             session,
                             RunningHabit {
-                                mono: target.clone(),
+                                pulse: target.clone(),
                                 habit: run_id,
                                 view: view.clone(),
                                 started: now_ms(),
@@ -1620,7 +1620,7 @@ impl Monos {
                             error: None,
                             attachments: Vec::new(),
                         };
-                        view.update(cx, |v, cx| v.mono_dispatch(&message, cx));
+                        view.update(cx, |v, cx| v.pulse_dispatch(&message, cx));
                     }
                 }
                 this.changed(cx);
@@ -1653,7 +1653,7 @@ impl Monos {
                 error: None,
                 attachments: Vec::new(),
             };
-            view.update(cx, |v, cx| v.mono_dispatch(&message, cx));
+            view.update(cx, |v, cx| v.pulse_dispatch(&message, cx));
             return;
         }
         if self
@@ -1691,12 +1691,12 @@ impl Monos {
         let report = ok
             .then(|| {
                 habits::report(&pulsecode_core::response::final_prose(
-                    run.view.read(cx).mono_rows(cx),
+                    run.view.read(cx).pulse_rows(cx),
                 ))
             })
             .flatten();
         let root = self.root.clone();
-        let id = run.mono.clone();
+        let id = run.pulse.clone();
         let habit = run.habit.clone();
         let at = run.launched;
         let duration = now_ms().saturating_sub(at);
@@ -1733,7 +1733,7 @@ impl Monos {
                 cx,
             );
             if ok && report.is_none() && run.cards.is_empty() {
-                self.discard_quiet_heartbeat(&run.mono, session, cx);
+                self.discard_quiet_heartbeat(&run.pulse, session, cx);
             }
         } else {
             self.file_work(
@@ -1750,7 +1750,7 @@ impl Monos {
             );
         }
         if let Some(report) = report {
-            if let Some(m) = self.roster.get_mut(&run.mono) {
+            if let Some(m) = self.roster.get_mut(&run.pulse) {
                 m.pending_reports.push(if beat {
                     report
                 } else {
@@ -1760,9 +1760,9 @@ impl Monos {
                     m.pending_reports.push(format!("mono-card:{card}"));
                 }
             }
-            self.ensure_chat(&run.mono, cx);
+            self.ensure_chat(&run.pulse, cx);
             self.save(cx);
-            self.dispatch(&run.mono, cx);
+            self.dispatch(&run.pulse, cx);
         }
         self.changed(cx);
     }
@@ -1796,7 +1796,7 @@ mod tests {
             (chat.id, left.id)
         };
         let beat = HeartbeatCandidate {
-            mono: PulseAgent {
+            pulse: PulseAgent {
                 session_id: Some(chat),
                 projects: vec![project.clone()],
                 ..Default::default()
@@ -1821,7 +1821,7 @@ mod tests {
             "nothing new and no standing instructions costs no model call"
         );
         assert_eq!(
-            heartbeat::load(&root, &beat.mono.id).unwrap().last_run_at,
+            heartbeat::load(&root, &beat.pulse.id).unwrap().last_run_at,
             t + 2 * heartbeat::IDLE_MS + 31 * min
         );
         std::fs::remove_dir_all(dir).ok();

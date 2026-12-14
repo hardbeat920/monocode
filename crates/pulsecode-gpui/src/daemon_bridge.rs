@@ -1,5 +1,5 @@
-//! Lightweight, runtime-agnostic bridge for `monocode-gpui` to discover a live
-//! `monocode-daemon` instance via `daemon-lock.json` and run one-time `.bak`-guarded
+//! Lightweight, runtime-agnostic bridge for `pulsecode-gpui` to discover a live
+//! `pulsecode-daemon` instance via `daemon-lock.json` and run one-time `.bak`-guarded
 //! unified storage migration before opening `pulsecode.db`.
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -18,7 +18,7 @@ pub struct DaemonLockEndpoint {
     pub service_mode: bool,
 }
 
-/// Discovers an active `monocode-daemon` in `data_dir` and verifies its TCP port is reachable.
+/// Discovers an active `pulsecode-daemon` in `data_dir` and verifies its TCP port is reachable.
 pub fn discover_live_daemon(data_dir: &Path) -> Option<DaemonLockEndpoint> {
     let lock_path = data_dir.join("daemon-lock.json");
     let raw = std::fs::read_to_string(lock_path).ok()?;

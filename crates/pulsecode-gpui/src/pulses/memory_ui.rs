@@ -1,20 +1,20 @@
 use super::*;
 use pulse_agent::memory;
 
-impl Monos {
+impl Pulses {
     pub(super) fn memory_page(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let files = self.files.clone();
         let mut rows = Vec::new();
         if self.memory_adding {
-            rows.push(self.memory_editor(mono, None, window, cx));
+            rows.push(self.memory_editor(pulse, None, window, cx));
         }
         if let Some(files) = &files {
-            rows.extend(self.memory_facts(mono, &files.memory, window, cx));
+            rows.extend(self.memory_facts(pulse, &files.memory, window, cx));
         }
         let gauge = files.as_ref().map(|files| {
             let loaded = memory::within_budget(&files.memory);
@@ -159,7 +159,7 @@ impl Monos {
     }
     fn memory_editor(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         original: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -168,7 +168,7 @@ impl Monos {
             .map(|line| {
                 format!(
                     "memory-edit:{}:{}",
-                    mono.id,
+                    pulse.id,
                     pulse_agent::files::content_hash(line)
                 )
             })
@@ -188,14 +188,14 @@ impl Monos {
             f.set_placeholder("Something it should remember", cx)
         });
         if self.field_blurs.insert(editor.entity_id()) {
-            let (mono, row, field) = (mono.id.clone(), original.map(str::to_owned), key.clone());
+            let (pulse, row, field) = (pulse.id.clone(), original.map(str::to_owned), key.clone());
             self.observations.push(cx.subscribe(
                 &editor,
                 move |this, _, _: &input::Submitted, cx| {
-                    this.commit_memory_input(&mono, &field, row.as_deref(), false, cx)
+                    this.commit_memory_input(&pulse, &field, row.as_deref(), false, cx)
                 },
             ));
-            let (mono, row, field) = (
+            let (pulse, row, field) = (
                 self.active.clone().unwrap_or_default(),
                 original.map(str::to_owned),
                 key.clone(),
@@ -204,7 +204,7 @@ impl Monos {
                 &editor.focus_handle(cx),
                 window,
                 move |this, _, cx| {
-                    this.commit_memory_input(&mono, &field, row.as_deref(), true, cx)
+                    this.commit_memory_input(&pulse, &field, row.as_deref(), true, cx)
                 },
             ));
         }
@@ -238,7 +238,7 @@ impl Monos {
     }
     pub(super) fn memory_facts(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -250,7 +250,7 @@ impl Monos {
             .filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'))
         {
             if self.memory_edit.as_deref() == Some(line) {
-                result.push(self.memory_editor(mono, Some(line), window, cx));
+                result.push(self.memory_editor(pulse, Some(line), window, cx));
                 continue;
             }
             let struck = line.contains("~~");
@@ -376,7 +376,7 @@ impl Monos {
         if let Some(original) = self.memory_edit.clone()
             && !text.lines().any(|line| line == original)
         {
-            result.push(self.memory_editor(mono, Some(&original), window, cx));
+            result.push(self.memory_editor(pulse, Some(&original), window, cx));
         }
         result
     }

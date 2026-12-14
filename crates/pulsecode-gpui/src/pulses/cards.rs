@@ -358,7 +358,7 @@ pub(crate) fn render(
         )
         .into_any_element()
 }
-/// launchedSessionState: where a session the Mono started stands.
+/// launchedSessionState: where a session the Pulse started stands.
 fn launched_state(session: &Conversation, cx: &App) -> &'static str {
     if session.needs_approval() {
         "input"
@@ -374,20 +374,21 @@ fn launched_state(session: &Conversation, cx: &App) -> &'static str {
         }
     }
 }
-/// LaunchedSessionCard: how each session `mono` started stands, for its cards
+/// LaunchedSessionCard: how each session `pulse` started stands, for its cards
 /// in the chat and on the phone.
 pub(crate) fn launch_views(
-    mono: &pulsecode_core::pulse_agent::PulseAgent,
+    pulse: &pulsecode_core::pulse_agent::PulseAgent,
     owner: &crate::shell::Shell,
     cx: &App,
 ) -> HashMap<i64, crate::transcript::LaunchView> {
     // Saved summaries keep cards current without opening their providers.
-    let summaries = owner.mono_session_views(cx);
+    let summaries = owner.pulse_session_views(cx);
     // LaunchedSessionCard: each launch's live state, for the chat's cards.
-    mono.launches
+    pulse
+        .launches
         .iter()
         .map(|launch| {
-            let session = owner.mono_session_entity(launch.session_id);
+            let session = owner.pulse_session_entity(launch.session_id);
             let view = match session {
                 Some(session) => {
                     let session = session.read(cx);
@@ -426,9 +427,9 @@ pub(crate) fn launch_views(
         })
         .collect()
 }
-impl Monos {
+impl Pulses {
     pub(super) fn refresh_cards(&mut self, cx: &mut Context<Self>) {
-        let Some(mono) = self.current().cloned() else {
+        let Some(pulse) = self.current().cloned() else {
             return;
         };
         let Some(chat) = self.chat() else {
@@ -438,7 +439,7 @@ impl Monos {
         let launches = self
             .owner
             .upgrade()
-            .map(|owner| launch_views(&mono, owner.read(cx), cx))
+            .map(|owner| launch_views(&pulse, owner.read(cx), cx))
             .unwrap_or_default();
         let transcript = chat.read(cx).transcript.clone();
         transcript.update(cx, |t, cx| t.set_launches(launches, cx));
@@ -446,7 +447,7 @@ impl Monos {
         // prose or tool output while refreshing a few card states.
         let cards = chat
             .read(cx)
-            .mono_rows(cx)
+            .pulse_rows(cx)
             .iter()
             .enumerate()
             .filter(|(_, r)| r.role == "mono-card")
@@ -464,7 +465,7 @@ impl Monos {
                 if let Some(session) = value["sessionId"].as_i64().and_then(|id| {
                     self.owner
                         .upgrade()
-                        .and_then(|o| o.read(cx).mono_session_entity(id))
+                        .and_then(|o| o.read(cx).pulse_session_entity(id))
                 }) {
                     let session = session.read(cx);
                     value["title"] = json!(session.summary.title);
@@ -475,7 +476,7 @@ impl Monos {
             } else if value["type"] == "habit" {
                 value["started"] = json!(self.habits.iter().any(|h| h.id == format!("card-{id}")));
             } else if value["type"] == "document" {
-                if let Some(document) = mono
+                if let Some(document) = pulse
                     .documents
                     .iter()
                     .find(|d| Some(d.id.as_str()) == value["documentId"].as_str())
@@ -493,7 +494,11 @@ impl Monos {
                     continue;
                 }
                 self.card_refresh.insert(id.clone(), now);
-                let cwd = mono.projects.first().cloned().unwrap_or_else(|| ".".into());
+                let cwd = pulse
+                    .projects
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| ".".into());
                 let repo = value["repo"].as_str().map(str::to_owned);
                 let number = value["number"].as_u64().unwrap_or(0);
                 let view = chat.clone();
@@ -505,29 +510,29 @@ impl Monos {
                         for key in ["title", "state", "url", "isDraft", "additions", "deletions"] {
                             value[key] = metadata[key].clone();
                         }
-                        let _ = view.update(cx, |v, cx| v.mono_patch_card(index, &id, value, cx));
+                        let _ = view.update(cx, |v, cx| v.pulse_patch_card(index, &id, value, cx));
                     }
                 })
                 .detach();
                 continue;
             }
             if value != original {
-                let _ = chat.update(cx, |v, cx| v.mono_patch_card(index, &id, value, cx));
+                let _ = chat.update(cx, |v, cx| v.pulse_patch_card(index, &id, value, cx));
             }
         }
     }
 
-    pub(super) fn hold_card(&mut self, session: i64, mono: &str, value: Value) {
+    pub(super) fn hold_card(&mut self, session: i64, pulse: &str, value: Value) {
         if let Some(run) = self.running.get_mut(&session) {
             run.cards.push(value);
-        } else if let Some(mono) = self.roster.get_mut(mono) {
-            mono.pending_reports.push(format!("mono-card:{value}"));
+        } else if let Some(pulse) = self.roster.get_mut(pulse) {
+            pulse.pending_reports.push(format!("mono-card:{value}"));
         }
     }
 
-    pub(super) fn card_action(&mut self, mono: &str, value: &Value, cx: &mut Context<Self>) {
+    pub(super) fn card_action(&mut self, pulse: &str, value: &Value, cx: &mut Context<Self>) {
         if value["type"] != "choice" {
-            self.make_active(mono, cx);
+            self.make_active(pulse, cx);
             if let Some(handle) = self.parent_window {
                 let app: &mut App = cx;
                 app.defer(move |cx| {
@@ -538,7 +543,7 @@ impl Monos {
         match value["type"].as_str().unwrap_or_default() {
             "choice" => {
                 if let Some(text) = value["text"].as_str() {
-                    self.enqueue(mono, text.into(), Vec::new(), false, cx);
+                    self.enqueue(pulse, text.into(), Vec::new(), false, cx);
                 }
             }
             "session" => {
@@ -585,7 +590,7 @@ impl Monos {
                     Ok(mut habit) => {
                         habit.id = format!("card-{}", value["id"].as_str().unwrap_or_default());
                         let root = self.root.clone();
-                        let id = mono.to_string();
+                        let id = pulse.to_string();
                         self.file_work(
                             id.clone(),
                             move || {

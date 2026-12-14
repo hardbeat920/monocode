@@ -33,12 +33,12 @@ impl EventEmitter<Submitted> for Conversation {}
 impl Conversation {
     #[cfg(test)]
     pub(crate) fn queue_test_focus(&self, id: &str, index: usize) -> gpui::FocusHandle {
-        self.mono_ui.queue_focus[id].0[index].clone()
+        self.pulse_ui.queue_focus[id].0[index].clone()
     }
 
     #[cfg(test)]
     pub(crate) fn queue_test_list_focus(&self) -> gpui::FocusHandle {
-        self.mono_ui.queue_list_focus.as_ref().unwrap().clone()
+        self.pulse_ui.queue_list_focus.as_ref().unwrap().clone()
     }
 
     /// App launches are saved before installing a view. Reuse the normal durable
@@ -79,7 +79,7 @@ impl Conversation {
         self.follow_ups.requested = None;
         self.save_follow_ups(cx);
     }
-    pub(crate) fn mono_quote(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn pulse_quote(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).is_composing() {
             return;
         }
@@ -93,17 +93,17 @@ impl Conversation {
     }
     /// A stop was requested and the runtime hasn't settled the turn yet: its
     /// rows and receipt aren't final, so completion reports must wait.
-    pub(crate) fn mono_stopping(&self) -> bool {
+    pub(crate) fn pulse_stopping(&self) -> bool {
         self.stopping
     }
     #[cfg(test)]
-    pub(crate) fn mono_set_stopping(&mut self, stopping: bool) {
+    pub(crate) fn pulse_set_stopping(&mut self, stopping: bool) {
         self.stopping = stopping;
     }
-    pub(crate) fn mono_external_pending(&self) -> bool {
-        self.mono_ui.external.is_some()
+    pub(crate) fn pulse_external_pending(&self) -> bool {
+        self.pulse_ui.external.is_some()
     }
-    pub(crate) fn mono_external_send(
+    pub(crate) fn pulse_external_send(
         &mut self,
         prompt: String,
         draft: bool,
@@ -111,25 +111,25 @@ impl Conversation {
     ) -> Result<(), String> {
         if self.busy
             || self.stopping
-            || self.mono_ui.external.is_some()
+            || self.pulse_ui.external.is_some()
             || !self.input.read(cx).content.trim().is_empty()
         {
             return Err("Session is busy or has an unsent draft".into());
         }
-        self.mono_ui.external = Some((prompt, draft));
+        self.pulse_ui.external = Some((prompt, draft));
         if self.history_ready() {
-            self.mono_flush_external(cx);
+            self.pulse_flush_external(cx);
         } else {
             self.load(cx);
         }
         cx.emit(SessionChanged);
         Ok(())
     }
-    pub(super) fn mono_flush_external(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pulse_flush_external(&mut self, cx: &mut Context<Self>) {
         if !self.history_ready() || self.stopping {
             return;
         }
-        if let Some((prompt, draft)) = self.mono_ui.external.take() {
+        if let Some((prompt, draft)) = self.pulse_ui.external.take() {
             if draft {
                 self.input.update(cx, |i, cx| i.set_text(prompt, cx));
             } else {
@@ -137,7 +137,7 @@ impl Conversation {
             }
         }
     }
-    pub(crate) fn mono_attention(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn pulse_attention(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         div()
             .child(self.approval_shelf(window, cx))
             .when_some(self.questions.front(), |d, (card, _)| {
@@ -145,26 +145,26 @@ impl Conversation {
             })
             .into_any_element()
     }
-    pub(crate) fn configure_mono(
+    pub(crate) fn configure_pulse(
         &mut self,
-        mono: PulseAgent,
+        pulse: PulseAgent,
         root: PathBuf,
         environment: std::collections::HashMap<String, String>,
         cx: &mut Context<Self>,
     ) {
         self.input
-            .update(cx, |input, cx| input.mono_composer(&mono.label(), cx));
-        let name = mono.label();
+            .update(cx, |input, cx| input.pulse_composer(&pulse.label(), cx));
+        let name = pulse.label();
         self.transcript
-            .update(cx, |t, _| t.mono_mode(&mono.mascot, mono.color, &name));
+            .update(cx, |t, _| t.pulse_mode(&pulse.mascot, pulse.color, &name));
         self.settings.environment = environment;
-        self.mono_ui.pending = mono.outbox.clone();
-        self.mono_ui
+        self.pulse_ui.pending = pulse.outbox.clone();
+        self.pulse_ui
             .delivered
-            .retain(|id| mono.outbox.iter().any(|m| &m.id == id));
-        self.sync_mono_pending(cx);
+            .retain(|id| pulse.outbox.iter().any(|m| &m.id == id));
+        self.sync_pulse_pending(cx);
         self.settings.pulse_agent = Some(pulsecode_core::agent::PulseAgentContext {
-            pulse_agent: mono,
+            pulse_agent: pulse,
             root,
             executable: std::env::current_exe().unwrap_or_default(),
         });
@@ -172,12 +172,12 @@ impl Conversation {
     }
     /// The user's queued messages show in the transcript as bubbles; the one
     /// just delivered is already a transcript row.
-    pub(super) fn sync_mono_pending(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_pulse_pending(&mut self, cx: &mut Context<Self>) {
         let pending = self
-            .mono_ui
+            .pulse_ui
             .pending
             .iter()
-            .filter(|m| !m.internal && !self.mono_ui.delivered.contains(&m.id))
+            .filter(|m| !m.internal && !self.pulse_ui.delivered.contains(&m.id))
             .map(|m| crate::transcript::PendingMessage {
                 id: m.id.clone(),
                 text: m.text.clone().into(),
@@ -189,8 +189,8 @@ impl Conversation {
         self.transcript
             .update(cx, |t, cx| t.set_pending(pending, cx));
     }
-    pub(crate) fn mono_dispatch(&mut self, message: &Message, cx: &mut Context<Self>) -> bool {
-        if self.mono_ui.delivered.contains(&message.id) || (self.busy && message.internal) {
+    pub(crate) fn pulse_dispatch(&mut self, message: &Message, cx: &mut Context<Self>) -> bool {
+        if self.pulse_ui.delivered.contains(&message.id) || (self.busy && message.internal) {
             return false;
         }
         // Its own turn is already running and hasn't reported it delivered.
@@ -216,7 +216,7 @@ impl Conversation {
             return false;
         }
         if self.busy {
-            if self.mono_ui.sending.is_some()
+            if self.pulse_ui.sending.is_some()
                 || !self.follow_ups.ready
                 || !Kind::from_id(&self.summary.provider).can_steer()
                 || self
@@ -244,12 +244,12 @@ impl Conversation {
                     })
                     .is_ok()
             }) {
-                self.mono_ui.sending = Some(message.id.clone());
+                self.pulse_ui.sending = Some(message.id.clone());
                 return true;
             }
             return false;
         }
-        self.mono_ui.sending = None;
+        self.pulse_ui.sending = None;
         self.settings.pulse_agent_message_id = Some(message.id.clone());
         self.settings.pulse_agent_sent_at = message.sent_at;
         self.settings.internal_message = message.internal;
@@ -257,10 +257,10 @@ impl Conversation {
         self.launch_prompt(message.text.clone(), cx);
         true
     }
-    pub(crate) fn mono_rows<'a>(&self, cx: &'a App) -> &'a [pulsecode_core::transcript::Row] {
+    pub(crate) fn pulse_rows<'a>(&self, cx: &'a App) -> &'a [pulsecode_core::transcript::Row] {
         self.transcript.read(cx).source_rows()
     }
-    pub(crate) fn mono_patch_card(
+    pub(crate) fn pulse_patch_card(
         &mut self,
         index: usize,
         id: &str,
@@ -293,7 +293,7 @@ impl Conversation {
         cx.notify();
         Ok(())
     }
-    pub(crate) fn mono_status(&self) -> &str {
+    pub(crate) fn pulse_status(&self) -> &str {
         if self.needs_approval() || self.settings.usage_limit.is_some() {
             "needs-you"
         } else if self.responding() {
@@ -302,19 +302,19 @@ impl Conversation {
             "idle"
         }
     }
-    pub(crate) fn mono_model(&self) -> Option<String> {
+    pub(crate) fn pulse_model(&self) -> Option<String> {
         self.model.clone()
     }
     pub(crate) fn branch_name(&self) -> Option<&str> {
         self.branch.as_deref()
     }
-    pub(crate) fn mono_model_label(&self) -> SharedString {
+    pub(crate) fn pulse_model_label(&self) -> SharedString {
         self.model_label()
     }
-    pub(crate) fn mono_stop(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn pulse_stop(&mut self, cx: &mut Context<Self>) {
         self.stop_if_busy(cx);
     }
-    pub(crate) fn mono_post(
+    pub(crate) fn pulse_post(
         &mut self,
         role: &str,
         text: String,
@@ -332,7 +332,7 @@ impl Conversation {
             // A posted report is its own completed run. Its boundary keeps a
             // later report from hiding the previous notification's final reply.
             posted.begin("mono-system");
-            posted.append("[Scheduled Mono report]");
+            posted.append("[Scheduled Pulse report]");
         }
         posted.begin(role);
         if role == "mono-card" {
@@ -352,7 +352,7 @@ impl Conversation {
         cx.notify();
         Ok(())
     }
-    pub(crate) fn mono_access_options(&self) -> Vec<MenuItem> {
+    pub(crate) fn pulse_access_options(&self) -> Vec<MenuItem> {
         let provider = Kind::from_id(&self.summary.provider);
         let mut items = vec![
             MenuAction::new("access:read-only", "Read-only")
@@ -382,7 +382,7 @@ impl Conversation {
         }
         items
     }
-    pub(crate) fn mono_access(
+    pub(crate) fn pulse_access(
         &mut self,
         mode: pulsecode_core::agent::AccessMode,
         cx: &mut Context<Self>,
@@ -392,26 +392,26 @@ impl Conversation {
         self.save_settings(cx);
         cx.notify();
     }
-    pub(crate) fn mono_delivered(&self) -> &std::collections::HashSet<String> {
-        &self.mono_ui.delivered
+    pub(crate) fn pulse_delivered(&self) -> &std::collections::HashSet<String> {
+        &self.pulse_ui.delivered
     }
-    pub(super) fn mono_message_delivered(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.mono_ui.sending.as_ref() == Some(&id) {
-            self.mono_ui.sending = None;
+    pub(super) fn pulse_message_delivered(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.pulse_ui.sending.as_ref() == Some(&id) {
+            self.pulse_ui.sending = None;
         }
-        self.mono_ui.delivered.insert(id);
-        self.sync_mono_pending(cx);
+        self.pulse_ui.delivered.insert(id);
+        self.sync_pulse_pending(cx);
     }
-    pub(super) fn mono_message_failed(&mut self, id: String, error: String) {
-        if self.mono_ui.sending.as_ref() == Some(&id) {
-            self.mono_ui.sending = None;
+    pub(super) fn pulse_message_failed(&mut self, id: String, error: String) {
+        if self.pulse_ui.sending.as_ref() == Some(&id) {
+            self.pulse_ui.sending = None;
         }
-        self.mono_ui.failed.push((id, error));
+        self.pulse_ui.failed.push((id, error));
     }
-    pub(crate) fn mono_take_failures(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.mono_ui.failed)
+    pub(crate) fn pulse_take_failures(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.pulse_ui.failed)
     }
-    pub(crate) fn mono_model_options(&self) -> Vec<MenuItem> {
+    pub(crate) fn pulse_model_options(&self) -> Vec<MenuItem> {
         let mut items: Vec<MenuAction> = Vec::new();
         if self.model_info().is_some_and(|m| !m.efforts.is_empty()) {
             items.push(
@@ -519,7 +519,7 @@ impl Conversation {
         });
         items.into_iter().map(MenuItem::from).collect()
     }
-    pub(crate) fn mono_pick_model_option(
+    pub(crate) fn pulse_pick_model_option(
         &mut self,
         id: &str,
         cx: &mut Context<Self>,
@@ -531,7 +531,7 @@ impl Conversation {
         cx.emit(SessionChanged);
         Ok(())
     }
-    pub(crate) fn mono_config(
+    pub(crate) fn pulse_config(
         &mut self,
         provider: Kind,
         model: Option<String>,
@@ -562,27 +562,27 @@ impl Conversation {
         cx.notify();
         Ok(())
     }
-    pub(super) fn render_mono(
+    pub(super) fn render_pulse(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let failed_ids: Vec<_> = self
-            .mono_ui
+            .pulse_ui
             .pending
             .iter()
             .filter(|m| m.internal && m.error.is_some())
             .map(|m| m.id.clone())
             .collect();
         let list_focus = self
-            .mono_ui
+            .pulse_ui
             .queue_list_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone();
-        if self.mono_ui.queue_ids != failed_ids {
+        if self.pulse_ui.queue_ids != failed_ids {
             let queue_focused = list_focus.is_focused(window)
                 || self
-                    .mono_ui
+                    .pulse_ui
                     .queue_focus
                     .values()
                     .any(|(handles, _)| handles.iter().any(|handle| handle.is_focused(window)));
@@ -594,18 +594,18 @@ impl Conversation {
                 };
                 window.focus(&focus, cx);
             }
-            self.mono_ui.queue_scroll = gpui::ScrollHandle::new();
-            self.mono_ui.queue_ids.clone_from(&failed_ids);
+            self.pulse_ui.queue_scroll = gpui::ScrollHandle::new();
+            self.pulse_ui.queue_ids.clone_from(&failed_ids);
         }
-        if self.mono_ui.queue_window != Some(window.window_handle()) {
-            self.mono_ui.queue_focus.clear();
-            self.mono_ui.queue_window = Some(window.window_handle());
+        if self.pulse_ui.queue_window != Some(window.window_handle()) {
+            self.pulse_ui.queue_focus.clear();
+            self.pulse_ui.queue_window = Some(window.window_handle());
         }
-        self.mono_ui
+        self.pulse_ui
             .queue_focus
             .retain(|id, _| failed_ids.contains(id));
         for id in &failed_ids {
-            if !self.mono_ui.queue_focus.contains_key(id) {
+            if !self.pulse_ui.queue_focus.contains_key(id) {
                 let handles = [
                     cx.focus_handle().tab_stop(true),
                     cx.focus_handle().tab_stop(true),
@@ -615,13 +615,13 @@ impl Conversation {
                         let id = id.clone();
                         cx.on_focus(handle, window, move |this, _, cx| {
                             if let Some(index) = this
-                                .mono_ui
+                                .pulse_ui
                                 .pending
                                 .iter()
                                 .filter(|m| m.internal && m.error.is_some())
                                 .position(|m| m.id == id)
                             {
-                                this.mono_ui.queue_scroll.scroll_to_top_of_item(index);
+                                this.pulse_ui.queue_scroll.scroll_to_top_of_item(index);
                                 cx.notify();
                             }
                         })
@@ -630,26 +630,26 @@ impl Conversation {
                     subscribe(&handles[0], cx, window),
                     subscribe(&handles[1], cx, window),
                 ];
-                self.mono_ui
+                self.pulse_ui
                     .queue_focus
                     .insert(id.clone(), (handles, subscriptions));
             }
         }
-        let mono = self
+        let pulse = self
             .settings
             .pulse_agent
             .as_ref()
             .unwrap()
             .pulse_agent
             .clone();
-        let status = self.mono_status();
-        let name = mono.label();
-        // MonoHeader's greeting: it shows only before the first message.
+        let status = self.pulse_status();
+        let name = pulse.label();
+        // PulseHeader's greeting: it shows only before the first message.
         let body = if !self.summary.has_messages {
             let greeting = div().flex().flex_col().items_center().justify_center().px_6().py_12()
-                .child(crate::monos::avatar::avatar(&mono.mascot, mono.color, status, 56., false))
+                .child(crate::pulses::avatar::avatar(&pulse.mascot, pulse.color, status, 56., false))
                 .child(div().mt(px(-8.)).h(px(32.)).px(px(14.)).flex().items_center().rounded_full().border_1().border_color(content(0.14)).bg(content(0.06)).text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).child(name))
-                .child(div().mt_3().max_w(px(384.)).text_center().text_size(px(13.)).line_height(px(21.)).text_color(content(0.5)).child(if mono.projects.is_empty(){"Add the projects I should work on in my settings, or just ask me something.".into()}else{format!("I can see every session, note and folder in {}. Ask what’s going on, or hand me work.",mono.projects.iter().map(|p|std::path::Path::new(p).file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "))}));
+                .child(div().mt_3().max_w(px(384.)).text_center().text_size(px(13.)).line_height(px(21.)).text_color(content(0.5)).child(if pulse.projects.is_empty(){"Add the projects I should work on in my settings, or just ask me something.".into()}else{format!("I can see every session, note and folder in {}. Ask what’s going on, or hand me work.",pulse.projects.iter().map(|p|std::path::Path::new(p).file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "))}));
             div()
                 .flex_1()
                 .flex()
@@ -706,9 +706,9 @@ impl Conversation {
                             .focus_visible(|s| s.border_2().border_color(content(0.8)))
                             .track_focus(&list_focus)
                             .tab_index(0)
-                            .track_scroll(&self.mono_ui.queue_scroll)
+                            .track_scroll(&self.pulse_ui.queue_scroll)
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                                let scroll = &this.mono_ui.queue_scroll;
+                                let scroll = &this.pulse_ui.queue_scroll;
                                 let delta = match event.keystroke.key.as_str() {
                                     "up" => px(40.),
                                     "down" => px(-40.),
@@ -724,14 +724,14 @@ impl Conversation {
                             .max_h(px(180.))
                             .overflow_y_scroll()
                             .children(
-                                self.mono_ui
+                                self.pulse_ui
                                     .pending
                                     .iter()
                                     .filter(|m| m.internal && m.error.is_some())
                                     .map(|message| {
                                         let retry = message.id.clone();
                                         let remove = retry.clone();
-                                        let focus = &self.mono_ui.queue_focus[&message.id].0;
+                                        let focus = &self.pulse_ui.queue_focus[&message.id].0;
                                         div()
                                             .id(SharedString::from(format!(
                                                 "mono-queued-{}",
@@ -825,8 +825,8 @@ impl Conversation {
                     .child(self.approval_shelf(window, cx))
                     .child({
                         let composer = div()
-                            .child(self.mono_composer_box(window, cx))
-                            .child(self.mono_composer_tools(cx))
+                            .child(self.pulse_composer_box(window, cx))
+                            .child(self.pulse_composer_tools(cx))
                             .into_any_element();
                         let focus = self.input.focus_handle(cx);
                         let card = self.questions.front().map(|(card, _)| card);
@@ -839,13 +839,13 @@ impl Conversation {
 
     /// Whether the model list and a composer menu are open.
     #[cfg(test)]
-    pub(crate) fn mono_menus_open(&self) -> (bool, bool) {
-        (self.mono_ui.models.is_some(), self.menu.is_some())
+    pub(crate) fn pulse_menus_open(&self) -> (bool, bool) {
+        (self.pulse_ui.models.is_some(), self.menu.is_some())
     }
     /// `ModelPicker` with `hideSettings`: its trigger opens the model list.
-    pub(super) fn toggle_mono_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mono_ui.models.is_some() {
-            self.close_mono_models(window, cx);
+    pub(super) fn toggle_pulse_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pulse_ui.models.is_some() {
+            self.close_pulse_models(window, cx);
             return;
         }
         self.menu = None;
@@ -874,16 +874,16 @@ impl Conversation {
             window,
             |this, _, picked: &ModelPicked, window, cx| {
                 if this.apply_model_pick(picked, cx) {
-                    this.close_mono_models(window, cx);
+                    this.close_pulse_models(window, cx);
                 }
             },
         )];
         window.focus(&list.read(cx).search_focus(cx), cx);
-        self.mono_ui.models = Some((list, events));
+        self.pulse_ui.models = Some((list, events));
         cx.notify();
     }
     pub(super) fn model_list_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (list, _) = self.mono_ui.models.as_ref()?;
+        let (list, _) = self.pulse_ui.models.as_ref()?;
         let this = cx.entity().downgrade();
         Some(
             popover("composer-models", Anchor::Slot(self.model_anchor.clone()))
@@ -892,20 +892,20 @@ impl Conversation {
                 .width(310.)
                 .height(442.)
                 .on_dismiss(move |window, cx| {
-                    let _ = this.update(cx, |this, cx| this.close_mono_models(window, cx));
+                    let _ = this.update(cx, |this, cx| this.close_pulse_models(window, cx));
                 })
                 .child(list.clone())
                 .into_any_element(),
         )
     }
-    fn close_mono_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mono_ui.models = None;
+    fn close_pulse_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pulse_ui.models = None;
         window.focus(&self.input.focus_handle(cx), cx);
         cx.notify();
     }
     /// ModelControlPills' select menus: effort (with fast and service tier
     /// grouped under it), then each provider control.
-    pub(super) fn mono_setting_menu(
+    pub(super) fn pulse_setting_menu(
         &self,
         ix: usize,
     ) -> (&'static str, Vec<MenuItem>, f32, MenuStyle) {
@@ -972,7 +972,7 @@ impl Conversation {
     }
     /// The session composer's box: the field, then a toolbar with the model
     /// picker, its settings, access and send.
-    fn mono_composer_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn pulse_composer_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let radius = COMPOSER_RADIUS;
         let has_value = self.input.read(cx).has_message_text() || !self.attachments.is_empty();
         // As the session composer: setting pills only with controls beside
@@ -989,7 +989,7 @@ impl Conversation {
         };
         let models_open = self.menu_is(ComposerMenu::Model)
             || self.menu_is(ComposerMenu::Recent)
-            || self.mono_ui.models.is_some();
+            || self.pulse_ui.models.is_some();
         let kind = Kind::from_id(&self.summary.provider);
         div()
             .id("mono-composer")
@@ -1058,7 +1058,7 @@ impl Conversation {
                                     .aria_expanded(models_open)
                                     .child(self.model_anchor.probe())
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.mono_ui.models = None;
+                                        this.pulse_ui.models = None;
                                         this.toggle_menu(ComposerMenu::Model, window, cx)
                                     }))
                                     .on_mouse_down(
@@ -1146,8 +1146,8 @@ impl Conversation {
         let mut pills: Vec<AnyElement> = Vec::new();
         if let Some(model) = &model {
             let anchors = 1 + model.controls.len();
-            if self.mono_ui.setting_anchors.len() < anchors {
-                self.mono_ui
+            if self.pulse_ui.setting_anchors.len() < anchors {
+                self.pulse_ui
                     .setting_anchors
                     .resize_with(anchors, AnchorSlot::default);
             }
@@ -1174,7 +1174,7 @@ impl Conversation {
                         .max_w(px(112.))
                         .aria_label(format!("{label}: {value}"))
                         .aria_expanded(open)
-                        .child(self.mono_ui.setting_anchors[0].probe())
+                        .child(self.pulse_ui.setting_anchors[0].probe())
                         .child(icon(glyph, 14.).text_color(content(if open { 1. } else { 0.55 })))
                         .child(div().min_w_0().truncate().child(value))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1234,7 +1234,7 @@ impl Conversation {
                         .aria_label(title)
                         .when(!toggle, |d| {
                             d.aria_expanded(open)
-                                .child(self.mono_ui.setting_anchors[ix + 1].probe())
+                                .child(self.pulse_ui.setting_anchors[ix + 1].probe())
                         })
                         .child(
                             div()
@@ -1258,7 +1258,7 @@ impl Conversation {
     }
     /// Under the box: attach and emoji on the left, the context meter on the
     /// right.
-    fn mono_composer_tools(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn pulse_composer_tools(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tool = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -1306,10 +1306,10 @@ impl Conversation {
             )
             .child(
                 tool("mono-emoji", "Add emoji")
-                    .when(self.mono_ui.emoji, |d| d.bg(content(0.08)))
+                    .when(self.pulse_ui.emoji, |d| d.bg(content(0.08)))
                     .child(
                         icon("smile", 13.)
-                            .text_color(content(if self.mono_ui.emoji { 1. } else { 0.55 }))
+                            .text_color(content(if self.pulse_ui.emoji { 1. } else { 0.55 }))
                             .group_hover("mono-emoji", |s| s.text_color(content(1.))),
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1318,11 +1318,11 @@ impl Conversation {
                             window.show_character_palette();
                             return;
                         }
-                        this.mono_ui.emoji = !this.mono_ui.emoji;
+                        this.pulse_ui.emoji = !this.pulse_ui.emoji;
                         cx.notify();
                     })),
             )
-            .when(self.mono_ui.emoji, |d| {
+            .when(self.pulse_ui.emoji, |d| {
                 d.child(
                     div().flex().gap_1().children(
                         ["👍", "❤️", "🙂", "🎉", "👀", "✨", "🙏", "🚀"]
@@ -1339,7 +1339,7 @@ impl Conversation {
                                         this.input.update(cx, |i, cx| {
                                             i.replace_text_in_range(None, emoji, window, cx)
                                         });
-                                        this.mono_ui.emoji = false;
+                                        this.pulse_ui.emoji = false;
                                         cx.notify();
                                     }))
                             }),
@@ -1354,7 +1354,7 @@ impl Conversation {
                     .items_center()
                     .gap_1()
                     .child(
-                        // A Mono is one long conversation; this is how full its
+                        // A Pulse is one long conversation; this is how full its
                         // current thread is. It rotates threads itself.
                         div()
                             .id("mono-context-meter")
@@ -1443,20 +1443,20 @@ mod tests {
                 chat.loaded = true;
                 chat.transcript
                     .update(cx, |view, cx| view.patch(0, history.rows.clone(), cx));
-                chat.mono_post("assistant", report.clone(), cx).unwrap();
-                let card_index = chat.mono_rows(cx).len();
+                chat.pulse_post("assistant", report.clone(), cx).unwrap();
+                let card_index = chat.pulse_rows(cx).len();
                 let mut card = json!({
                     "id":"report-card", "type":"document", "documentId":"report-document",
                     "title":"Bug triage", "summary":"Detailed findings 🙂. ".repeat(200),
                 });
-                chat.mono_post("mono-card", card.to_string(), cx).unwrap();
+                chat.pulse_post("mono-card", card.to_string(), cx).unwrap();
                 card["title"] = json!("Updated bug triage");
-                chat.mono_patch_card(card_index, "report-card", card.clone(), cx)
+                chat.pulse_patch_card(card_index, "report-card", card.clone(), cx)
                     .unwrap();
-                chat.mono_post("assistant", "Another report".into(), cx)
+                chat.pulse_post("assistant", "Another report".into(), cx)
                     .unwrap();
 
-                let rows = chat.mono_rows(cx);
+                let rows = chat.pulse_rows(cx);
                 assert_eq!(&rows[..history.rows.len()], history.rows);
                 assert_eq!(rows[history.rows.len()].role, "mono-system");
                 assert_eq!(

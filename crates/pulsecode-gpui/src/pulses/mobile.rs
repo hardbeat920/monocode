@@ -1,42 +1,42 @@
-//! A Mono's details as the phone shows them (`mono.profile`): the Overview
+//! A Pulse's details as the phone shows them (`pulse.profile`): the Overview
 //! tab's numbers without its drawing, its habits and documents. And the look
-//! the phone edits (`mono.update`), saved as the desktop's own editor does,
-//! and its soul and memory as Markdown (`mono.file`, `mono.saveFile`).
+//! the phone edits (`pulse.update`), saved as the desktop's own editor does,
+//! and its soul and memory as Markdown (`pulse.file`, `pulse.saveFile`).
 use super::dashboard::{Day, levels, local_day, streak};
 use super::*;
-use crate::shell::monos::MonoSession;
+use crate::shell::pulses::PulseSession;
 use chrono::{DateTime, Local};
 use pulsecode_core::project_appearance::MASCOTS;
 use pulsecode_core::pulse_agent::files;
 use pulsecode_core::time::{now_ms, relative};
 use serde_json::{Value, json};
 
-impl Monos {
+impl Pulses {
     /// The Overview as data, read from what the desktop already holds: the
     /// contributions as last loaded (a first look starts them loading), the
-    /// Mono's sessions among `views`, and its habits, read from disk for a
-    /// Mono that isn't the one open here.
+    /// Pulse's sessions among `views`, and its habits, read from disk for a
+    /// Pulse that isn't the one open here.
     pub(crate) fn mobile_profile(
         &mut self,
         id: &str,
-        views: &[MonoSession],
+        views: &[PulseSession],
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        let mono = self
+        let pulse = self
             .roster
             .get(id)
             .cloned()
-            .ok_or("Mono is no longer available")?;
+            .ok_or("Pulse is no longer available")?;
         let now = now_ms();
         let today = Local::now().date_naive();
-        let mine: Vec<&MonoSession> = views
+        let mine: Vec<&PulseSession> = views
             .iter()
-            .filter(|v| mono.launches.iter().any(|l| l.session_id == v.id))
+            .filter(|v| pulse.launches.iter().any(|l| l.session_id == v.id))
             .collect();
         let state = self
             .chats
-            .get(&mono.id)
-            .map(|chat| chat.read(cx).mono_status().to_string())
+            .get(&pulse.id)
+            .map(|chat| chat.read(cx).pulse_status().to_string())
             .unwrap_or_else(|| "idle".into());
         let busy: Vec<_> = mine.iter().filter(|v| v.busy).collect();
         let state = match state.as_str() {
@@ -58,7 +58,7 @@ impl Monos {
             },
         };
 
-        let (days, merged_today) = self.contributions_for(&mono, today, cx);
+        let (days, merged_today) = self.contributions_for(&pulse, today, cx);
         let today_stats = days.last().copied();
         let habits: Vec<Habit> = if self.active.as_deref() == Some(id) {
             self.habits.clone()
@@ -103,7 +103,7 @@ impl Monos {
                 }
             }
         };
-        let mut documents = mono.documents.clone();
+        let mut documents = pulse.documents.clone();
         documents.sort_by_key(|d| std::cmp::Reverse(d.updated_at.max(d.created_at)));
 
         Ok(json!({
@@ -156,7 +156,7 @@ impl Monos {
         }))
     }
 
-    /// A new Mono from the phone's drawer, with the roster's next mascot and
+    /// A new Pulse from the phone's drawer, with the roster's next mascot and
     /// colour and no projects yet, its chat ready to talk to.
     pub(crate) fn mobile_create(&mut self, cx: &mut Context<Self>) -> Result<Value, String> {
         let id = self.roster.create(Vec::new()).id.clone();
@@ -172,7 +172,7 @@ impl Monos {
         id: &str,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        self.roster.get(id).ok_or("Mono is no longer available")?;
+        self.roster.get(id).ok_or("Pulse is no longer available")?;
         self.clear_conversation(id, cx);
         cx.notify();
         Ok(Value::Null)
@@ -182,8 +182,8 @@ impl Monos {
         id: &str,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        self.roster.get(id).ok_or("Mono is no longer available")?;
-        self.remove_mono(id, cx);
+        self.roster.get(id).ok_or("Pulse is no longer available")?;
+        self.remove_pulse(id, cx);
         cx.notify();
         Ok(Value::Null)
     }
@@ -197,28 +197,28 @@ impl Monos {
         params: &Value,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        let mono = self
+        let pulse = self
             .roster
             .get_mut(id)
-            .ok_or("Mono is no longer available")?;
+            .ok_or("Pulse is no longer available")?;
         if let Some(name) = params["name"].as_str() {
-            mono.name = name.trim().chars().take(40).collect();
+            pulse.name = name.trim().chars().take(40).collect();
         }
         if let Some(mascot) = params["mascot"].as_str() {
             if !MASCOTS.contains(&mascot) {
                 return Err("Unknown mascot".into());
             }
-            mono.mascot = mascot.into();
+            pulse.mascot = mascot.into();
         }
         if let Some(color) = params["color"].as_str() {
-            mono.color = u32::from_str_radix(color.trim_start_matches('#'), 16)
+            pulse.color = u32::from_str_radix(color.trim_start_matches('#'), 16)
                 .ok()
                 .filter(|c| *c <= 0xffffff)
                 .ok_or("Unknown colour")?;
         }
         // The model and effort for sessions it starts; null inherits its own.
         if let Some(value) = params.get("subsessions") {
-            mono.subsessions = if value.is_null() {
+            pulse.subsessions = if value.is_null() {
                 None
             } else {
                 let mut next: pulsecode_core::pulse_agent::Subsessions =
@@ -243,13 +243,14 @@ impl Monos {
         }
         // Projects as the desktop's settings add and remove them.
         if let Some(path) = params["addPath"].as_str() {
-            mono.projects.push(path.into());
+            pulse.projects.push(path.into());
         }
         if let Some(paths) = params["removePaths"].as_array() {
-            mono.projects
+            pulse
+                .projects
                 .retain(|p| !paths.iter().any(|r| r.as_str() == Some(p.as_str())));
         }
-        mono.normalize();
+        pulse.normalize();
         self.configure_chat(id, cx);
         self.save(cx);
         cx.notify();
@@ -258,7 +259,7 @@ impl Monos {
 
     /// The soul or memory whole, as the phone's editor opens it, or saved over
     /// the text it opened: a save whose `expectedHash` no longer matches is
-    /// refused, so the phone never overwrites what the Mono wrote meanwhile.
+    /// refused, so the phone never overwrites what the Pulse wrote meanwhile.
     pub(crate) fn mobile_file(
         &mut self,
         id: &str,
@@ -271,7 +272,7 @@ impl Monos {
             _ => return gpui::Task::ready(Err("Unknown file".into())),
         };
         if self.roster.get(id).is_none() {
-            return gpui::Task::ready(Err("Mono is no longer available".into()));
+            return gpui::Task::ready(Err("Pulse is no longer available".into()));
         }
         let root = self.root.clone();
         let target = id.to_owned();

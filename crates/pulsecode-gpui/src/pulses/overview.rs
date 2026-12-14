@@ -1,9 +1,9 @@
-//! Mono details content inside the shell's shared right sidebar.
+//! Pulse details content inside the shell's shared right sidebar.
 use super::panel_stack::{PanelStack, Pose};
 use super::*;
 use std::time::Instant;
 
-impl Monos {
+impl Pulses {
     pub(crate) fn native_detail_content(&self, cx: &App) -> bool {
         self.details.read(cx).native_content()
             || matches!(&self.route, Some(Route::Document(id))
@@ -12,7 +12,7 @@ impl Monos {
 }
 
 pub(crate) struct Overview {
-    manager: WeakEntity<Monos>,
+    manager: WeakEntity<Pulses>,
     focus: gpui::FocusHandle,
     top_inset: f32,
     original_chrome: bool,
@@ -22,7 +22,7 @@ pub(crate) struct Overview {
 }
 
 impl Overview {
-    pub(super) fn new(manager: Entity<Monos>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(manager: Entity<Pulses>, cx: &mut Context<Self>) -> Self {
         Self {
             manager: manager.downgrade(),
             focus: cx.focus_handle(),
@@ -98,14 +98,14 @@ impl Render for Overview {
         let state = self
             .manager
             .read_with(cx, |m, _| {
-                m.current().cloned().map(|mono| (mono, m.route.clone()))
+                m.current().cloned().map(|pulse| (pulse, m.route.clone()))
             })
             .ok()
             .flatten();
         let mut layers = Vec::new();
         self.native_content = false;
-        if let Some((mono, route)) = state {
-            let changed = self.stack.sync(&mono.id, route, now, cx.reduce_motion());
+        if let Some((pulse, route)) = state {
+            let changed = self.stack.sync(&pulse.id, route, now, cx.reduce_motion());
             if changed && self.focus.contains_focused(window, cx) {
                 window.focus(&self.focus, cx);
             }
@@ -114,11 +114,11 @@ impl Render for Overview {
                 window.request_animation_frame();
             }
             self.native_content = frame.pages.iter().any(|page| {
-                matches!(&page.route, Route::Document(id) if mono.documents.iter().any(|d| &d.id == id && d.kind == "html"))
+                matches!(&page.route, Route::Document(id) if pulse.documents.iter().any(|d| &d.id == id && d.kind == "html"))
             });
             let original = self.original_chrome;
             let _ = self.manager.update(cx, |m, cx| {
-                let content = m.overview_panel(&mono, window, cx);
+                let content = m.overview_panel(&pulse, window, cx);
                 let base = if original {
                     div()
                         .size_full()
@@ -140,7 +140,7 @@ impl Render for Overview {
                 ));
                 for page in frame.pages {
                     let key = format!("mono-detail-page-{}", page.route.key());
-                    let body = m.route_page(&mono, page.route, window, cx);
+                    let body = m.route_page(&pulse, page.route, window, cx);
                     layers.push(layer(key, page.pose, page.interactive, body));
                 }
             });
@@ -149,7 +149,7 @@ impl Render for Overview {
             .id("mono-overview-panel")
             .debug_selector(|| "mono-overview-panel".into())
             .role(Role::Complementary)
-            .aria_label("Mono details")
+            .aria_label("Pulse details")
             .track_focus(&self.focus)
             .size_full()
             .min_w_0()

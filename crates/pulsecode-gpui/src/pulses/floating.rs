@@ -1,9 +1,9 @@
-//! FloatingMonoChat.tsx: the menu bar's chat panel. It floats over other
-//! apps without activating MonoCode, and its rail moves between Monos without
+//! FloatingPulseChat.tsx: the menu bar's chat panel. It floats over other
+//! apps without activating MonoCode, and its rail moves between Pulses without
 //! touching the workspace window's selection.
 use super::*;
 use gpui::{Bounds, WindowBounds, WindowKind, WindowOptions, point, size};
-/// A 384pt conversation plus the 56pt Mono rail beside it.
+/// A 384pt conversation plus the 56pt Pulse rail beside it.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const WIDTH: f32 = 440.;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -11,11 +11,11 @@ const HEIGHT: f32 = 560.;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MARGIN: f32 = 12.;
 struct Floating {
-    owner: Entity<Monos>,
+    owner: Entity<Pulses>,
     selected: String,
     /// Hidden panels are kept for reuse; only a shown one owns its chat.
     shown: bool,
-    /// The Mono whose composer last received focus here.
+    /// The Pulse whose composer last received focus here.
     focused: Option<String>,
     _observe: Subscription,
 }
@@ -49,7 +49,7 @@ fn status_label(state: &str) -> &'static str {
         _ => "Idle",
     }
 }
-/// MonoStatusDot and MonoStatus's dot: accent when it needs you, the Mono's
+/// PulseStatusDot and PulseStatus's dot: accent when it needs you, the Pulse's
 /// color while it works, grey at rest.
 fn status_fill(state: &str, color: u32) -> gpui::Hsla {
     match state {
@@ -93,7 +93,7 @@ impl Floating {
                 let state = owner
                     .chats
                     .get(&m.id)
-                    .map(|c| c.read(cx).mono_status().to_owned())
+                    .map(|c| c.read(cx).pulse_status().to_owned())
                     .unwrap_or_else(|| "idle".into());
                 (m.id.clone(), state)
             })
@@ -101,7 +101,7 @@ impl Floating {
         div()
             .id("floating-mono-rail")
             .role(Role::Navigation)
-            .aria_label("Monos")
+            .aria_label("Pulses")
             .w(px(56.))
             .h_full()
             .flex_shrink_0()
@@ -114,8 +114,8 @@ impl Floating {
             .items_center()
             .gap(px(6.))
             .on_mouse_down(MouseButton::Left, |_, window, _| drag(window))
-            .children(roster.into_iter().map(|mono| {
-                let id = mono.id.clone();
+            .children(roster.into_iter().map(|pulse| {
+                let id = pulse.id.clone();
                 let selected = id == self.selected;
                 let state = states[&id].clone();
                 div()
@@ -149,7 +149,7 @@ impl Floating {
                         div()
                             .id(SharedString::from(format!("floating-mono-button-{id}")))
                             .role(Role::Button)
-                            .aria_label(mono.label())
+                            .aria_label(pulse.label())
                             .size(px(32.))
                             .rounded_lg()
                             .flex()
@@ -158,7 +158,13 @@ impl Floating {
                             .cursor_pointer()
                             .when(!selected, |d| d.opacity(0.4).hover(|s| s.opacity(1.)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(avatar::avatar(&mono.mascot, mono.color, "idle", 28., true))
+                            .child(avatar::avatar(
+                                &pulse.mascot,
+                                pulse.color,
+                                "idle",
+                                28.,
+                                true,
+                            ))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.selected != id {
                                     this.select(id.clone(), window, cx);
@@ -174,7 +180,7 @@ impl Floating {
                             .rounded_full()
                             .border_1()
                             .border_color(shell_fill())
-                            .bg(status_fill(&state, mono.color)),
+                            .bg(status_fill(&state, pulse.color)),
                     )
             }))
             .child(
@@ -217,7 +223,7 @@ impl Floating {
     }
     fn header(
         &self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         state: &str,
         busy: bool,
         cx: &mut Context<Self>,
@@ -233,8 +239,8 @@ impl Floating {
             .border_color(content(0.08))
             .on_mouse_down(MouseButton::Left, |_, window, _| drag(window))
             .child(avatar::avatar(
-                &mono.mascot,
-                mono.color,
+                &pulse.mascot,
+                pulse.color,
                 state,
                 28.,
                 state == "idle",
@@ -253,7 +259,7 @@ impl Floating {
                             .text_size(px(13.))
                             .line_height(px(16.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(mono.label()),
+                            .child(pulse.label()),
                     )
                     .child(
                         div()
@@ -268,7 +274,7 @@ impl Floating {
                                     .size(px(8.))
                                     .flex_shrink_0()
                                     .rounded_full()
-                                    .bg(status_fill(state, mono.color)),
+                                    .bg(status_fill(state, pulse.color)),
                             )
                             .child(status_label(state)),
                     ),
@@ -329,11 +335,11 @@ impl gpui::Render for Floating {
         let owner = self.owner.read(cx);
         let chat = owner.chats.get(&self.selected).cloned();
         let roster = owner.roster.pulse_agents.clone();
-        let mono = owner.roster.get(&self.selected).cloned();
+        let pulse = owner.roster.get(&self.selected).cloned();
         let failure = owner.error.clone();
         let (state, busy) = chat.as_ref().map_or(("idle".to_owned(), false), |c| {
             let c = c.read(cx);
-            (c.mono_status().to_owned(), c.busy)
+            (c.pulse_status().to_owned(), c.busy)
         });
         let light = is_light();
         div()
@@ -366,14 +372,14 @@ impl gpui::Render for Floating {
                             .rounded(px(10.))
                             .overflow_hidden()
                             .bg(floating_fill())
-                            .when_some(mono.clone(), |d, mono| {
-                                d.child(self.header(&mono, &state, busy, cx))
+                            .when_some(pulse.clone(), |d, pulse| {
+                                d.child(self.header(&pulse, &state, busy, cx))
                             })
-                            .map(|d| match (chat, mono) {
+                            .map(|d| match (chat, pulse) {
                                 (Some(chat), Some(_)) => {
                                     d.child(div().flex_1().min_h_0().child(chat))
                                 }
-                                (_, mono) => d.child(
+                                (_, pulse) => d.child(
                                     div()
                                         .flex_1()
                                         .min_h_0()
@@ -383,10 +389,10 @@ impl gpui::Render for Floating {
                                         .items_center()
                                         .justify_center()
                                         .gap_4()
-                                        .when_some(mono, |d, mono| {
+                                        .when_some(pulse, |d, pulse| {
                                             d.child(avatar::avatar(
-                                                &mono.mascot,
-                                                mono.color,
+                                                &pulse.mascot,
+                                                pulse.color,
                                                 "idle",
                                                 48.,
                                                 true,
@@ -407,7 +413,7 @@ impl gpui::Render for Floating {
             )
     }
 }
-impl Monos {
+impl Pulses {
     pub(crate) fn visible_idle_sessions(&self, cx: &App) -> Vec<i64> {
         let mut ids = self
             .chat()
@@ -425,7 +431,7 @@ impl Monos {
         }
         ids
     }
-    /// A shown floating panel owns this Mono's chat. A conversation measures
+    /// A shown floating panel owns this Pulse's chat. A conversation measures
     /// one viewport, so drawing it in two windows at once makes both relayout
     /// against each other every frame.
     pub(super) fn floating_shows(&self, id: &str, cx: &App) -> bool {
@@ -439,10 +445,10 @@ impl Monos {
     /// Stands in for a chat that a floating panel is showing.
     pub(super) fn floating_placeholder(
         &self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = mono.id.clone();
+        let id = pulse.id.clone();
         div()
             .flex_1()
             .min_h_0()
@@ -452,13 +458,19 @@ impl Monos {
             .items_center()
             .justify_center()
             .gap_3()
-            .child(avatar::avatar(&mono.mascot, mono.color, "idle", 48., true))
+            .child(avatar::avatar(
+                &pulse.mascot,
+                pulse.color,
+                "idle",
+                48.,
+                true,
+            ))
             .child(
                 div()
                     .text_size(px(13.))
                     .text_color(content(0.5))
                     .text_center()
-                    .child(format!("{} is open in a floating chat.", mono.label())),
+                    .child(format!("{} is open in a floating chat.", pulse.label())),
             )
             .child(
                 crate::settings::widgets::secondary_button(
@@ -490,7 +502,7 @@ impl Monos {
         }
         cx.notify();
     }
-    /// Tauri's floating `create`: add a Mono without opening it in the
+    /// Tauri's floating `create`: add a Pulse without opening it in the
     /// workspace, so the panel that asked can show it.
     pub(super) fn create_floating(
         &mut self,

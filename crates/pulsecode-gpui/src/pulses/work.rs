@@ -1,4 +1,4 @@
-//! Read selected Mono work metadata in the background, once per source revision.
+//! Read selected Pulse work metadata in the background, once per source revision.
 use super::*;
 type Revision = (u64, u64, u64);
 #[derive(Default)]
@@ -9,15 +9,15 @@ pub(super) struct Cache {
     pub(super) documents: HashMap<String, pulse_agent::Document>,
     pub(super) loading_documents: HashSet<String>,
 }
-/// Whether `id` is a document `mono`'s chat projection carries whole, rather
+/// Whether `id` is a document `pulse`'s chat projection carries whole, rather
 /// than one read from the shared store.
-pub(super) fn inline_document(mono: &PulseAgent, id: &str) -> bool {
-    mono.documents.iter().any(|d| {
+pub(super) fn inline_document(pulse: &PulseAgent, id: &str) -> bool {
+    pulse.documents.iter().any(|d| {
         d.id == id
-            && (d.kind == "visual" || !mono.desktop_document_ids.iter().any(|source| source == id))
+            && (d.kind == "visual" || !pulse.desktop_document_ids.iter().any(|source| source == id))
     })
 }
-impl Monos {
+impl Pulses {
     /// The shared store no longer has `id`: drop its cached body and readers,
     /// and send any page or remembered view showing it back to the Documents
     /// list. The chat's reference to it can outlive the record.
@@ -41,7 +41,10 @@ impl Monos {
     }
     pub(super) fn open_document(&mut self, id: &str, cx: &mut Context<Self>) {
         // Visual documents carry their whole body from the chat projection.
-        if self.current().is_some_and(|mono| inline_document(mono, id)) {
+        if self
+            .current()
+            .is_some_and(|pulse| inline_document(pulse, id))
+        {
             return;
         }
         if !self.work.loading_documents.insert(id.into()) {
@@ -113,7 +116,7 @@ impl Monos {
                 let (revision, data) = match result {
                     Ok(value) => value,
                     Err(error) => {
-                        this.error = Some(format!("Could not refresh this Mono’s work: {error}"));
+                        this.error = Some(format!("Could not refresh this Pulse’s work: {error}"));
                         cx.notify();
                         return;
                     }
@@ -124,20 +127,20 @@ impl Monos {
                 let Some((documents, launches)) = data else {
                     return;
                 };
-                let Some(mono) = this
+                let Some(pulse) = this
                     .roster
                     .get_mut(&id)
                     .filter(|m| m.session_id == Some(session))
                 else {
                     return;
                 };
-                let old_documents = mono.desktop_document_ids.clone();
-                let changed = mono.apply_work(documents, launches).unwrap_or(false);
+                let old_documents = pulse.desktop_document_ids.clone();
+                let changed = pulse.apply_work(documents, launches).unwrap_or(false);
                 if changed {
                     // Replace readers whose body changed while they were open.
                     for id in old_documents
                         .iter()
-                        .chain(mono.documents.iter().map(|d| &d.id))
+                        .chain(pulse.documents.iter().map(|d| &d.id))
                     {
                         this.documents.remove(id);
                         this.html_documents.remove(id);

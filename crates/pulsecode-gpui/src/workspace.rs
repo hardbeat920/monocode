@@ -29,13 +29,13 @@ impl AppView {
     }
 }
 
-/// The title strip has one order, including conversations, app views and Monos.
+/// The title strip has one order, including conversations, app views and Pulses.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum TitleTab {
     Session(i64),
     Search,
     App(AppView),
-    /// Old workspaces saved this variant as `Mono`; keep them loadable.
+    /// Old workspaces saved this variant as `Pulse`; keep them loadable.
     #[serde(alias = "Mono")]
     PulseAgent {
         id: String,
@@ -114,8 +114,8 @@ pub(crate) struct Workspace {
     /// Independent file panes use negative IDs in the layout tree. Their
     /// originating session supplies project/worktree scope and Add to Chat.
     pub review_owners: HashMap<i64, i64>,
-    /// Monos dragged into a split, by their negative pane IDs. Each keeps the
-    /// Mono tab it came from, which it becomes again once it stands alone.
+    /// Pulses dragged into a split, by their negative pane IDs. Each keeps the
+    /// Pulse tab it came from, which it becomes again once it stands alone.
     pub mono_panes: HashMap<i64, TitleTab>,
     /// Terminals pulled out of a dock into a split or onto the title strip,
     /// by their negative pane IDs. Like file panes, each borrows its owner
@@ -484,15 +484,15 @@ impl Workspace {
         });
         known.extend(state.review_owners.keys().copied());
         let owners = &state.review_owners;
-        state.mono_panes.retain(|id, mono| {
-            *id < 0 && !owners.contains_key(id) && matches!(mono, TitleTab::PulseAgent { .. })
+        state.mono_panes.retain(|id, pulse| {
+            *id < 0 && !owners.contains_key(id) && matches!(pulse, TitleTab::PulseAgent { .. })
         });
         known.extend(state.mono_panes.keys().copied());
-        let (owners, monos) = (&state.review_owners, &state.mono_panes);
+        let (owners, pulses) = (&state.review_owners, &state.mono_panes);
         state.terminal_panes.retain(|id, pane| {
             *id < 0
                 && !owners.contains_key(id)
-                && !monos.contains_key(id)
+                && !pulses.contains_key(id)
                 && sessions.iter().any(|(known, _)| *known == pane.owner)
         });
         known.extend(state.terminal_panes.keys().copied());
@@ -528,7 +528,7 @@ impl Workspace {
                 state.layouts.insert(key, layout);
             }
         }
-        state.settle_mono_panes();
+        state.settle_pulse_panes();
         state.prune_terminal_panes();
         state.normalize_title_order();
         if state
@@ -729,7 +729,7 @@ impl Workspace {
     pub fn is_detached_pane(&self, id: i64) -> bool {
         self.review_owners.contains_key(&id) || self.terminal_panes.contains_key(&id)
     }
-    /// File, Mono and terminal panes share the negative IDs below every
+    /// File, Pulse and terminal panes share the negative IDs below every
     /// session.
     pub fn next_pane_id(&self) -> i64 {
         self.review_owners
@@ -742,9 +742,9 @@ impl Workspace {
             .min(0)
             - 1
     }
-    pub fn mono_pane(&self, mono: &str) -> Option<i64> {
+    pub fn pulse_pane(&self, pulse: &str) -> Option<i64> {
         self.mono_panes.iter().find_map(|(pane, tab)| {
-            matches!(tab, TitleTab::PulseAgent { id, .. } if id == mono).then_some(*pane)
+            matches!(tab, TitleTab::PulseAgent { id, .. } if id == pulse).then_some(*pane)
         })
     }
     /// The pane that scopes a tab to a project: its focus, unless that is a
@@ -841,7 +841,7 @@ impl Workspace {
         };
         let focus = self.focused.remove(&tab);
         self.layouts.remove(&tab);
-        // A tab is keyed by a conversation when it holds one, never a Mono.
+        // A tab is keyed by a conversation when it holds one, never a Pulse.
         let key = if layout.contains(tab) && !self.mono_panes.contains_key(&tab) {
             tab
         } else {
@@ -970,21 +970,21 @@ impl Workspace {
         self.focused.insert(key, focus);
         self.active = Some(focus);
     }
-    /// A Mono tab dropped on a pane edge leaves the strip for the split.
-    pub fn place_mono(&mut self, mono: TitleTab, target: i64, edge: Edge) -> Option<i64> {
-        if !matches!(mono, TitleTab::PulseAgent { .. }) || self.tab_of(target).is_none() {
+    /// A Pulse tab dropped on a pane edge leaves the strip for the split.
+    pub fn place_pulse(&mut self, pulse: TitleTab, target: i64, edge: Edge) -> Option<i64> {
+        if !matches!(pulse, TitleTab::PulseAgent { .. }) || self.tab_of(target).is_none() {
             return None;
         }
         let pane = self.next_pane_id();
-        self.title_order.retain(|entry| *entry != mono);
-        self.scope_focus.retain(|_, entry| *entry != mono);
-        self.mono_panes.insert(pane, mono);
+        self.title_order.retain(|entry| *entry != pulse);
+        self.scope_focus.retain(|_, entry| *entry != pulse);
+        self.mono_panes.insert(pane, pulse);
         self.place(pane, target, edge);
         Some(pane)
     }
-    /// The visible Mono becomes a split's first pane, its tab keeping its
+    /// The visible Pulse becomes a split's first pane, its tab keeping its
     /// slot, so a tab or pane can be dropped beside it.
-    pub fn mono_tab_pane(&mut self, mono: TitleTab) -> i64 {
+    pub fn pulse_tab_pane(&mut self, pulse: TitleTab) -> i64 {
         let pane = self.next_pane_id();
         self.tabs.push(pane);
         for entry in self
@@ -993,33 +993,33 @@ impl Workspace {
             .chain(self.scope_focus.values_mut())
             .chain(self.pinned_tabs.iter_mut())
         {
-            if *entry == mono {
+            if *entry == pulse {
                 *entry = TitleTab::Session(pane);
             }
         }
         if !self.title_order.contains(&TitleTab::Session(pane)) {
             self.title_order.push(TitleTab::Session(pane));
         }
-        self.mono_panes.insert(pane, mono);
+        self.mono_panes.insert(pane, pulse);
         self.active = Some(pane);
         pane
     }
-    /// A Mono pane left alone in its tab becomes its Mono tab again, in the
-    /// same slot; one no tab holds is forgotten. Returns the Mono when it
+    /// A Pulse pane left alone in its tab becomes its Pulse tab again, in the
+    /// same slot; one no tab holds is forgotten. Returns the Pulse when it
     /// had focus, for the caller to show.
-    pub fn settle_mono_panes(&mut self) -> Option<TitleTab> {
+    pub fn settle_pulse_panes(&mut self) -> Option<TitleTab> {
         let mut focused = None;
         let panes: Vec<_> = self.mono_panes.keys().copied().collect();
         for pane in panes {
             match self.tab_of(pane) {
                 Some(tab) if self.layout(tab).is_split() => continue,
                 Some(tab) => {
-                    let mono = self.mono_panes[&pane].clone();
+                    let pulse = self.mono_panes[&pane].clone();
                     self.tabs.retain(|t| *t != tab);
                     self.tab_workspaces.remove(&tab);
                     self.layouts.remove(&tab);
                     self.focused.remove(&tab);
-                    let present = self.title_order.contains(&mono);
+                    let present = self.title_order.contains(&pulse);
                     self.title_order
                         .retain(|entry| !(present && *entry == TitleTab::Session(tab)));
                     for entry in self
@@ -1029,12 +1029,12 @@ impl Workspace {
                         .chain(self.pinned_tabs.iter_mut())
                     {
                         if *entry == TitleTab::Session(tab) {
-                            *entry = mono.clone();
+                            *entry = pulse.clone();
                         }
                     }
                     if self.active == Some(pane) {
                         self.active = None;
-                        focused = Some(mono);
+                        focused = Some(pulse);
                     }
                 }
                 None => {}
@@ -1330,7 +1330,7 @@ mod tests {
         }
         assert_eq!(h.back.len(), 50);
     }
-    fn mono(id: &str) -> TitleTab {
+    fn pulse(id: &str) -> TitleTab {
         TitleTab::PulseAgent {
             id: id.into(),
             project: "/work".into(),
@@ -1339,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_workspaces_load_the_old_mono_name_and_write_the_new_one() {
+    fn saved_workspaces_load_the_old_pulse_name_and_write_the_new_one() {
         let old = serde_json::json!({
             "title_order": [
                 {"Session": 1},
@@ -1350,19 +1350,19 @@ mod tests {
             }
         });
         let workspace: Workspace = serde_json::from_value(old).unwrap();
-        assert_eq!(workspace.title_order[1], mono("m"));
-        assert_eq!(workspace.mono_panes.get(&-2), Some(&mono("m")));
+        assert_eq!(workspace.title_order[1], pulse("m"));
+        assert_eq!(workspace.mono_panes.get(&-2), Some(&pulse("m")));
         let saved = serde_json::to_string(&workspace).unwrap();
         assert!(saved.contains(r#""PulseAgent""#), "{saved}");
-        assert!(!saved.contains(r#""Mono""#), "{saved}");
+        assert!(!saved.contains(r#""Pulse""#), "{saved}");
     }
     #[test]
-    fn a_mono_joins_a_split_and_becomes_its_tab_again_when_alone() {
+    fn a_pulse_joins_a_split_and_becomes_its_tab_again_when_alone() {
         let mut s = Workspace::default();
         s.open(1);
-        s.title_order.push(mono("m"));
+        s.title_order.push(pulse("m"));
         s.open(2);
-        let pane = s.place_mono(mono("m"), 1, Edge::Right).unwrap();
+        let pane = s.place_pulse(pulse("m"), 1, Edge::Right).unwrap();
         assert!(pane < 0);
         assert_eq!(s.layout(1).leaf_ids(), vec![1, pane]);
         assert_eq!(s.active, Some(pane));
@@ -1371,9 +1371,9 @@ mod tests {
             s.title_order,
             vec![TitleTab::Session(1), TitleTab::Session(2)]
         );
-        assert_eq!(s.mono_pane("m"), Some(pane));
-        assert_eq!(s.settle_mono_panes(), None);
-        // Restarting keeps the Mono in its split.
+        assert_eq!(s.pulse_pane("m"), Some(pane));
+        assert_eq!(s.settle_pulse_panes(), None);
+        // Restarting keeps the Pulse in its split.
         let saved = serde_json::to_string(&s).unwrap();
         let restored = Workspace::restore(
             Some(&saved),
@@ -1381,23 +1381,23 @@ mod tests {
             "/work",
         );
         assert_eq!(restored.layout(1).leaf_ids(), vec![1, pane]);
-        assert_eq!(restored.mono_pane("m"), Some(pane));
-        // Detached to the strip, it is the Mono tab again in the same slot.
+        assert_eq!(restored.pulse_pane("m"), Some(pane));
+        // Detached to the strip, it is the Pulse tab again in the same slot.
         s.detach(pane, 1);
-        assert_eq!(s.settle_mono_panes(), Some(mono("m")));
+        assert_eq!(s.settle_pulse_panes(), Some(pulse("m")));
         assert_eq!(
             s.title_order,
-            vec![TitleTab::Session(1), mono("m"), TitleTab::Session(2)]
+            vec![TitleTab::Session(1), pulse("m"), TitleTab::Session(2)]
         );
         assert!(s.mono_panes.is_empty());
         assert_eq!(s.tabs, vec![1, 2]);
     }
     #[test]
-    fn a_tab_dropped_on_the_visible_mono_splits_beside_it() {
+    fn a_tab_dropped_on_the_visible_pulse_splits_beside_it() {
         let mut s = Workspace::default();
         s.open(1);
-        s.title_order.push(mono("m"));
-        let pane = s.mono_tab_pane(mono("m"));
+        s.title_order.push(pulse("m"));
+        let pane = s.pulse_tab_pane(pulse("m"));
         assert_eq!(
             s.title_order,
             vec![TitleTab::Session(1), TitleTab::Session(pane)]
@@ -1406,17 +1406,17 @@ mod tests {
         assert_eq!(s.tabs, vec![1], "the conversation keys the tab");
         assert_eq!(s.layout(1).leaf_ids(), vec![1, pane]);
         assert_eq!(s.title_order, vec![TitleTab::Session(1)]);
-        assert_eq!(s.settle_mono_panes(), None);
-        // Closing the conversation's pane leaves the Mono on its own.
+        assert_eq!(s.settle_pulse_panes(), None);
+        // Closing the conversation's pane leaves the Pulse on its own.
         assert!(s.close_pane(1));
-        assert_eq!(s.settle_mono_panes(), Some(mono("m")));
-        assert_eq!(s.title_order, vec![mono("m")]);
+        assert_eq!(s.settle_pulse_panes(), Some(pulse("m")));
+        assert_eq!(s.title_order, vec![pulse("m")]);
         assert!(s.tabs.is_empty());
-        // A closed tab forgets its Mono pane.
+        // A closed tab forgets its Pulse pane.
         s.open(1);
-        s.place_mono(mono("m"), 1, Edge::Bottom);
+        s.place_pulse(pulse("m"), 1, Edge::Bottom);
         s.close(1);
-        assert_eq!(s.settle_mono_panes(), None);
+        assert_eq!(s.settle_pulse_panes(), None);
         assert!(s.mono_panes.is_empty());
     }
     #[test]

@@ -15,8 +15,6 @@ mod image_lightbox_tests;
 mod layout;
 mod live_agents;
 mod mobile_host;
-mod mono_panes;
-pub(crate) mod monos;
 mod new_chat_choice;
 #[cfg(test)]
 mod new_chat_choice_tests;
@@ -27,6 +25,8 @@ mod pinned_tabs;
 mod project_rail;
 mod project_removal;
 mod project_settings;
+mod pulse_panes;
+pub(crate) mod pulses;
 mod quick_composer;
 mod quick_open;
 mod rails;
@@ -362,7 +362,7 @@ fn adjacent<T: PartialEq + Clone>(items: &[T], current: Option<&T>, step: isize)
 #[derive(Clone, PartialEq)]
 pub(crate) enum MenuTarget {
     Tab(i64),
-    MonoTab(String),
+    PulseTab(String),
     SearchTab,
     AppTab(app_views::AppView),
     Session(i64),
@@ -474,8 +474,8 @@ enum DragSource {
     Review(i64),
     Tab(i64),
     Session(i64),
-    /// A Mono tab pulled down out of the strip; it has no pane yet.
-    MonoTab,
+    /// A Pulse tab pulled down out of the strip; it has no pane yet.
+    PulseTab,
     /// A dock terminal pulled off the dock's strip; it has no pane yet.
     DockTerminal(usize),
 }
@@ -486,7 +486,7 @@ impl DragSource {
             | DragSource::Review(id)
             | DragSource::Tab(id)
             | DragSource::Session(id) => id,
-            DragSource::MonoTab | DragSource::DockTerminal(_) => i64::MIN,
+            DragSource::PulseTab | DragSource::DockTerminal(_) => i64::MIN,
         }
     }
 }
@@ -559,7 +559,7 @@ enum PaneMark {
     Session(String, Option<i64>),
     /// A file's name, or `None` for changes and commits.
     File(Option<String>),
-    /// A Mono's mascot and colour.
+    /// A Pulse's mascot and colour.
     PulseAgent(String, u32),
     /// A terminal pulled out of its dock.
     Terminal,
@@ -609,7 +609,7 @@ struct SessionPreview {
 }
 
 pub(crate) struct Shell {
-    monos: Option<Entity<crate::monos::Monos>>,
+    pulses: Option<Entity<crate::pulses::Pulses>>,
     quick_open: Option<quick_open::Open>,
     image_lightbox: Option<(Entity<crate::image_lightbox::ImageLightbox>, Subscription)>,
     app_bridge: Option<pulsecode_core::pulse_agent::bridge::Server>,
@@ -807,8 +807,8 @@ pub(crate) struct Shell {
     review_drag: bool,
     split_bounds: HashMap<i64, AnchorSlot>,
     pane_bounds: AnchorSlot,
-    /// The visible Mono's view, a drop target for tabs and panes.
-    mono_bounds: AnchorSlot,
+    /// The visible Pulse's view, a drop target for tabs and panes.
+    pulse_bounds: AnchorSlot,
     pane_drag: Option<PaneDrag>,
     pane_sash: Option<SashDrag>,
     pane_motion: Option<PaneMotion>,
@@ -997,7 +997,7 @@ impl Shell {
         let resource_stops = cx.subscribe(&resources, |this, _, StopSession(id), cx| {
             if let Some(session) = this.sessions.get(id) {
                 session.update(cx, |session, cx| session.stop_if_busy(cx));
-            } else if let Some(m) = this.monos.clone() {
+            } else if let Some(m) = this.pulses.clone() {
                 m.update(cx, |m, cx| m.stop_session(*id, cx));
             }
         });
@@ -1013,7 +1013,7 @@ impl Shell {
             .map(|id| classic_sidebar::ClassicSidebarTab::from_id(id))
             .unwrap_or_default();
         let mut this = Self {
-            monos: None,
+            pulses: None,
             quick_open: None,
             image_lightbox: None,
             app_bridge: None,
@@ -1175,7 +1175,7 @@ impl Shell {
             review_drag: false,
             split_bounds: HashMap::new(),
             pane_bounds: AnchorSlot::default(),
-            mono_bounds: AnchorSlot::default(),
+            pulse_bounds: AnchorSlot::default(),
             pane_drag: None,
             pane_sash: None,
             pane_motion: None,
@@ -1216,47 +1216,47 @@ impl Shell {
         this.observe_accounts(cx);
         this.load_note_count(cx);
         this.observe_picker_preferences(cx);
-        let mono_owner = cx.weak_entity();
-        let mono_active =
-            this.workspace
-                .scope_focus
-                .get(&this.tab_scope())
-                .and_then(|tab| match tab {
-                    TitleTab::PulseAgent { id, .. } => Some(id.clone()),
-                    _ => None,
-                });
-        let monos = cx.new(|cx| {
-            crate::monos::Monos::new(
+        let pulse_owner = cx.weak_entity();
+        let pulse_active = this
+            .workspace
+            .scope_focus
+            .get(&this.tab_scope())
+            .and_then(|tab| match tab {
+                TitleTab::PulseAgent { id, .. } => Some(id.clone()),
+                _ => None,
+            });
+        let pulses = cx.new(|cx| {
+            crate::pulses::Pulses::new(
                 this.store.clone(),
-                mono_owner,
+                pulse_owner,
                 this.workspace.preferences.clone(),
-                mono_active,
+                pulse_active,
                 this.notification_state.region.clone(),
                 cx,
             )
         });
         this.observations.push(
-            cx.subscribe(&monos, |this, _, _: &crate::monos::Changed, cx| {
-                this.sync_mono_search(cx);
+            cx.subscribe(&pulses, |this, _, _: &crate::pulses::Changed, cx| {
+                this.sync_pulse_search(cx);
                 this.update_usage_provider(cx);
                 this.invalidate_chrome(cx);
                 cx.notify();
             }),
         );
         this.observations.push(cx.subscribe(
-            &monos,
-            |this, _, opened: &crate::monos::TabOpened, cx| {
-                this.mono_opened(opened.0.clone(), cx);
+            &pulses,
+            |this, _, opened: &crate::pulses::TabOpened, cx| {
+                this.pulse_opened(opened.0.clone(), cx);
             },
         ));
         this.observations.push(cx.subscribe(
-            &monos,
-            |_, _, request: &crate::monos::ShowDetails, cx| {
+            &pulses,
+            |_, _, request: &crate::pulses::ShowDetails, cx| {
                 let id = request.0.clone();
                 cx.spawn(async move |this, cx| {
                     let _ = this.update_in(cx, |this, window, cx| {
                         if this
-                            .monos
+                            .pulses
                             .as_ref()
                             .is_some_and(|m| m.read(cx).active.as_ref() == Some(&id))
                         {
@@ -1267,36 +1267,36 @@ impl Shell {
                 .detach();
             },
         ));
-        let mut mono_chrome = monos.read(cx).overview_chrome();
-        let mut mono_error = monos.read(cx).error.clone();
-        let mut mono_session = monos.read(cx).routed_session();
+        let mut pulse_chrome = pulses.read(cx).overview_chrome();
+        let mut pulse_error = pulses.read(cx).error.clone();
+        let mut pulse_session = pulses.read(cx).routed_session();
         this.observations
-            .push(cx.observe(&monos, move |this, monos, cx| {
-                let session = monos.read(cx).routed_session();
-                if session != mono_session {
-                    mono_session = session;
+            .push(cx.observe(&pulses, move |this, pulses, cx| {
+                let session = pulses.read(cx).routed_session();
+                if session != pulse_session {
+                    pulse_session = session;
                     this.update_chat_visibility(cx);
                 }
-                let chrome = monos.read(cx).overview_chrome();
-                if chrome != mono_chrome {
-                    mono_chrome = chrome;
+                let chrome = pulses.read(cx).overview_chrome();
+                if chrome != pulse_chrome {
+                    pulse_chrome = chrome;
                     this.invalidate_chrome(cx);
                     cx.notify();
                 }
-                let error = &monos.read(cx).error;
-                if *error != mono_error {
-                    mono_error = error.clone();
+                let error = &pulses.read(cx).error;
+                if *error != pulse_error {
+                    pulse_error = error.clone();
                     cx.notify();
                 }
             }));
-        this.monos = Some(monos);
+        this.pulses = Some(pulses);
         this.bind_notices(cx);
         this.init_app_bridge(cx);
         for summary in summaries {
             if this
-                .monos
+                .pulses
                 .as_ref()
-                .is_some_and(|m| m.read(cx).is_mono_session(summary.id))
+                .is_some_and(|m| m.read(cx).is_pulse_session(summary.id))
             {
                 continue;
             }
@@ -1341,22 +1341,22 @@ impl Shell {
                 if !self.app_view_open()
                     && self.settings.is_none()
                     && !self.search_page()
-                    && !self.mono_active(cx) =>
+                    && !self.pulse_active(cx) =>
             {
                 self.workspace.layout(tab).leaf_ids().into_iter().collect()
             }
             _ => HashSet::new(),
         };
-        // A session opened in the Mono details panel is on screen too. Left
+        // A session opened in the Pulse details panel is on screen too. Left
         // out, it was trimmed as inactive and the panel showed it empty.
-        if self.mono_active(cx)
+        if self.pulse_active(cx)
             && self.workspace.right_panel_open
             && !self.app_view_open()
             && self.settings.is_none()
             && !self.search_page()
         {
             shown.extend(
-                self.monos
+                self.pulses
                     .as_ref()
                     .and_then(|m| m.read(cx).routed_session()),
             );
@@ -1691,15 +1691,15 @@ impl Shell {
     /// project, and not covered by an app view.
     fn right_panel_shown(&self, cx: &App) -> bool {
         (self.workspace.right_panel_open || self.right_slide.is_some())
-            && (!self.workspace.classic_layout || self.mono_active(cx))
+            && (!self.workspace.classic_layout || self.pulse_active(cx))
             && !self.app_view_open()
             && self.settings.is_none()
             && !self.search_page()
-            && (self.mono_active(cx) || self.git.read(cx).available())
+            && (self.pulse_active(cx) || self.git.read(cx).available())
     }
     fn sync_right_panel(&mut self, cx: &mut Context<Self>) {
         let opening = self.right_slide.as_ref().is_some_and(PaneSlide::opening);
-        let shown = !self.mono_active(cx)
+        let shown = !self.pulse_active(cx)
             && !self.workspace.classic_layout
             && self.workspace.right_panel_open
             && !self.app_view_open()
@@ -1730,8 +1730,8 @@ impl Shell {
         self.ensure_right_panel(window, cx);
         self.leave_app_views(cx);
         self.close_app_search(window, cx);
-        if let Some(monos) = self.monos.clone() {
-            monos.update(cx, |monos, cx| monos.close(cx));
+        if let Some(pulses) = self.pulses.clone() {
+            pulses.update(cx, |pulses, cx| pulses.close(cx));
         }
         self.classic_sidebar_tab = tab;
         self.workspace
@@ -1769,14 +1769,14 @@ impl Shell {
     }
     fn set_right_panel_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.app_view_open()
-            || (!self.mono_active(cx) && !self.git.read(cx).available())
+            || (!self.pulse_active(cx) && !self.git.read(cx).available())
             || self.workspace.right_panel_open == open
         {
             return;
         }
         let details_focus =
-            if let Some(monos) = self.monos.as_ref().filter(|m| m.read(cx).active.is_some()) {
-                Some(monos.read(cx).details.focus_handle(cx))
+            if let Some(pulses) = self.pulses.as_ref().filter(|m| m.read(cx).active.is_some()) {
+                Some(pulses.read(cx).details.focus_handle(cx))
             } else {
                 self.right_panel.as_ref().map(|p| p.focus_handle(cx))
             };
@@ -1797,7 +1797,7 @@ impl Shell {
         });
         self.sync_right_panel(cx);
         if open
-            && !self.mono_active(cx)
+            && !self.pulse_active(cx)
             && let Some(panel) = self.right_panel.clone()
         {
             panel.update(cx, |p, cx| p.focus_pane(window, cx));
@@ -2297,7 +2297,7 @@ impl Shell {
             .sessions
             .get(&id)
             .map(|s| s.read(cx).display_title())
-            .or_else(|| self.mono_pane_title(id, cx))
+            .or_else(|| self.pulse_pane_title(id, cx))
             .or_else(|| self.terminal_pane_title(id, cx))
             .unwrap_or_default();
         let focused = self.workspace.active == Some(id) && !self.review_focused;
@@ -2740,7 +2740,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.workspace.mono_panes.contains_key(&id) {
-            return self.mono_pane_surface(id, split, cx);
+            return self.pulse_pane_surface(id, split, cx);
         }
         if self.workspace.terminal_panes.contains_key(&id) {
             return self.terminal_pane_surface(id, split, cx);
@@ -2964,7 +2964,7 @@ impl Shell {
         if self.right_panel_shown(cx) {
             main -= self.right_panel_width();
         }
-        if self.mono_active(cx) {
+        if self.pulse_active(cx) {
             return main;
         }
         if let Some(dock) = self.workspace.docks.get(&self.workspace.project)
@@ -3512,7 +3512,7 @@ impl Shell {
         }
         if self.workspace.mono_panes.contains_key(&id) {
             if self.workspace.active != Some(id) {
-                self.open_mono_pane(id, window, cx);
+                self.open_pulse_pane(id, window, cx);
             }
             return;
         }
@@ -3566,9 +3566,9 @@ impl Shell {
         self.navigation_revision += 1;
         self.begin_pane_motion(before, cx);
         self.fit_sidebar(cx);
-        // A Mono left alone becomes its tab again, and shows when focused.
-        self.settle_mono_panes(window, cx);
-        if self.mono_active(cx) {
+        // A Pulse left alone becomes its tab again, and shows when focused.
+        self.settle_pulse_panes(window, cx);
+        if self.pulse_active(cx) {
             return;
         }
         if self.workspace.active != active {
@@ -3731,9 +3731,9 @@ impl Shell {
         if self.app_view_open() {
             return None;
         }
-        // The visible Mono hides the tab's panes and stands in for them.
-        if self.mono_active(cx) {
-            return self.mono_view_hit(position, cx);
+        // The visible Pulse hides the tab's panes and stands in for them.
+        if self.pulse_active(cx) {
+            return self.pulse_view_hit(position, cx);
         }
         let bounds = self.pane_bounds.get()?;
         if !bounds.contains(&position) {
@@ -3863,7 +3863,7 @@ impl Shell {
             self.apply_sidebar_drop(drag.source.session(), target, window, cx);
             return;
         }
-        let mono = match drag.source {
+        let pulse = match drag.source {
             DragSource::Pane(pane) => self.workspace.mono_panes.get(&pane).cloned(),
             _ => None,
         };
@@ -3873,7 +3873,7 @@ impl Shell {
         }
         let mut over = drag
             .over
-            .map(|(target, edge)| (self.resolve_mono_target(target, cx), edge));
+            .map(|(target, edge)| (self.resolve_pulse_target(target, cx), edge));
         let mut before = self.active_leaves();
         let id = drag.source.session();
         if matches!(drag.source, DragSource::Pane(_))
@@ -3930,14 +3930,14 @@ impl Shell {
         self.history
             .prune(&self.workspace.open_sessions(), self.workspace.active);
         self.fit_sidebar(cx);
-        // A Mono pulled out of its split onto the strip is its tab again.
-        self.settle_mono_panes(window, cx);
-        if let (Some(mono), Some(to)) = (mono, drag.insert)
-            && self.workspace.title_order.contains(&mono)
+        // A Pulse pulled out of its split onto the strip is its tab again.
+        self.settle_pulse_panes(window, cx);
+        if let (Some(pulse), Some(to)) = (pulse, drag.insert)
+            && self.workspace.title_order.contains(&pulse)
         {
-            self.reorder_title_tab(&mono, to, cx);
+            self.reorder_title_tab(&pulse, to, cx);
         }
-        if self.mono_active(cx) {
+        if self.pulse_active(cx) {
             self.persist(cx);
             return;
         }
@@ -4152,9 +4152,9 @@ impl Shell {
     }
     fn update_usage_provider(&self, cx: &mut Context<Self>) {
         let view = self
-            .monos
+            .pulses
             .as_ref()
-            .filter(|_| self.mono_active(cx))
+            .filter(|_| self.pulse_active(cx))
             .and_then(|m| m.read(cx).chat())
             .or_else(|| {
                 self.workspace.active.and_then(|id| {
@@ -4184,11 +4184,11 @@ impl Shell {
         if self.focus_app_view(window, cx) {
             return;
         }
-        if let Some(monos) = self.monos.clone().filter(|m| m.read(cx).active.is_some()) {
-            monos.update(cx, |m, cx| m.focus_active(window, cx));
+        if let Some(pulses) = self.pulses.clone().filter(|m| m.read(cx).active.is_some()) {
+            pulses.update(cx, |m, cx| m.focus_active(window, cx));
             return;
         }
-        if self.focus_mono_pane(window, cx) || self.focus_terminal_pane(window, cx) {
+        if self.focus_pulse_pane(window, cx) || self.focus_terminal_pane(window, cx) {
             return;
         }
         if let Some(review) = self
@@ -4211,7 +4211,7 @@ impl Shell {
             return;
         }
         if self.workspace.mono_panes.contains_key(&id) {
-            self.open_mono_pane(id, window, cx);
+            self.open_pulse_pane(id, window, cx);
             return;
         }
         if self.workspace.terminal_panes.contains_key(&id) {
@@ -4274,15 +4274,15 @@ impl Shell {
             return;
         }
         if self.workspace.mono_panes.contains_key(&id) {
-            self.open_mono_pane(id, window, cx);
+            self.open_pulse_pane(id, window, cx);
             return;
         }
         if self.workspace.terminal_panes.contains_key(&id) {
             self.open_terminal_pane(id, window, cx);
             return;
         }
-        if let Some(monos) = &self.monos {
-            monos.update(cx, |m, cx| m.close(cx));
+        if let Some(pulses) = &self.pulses {
+            pulses.update(cx, |m, cx| m.close(cx));
         }
         self.leave_app_views(cx);
         self.leave_app_search(cx);
@@ -4428,11 +4428,11 @@ impl Shell {
         if self.settings.is_some() || self.app_view_open() || self.app_search.is_some() {
             return;
         }
-        if let Some(monos) = self.monos.as_ref().filter(|_| self.mono_active(cx)) {
-            monos.update(cx, |monos, cx| monos.focus_active(window, cx));
+        if let Some(pulses) = self.pulses.as_ref().filter(|_| self.pulse_active(cx)) {
+            pulses.update(cx, |pulses, cx| pulses.focus_active(window, cx));
             return;
         }
-        if self.focus_mono_pane(window, cx)
+        if self.focus_pulse_pane(window, cx)
             || self
                 .active_review(cx)
                 .is_some_and(|review| review.read(cx).state.chat_hidden)
@@ -4462,8 +4462,8 @@ impl Shell {
         self.leave_app_views(cx);
         self.leave_app_search(cx);
         self.close_preview(cx);
-        if let Some(monos) = self.monos.clone() {
-            monos.update(cx, |m, cx| m.close(cx));
+        if let Some(pulses) = self.pulses.clone() {
+            pulses.update(cx, |m, cx| m.close(cx));
         }
         self.workspace.project = path.clone();
         self.workspace.active = None;
@@ -4475,8 +4475,8 @@ impl Shell {
             }
         }
         self.workspace.collapsed.remove(&path);
-        // Original-layout project buttons leave the standalone Mono/app view.
-        // The new layout restores each project's selected tab, including Monos.
+        // Original-layout project buttons leave the standalone Pulse/app view.
+        // The new layout restores each project's selected tab, including Pulses.
         let remembered_session = self
             .workspace
             .scope_focus
@@ -4537,7 +4537,7 @@ impl Shell {
         cx.notify();
     }
     fn ensure_project_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace.active.is_some() || self.mono_active(cx) {
+        if self.workspace.active.is_some() || self.pulse_active(cx) {
             return;
         }
         if let Some(id) = self.order.iter().copied().find(|id| {
@@ -4668,7 +4668,7 @@ impl Shell {
                                 != focus.as_ref().map(|f| &f.path)
                             || if only_if_empty {
                                 this.workspace.active.is_some()
-                                    || this.mono_active(cx)
+                                    || this.pulse_active(cx)
                                     || this.app_view_open()
                                     || this.settings.is_some()
                             } else {
@@ -4753,7 +4753,7 @@ impl Shell {
                     BACK_LABEL,
                     "chevron-left",
                     self.settings.is_some()
-                        || (self.workspace.classic_layout && self.mono_active(cx))
+                        || (self.workspace.classic_layout && self.pulse_active(cx))
                         || !self.history.back.is_empty(),
                 )
                 .debug_selector(|| "visit-back".into())
@@ -4812,8 +4812,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let content =
-            if let Some(monos) = self.monos.as_ref().filter(|m| m.read(cx).active.is_some()) {
-                let manager = monos.read(cx);
+            if let Some(pulses) = self.pulses.as_ref().filter(|m| m.read(cx).active.is_some()) {
+                let manager = pulses.read(cx);
                 let details = manager.details.clone();
                 let html = manager.native_detail_content(cx);
                 // Native artifact views must update their frames and clipping
@@ -4908,7 +4908,7 @@ impl Shell {
                 }
             }))
     }
-    /// Mono detail layers occlude the shell's ordinary mouse handlers. An
+    /// Pulse detail layers occlude the shell's ordinary mouse handlers. An
     /// active resize must keep receiving moves and release over those layers.
     fn right_panel_resize_watch(&self, cx: &Context<Self>) -> AnyElement {
         let shell = cx.entity().downgrade();
@@ -4958,7 +4958,7 @@ impl Shell {
     /// Client-decorated Linux: the bar ends left of the window controls.
     /// The panel's width as drawn: the user's width, widened while Windows'
     /// controls need room beside the corner's tools. The stored width stays
-    /// as the user set it, so closing a Mono gives it back.
+    /// as the user set it, so closing a Pulse gives it back.
     pub(super) fn right_panel_width(&self) -> f32 {
         self.workspace.right_panel_width.max(self.right_panel_min)
     }
@@ -5056,19 +5056,19 @@ impl Shell {
 
     /// TitleBar.tsx's right panel toggle, `pl-1.5 pr-3` clear of the edge.
     fn panel_toggle(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mono = self.mono_active(cx);
-        if self.workspace.classic_layout && !mono {
+        let pulse = self.pulse_active(cx);
+        if self.workspace.classic_layout && !pulse {
             return div().into_any_element();
         }
-        if self.workspace.boxy_layout() && !mono {
+        if self.workspace.boxy_layout() && !pulse {
             return self.classic_corner(window, cx);
         }
-        let toggle = mono || self.git.read(cx).available();
+        let toggle = pulse || self.git.read(cx).available();
         let panel_off = self.app_view_open();
-        let dot = !mono && !panel_off && self.git.read(cx).has_changes();
+        let dot = !pulse && !panel_off && self.git.read(cx).has_changes();
         let panel_active = self.workspace.right_panel_open && !panel_off;
-        let tabs = if mono && panel_active {
-            self.monos.clone().map(|m| {
+        let tabs = if pulse && panel_active {
+            self.pulses.clone().map(|m| {
                 m.update(cx, |m, cx| {
                     m.overview_controls(
                         self.right_panel_width() >= 312. + self.window_controls,
@@ -5080,7 +5080,7 @@ impl Shell {
         } else {
             self.right_panel
                 .as_ref()
-                .filter(|_| panel_active && !mono)
+                .filter(|_| panel_active && !pulse)
                 .map(|panel| {
                     panel
                         .read(cx)
@@ -5131,7 +5131,7 @@ impl Shell {
                         .pr(px(12. + self.window_controls))
                         .when_some(tabs, |d, tabs| {
                             d.child(tabs)
-                                .when(!mono, |d| d.child(titlebar_drag_area().flex_1().min_w_0()))
+                                .when(!pulse, |d| d.child(titlebar_drag_area().flex_1().min_w_0()))
                         })
                         .children(self.project_diff_stat(cx))
                         .child(self.file_search_button(cx).mx(px(CORNER_CONTROL_GAP)))
@@ -5270,7 +5270,7 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| this.open_quick_open(false, window, cx)))
     }
     fn diff_stat_room(&self, cx: &App) -> f32 {
-        if self.mono_active(cx) || !self.git.read(cx).available() {
+        if self.pulse_active(cx) || !self.git.read(cx).available() {
             return 0.;
         }
         let natural = crate::right_panel::diff_stat_width(self.git.read(cx).stats.as_ref());
@@ -5312,9 +5312,9 @@ impl Shell {
         }
         // Client-drawn window controls hold the corner's right end.
         let controls = self.window_controls;
-        if self.mono_active(cx) || self.git.read(cx).available() {
+        if self.pulse_active(cx) || self.git.read(cx).available() {
             if self.workspace.right_panel_open && !self.app_view_open() {
-                if self.mono_active(cx) {
+                if self.pulse_active(cx) {
                     let minimum = if self.right_panel_width() >= 312. + controls {
                         312.
                     } else {
@@ -5465,12 +5465,12 @@ impl Shell {
                 MenuStyle::Explorer,
             ),
             MenuTarget::Tab(_)
-            | MenuTarget::MonoTab(_)
+            | MenuTarget::PulseTab(_)
             | MenuTarget::SearchTab
             | MenuTarget::AppTab(_) => {
                 let tab = match target {
                     MenuTarget::Tab(id) => TitleTab::Session(*id),
-                    MenuTarget::MonoTab(id) => self.mono_tab(id.clone()),
+                    MenuTarget::PulseTab(id) => self.pulse_tab(id.clone()),
                     MenuTarget::SearchTab => TitleTab::Search,
                     MenuTarget::AppTab(view) => TitleTab::App(*view),
                     _ => unreachable!(),
@@ -5538,7 +5538,7 @@ impl Shell {
                             TitleTab::Search => "Search".into(),
                             TitleTab::App(view) => view.label().into(),
                             TitleTab::PulseAgent { id, .. } => self
-                                .monos
+                                .pulses
                                 .as_ref()
                                 .and_then(|m| m.read(cx).roster.get(id))
                                 .map(|m| m.label())
@@ -5610,31 +5610,31 @@ impl Shell {
                 MenuStyle::Explorer,
             ),
             MenuTarget::CompactProjectPicker => {
-                let (monos, active) = self
-                    .monos
+                let (pulses, active) = self
+                    .pulses
                     .as_ref()
                     .filter(|_| self.workspace.classic_layout && self.workspace.preferences.monos)
                     .map(|manager| {
                         let manager = manager.read(cx);
-                        let monos = manager
+                        let pulses = manager
                             .roster
                             .pulse_agents
                             .iter()
-                            .map(|mono| crate::pickers::PickerMono {
-                                id: mono.id.clone(),
-                                name: mono.label(),
-                                mascot: mono.mascot.clone(),
-                                color: mono.color,
+                            .map(|pulse| crate::pickers::PickerPulse {
+                                id: pulse.id.clone(),
+                                name: pulse.label(),
+                                mascot: pulse.mascot.clone(),
+                                color: pulse.color,
                             })
                             .collect();
-                        (monos, manager.active.clone())
+                        (pulses, manager.active.clone())
                     })
                     .unwrap_or_default();
                 let picker = cx.new(|cx| {
                     ProjectPicker::new(&self.workspace.projects, &self.workspace.project, cx)
                         .appearance(self.workspace.project_appearance.clone())
                         .allow_remote()
-                        .monos(monos, active, cx)
+                        .pulses(pulses, active, cx)
                 });
                 events.push(cx.subscribe_in(
                     &picker,
@@ -5646,8 +5646,8 @@ impl Shell {
                                 this.select_project(path.clone(), window, cx)
                             }
                             ProjectPicked::PulseAgent(id) => {
-                                if let Some(monos) = this.monos.clone() {
-                                    monos.update(cx, |m, cx| m.open(id, window, cx));
+                                if let Some(pulses) = this.pulses.clone() {
+                                    pulses.update(cx, |m, cx| m.open(id, window, cx));
                                 }
                             }
                             ProjectPicked::New => this.open_project(cx),
@@ -5898,8 +5898,8 @@ impl Shell {
             MenuTarget::Tab(id) => {
                 self.run_title_tab_menu(TitleTab::Session(id), action, window, cx)
             }
-            MenuTarget::MonoTab(id) => {
-                self.run_title_tab_menu(self.mono_tab(id), action, window, cx)
+            MenuTarget::PulseTab(id) => {
+                self.run_title_tab_menu(self.pulse_tab(id), action, window, cx)
             }
             MenuTarget::SearchTab => self.run_title_tab_menu(TitleTab::Search, action, window, cx),
             MenuTarget::AppTab(view) => {
@@ -6180,7 +6180,7 @@ impl Shell {
             Some((rails::Rail::Started(children), _)) => children.iter().any(|c| {
                 self.selected_sessions.contains(c)
                     || (self.workspace.active == Some(*c)
-                        && !self.mono_active(cx)
+                        && !self.pulse_active(cx)
                         && !self.app_view_open())
             }),
             _ => false,
@@ -6197,7 +6197,7 @@ impl Shell {
         let session = self.session_metadata(id, cx);
         let active = self.selected_sessions.contains(&id)
             || (self.workspace.active == Some(id)
-                && !self.mono_active(cx)
+                && !self.pulse_active(cx)
                 && !self.app_view_open());
         let anchor = self
             .session_row_bounds
@@ -6646,7 +6646,7 @@ impl Shell {
         let listable = |id: i64| {
             let s = self.session_metadata(id, cx);
             !self
-                .monos
+                .pulses
                 .as_ref()
                 .is_some_and(|m| m.read(cx).hidden_session(id))
                 && s.summary.cwd == self.workspace.project
@@ -7274,11 +7274,11 @@ impl Shell {
         let conversation = sessions.first().map(title).unwrap_or_default();
         let file = files.first().cloned().unwrap_or_default();
         let untitled = "New session".to_owned();
-        let mono = self
-            .mono_pane_title(focus, cx)
+        let pulse = self
+            .pulse_pane_title(focus, cx)
             .or_else(|| self.terminal_pane_title(focus, cx));
-        let headline = if let Some(mono) = mono {
-            mono
+        let headline = if let Some(pulse) = pulse {
+            pulse
         } else if multi_pane && file_focused && !file.is_empty() {
             file
         } else {
@@ -7292,9 +7292,9 @@ impl Shell {
         let mut panes = Vec::new();
         for id in self.workspace.layout(tab).leaf_ids() {
             if let (Some(title), Some(mark)) = (
-                self.mono_pane_title(id, cx)
+                self.pulse_pane_title(id, cx)
                     .or_else(|| self.terminal_pane_title(id, cx)),
-                self.mono_pane_mark(id, cx).or_else(|| {
+                self.pulse_pane_mark(id, cx).or_else(|| {
                     self.workspace
                         .terminal_panes
                         .contains_key(&id)
@@ -7364,7 +7364,7 @@ impl Shell {
             PaneMark::Terminal => icon("terminal", 14.).text_color(ink).into_any_element(),
             PaneMark::PulseAgent(mascot, color) => div()
                 .opacity(if active { 1. } else { 0.55 })
-                .child(crate::monos::avatar::avatar(
+                .child(crate::pulses::avatar::avatar(
                     mascot, *color, "idle", 14., true,
                 ))
                 .into_any_element(),
@@ -7521,7 +7521,7 @@ impl Shell {
     }
     /// A pane's tile: a session on its provider's colour with a white mark,
     /// or, while it works or waits to be seen, its live mark on a neutral
-    /// tile; files and Monos neutral.
+    /// tile; files and Pulses neutral.
     fn pane_tile(&self, mark: &PaneMark, live: bool) -> (Face, AnyElement) {
         match mark {
             PaneMark::Session(provider, lit) => {
@@ -7551,7 +7551,7 @@ impl Shell {
                     .text_color(crate::tab_tile::tile_ink())
                     .into_any_element(),
             ),
-            // A Mono keeps its mascot's own colours.
+            // A Pulse keeps its mascot's own colours.
             mark => (Face::Neutral, self.pane_mark(mark, true)),
         }
     }
@@ -7721,7 +7721,7 @@ impl Shell {
         let own = self.active_title_tab(cx).as_ref() == Some(&id);
         let source = match &id {
             TitleTab::Session(tab) => Some(DragSource::Tab(*tab)),
-            TitleTab::PulseAgent { .. } => Some(DragSource::MonoTab),
+            TitleTab::PulseAgent { .. } => Some(DragSource::PulseTab),
             TitleTab::Search | TitleTab::App(_) => None,
         };
         let was = self.pane_drag.is_some();
@@ -7748,14 +7748,14 @@ impl Shell {
                 d.over.is_some()
                     && match d.source {
                         DragSource::Tab(tab) => drag.id.session() == Some(tab),
-                        DragSource::MonoTab => matches!(drag.id, TitleTab::PulseAgent { .. }),
+                        DragSource::PulseTab => matches!(drag.id, TitleTab::PulseAgent { .. }),
                         _ => false,
                     }
             });
             if onto_pane {
                 self.skip_tab_click = true;
                 if matches!(drag.id, TitleTab::PulseAgent { .. }) {
-                    self.drop_mono_tab(drag.id, window, cx);
+                    self.drop_pulse_tab(drag.id, window, cx);
                 } else {
                     self.finish_pane_drag(window, cx);
                 }
@@ -8074,7 +8074,7 @@ impl Shell {
                 let (copy, ((leaving, dir, progress), shuffle)) = copies.remove(&id)?;
                 let active = self.workspace.active_tab() == Some(id)
                     && !self.app_view_open()
-                    && !self.mono_active(cx)
+                    && !self.pulse_active(cx)
                     && !self.search_page();
                 // The press itself redraws the strip to arm tab dragging.
                 // Keep its ink stable until that press is released, even if
@@ -8292,7 +8292,7 @@ impl Shell {
                     })
                 }
                 TitleTab::PulseAgent { id, .. } => {
-                    let manager = self.monos.clone()?;
+                    let manager = self.pulses.clone()?;
                     let w = tab_width(tab);
                     let element = manager.update(cx, |m, cx| m.title_tab(id, w, cx))?;
                     let drag_id = tab.clone();
@@ -8315,7 +8315,7 @@ impl Shell {
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                 this.open_menu(
-                                    MenuTarget::MonoTab(menu_id.clone()),
+                                    MenuTarget::PulseTab(menu_id.clone()),
                                     Anchor::Point(event.position),
                                     window,
                                     cx,
@@ -8568,10 +8568,10 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_visible_idle_agents(cx);
         self.sync_ui_scale(window, cx);
-        if self.mono_panes_unsettled(cx) {
+        if self.pulse_panes_unsettled(cx) {
             let this = cx.entity();
             window.defer(cx, move |window, cx| {
-                this.update(cx, |this, cx| this.settle_mono_panes(window, cx));
+                this.update(cx, |this, cx| this.settle_pulse_panes(window, cx));
             });
         }
         if let Some(id) = self.pending_composer_focus.take()
@@ -8585,7 +8585,7 @@ impl Render for Shell {
             self.review_focused = false;
             window.focus(&view.read(cx).input.focus_handle(cx), cx);
         }
-        if let Some(m) = &self.monos {
+        if let Some(m) = &self.pulses {
             m.read(cx).hide_html(cx);
             m.update(cx, |m, cx| m.bind_window(window, cx));
         }
@@ -8600,9 +8600,9 @@ impl Render for Shell {
         self.fullscreen = window.is_fullscreen();
         self.window_controls = corner_controls_width(window);
         // The corner's tools share the panel's header with client-drawn
-        // window controls, so the panel keeps room for both. A Mono's icon
+        // window controls, so the panel keeps room for both. A Pulse's icon
         // tabs need 252px (`corner_room`).
-        let tools = if self.window_controls > 0. && self.mono_active(cx) {
+        let tools = if self.window_controls > 0. && self.pulse_active(cx) {
             252.
         } else {
             crate::right_panel::WIDTH_MIN
@@ -8716,7 +8716,7 @@ impl Render for Shell {
                         if shell.workspace.preferences.close_to_tray
                             && shell.workspace.preferences.mono_menu_bar_icon
                             && shell
-                                .monos
+                                .pulses
                                 .as_ref()
                                 .is_some_and(|m| !m.read(cx).roster.pulse_agents.is_empty())
                             && !shell.unsaved_files(cx)
@@ -8763,7 +8763,7 @@ impl Render for Shell {
                     self.right_slide = None;
                     self.sync_right_panel(cx);
                     if self.workspace.right_panel_open
-                        && !self.mono_active(cx)
+                        && !self.pulse_active(cx)
                         && let Some(panel) = self.right_panel.clone()
                     {
                         panel.update(cx, |p, cx| p.finish_opening(window, cx));
@@ -8777,7 +8777,7 @@ impl Render for Shell {
         };
         let right_shown = self.right_panel_shown(cx);
         self.right_drawn = if right_shown { right_width } else { 0. };
-        let poll_git = self.window_active && !self.mono_active(cx);
+        let poll_git = self.window_active && !self.pulse_active(cx);
         self.git.update(cx, |git, cx| {
             git.set_polling(poll_git && git.available(), cx)
         });
@@ -8802,11 +8802,11 @@ impl Render for Shell {
                 .view
                 .update(cx, |search, cx| search.set_original_header(original, cx));
         }
-        if let Some(monos) = &self.monos {
-            monos.update(cx, |monos, cx| {
-                monos.set_original_chrome(self.workspace.classic_layout, cx)
+        if let Some(pulses) = &self.pulses {
+            pulses.update(cx, |pulses, cx| {
+                pulses.set_original_chrome(self.workspace.classic_layout, cx)
             });
-            let details = monos.read(cx).details.clone();
+            let details = pulses.read(cx).details.clone();
             let inset = if self.workspace.boxy_layout() && !self.workspace.classic_layout {
                 TITLE_BAR_HEIGHT
             } else {
@@ -8863,10 +8863,10 @@ impl Render for Shell {
                     let cwd = this.git.read(cx).project().to_owned();
                     let (path, location) = crate::file_editor::file_location(&event.0, &cwd);
                     this.open_review(crate::review::ReviewTab::File { cwd, path }, window, cx);
-                    // Monos render above the session pane tree. Give its file
+                    // Pulses render above the session pane tree. Give its file
                     // an independent visible tab using the normal navigation
-                    // path, which retains the Mono tab and live conversation.
-                    if this.mono_active(cx)
+                    // path, which retains the Pulse tab and live conversation.
+                    if this.pulse_active(cx)
                         && let Some(owner) = this.workspace.active
                         && let Some(pane) = this.independent_file_pane(owner, cx)
                     {
@@ -8969,7 +8969,7 @@ impl Render for Shell {
                     return;
                 }
                 if let Some(TitleTab::PulseAgent { id, .. }) = this.active_title_tab(cx) {
-                    this.close_mono_tab(&id, window, cx);
+                    this.close_pulse_tab(&id, window, cx);
                     return;
                 }
                 // ⌘W in the focused dock closes its terminal.
@@ -9006,7 +9006,7 @@ impl Render for Shell {
                 this.navigation_revision += 1;
                 // Pins survive the bulk closes, as in the tab menu.
                 this.close_title_tabs(&this.strip_tabs(cx), None, window, cx);
-                if !this.mono_active(cx) {
+                if !this.pulse_active(cx) {
                     this.ensure_project_session(window, cx);
                 }
             }))
@@ -9080,8 +9080,8 @@ impl Render for Shell {
                     }
                     return;
                 }
-                if let Some(monos) = this.monos.clone()
-                    && monos.update(cx, |m, cx| m.dismiss_settings(window, cx))
+                if let Some(pulses) = this.pulses.clone()
+                    && pulses.update(cx, |m, cx| m.dismiss_settings(window, cx))
                 {
                     return;
                 }
@@ -9099,7 +9099,7 @@ impl Render for Shell {
                 }
                 if this.menu.is_none()
                     && this.right_panel_shown(cx)
-                    && !this.mono_active(cx)
+                    && !this.pulse_active(cx)
                     && let Some(panel) = &this.right_panel
                     && panel.read(cx).tab() == crate::right_panel::RightTab::Files
                 {
@@ -9134,7 +9134,7 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &SearchFiles, window, cx| {
-                if this.app_view_open() || this.settings.is_some() || this.mono_active(cx) {
+                if this.app_view_open() || this.settings.is_some() || this.pulse_active(cx) {
                     return;
                 }
                 this.close_app_search(window, cx);
@@ -9211,8 +9211,8 @@ impl Render for Shell {
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                if let Some(monos) = &this.monos {
-                    monos.update(cx, |m, cx| m.move_rail_drag(event, cx));
+                if let Some(pulses) = &this.pulses {
+                    pulses.update(cx, |m, cx| m.move_rail_drag(event, cx));
                 }
                 this.move_tab_drag(event, cx);
                 this.move_dock_drag(event, cx);
@@ -9254,7 +9254,7 @@ impl Render for Shell {
                     this.finish_project_rail_drag(cx);
                     this.finish_space_drag(cx);
                     this.end_classic_sidebar_tab(cx);
-                    if let Some(m) = this.monos.clone() {
+                    if let Some(m) = this.pulses.clone() {
                         m.update(cx, |m, cx| m.finish_reorder(cx));
                     }
                     this.release_resizes(cx);
@@ -10858,17 +10858,19 @@ mod tests {
     fn monos_and_session_title_tabs_share_width_spacing_and_scroll_slots(cx: &mut TestAppContext) {
         let (window, a, b) = same_project_window(cx);
         cx.update(|cx| cx.set_reduce_motion(true));
-        let mono = window
+        let pulse = window
             .update(cx, |shell, w, cx| {
-                let manager = shell.mono_manager();
+                let manager = shell.pulse_manager();
                 manager.update(cx, |m, cx| m.create(Vec::new(), w, cx));
                 manager.read(cx).active.clone().unwrap()
             })
             .unwrap();
         let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
-        let mono = cx
-            .debug_bounds(Box::leak(format!("mono-title-tab-{mono}").into_boxed_str()))
+        let pulse = cx
+            .debug_bounds(Box::leak(
+                format!("mono-title-tab-{pulse}").into_boxed_str(),
+            ))
             .unwrap();
         let first = cx
             .debug_bounds(Box::leak(format!("title-tab-{a}").into_boxed_str()))
@@ -10876,13 +10878,13 @@ mod tests {
         let second = cx
             .debug_bounds(Box::leak(format!("title-tab-{b}").into_boxed_str()))
             .unwrap();
-        assert_eq!(mono.left() - second.right(), px(2.));
+        assert_eq!(pulse.left() - second.right(), px(2.));
         assert_eq!(second.left() - first.right(), px(2.));
-        assert_eq!(mono.size, first.size);
+        assert_eq!(pulse.size, first.size);
         window
             .update(cx, |shell, _, cx| {
                 assert_eq!(shell.visible_tabs(cx).len(), 3);
-                assert_eq!(shell.tab_scroll.bounds_for_item(2), Some(mono));
+                assert_eq!(shell.tab_scroll.bounds_for_item(2), Some(pulse));
                 assert_eq!(shell.tab_scroll.bounds_for_item(0), Some(first));
             })
             .unwrap();

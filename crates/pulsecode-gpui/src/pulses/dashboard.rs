@@ -1,4 +1,4 @@
-//! The Overview tab: who the Mono is and what it is doing, its code
+//! The Overview tab: who the Pulse is and what it is doing, its code
 //! contributions as a dithered calendar, today's numbers, what runs next and
 //! what it made today.
 use super::*;
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// One day of a Mono's code contributions.
+/// One day of a Pulse's code contributions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Day {
     pub date: NaiveDate,
@@ -55,11 +55,11 @@ const LANDED_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60
 /// The marker a session's saved history has been scanned under.
 const SCANNED: &str = "contributions-scanned:";
 
-/// A Mono's contributions as the Overview shows them.
+/// A Pulse's contributions as the Overview shows them.
 pub(super) struct Loaded {
     at: Instant,
     days: Arc<Vec<Day>>,
-    /// Pull requests merged today, by the Mono or after it opened them.
+    /// Pull requests merged today, by the Pulse or after it opened them.
     merged_today: usize,
     landed_checked: Instant,
 }
@@ -96,7 +96,7 @@ pub(super) fn days_from(items: &[Contribution], today: NaiveDate) -> Vec<Day> {
     days
 }
 
-/// Distinct pull requests merged on `day`, whether the Mono merged them or
+/// Distinct pull requests merged on `day`, whether the Pulse merged them or
 /// they merged after it opened them.
 pub(super) fn merged_on(items: &[Contribution], day: NaiveDate) -> usize {
     items
@@ -157,7 +157,7 @@ fn scan(store: &Database, session: i64) {
     }
 }
 
-/// Records pull requests the Mono opened that have merged since. Few, recent
+/// Records pull requests the Pulse opened that have merged since. Few, recent
 /// and in the background: each asks GitHub.
 fn check_landed(store: &Database, sessions: &[i64]) {
     let since = now_ms().saturating_sub(30 * 24 * 60 * 60 * 1000);
@@ -193,7 +193,7 @@ fn first_day(today: NaiveDate) -> NaiveDate {
 }
 
 /// Calendar intensity, 0 for an empty day and 1 to 4 by quartile of the
-/// Mono's own active days, so a quiet Mono still shows contrast.
+/// Pulse's own active days, so a quiet Pulse still shows contrast.
 pub(super) fn levels(days: &[Day]) -> Vec<u8> {
     let mut active: Vec<u32> = days.iter().map(Day::count).filter(|c| *c > 0).collect();
     active.sort_unstable();
@@ -236,7 +236,7 @@ const MONTHS: f32 = 18.;
 const LEGEND: f32 = 22.;
 
 /// The contribution calendar: weeks as columns, Sunday to Saturday down,
-/// each day a Bayer-dithered square in the Mono's colour.
+/// each day a Bayer-dithered square in the Pulse's colour.
 fn graph(days: Arc<Vec<Day>>, tint: Hsla, motion: Motion) -> AnyElement {
     let levels = levels(&days);
     let start = days.first().map(|d| d.date);
@@ -305,7 +305,7 @@ fn graph(days: Arc<Vec<Day>>, tint: Hsla, motion: Motion) -> AnyElement {
                 let tone = (tone * 16.).round() / 16.;
                 Some(if inked(x, y, tone) { tint } else { track })
             });
-            let axis = Label::mono(10., content(0.45));
+            let axis = Label::pulse(10., content(0.45));
             for (r, name) in [(1, "Mon"), (3, "Wed"), (5, "Fri")] {
                 axis.paint(
                     name,
@@ -335,7 +335,7 @@ fn graph(days: Arc<Vec<Day>>, tint: Hsla, motion: Motion) -> AnyElement {
             }
             // Less ▫▪▪▪▪ More, flush right under the latest weeks.
             let legend_y = grid.origin.y.as_f32() + 7. * pitch + LEGEND / 2. + 2.;
-            let more = Label::mono(10., content(0.4));
+            let more = Label::pulse(10., content(0.4));
             let edge = (grid.origin.x.as_f32() + fits as f32 * pitch - CELL).round();
             more.paint(
                 "More",
@@ -466,26 +466,26 @@ fn figure(text: String) -> Div {
         .child(text)
 }
 
-impl Monos {
-    /// The Mono's contributions as last loaded, reloading them in the
+impl Pulses {
+    /// The Pulse's contributions as last loaded, reloading them in the
     /// background once they are stale. Drawing never touches the store.
     pub(super) fn contributions_for(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         today: NaiveDate,
         cx: &mut Context<Self>,
     ) -> (Arc<Vec<Day>>, usize) {
-        let loaded = self.contributions.get(&mono.id);
+        let loaded = self.contributions.get(&pulse.id);
         let stale = loaded.is_none_or(|l| l.at.elapsed() > FRESH);
-        if stale && self.contributions_loading.insert(mono.id.clone()) {
+        if stale && self.contributions_loading.insert(pulse.id.clone()) {
             let landed = loaded.is_none_or(|l| l.landed_checked.elapsed() > LANDED_EVERY);
-            let mut sessions: Vec<i64> = mono.session_id.into_iter().collect();
-            sessions.extend(mono.launches.iter().map(|l| l.session_id));
-            sessions.extend(mono.habit_sessions.iter().copied());
+            let mut sessions: Vec<i64> = pulse.session_id.into_iter().collect();
+            sessions.extend(pulse.launches.iter().map(|l| l.session_id));
+            sessions.extend(pulse.habit_sessions.iter().copied());
             sessions.sort_unstable();
             sessions.dedup();
             let store = self.store.clone();
-            let id = mono.id.clone();
+            let id = pulse.id.clone();
             let work = cx.background_executor().spawn(async move {
                 for session in &sessions {
                     scan(&store, *session);
@@ -526,7 +526,7 @@ impl Monos {
             })
             .detach();
         }
-        match self.contributions.get(&mono.id) {
+        match self.contributions.get(&pulse.id) {
             Some(l) => (l.days.clone(), l.merged_today),
             None => (Arc::new(days_from(&[], today)), 0),
         }
@@ -534,34 +534,34 @@ impl Monos {
 
     pub(super) fn dashboard(
         &mut self,
-        mono: &PulseAgent,
+        pulse: &PulseAgent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = match &self.dashboard_shown {
-            Some((id, at)) if *id == mono.id => *at,
+            Some((id, at)) if *id == pulse.id => *at,
             _ => {
                 let at = Instant::now();
-                self.dashboard_shown = Some((mono.id.clone(), at));
+                self.dashboard_shown = Some((pulse.id.clone(), at));
                 at
             }
         };
         let now = now_ms();
         let today = Local::now().date_naive();
-        let tint: Hsla = rgb(mono.color).into();
+        let tint: Hsla = rgb(pulse.color).into();
         let views = self
             .owner
             .upgrade()
-            .map(|owner| owner.read(cx).mono_session_views(cx))
+            .map(|owner| owner.read(cx).pulse_session_views(cx))
             .unwrap_or_default();
         let mine: Vec<_> = views
             .iter()
-            .filter(|v| mono.launches.iter().any(|l| l.session_id == v.id))
+            .filter(|v| pulse.launches.iter().any(|l| l.session_id == v.id))
             .collect();
         let state = self
             .chats
-            .get(&mono.id)
-            .map(|chat| chat.read(cx).mono_status())
+            .get(&pulse.id)
+            .map(|chat| chat.read(cx).pulse_status())
             .unwrap_or("idle");
         let busy: Vec<_> = mine.iter().filter(|v| v.busy).collect();
         let state = match state {
@@ -604,8 +604,8 @@ impl Monos {
                     .items_center()
                     .justify_center()
                     .child(avatar::avatar(
-                        &mono.mascot,
-                        mono.color,
+                        &pulse.mascot,
+                        pulse.color,
                         state,
                         44.,
                         state == "idle",
@@ -625,7 +625,7 @@ impl Monos {
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(content(1.))
-                            .child(mono.label()),
+                            .child(pulse.label()),
                     )
                     .child(
                         div()
@@ -654,7 +654,7 @@ impl Monos {
             );
 
         // Contributions: placeholder history until they are recorded.
-        let (days, merged_today) = self.contributions_for(mono, today, cx);
+        let (days, merged_today) = self.contributions_for(pulse, today, cx);
         let total: u32 = days.iter().map(Day::count).sum();
         let streak = streak(&days);
         let today_stats = *days.last().expect("the graph always includes today");
@@ -692,7 +692,7 @@ impl Monos {
             )
             .child(graph(days, accent_color(), Motion(shown)));
 
-        // Today's numbers: code from contributions, work from the Mono.
+        // Today's numbers: code from contributions, work from the Pulse.
         let sessions_today = mine
             .iter()
             .filter(|v| local_day(v.updated_at) == Some(today))
@@ -772,7 +772,7 @@ impl Monos {
                 .text_color(content(0.45))
                 .child(format!(
                     "Nothing scheduled. Ask {} to put recurring work on a habit.",
-                    mono.label()
+                    pulse.label()
                 ))
                 .into_any_element()
         }));
@@ -868,8 +868,8 @@ impl Monos {
                 }))
         }));
 
-        // New today: what the Mono wrote, newest first.
-        let mut fresh: Vec<_> = mono
+        // New today: what the Pulse wrote, newest first.
+        let mut fresh: Vec<_> = pulse
             .documents
             .iter()
             .filter(|d| local_day(d.created_at) == Some(today))
