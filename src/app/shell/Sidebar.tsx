@@ -3845,7 +3845,7 @@ function CompactRailPulseAgent({
       {unseen ? (
         <span
           aria-hidden
-          data-mono-unread={unseen}
+          data-pulse-unread={unseen}
           className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-background-base px-0.5 text-[9px] font-medium tabular-nums leading-none text-content/80 ring-1 ring-content/15"
         >
           {unreadBadge(unseen)}

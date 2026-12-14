@@ -106,7 +106,7 @@ export function PulseAgentChangesView({
   useEffect(() => setDiff(null), [sessionId, cwd]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-mono-changes>
+    <div className="flex min-h-0 flex-1 flex-col" data-pulse-changes>
       {diff ? (
         <>
           <PageHeader
@@ -264,7 +264,7 @@ function ProjectTabs({
               role="tab"
               aria-selected={active}
               title={target.root}
-              data-mono-project={main}
+              data-pulse-project={main}
               onClick={() => onSelect(target.root)}
               className={`flex h-full items-center gap-1.5 pl-2 ${
                 checkouts.length > 1 ? "" : "pr-2"

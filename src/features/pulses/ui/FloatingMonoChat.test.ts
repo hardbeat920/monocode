@@ -128,10 +128,10 @@ it("shows this window's Mono with its status beneath the name", async () => {
   expect(container.querySelector("select")).toBeNull();
   const name = container.querySelector("header h1")!;
   expect(name.textContent).toBe("Captain");
-  expect(name.nextElementSibling?.getAttribute("data-mono-status")).toBe(
+  expect(name.nextElementSibling?.getAttribute("data-pulse-status")).toBe(
     "idle",
   );
-  expect(container.querySelectorAll("[data-mono-status]")).toHaveLength(1);
+  expect(container.querySelectorAll("[data-pulse-status]")).toHaveLength(1);
   expect(
     container.querySelector('[aria-label="Message Captain"]'),
   ).not.toBeNull();
@@ -139,7 +139,7 @@ it("shows this window's Mono with its status beneath the name", async () => {
 
 it("lists every Mono beside the chat and switches or adds from there", async () => {
   await render();
-  const rail = container.querySelector("[data-floating-mono-rail]")!;
+  const rail = container.querySelector("[data-floating-pulse-rail]")!;
   const current = rail.querySelector('[aria-current="true"]');
   expect(current?.getAttribute("aria-label")).toBe("Captain");
   await act(async () =>
@@ -160,14 +160,14 @@ it("lists every Mono beside the chat and switches or adds from there", async () 
 
 it("switches Monos inside the same frame, loading only the conversation", async () => {
   await render();
-  const frame = container.querySelector("[data-floating-mono]");
-  const rail = container.querySelector("[data-floating-mono-rail]");
+  const frame = container.querySelector("[data-floating-pulse]");
+  const rail = container.querySelector("[data-floating-pulse-rail]");
   act(() => receive({ payload: { ...snapshot(1), session: null } }));
-  expect(container.querySelector("[data-floating-mono]")).toBe(frame);
-  expect(container.querySelector("[data-floating-mono-rail]")).toBe(rail);
+  expect(container.querySelector("[data-floating-pulse]")).toBe(frame);
+  expect(container.querySelector("[data-floating-pulse-rail]")).toBe(rail);
   expect(container.querySelector("header h1")?.textContent).toBe("Scout");
   expect(
-    container.querySelector("[data-floating-mono-loader]")?.textContent,
+    container.querySelector("[data-floating-pulse-loader]")?.textContent,
   ).toBe("Loading conversation…");
   expect(
     rail?.querySelector('[aria-current="true"]')?.getAttribute("aria-label"),
@@ -187,16 +187,16 @@ it("keeps one loading screen through initial lookup and roster updates until the
       // Native presentation is requested after React commits the loader,
       // without waiting on animation frames in a hidden webview.
       expect(
-        container.querySelector("[data-floating-mono-loading]"),
+        container.querySelector("[data-floating-pulse-loading]"),
       ).not.toBeNull();
       expect(
-        container.querySelector("[data-floating-mono-loader]")?.textContent,
+        container.querySelector("[data-floating-pulse-loader]")?.textContent,
       ).toBe("Loading conversation…");
     }
     return Promise.resolve();
   });
   await render();
-  const loader = container.querySelector("[data-floating-mono-loading]");
+  const loader = container.querySelector("[data-floating-pulse-loading]");
   expect(loader).not.toBeNull();
   expect(native.invoke).toHaveBeenCalledWith("pulse_agent_chat_ready");
   expect(container.querySelector("h1")).toBeNull();
@@ -204,15 +204,15 @@ it("keeps one loading screen through initial lookup and roster updates until the
 
   const opening = { ...snapshot(0), session: null };
   await act(async () => initial(opening));
-  expect(container.querySelector("[data-floating-mono-loading]")).toBe(loader);
+  expect(container.querySelector("[data-floating-pulse-loading]")).toBe(loader);
   act(() => receive({ payload: { ...opening, monos: [...pulseAgents] } }));
-  expect(container.querySelector("[data-floating-mono-loading]")).toBe(loader);
+  expect(container.querySelector("[data-floating-pulse-loading]")).toBe(loader);
   expect(
-    container.querySelector("[data-floating-mono-loader]")?.textContent,
+    container.querySelector("[data-floating-pulse-loader]")?.textContent,
   ).toBe("Loading conversation…");
 
   act(() => receive({ payload: snapshot(0) }));
-  expect(container.querySelector("[data-floating-mono-loading]")).toBeNull();
+  expect(container.querySelector("[data-floating-pulse-loading]")).toBeNull();
   expect(container.textContent).toContain("Captain's conversation");
   expect(
     container.querySelector('[aria-label="Message Captain"]'),
@@ -230,7 +230,7 @@ it("shows the empty chat only after a new conversation has finished opening", as
   expect(container.querySelector("[aria-busy=true]")).not.toBeNull();
 
   act(() => receive({ payload: empty }));
-  expect(container.querySelector("[data-floating-mono-loading]")).toBeNull();
+  expect(container.querySelector("[data-floating-pulse-loading]")).toBeNull();
   expect(container.textContent).toContain("Say hello to Captain");
   expect(
     container.querySelector('[aria-label="Message Captain"]'),

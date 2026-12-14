@@ -41,18 +41,18 @@ export function PulseAgentSidebar({
       aria-label={label}
       aria-hidden={!open || undefined}
       inert={!open || undefined}
-      data-mono-details={kind === "details" ? "" : undefined}
-      data-mono-sessions={kind === "sessions" ? "" : undefined}
+      data-pulse-details={kind === "details" ? "" : undefined}
+      data-pulse-sessions={kind === "sessions" ? "" : undefined}
       data-open={open}
       style={
         {
-          "--mono-color": color,
-          "--mono-window-controls-width": windowControls
+          "--pulse-color": color,
+          "--pulse-window-controls-width": windowControls
             ? "calc(7.5rem + 1px)"
             : "0px",
         } as CSSProperties
       }
-      className="mono-details-panel relative flex h-full min-h-0 shrink-0 flex-col border-l border-stroke font-sans"
+      className="pulse-details-panel relative flex h-full min-h-0 shrink-0 flex-col border-l border-stroke font-sans"
     >
       <div
         role="separator"
@@ -85,7 +85,7 @@ export function PulseAgentSidebarHeader({
   return (
     <header
       className="flex h-10 shrink-0 items-stretch border-b border-stroke"
-      style={{ paddingRight: "var(--mono-window-controls-width)" }}
+      style={{ paddingRight: "var(--pulse-window-controls-width)" }}
       data-tauri-drag-region="deep"
     >
       <h3 className="flex min-w-0 flex-1 items-center pl-4 text-[13px] font-medium text-content">

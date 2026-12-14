@@ -72,7 +72,7 @@ it("lists pulses once there are some, with the plus in the header", () => {
 
 it("counts a mono's unread replies, except the one open", () => {
   const pulseAgent = createPulseAgent();
-  const badge = () => container.querySelector("[data-mono-unread]");
+  const badge = () => container.querySelector("[data-pulse-unread]");
   render({ unseenCounts: new Map([[pulseAgent.id, 3]]) });
   expect(badge()?.textContent).toBe("3");
   expect(

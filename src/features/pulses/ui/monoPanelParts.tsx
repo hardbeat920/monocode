@@ -47,7 +47,7 @@ export function PageHeader({
         onBack ? "pl-2" : "pl-4"
       }`}
       style={{
-        paddingRight: "calc(0.75rem + var(--mono-window-controls-width, 0px))",
+        paddingRight: "calc(0.75rem + var(--pulse-window-controls-width, 0px))",
       }}
       data-tauri-drag-region="deep"
     >

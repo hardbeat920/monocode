@@ -15358,7 +15358,7 @@ function Workspace({
                                     return (
                                       <div
                                         key={session.id}
-                                        data-mono-view={session.id}
+                                        data-pulse-view={session.id}
                                         aria-hidden={!visible}
                                         inert={!visible || undefined}
                                         className={

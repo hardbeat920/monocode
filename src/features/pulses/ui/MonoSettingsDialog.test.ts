@@ -94,7 +94,7 @@ function trigger() {
 }
 
 function dialog() {
-  return document.querySelector<HTMLElement>("[data-mono-settings]")!;
+  return document.querySelector<HTMLElement>("[data-pulse-settings]")!;
 }
 
 function button(label: string, root: ParentNode = document) {
@@ -122,9 +122,9 @@ it("opens on General and moves between its sections", async () => {
   expect(dialog().textContent).toContain("Permissions");
   await act(async () => button("Memory", nav).click());
   expect(button("Memory", nav).getAttribute("aria-current")).toBe("page");
-  expect(dialog().querySelector("[data-mono-memory]")).not.toBeNull();
+  expect(dialog().querySelector("[data-pulse-memory]")).not.toBeNull();
   await act(async () => button("Soul", nav).click());
-  expect(dialog().querySelector("[data-mono-soul]")).not.toBeNull();
+  expect(dialog().querySelector("[data-pulse-soul]")).not.toBeNull();
 });
 
 it("keeps the colors in a popover opened from its icon", async () => {
@@ -147,7 +147,7 @@ it("keeps the colors in a popover opened from its icon", async () => {
 function confirmButton(label: string) {
   return [
     ...document.querySelectorAll<HTMLButtonElement>(
-      '[role="dialog"]:not(:has([data-mono-settings])) button',
+      '[role="dialog"]:not(:has([data-pulse-settings])) button',
     ),
   ].find((entry) => entry.textContent === label)!;
 }

@@ -50,7 +50,7 @@ it("creates the first mono or hides monos", () => {
 
   expect(document.body.textContent).toContain("Meet Pulses");
   expect(
-    document.body.querySelectorAll("[data-mono-intro-stage] svg"),
+    document.body.querySelectorAll("[data-pulse-intro-stage] svg"),
   ).toHaveLength(PROJECT_MASCOTS.length);
 
   act(() => button("Create pulse").click());

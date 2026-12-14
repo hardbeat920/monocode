@@ -143,7 +143,7 @@ it("toggles activity from beside the panel toggle", async () => {
 
 it("shows the picked turn's activity, or how to pick one", async () => {
   await render("activity");
-  const panel = container.querySelector('[data-mono-overview="activity"]')!;
+  const panel = container.querySelector('[data-pulse-overview="activity"]')!;
   expect(panel.textContent).toContain(
     "Select the activity on one of Broski's messages",
   );
@@ -204,8 +204,8 @@ it("dots the folded Changes icon while there are changes", async () => {
 
 it("lists every session it started, newest first", async () => {
   await render("sessions");
-  const rows = [...container.querySelectorAll("[data-mono-session]")];
-  expect(rows.map((row) => row.getAttribute("data-mono-session"))).toEqual([
+  const rows = [...container.querySelectorAll("[data-pulse-session]")];
+  expect(rows.map((row) => row.getAttribute("data-pulse-session"))).toEqual([
     "b",
     "a",
   ]);
@@ -213,7 +213,7 @@ it("lists every session it started, newest first", async () => {
 
 it("shows documents in their own tab, and a new-habit button only on Habits", async () => {
   await render("documents");
-  expect(container.querySelector('[data-mono-document="d1"]')).not.toBeNull();
+  expect(container.querySelector('[data-pulse-document="d1"]')).not.toBeNull();
   expect(container.querySelector('[aria-label="New habit"]')).toBeNull();
   await render("habits");
   expect(container.querySelector('[aria-label="New habit"]')).not.toBeNull();
@@ -235,11 +235,11 @@ it("opens a session over the list, at the same width, with back, workspace and h
   });
   // The same panel, not another sidebar beside or instead of it.
   expect(container.querySelectorAll("aside")).toHaveLength(1);
-  const page = container.querySelector("[data-mono-launched-session]")!;
+  const page = container.querySelector("[data-pulse-launched-session]")!;
   expect(page.querySelector("[data-pane]")).not.toBeNull();
   // The list stays beneath, out of reach while the session covers it.
   expect(
-    container.querySelector("[data-mono-session]")!.closest("[inert]"),
+    container.querySelector("[data-pulse-session]")!.closest("[inert]"),
   ).not.toBeNull();
   const button = (label: string) =>
     page.parentElement!.querySelector<HTMLButtonElement>(
@@ -259,7 +259,7 @@ it("opens a document over its tab with a way back", async () => {
     shownDocumentId: "d1",
     onBackFromDocument,
   });
-  const page = container.querySelector("[data-mono-document-page]")!;
+  const page = container.querySelector("[data-pulse-document-page]")!;
   expect(page).not.toBeNull();
   act(() =>
     page.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click(),

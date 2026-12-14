@@ -79,11 +79,11 @@ export function PulseAgentWorkTicker({
   }, [frame.sequence, frame.previous]);
 
   return (
-    <div className="mono-work-ticker" role="status">
+    <div className="pulse-work-ticker" role="status">
       <span className="sr-only">{frame.current.label}</span>
       <div
         key={frame.sequence}
-        className="mono-work-ticker-track"
+        className="pulse-work-ticker-track"
         data-moving={!!frame.previous}
         aria-hidden="true"
       >
@@ -113,10 +113,10 @@ function StatusRow({
     note: Minus,
   }[status.kind];
   return (
-    <div className="mono-work-ticker-row flex min-w-0 items-center gap-1.5">
+    <div className="pulse-work-ticker-row flex min-w-0 items-center gap-1.5">
       {showIcon ? (
         <Icon
-          className="size-3.5 shrink-0 text-content/45 transition-colors duration-200 group-hover/mono-work:text-content/80"
+          className="size-3.5 shrink-0 text-content/45 transition-colors duration-200 group-hover/pulse-work:text-content/80"
           strokeWidth={1.75}
         />
       ) : null}
@@ -125,7 +125,7 @@ function StatusRow({
           {status.label}
         </Shimmer>
       ) : (
-        <span className="min-w-0 truncate font-sans text-sm text-content/50 transition-colors duration-200 group-hover/mono-work:text-content/80">
+        <span className="min-w-0 truncate font-sans text-sm text-content/50 transition-colors duration-200 group-hover/pulse-work:text-content/80">
           {status.label}
         </span>
       )}

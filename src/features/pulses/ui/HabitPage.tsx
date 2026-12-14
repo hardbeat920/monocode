@@ -49,7 +49,7 @@ function duration(ms: number): string {
 }
 
 const OUTCOME: Record<HabitRun["outcome"], { label: string; dot: string }> = {
-  posted: { label: "Messaged you", dot: "bg-[var(--mono-color)]" },
+  posted: { label: "Messaged you", dot: "bg-[var(--pulse-color)]" },
   quiet: { label: "Nothing to report", dot: "bg-content/25" },
   failed: { label: "Couldn't finish", dot: "bg-red-500/70" },
 };
@@ -79,7 +79,7 @@ export function HabitPage({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
-      style={{ "--mono-color": color } as CSSProperties}
+      style={{ "--pulse-color": color } as CSSProperties}
       data-habit-page={habit.id}
     >
       <PageHeader title={habit.name} onBack={onBack}>
@@ -188,7 +188,7 @@ export function RunningFor({ since }: { since: number }) {
 function RunningRow({ since }: { since: number }) {
   return (
     <div className="flex items-center gap-2.5 rounded-md px-2 py-2 text-[12px]">
-      <span className="size-2 shrink-0 animate-pulse rounded-full bg-[var(--mono-color)]" />
+      <span className="size-2 shrink-0 animate-pulse rounded-full bg-[var(--pulse-color)]" />
       <span className="flex-1 text-content/85">Running now</span>
       <span className="text-content/40">
         <RunningFor since={since} />
@@ -229,7 +229,7 @@ function RunRow({ run, cwd }: { run: HabitRun; cwd: string }) {
         <div className="pb-3 pl-[26px] pr-3 text-[12px] leading-5 text-content/75">
           {run.report ? (
             <AgentMarkdown
-              className="agent-chat-bubble-md mono-run-report"
+              className="agent-chat-bubble-md pulse-run-report"
               text={run.report}
               streaming={false}
               cwd={cwd}

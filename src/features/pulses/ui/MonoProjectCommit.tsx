@@ -431,7 +431,7 @@ export function PulseAgentProjectCommit({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-mono-commit={root}>
+    <div className="flex min-h-0 flex-1 flex-col" data-pulse-commit={root}>
       <div className="shrink-0 border-b border-stroke p-2">
         <div className="relative">
           <textarea

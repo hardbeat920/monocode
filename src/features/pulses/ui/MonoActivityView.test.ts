@@ -71,8 +71,8 @@ it("shows the complete chronological trail", () => {
     { id: "reply", role: "assistant", text: "Your instructions are updated." },
   ]);
   expect(
-    Array.from(container.querySelectorAll("[data-mono-activity-block]")).map(
-      (el) => el.getAttribute("data-mono-activity-block"),
+    Array.from(container.querySelectorAll("[data-pulse-activity-block]")).map(
+      (el) => el.getAttribute("data-pulse-activity-block"),
     ),
   ).toEqual(["thinking", "intro", "read", "progress", "write", "reply"]);
 });
@@ -88,7 +88,7 @@ it("updates a live trail and keeps approval controls actionable", () => {
     },
   ];
   render(blocks, true);
-  const call = container.querySelector('[data-mono-activity-block="call"]');
+  const call = container.querySelector('[data-pulse-activity-block="call"]');
   render(
     [
       blocks[0],
@@ -106,8 +106,8 @@ it("updates a live trail and keeps approval controls actionable", () => {
     ],
     true,
   );
-  expect(container.querySelector('[data-mono-activity-block="call"]')).toBe(call);
-  expect(container.querySelectorAll("[data-mono-activity-block]")).toHaveLength(2);
+  expect(container.querySelector('[data-pulse-activity-block="call"]')).toBe(call);
+  expect(container.querySelectorAll("[data-pulse-activity-block]")).toHaveLength(2);
   expect(container.textContent).toContain("Working");
   const allow = Array.from(container.querySelectorAll("button")).find(
     (button) => button.textContent === "Allow",

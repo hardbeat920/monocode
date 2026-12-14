@@ -1130,7 +1130,7 @@ function AgentTranscriptComponent({
   return (
     <div
       ref={setScroller}
-      className={`agent-transcript h-full overflow-y-auto overscroll-none [overflow-anchor:none] font-mono text-[13px] leading-5${bottomAligned ? " mono-transcript-fades scrollbar-none" : ""}`}
+      className={`agent-transcript h-full overflow-y-auto overscroll-none [overflow-anchor:none] font-mono text-[13px] leading-5${bottomAligned ? " pulse-transcript-fades scrollbar-none" : ""}`}
     >
       <TranscriptContent bottomAligned={bottomAligned}>
         {onReturnToLatest ? (
@@ -2662,8 +2662,8 @@ function PulseAgentReactionBadge({ emoji, live }: { emoji: string; live: boolean
     <span
       role="img"
       aria-label={`Reacted ${emoji}`}
-      data-mono-reaction={emoji}
-      className={`${live ? "mono-reaction-in " : ""}mono-reaction-badge absolute -top-2.5 -left-2.5 z-[1] grid h-[22px] place-items-center rounded-[8px] px-[7px] font-sans text-[11px] leading-none`}
+      data-pulse-reaction={emoji}
+      className={`${live ? "pulse-reaction-in " : ""}pulse-reaction-badge absolute -top-2.5 -left-2.5 z-[1] grid h-[22px] place-items-center rounded-[8px] px-[7px] font-sans text-[11px] leading-none`}
     >
       {emoji}
     </span>
@@ -3556,7 +3556,7 @@ function PulseAgentTurnHeader({
   );
   return (
     <div
-      data-mono-work
+      data-pulse-work
       data-transcript-search-item
       data-transcript-search-current={searchCurrent || undefined}
       className="flex min-w-0 items-center gap-1.5 px-4 py-1 font-sans text-sm text-content/50"
@@ -3694,26 +3694,26 @@ export function PulseAgentActivityTrail({
           return (
             <li
               key={first.id}
-              data-mono-activity-block={first.id}
-              className="mono-activity-prose min-w-0 px-1 text-content/80"
+              data-pulse-activity-block={first.id}
+              className="pulse-activity-prose min-w-0 px-1 text-content/80"
             >
               <AgentMarkdown
                 text={first.text}
                 cwd={cwd}
                 onOpenFile={onOpenFile}
-                className="mono-run-report"
+                className="pulse-run-report"
               />
             </li>
           );
         return (
           <li
             key={first.id}
-            className="mono-activity-steps flex min-w-0 flex-col px-1"
+            className="pulse-activity-steps flex min-w-0 flex-col px-1"
           >
             {segment.blocks.map((block, step) => (
               <div
                 key={block.id}
-                data-mono-activity-block={block.id}
+                data-pulse-activity-block={block.id}
                 className="relative min-w-0 pl-4"
               >
                 {/* The rail runs between the steps' dots, not past the ends. */}

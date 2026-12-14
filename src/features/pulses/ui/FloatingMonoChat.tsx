@@ -155,7 +155,7 @@ export function FloatingPulseAgentChat({ onShown }: { onShown: () => void }) {
   return (
     <div
       data-floating-mono
-      data-floating-mono-loading={loading || undefined}
+      data-floating-pulse-loading={loading || undefined}
       aria-busy={loading && !failure}
       className={SURFACE}
     >
@@ -231,7 +231,7 @@ export function FloatingPulseAgentChat({ onShown }: { onShown: () => void }) {
         </header>
         {loading ? (
           <div
-            data-floating-mono-loader
+            data-floating-pulse-loader
             role={failure ? "alert" : "status"}
             className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-8 text-center"
           >
@@ -306,7 +306,7 @@ function PulseAgentRail({
   return (
     <nav
       aria-label="Pulses"
-      data-floating-mono-rail
+      data-floating-pulse-rail
       data-tauri-drag-region
       // 17px puts the first mascot's center level with the header's: the
       // card's 6px inset, the header's 12px padding, and half of its 30px

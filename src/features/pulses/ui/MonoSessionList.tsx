@@ -297,7 +297,7 @@ export function PulseAgentSessionList({
             : saved;
           if (summary)
             return (
-              <div key={launch.sessionId} data-mono-session={launch.sessionId}>
+              <div key={launch.sessionId} data-pulse-session={launch.sessionId}>
                 <SessionCard
                   session={summary}
                   modelInFooter
@@ -330,9 +330,9 @@ export function PulseAgentSessionList({
           return (
             <div
               key={launch.sessionId}
-              data-mono-session={loading ? undefined : launch.sessionId}
-              data-mono-session-loading={loading ? launch.sessionId : undefined}
-              data-mono-session-unavailable={unavailable ? "" : undefined}
+              data-pulse-session={loading ? undefined : launch.sessionId}
+              data-pulse-session-loading={loading ? launch.sessionId : undefined}
+              data-pulse-session-unavailable={unavailable ? "" : undefined}
               // Until it is known, hold its place without a card of another
               // look that the real one would replace a moment later.
               aria-hidden={loading || undefined}
@@ -441,7 +441,7 @@ export function LaunchedSessionPage({
         </p>
       ) : null}
       <div
-        data-mono-launched-session=""
+        data-pulse-launched-session=""
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
         {children}

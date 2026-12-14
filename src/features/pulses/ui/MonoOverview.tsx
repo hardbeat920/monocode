@@ -209,7 +209,7 @@ export function PulseAgentOverview({
     pages.push({
       key: `document:${shownDocumentId}`,
       node: (
-        <div className="flex min-h-0 flex-1 flex-col" data-mono-document-page>
+        <div className="flex min-h-0 flex-1 flex-col" data-pulse-document-page>
           <ArtifactReader
             key={shownDocumentId}
             id={shownDocumentId}
@@ -292,7 +292,7 @@ export function PulseAgentOverview({
             aria-label="Changes"
             hidden={tab !== "changes"}
             className="flex min-h-0 flex-1 flex-col"
-            data-mono-overview={tab === "changes" ? "changes" : undefined}
+            data-pulse-overview={tab === "changes" ? "changes" : undefined}
           >
             <PulseAgentChangesView
               sessionId={changes.sessionId}
@@ -314,7 +314,7 @@ export function PulseAgentOverview({
           }
           hidden={tab === "changes"}
           className="min-h-0 flex-1 overflow-y-auto overscroll-none px-2 py-2"
-          data-mono-overview={tab === "changes" ? undefined : tab}
+          data-pulse-overview={tab === "changes" ? undefined : tab}
         >
           {tab === "activity" ? (
             (activity ?? (
@@ -574,7 +574,7 @@ function DocumentRow({
   return (
     <button
       type="button"
-      data-mono-document={card.id}
+      data-pulse-document={card.id}
       aria-label={`Open ${label.toLowerCase()} ${card.title}`}
       onClick={() => onOpen(card.id)}
       className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-content/5"

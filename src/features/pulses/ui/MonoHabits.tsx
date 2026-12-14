@@ -124,7 +124,7 @@ export function HabitRow({
           }`}
         >
           {running ? (
-            <span className="size-2 animate-pulse rounded-full bg-[var(--mono-color)]" />
+            <span className="size-2 animate-pulse rounded-full bg-[var(--pulse-color)]" />
           ) : (
             <Clock className="size-3.5" strokeWidth={1.75} />
           )}

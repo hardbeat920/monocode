@@ -21,7 +21,7 @@ export function PulseAgentStatus({ state, color, className = "" }: Props) {
         : undefined;
   return (
     <span
-      data-mono-status={status}
+      data-pulse-status={status}
       title={activity}
       className={`flex min-w-0 items-center gap-1.5 ${className}`}
     >

@@ -187,7 +187,7 @@ async function click(button: HTMLButtonElement | null) {
 
 async function switchRepo(name: "a" | "b") {
   await click(
-    container.querySelector(`[role="tab"][data-mono-project="/home/${name}"]`),
+    container.querySelector(`[role="tab"][data-pulse-project="/home/${name}"]`),
   );
 }
 
@@ -276,7 +276,7 @@ it("lists every project as a tab, the open one selected", async () => {
       '[role="tablist"][aria-label="Projects"] [role="tab"]',
     ),
   ];
-  expect(tabs.map((tab) => tab.getAttribute("data-mono-project"))).toEqual([
+  expect(tabs.map((tab) => tab.getAttribute("data-pulse-project"))).toEqual([
     "/home/a",
     "/home/b",
   ]);
@@ -287,7 +287,7 @@ it("lists every project as a tab, the open one selected", async () => {
   await switchRepo("b");
   expect(tabs[1].getAttribute("aria-selected")).toBe("true");
   expect(
-    active().querySelector("[data-mono-commit]")!.getAttribute("data-mono-commit"),
+    active().querySelector("[data-pulse-commit]")!.getAttribute("data-pulse-commit"),
   ).toBe("/home/b");
 });
 
@@ -327,7 +327,7 @@ it("groups a worktree under its project and switches checkouts from the chevron"
       '[role="tablist"][aria-label="Projects"] [role="tab"]',
     ),
   ];
-  expect(tabs.map((tab) => tab.getAttribute("data-mono-project"))).toEqual([
+  expect(tabs.map((tab) => tab.getAttribute("data-pulse-project"))).toEqual([
     "/home/a",
   ]);
   expect(tabs[0].textContent).toContain("3");
@@ -341,7 +341,7 @@ it("groups a worktree under its project and switches checkouts from the chevron"
   ]);
   await click(options[1]);
   expect(
-    active().querySelector("[data-mono-commit]")!.getAttribute("data-mono-commit"),
+    active().querySelector("[data-pulse-commit]")!.getAttribute("data-pulse-commit"),
   ).toBe("/home/a-wt");
 });
 
@@ -354,7 +354,7 @@ it("reopens a session on its cached changes while they refresh", async () => {
   await render();
   expect(
     [...container.querySelectorAll('[role="tab"]')].map((tab) =>
-      tab.getAttribute("data-mono-project"),
+      tab.getAttribute("data-pulse-project"),
     ),
   ).toEqual(["/home/a", "/home/b"]);
   expect(active().querySelector('[title="extra.txt"]')).not.toBeNull();
@@ -369,11 +369,11 @@ it("offers the Mono's projects before the work changes anything", async () => {
   await render(["/home/a", "/home/not-git"]);
   expect(
     [...container.querySelectorAll('[role="tab"]')].map((tab) =>
-      tab.getAttribute("data-mono-project"),
+      tab.getAttribute("data-pulse-project"),
     ),
   ).toEqual(["/home/a"]);
   expect(
-    active().querySelector("[data-mono-commit]")!.getAttribute("data-mono-commit"),
+    active().querySelector("[data-pulse-commit]")!.getAttribute("data-pulse-commit"),
   ).toBe("/home/a");
   expect(active().querySelector("textarea")).not.toBeNull();
 });

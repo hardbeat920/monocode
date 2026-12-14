@@ -65,7 +65,7 @@ export function SoulPage({
   onBack?: () => void;
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-mono-soul>
+    <div className="flex min-h-0 flex-1 flex-col" data-pulse-soul>
       <PageHeader title="Soul" onBack={onBack} />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-none">
         {files ? (
@@ -132,7 +132,7 @@ export function MemoryPage({
   const forget = (line: string) =>
     save((memory) => withoutLine(memory, factIndex(memory, line)));
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-mono-memory>
+    <div className="flex min-h-0 flex-1 flex-col" data-pulse-memory>
       <PageHeader title="Memory" onBack={onBack}>
         {files ? (
           <IconButton

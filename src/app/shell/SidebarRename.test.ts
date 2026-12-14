@@ -522,7 +522,7 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
     const pulseAgentSelected = () => compact
       ? container.querySelector('[aria-label^="Switch project"]')!
           .getAttribute("aria-label")!.includes("current pulse")
-      : !!container.querySelector('[data-mono-rail] [aria-current="true"]');
+      : !!container.querySelector('[data-pulse-rail] [aria-current="true"]');
     expect(pulseAgentSelected()).toBe(true);
 
     await act(async () =>
@@ -531,7 +531,7 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
     expect(container.querySelector(`button[aria-label^="${label}"]`)!.classList)
       .toContain("bg-selection");
     expect(pulseAgentSelected()).toBe(false);
-    expect(container.querySelector('[data-mono-rail] [data-selected="true"]')).toBeNull();
+    expect(container.querySelector('[data-pulse-rail] [data-selected="true"]')).toBeNull();
     expect(props.pulseAgents?.activeId).toBe(pulseAgent.id);
 
     // Back reveals the same conversation and restores its rail selection.

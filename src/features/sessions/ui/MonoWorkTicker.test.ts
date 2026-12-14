@@ -57,13 +57,13 @@ it("pushes the old row upward with the new one below, then removes the old row",
   advance(850);
   expect(container.querySelector('[data-moving="true"]')).not.toBeNull();
   expect(
-    Array.from(container.querySelectorAll(".mono-work-ticker-row")).map(
+    Array.from(container.querySelectorAll(".pulse-work-ticker-row")).map(
       (row) => row.textContent,
     ),
   ).toEqual([running.label, thinking.label]);
   expect(container.querySelector(".sr-only")?.textContent).toBe(thinking.label);
   advance(340);
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
   expect(container.querySelector('[data-moving="true"]')).toBeNull();
 });
 
@@ -76,7 +76,7 @@ it("coalesces a burst into the latest activity without building an animation bac
   expect(container.querySelector(".sr-only")?.textContent).toBe(editing.label);
   expect(container.textContent).not.toContain(thinking.label);
   advance(340);
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
 });
 
 it("ticks for another command with the same label, while streamed chunks remain steady", () => {
@@ -85,9 +85,9 @@ it("ticks for another command with the same label, while streamed chunks remain 
   render({ ...running });
   expect(container.querySelector('[data-moving="true"]')).toBeNull();
   render({ ...running, key: "next-command" });
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(2);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(2);
   advance(340);
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
 });
 
 it("changes immediately without a rolling animation when reduced motion is enabled", () => {
@@ -96,5 +96,5 @@ it("changes immediately without a rolling animation when reduced motion is enabl
   render(thinking);
   expect(container.querySelector(".sr-only")?.textContent).toBe(thinking.label);
   expect(container.querySelector('[data-moving="true"]')).toBeNull();
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
 });

@@ -58,7 +58,7 @@ export function PulseAgentProjects({
   return (
     <div
       className="flex min-w-0 flex-col divide-y divide-stroke"
-      data-mono-projects
+      data-pulse-projects
     >
       {projects.map((project) => (
         <div

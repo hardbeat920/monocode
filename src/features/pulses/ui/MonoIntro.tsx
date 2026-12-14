@@ -38,7 +38,7 @@ export function PulseAgentIntroCard({ look, onCreate, onHide }: Props) {
   return (
     <section
       aria-label="Meet Pulses"
-      data-mono-intro
+      data-pulse-intro
       className="mx-2 overflow-hidden rounded-lg bg-content/[0.03]"
     >
       <div className="flex items-center gap-2 pl-2.5 pr-2 pt-2">
@@ -63,8 +63,8 @@ export function PulseAgentIntroCard({ look, onCreate, onHide }: Props) {
 
       <div
         aria-hidden
-        data-mono-intro-stage
-        className="mono-intro relative h-12 overflow-hidden"
+        data-pulse-intro-stage
+        className="pulse-intro relative h-12 overflow-hidden"
       >
         {crowd.map((mascot, i) => {
           const offset = (i - middle) * CROWD_STEP;
@@ -74,7 +74,7 @@ export function PulseAgentIntroCard({ look, onCreate, onHide }: Props) {
           return (
             <div
               key={mascot.name}
-              className="mono-intro-march absolute bottom-4 left-1/2 opacity-45"
+              className="pulse-intro-march absolute bottom-4 left-1/2 opacity-45"
               style={
                 {
                   marginLeft: offset - 7,
@@ -83,7 +83,7 @@ export function PulseAgentIntroCard({ look, onCreate, onHide }: Props) {
                 } as CSSProperties
               }
             >
-              <div className="mono-intro-hop">
+              <div className="pulse-intro-hop">
                 <PixelMascot
                   name={mascot.name}
                   color={mascot.color}
@@ -97,7 +97,7 @@ export function PulseAgentIntroCard({ look, onCreate, onHide }: Props) {
         <div className="absolute bottom-0.5 left-1/2 h-2 w-14 -translate-x-1/2 bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--color-content)_14%,transparent),transparent)]" />
 
         {/* The user's mono drops in front once the rest are in. */}
-        <div className="mono-intro-drop absolute bottom-1 left-1/2 -ml-4">
+        <div className="pulse-intro-drop absolute bottom-1 left-1/2 -ml-4">
           <PixelMascot
             name={look.mascot}
             color={look.color}

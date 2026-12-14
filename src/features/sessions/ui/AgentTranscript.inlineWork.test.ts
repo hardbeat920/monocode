@@ -89,7 +89,7 @@ function render(
 }
 
 function status() {
-  return container.querySelector('[data-mono-work] [role="status"] .sr-only')
+  return container.querySelector('[data-pulse-work] [role="status"] .sr-only')
     ?.textContent;
 }
 
@@ -454,7 +454,7 @@ it("waits for the final reply's reveal, then shows its artifact before the actio
   // Session cards wait for the reply, so it never lands above them.
   expect(container.querySelector("[data-launched-sessions]")).toBeNull();
   expect(
-    container.querySelector('[data-mono-work] [aria-label="Show activity"]'),
+    container.querySelector('[data-pulse-work] [aria-label="Show activity"]'),
   ).not.toBeNull();
 
   const reply: Block = {
@@ -539,14 +539,14 @@ it("shows only the final reply, with no separate work summary or opening narrati
     { id: "answer", role: "assistant", text: "Everything passed." },
   ]);
   expect(status()).toBeUndefined();
-  const work = container.querySelector("[data-mono-work]")!;
+  const work = container.querySelector("[data-pulse-work]")!;
   expect(work.querySelector("button")).toBeNull();
   act(() => work.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(container.textContent).not.toContain("Trying another approach.");
   expect(container.textContent).not.toContain("Inspect first");
   expect(container.textContent).not.toContain("I will inspect the files.");
   expect(container.textContent).toContain("Everything passed.");
-  expect(container.querySelectorAll("[data-mono-work]")).toHaveLength(1);
+  expect(container.querySelectorAll("[data-pulse-work]")).toHaveLength(1);
 });
 
 it("opens the full turn activity from the footer beside copy and notes", () => {
@@ -576,7 +576,7 @@ it("opens the full turn activity from the footer beside copy and notes", () => {
       button.getAttribute("aria-label"),
     ),
   ).toEqual(["Copy response", "Save as note", "Show activity"]);
-  expect(turn.querySelector("[data-mono-work] button")).toBeNull();
+  expect(turn.querySelector("[data-pulse-work] button")).toBeNull();
   act(() =>
     turn
       .querySelector<HTMLButtonElement>('[aria-label="Show activity"]')!
@@ -606,7 +606,7 @@ it("keeps streamed progress inside the status row and reveals the final reply wh
     { id: "intro", role: "assistant", text: "I will inspect the files." },
   ];
   render([...opening, tool("first", "in_progress")], { busy: true });
-  const group = container.querySelector("[data-mono-work]");
+  const group = container.querySelector("[data-pulse-work]");
   expect(status()).toBe("Running command…");
   const narrated: Block[] = [
     ...opening,
@@ -635,7 +635,7 @@ it("keeps streamed progress inside the status row and reveals the final reply wh
   render(worked, { busy: true });
   settleTicker();
   expect(status()).toBe("Considering…");
-  expect(container.querySelector("[data-mono-work]")).toBe(group);
+  expect(container.querySelector("[data-pulse-work]")).toBe(group);
   expect(container.querySelector('[data-chat-message="answer"]')).toBeNull();
   render(worked.map((block) => ({ ...block, streaming: false })));
   settleTicker();
@@ -690,7 +690,7 @@ it("opens live activity from the header ticker before any tool, while a direct a
     onShowWork: vi.fn(),
   };
   render([user], props);
-  const header = container.querySelector("[data-mono-work]")!;
+  const header = container.querySelector("[data-pulse-work]")!;
   expect(header.querySelector(".pixel-mascot")).not.toBeNull();
   expect(header.textContent).toContain("Captain");
   expect(status()).toBe("Thinking…");
@@ -716,7 +716,7 @@ it("opens live activity from the header ticker before any tool, while a direct a
   };
   render([user, answer], props);
   settleTicker();
-  expect(container.querySelector("[data-mono-work]")).toBe(header);
+  expect(container.querySelector("[data-pulse-work]")).toBe(header);
   expect(container.textContent).not.toContain(answer.text);
   expect(container.querySelector('[aria-label="Copy response"]')).toBeNull();
   act(() => activity.click());
@@ -768,8 +768,8 @@ it("copies and saves only the final answer while the activity trail retains ever
   act(() => root.render(createElement(PulseAgentActivityTrail, { blocks })));
   expect(
     [
-      ...container.querySelectorAll<HTMLElement>("[data-mono-activity-block]"),
-    ].map((row) => row.dataset.monoActivityBlock),
+      ...container.querySelectorAll<HTMLElement>("[data-pulse-activity-block]"),
+    ].map((row) => row.dataset.pulseActivityBlock),
   ).toEqual([
     "intro",
     "reasoning",
@@ -849,9 +849,9 @@ it("marks the compact group for search without expanding its commands or narrati
     '[data-transcript-search-current="true"]',
   );
   expect(current).toHaveLength(1);
-  expect(current[0].hasAttribute("data-mono-work")).toBe(true);
+  expect(current[0].hasAttribute("data-pulse-work")).toBe(true);
   expect(container.textContent).not.toContain("Trying another approach.");
-  expect(container.querySelector("[data-mono-work] button")).toBeNull();
+  expect(container.querySelector("[data-pulse-work] button")).toBeNull();
 });
 
 it("keeps interrupted Mono messages together above one working indicator", () => {
@@ -884,12 +884,12 @@ it("keeps interrupted Mono messages together above one working indicator", () =>
     ),
   ).toEqual(["first-message", "second-message", "third-message"]);
   expect(turn.querySelectorAll('[data-message-stack="true"]')).toHaveLength(2);
-  expect(turn.querySelectorAll("[data-mono-work]")).toHaveLength(1);
+  expect(turn.querySelectorAll("[data-pulse-work]")).toHaveLength(1);
   const rows = [...turn.querySelectorAll("[data-transcript-search-item]")];
   expect(
     rows.slice(0, 3).every((row) => row.querySelector("[data-prompt-anchor]")),
   ).toBe(true);
-  expect(rows[3].hasAttribute("data-mono-work")).toBe(true);
+  expect(rows[3].hasAttribute("data-pulse-work")).toBe(true);
   render([...blocks, { id: "answer", role: "assistant", text: "Done" }], {
     ...props,
     busy: false,
@@ -924,7 +924,7 @@ it("stacks the next message onto one the Mono only reacted to", () => {
   expect([...stacked].map((row) => row.dataset.promptAnchor)).toEqual([
     "thanks",
   ]);
-  expect(container.querySelector('[data-mono-reaction="😊"]')).not.toBeNull();
+  expect(container.querySelector('[data-pulse-reaction="😊"]')).not.toBeNull();
   // It opens a turn, but sits as close as a message sent mid-turn.
   expect(
     container
@@ -971,7 +971,7 @@ it("shows answers to mid-turn follow-ups immediately and retains them during lat
   expect(container.textContent).toContain("I am checking browser security.");
   expect(container.textContent).toContain("Stopping the review now.");
   expect(container.textContent).not.toContain("Inspect second");
-  expect(container.querySelectorAll("[data-mono-work]")).toHaveLength(1);
+  expect(container.querySelectorAll("[data-pulse-work]")).toHaveLength(1);
   render(continued, { ...props, busy: false });
   expect(container.textContent).toContain("I am checking browser security.");
   expect(container.textContent).toContain("Stopping the review now.");

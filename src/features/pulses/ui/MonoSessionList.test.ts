@@ -85,7 +85,7 @@ it("shows live cards, updates their status and opens the selected session", asyn
   };
   const unrelated = { ...child, id: "other", title: "Unrelated" };
   await render([child, unrelated]);
-  expect(container.querySelectorAll("[data-mono-session]")).toHaveLength(1);
+  expect(container.querySelectorAll("[data-pulse-session]")).toHaveLength(1);
   expect(container.textContent).toContain("PR #799 review");
   expect(container.textContent).toContain("Working");
   expect(container.textContent).not.toContain("Unrelated");
@@ -212,7 +212,7 @@ it("holds a loading card's place invisibly, and shows a known one at once when r
   // No stand-in card that the real one would swap in for.
   expect(container.textContent).not.toContain("Loading");
   expect(
-    container.querySelector('[data-mono-session-loading="app-cached"]'),
+    container.querySelector('[data-pulse-session-loading="app-cached"]'),
   ).not.toBeNull();
   await act(async () =>
     resolve([
@@ -328,7 +328,7 @@ it("mounts a page of cards at a time and the next as the list nears its end", as
     ),
   );
   await render([], launches);
-  expect(container.querySelectorAll("[data-mono-session]")).toHaveLength(32);
+  expect(container.querySelectorAll("[data-pulse-session]")).toHaveLength(32);
   await act(async () => intersect?.([{ isIntersecting: true }]));
-  expect(container.querySelectorAll("[data-mono-session]")).toHaveLength(40);
+  expect(container.querySelectorAll("[data-pulse-session]")).toHaveLength(40);
 });

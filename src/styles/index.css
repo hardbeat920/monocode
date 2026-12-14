@@ -967,16 +967,16 @@ html.has-chat-background.chat-background-effect-ready.chat-background-gradient-b
   padding-bottom: 2.5rem;
 }
 
-.mono-transcript-fades {
-  --mono-transcript-mask: linear-gradient(
+.pulse-transcript-fades {
+  --pulse-transcript-mask: linear-gradient(
     to bottom,
     transparent,
     #000 1.5rem,
     #000 calc(100% - 2rem),
     transparent
   );
-  -webkit-mask-image: var(--mono-transcript-mask);
-  mask-image: var(--mono-transcript-mask);
+  -webkit-mask-image: var(--pulse-transcript-mask);
+  mask-image: var(--pulse-transcript-mask);
 }
 
 .agent-transcript
@@ -2772,7 +2772,7 @@ html:not(.theme-light) .markdown-code-token {
 }
 
 /* The agent's name pill, which the mascot stands on. */
-.mono-pill {
+.pulse-pill {
   border-color: color-mix(in srgb, var(--color-content) 14%, transparent);
   background: color-mix(in srgb, var(--color-content) 6%, transparent);
 }
@@ -2812,7 +2812,7 @@ html:not(.theme-light) .markdown-code-token {
 
 /* A Mono's reaction: frosted glass a shade lighter than the bubble it sits
    on, so the corner it covers reads as one surface, not two tints. */
-.mono-reaction-badge {
+.pulse-reaction-badge {
   background: color-mix(
     in srgb,
     var(--color-content) 17%,
@@ -2828,7 +2828,7 @@ html:not(.theme-light) .markdown-code-token {
 
 /* In light mode the bubble is the darker surface, so the reaction is the
    page's own base colour lifted off it by the shadow. */
-html.theme-light .mono-reaction-badge {
+html.theme-light .pulse-reaction-badge {
   background: var(--color-background-base);
   box-shadow:
     0 0 0 1px var(--color-background-base),
@@ -2836,7 +2836,7 @@ html.theme-light .mono-reaction-badge {
 }
 
 /* A Mono's reaction lands on the message with a small bounce. */
-.mono-reaction-in {
+.pulse-reaction-in {
   animation: agent-chat-bubble-in 320ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
   transform-origin: 50% 50%;
 }
@@ -2869,7 +2869,7 @@ html.theme-light .mono-reaction-badge {
   .agent-chat-bubble-in-left,
   .agent-chat-bubble-in-right,
   .agent-chat-fade-in,
-  .mono-reaction-in {
+  .pulse-reaction-in {
     animation: none;
   }
 
@@ -2903,7 +2903,7 @@ html.theme-light.has-user-accent .agent-chat-user-bubble {
   color: var(--color-content);
 }
 
-html.theme-light .mono-pill {
+html.theme-light .pulse-pill {
   background: #fff;
   border-color: rgb(0 0 0 / 0.06);
   box-shadow:
@@ -2916,38 +2916,38 @@ html.theme-light .mono-pill {
    paragraph itself would match every block. */
 /* A habit run's report, read inside its row on the habit page: the row's
    own size and rhythm, with lists hung just inside the text's left edge. */
-.mono-run-report.agent-markdown {
+.pulse-run-report.agent-markdown {
   font-size: 12px;
   line-height: 20px;
 }
 
-.mono-run-report.agent-markdown p,
-.mono-run-report.agent-markdown li {
+.pulse-run-report.agent-markdown p,
+.pulse-run-report.agent-markdown li {
   margin-block: 0;
 }
 
-.mono-run-report.agent-markdown > * + * {
+.pulse-run-report.agent-markdown > * + * {
   margin-top: 8px;
 }
 
-.mono-run-report.agent-markdown [data-streamdown="ordered-list"],
-.mono-run-report.agent-markdown [data-streamdown="unordered-list"] {
+.pulse-run-report.agent-markdown [data-streamdown="ordered-list"],
+.pulse-run-report.agent-markdown [data-streamdown="unordered-list"] {
   margin-block: 0;
   padding-inline-start: 14px;
 }
 
-.mono-run-report.agent-markdown li + li {
+.pulse-run-report.agent-markdown li + li {
   margin-top: 2px;
 }
 
 /* The activity panel's steps and what was said between them read at the
    size of the commands they run. */
-.mono-activity-steps .text-sm {
+.pulse-activity-steps .text-sm {
   font-size: 13px;
   line-height: 20px;
 }
 
-.mono-activity-prose .mono-run-report.agent-markdown {
+.pulse-activity-prose .pulse-run-report.agent-markdown {
   font-size: 13px;
 }
 
@@ -3079,33 +3079,33 @@ html.theme-light .mono-pill {
 /* Mono intro: the mascots march in and line up, then the user's mono drops
    into the spotlight. Every step holds its end state, so reduced motion just
    skips to the final scene. */
-.mono-intro-march {
-  animation: mono-intro-march 700ms var(--delay) cubic-bezier(0.2, 0.8, 0.3, 1)
+.pulse-intro-march {
+  animation: pulse-intro-march 700ms var(--delay) cubic-bezier(0.2, 0.8, 0.3, 1)
     both;
 }
 
-.mono-intro-march .mono-intro-hop {
-  animation: mono-intro-hop 175ms var(--delay) ease-out 4 alternate;
+.pulse-intro-march .pulse-intro-hop {
+  animation: pulse-intro-hop 175ms var(--delay) ease-out 4 alternate;
 }
 
-.mono-intro-drop {
+.pulse-intro-drop {
   transform-origin: bottom center;
-  animation: mono-intro-drop 650ms 1350ms ease-in both;
+  animation: pulse-intro-drop 650ms 1350ms ease-in both;
 }
 
-@keyframes mono-intro-march {
+@keyframes pulse-intro-march {
   from {
     transform: translateX(var(--from));
   }
 }
 
-@keyframes mono-intro-hop {
+@keyframes pulse-intro-hop {
   to {
     transform: translateY(-5px);
   }
 }
 
-@keyframes mono-intro-drop {
+@keyframes pulse-intro-drop {
   0% {
     transform: translateY(-240px);
   }
@@ -3125,11 +3125,11 @@ html.theme-light .mono-pill {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mono-intro * {
+  .pulse-intro * {
     animation-duration: 1ms !important;
     animation-delay: 0s !important;
   }
-  .mono-intro .mono-intro-hop {
+  .pulse-intro .pulse-intro-hop {
     animation: none !important;
   }
 }
@@ -3706,31 +3706,31 @@ html.theme-light .mono-pill {
   }
 }
 
-.mono-details-panel[data-open="false"] {
+.pulse-details-panel[data-open="false"] {
   display: none;
 }
 
 /* A Mono's activity rolls through one clipped line without moving the chat. */
-.mono-work-ticker {
+.pulse-work-ticker {
   height: 24px;
   overflow: hidden;
 }
 
-.mono-work-ticker-track {
+.pulse-work-ticker-track {
   display: flex;
   flex-direction: column;
 }
 
-.mono-work-ticker-row {
+.pulse-work-ticker-row {
   height: 24px;
   flex-shrink: 0;
 }
 
-.mono-work-ticker-track[data-moving="true"] {
-  animation: mono-work-tick 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.pulse-work-ticker-track[data-moving="true"] {
+  animation: pulse-work-tick 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes mono-work-tick {
+@keyframes pulse-work-tick {
   from {
     transform: translateY(0);
   }
@@ -3740,7 +3740,7 @@ html.theme-light .mono-pill {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mono-work-ticker-track[data-moving="true"] {
+  .pulse-work-ticker-track[data-moving="true"] {
     animation: none;
     transform: translateY(-24px);
   }

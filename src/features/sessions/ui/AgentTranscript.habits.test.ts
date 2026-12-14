@@ -149,7 +149,7 @@ it.each(["current", "older"])(
     expect(turns[0].textContent).toContain("I have started the review.");
     expect(turns[0].textContent).toContain("The API fix passed all tests.");
     expect(
-      turns[0].querySelectorAll("[data-mono-work]"),
+      turns[0].querySelectorAll("[data-pulse-work]"),
     ).toHaveLength(1);
     expect(container.textContent).not.toContain(notification.text);
     expect(session.queuedMessages).toBeUndefined();
@@ -244,7 +244,7 @@ it.each(["current", "older"])(
       completionTurn.querySelector('[role="status"]')?.textContent,
     ).toContain("Thinking…");
     expect(
-      completionTurn.querySelector("[data-mono-work]")?.textContent,
+      completionTurn.querySelector("[data-pulse-work]")?.textContent,
     ).toContain("Captain Awesome");
     const events = [
       { type: "reasoning.delta", text: "Checking the session report" },
@@ -308,7 +308,7 @@ it("keeps a posted report actionable while the conversation is still running", a
   );
   const chat = container.querySelector('[data-transcript-turn="user"]')!;
   const habit = container.querySelector('[data-transcript-turn="report"]')!;
-  expect(chat.querySelector("[data-mono-work]")?.textContent).toContain(
+  expect(chat.querySelector("[data-pulse-work]")?.textContent).toContain(
     "Captain Awesome",
   );
   expect(chat.querySelector('[role="status"]')?.textContent).toContain(

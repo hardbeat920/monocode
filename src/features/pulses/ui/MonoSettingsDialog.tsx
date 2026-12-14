@@ -88,8 +88,8 @@ export function PulseAgentSettingsDialog({
       <div
         className="flex h-full min-h-0 font-sans"
         // Section headers leave room for the dialog's close button.
-        style={{ "--mono-window-controls-width": "2rem" } as CSSProperties}
-        data-mono-settings
+        style={{ "--pulse-window-controls-width": "2rem" } as CSSProperties}
+        data-pulse-settings
       >
         <nav
           aria-label="Settings sections"

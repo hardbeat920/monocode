@@ -1448,7 +1448,7 @@ export const TitleBar = memo(TitleBarComponent);
 function PulseAgentTitle({ look, state }: { look: PulseAgentLook; state: PulseAgentState }) {
   return (
     <div
-      data-mono-title
+      data-pulse-title
       className="flex min-w-0 flex-1 items-center gap-2 px-4"
     >
       <PixelMascot
@@ -1462,7 +1462,7 @@ function PulseAgentTitle({ look, state }: { look: PulseAgentLook; state: PulseAg
         {look.name}
       </span>
       <span
-        data-mono-status={state.status}
+        data-pulse-status={state.status}
         className={`shrink-0 text-[12px] ${
           state.status === "needs-you" ? "text-accent" : "text-content/45"
         }`}

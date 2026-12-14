@@ -94,7 +94,7 @@ export function PulseAgentRailSection({
   // with none of its own offers one under the label instead.
   if (pulseAgents.length === 0 && !project)
     return (
-      <div className="mb-2 shrink-0" data-mono-rail>
+      <div className="mb-2 shrink-0" data-pulse-rail>
         <PulseAgentIntroCard
           look={nextPulseAgentLook(pulseAgents)}
           onCreate={() => onCreate()}
@@ -106,8 +106,8 @@ export function PulseAgentRailSection({
   return (
     <div
       className={`shrink-0 ${project ? "px-2 pb-3" : "mb-2"}`}
-      data-mono-rail
-      data-mono-project={project}
+      data-pulse-rail
+      data-pulse-project={project}
     >
       <div
         className={
@@ -163,7 +163,7 @@ export function PulseAgentRailSection({
               key={pulseAgent.id}
               ref={(el) => sortable.setItemRef(pulseAgent.id, el)}
               data-selected={selected || undefined}
-              data-mono-status={state.status}
+              data-pulse-status={state.status}
               className={`reorder-item project-reorder-item group relative flex h-8 cursor-default touch-none items-stretch rounded-md px-2 ${
                 selected ? "bg-selection-strong text-content" : "opacity-65"
               }`}
@@ -230,7 +230,7 @@ export function PulseAgentRailSection({
                 {unseen ? (
                   <span
                     aria-hidden
-                    data-mono-unread={unseen}
+                    data-pulse-unread={unseen}
                     className="grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-accent px-1 text-[10px] font-medium tabular-nums leading-none text-white group-hover:hidden group-has-[button:focus-visible]:hidden"
                   >
                     {unreadBadge(unseen)}

@@ -15,7 +15,7 @@ export function PulseAgentActivityView(
           aria-hidden
           className={`size-1.5 shrink-0 rounded-full ${
             trail.live
-              ? "animate-pulse bg-[var(--mono-color)]"
+              ? "animate-pulse bg-[var(--pulse-color)]"
               : "bg-content/30"
           }`}
         />
