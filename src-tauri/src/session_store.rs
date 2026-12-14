@@ -4299,4 +4299,62 @@ mod tests {
         assert!(delete_board_state(&conn, "note:n-1").unwrap());
         assert!(!delete_board_state(&conn, "note:n-1").unwrap());
     }
+
+    #[test]
+    fn migrates_legacy_mono_transcript_tables() {
+        let file =
+            std::env::temp_dir().join(format!("pulsecode-legacy-{}.db", uuid::Uuid::new_v4()));
+
+        // Start from a real (new) store, then rewind the three tables and the
+        // version row to their pre-rename state.
+        {
+            let store = SessionStore::open(file.clone()).unwrap();
+            let conn = store.lock_conn().unwrap();
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS pulse_agent_blocks_user;
+                 ALTER TABLE pulse_agent_blocks RENAME TO mono_blocks;
+                 ALTER TABLE pulse_agent_turns RENAME TO mono_turns;
+                 ALTER TABLE pulse_agent_transcripts RENAME TO mono_transcripts;
+                 CREATE INDEX mono_blocks_user ON mono_blocks(session_id, is_user, is_draft);
+                 DELETE FROM schema_migrations WHERE version = 20;",
+            )
+            .unwrap();
+        }
+
+        let store = SessionStore::open(file.clone()).unwrap();
+        let conn = store.lock_conn().unwrap();
+        let table: String = conn
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pulse_agent_blocks'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(table, "pulse_agent_blocks");
+        let version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 20);
+        drop(conn);
+        drop(store);
+
+        // Idempotent on the next launch.
+        let store = SessionStore::open(file.clone()).unwrap();
+        let conn = store.lock_conn().unwrap();
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+                  AND name IN ('mono_transcripts','mono_turns','mono_blocks')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 0);
+
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
+        }
+    }
 }
