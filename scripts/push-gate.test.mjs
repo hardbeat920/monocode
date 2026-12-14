@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   ANDROID_DEBUG_SHA256,
@@ -10,6 +10,7 @@ import {
   checkApkSigning,
   checkChangelog,
   checkLatestJson,
+  checkNativeBinaryAliases,
   checkVersionParity,
   checkWebsiteCopy,
   findApksignerJar,
@@ -89,6 +90,26 @@ test("release notes stop at the next heading or EOF", () => {
   assert.equal(releaseNotesFor(changelog, "0.1.9"), null);
   // The trailing section must not collapse to an empty notes body.
   assert.equal(releaseNotesFor("## [0.1.8] - x\n- only", "0.1.8"), "- only");
+});
+
+test("native bundles must keep the previous executable names for one release", () => {
+  const root = mkdtempSync(join(tmpdir(), "pulsecode-aliases-"));
+  const files = {
+    "scripts/bundle-native-macos.sh": "cp pulsecode-gpui monocode-gpui\n",
+    "scripts/package-native.mjs": 'const names = { "pulsecode-gpui": "monocode-gpui" };\n',
+    "scripts/native-installer.nsi": 'File "@STAGE@\\pulsecode-gpui.exe"\nFile "@STAGE@\\monocode-gpui.exe"\n',
+    "src-tauri/src/daemon.rs": '["pulsecode-daemon", "monocode-daemon"]\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), body);
+  }
+  assert.deepEqual(checkNativeBinaryAliases(root), []);
+  writeFileSync(join(root, "scripts/bundle-native-macos.sh"), "cp pulsecode-gpui pulsecode-gpui\n");
+  assert.ok(checkNativeBinaryAliases(root).some((e) => e.includes("monocode-gpui")));
+  rmSync(join(root, "src-tauri/src/daemon.rs"));
+  assert.ok(checkNativeBinaryAliases(root).some((e) => e.includes("daemon.rs: missing")));
+  rmSync(root, { recursive: true, force: true });
 });
 
 test("website copy rejects internal phrasing and legacy branding", () => {

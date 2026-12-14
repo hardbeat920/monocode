@@ -32,6 +32,10 @@ mkdir -p "$native_bundle/Contents/MacOS" "$native_bundle/Contents/Resources"
 # Replace the inode atomically so macOS does not reuse an older signature cache.
 cp "$native_binary" "$native_bundle/Contents/MacOS/pulsecode-gpui.next"
 mv -f "$native_bundle/Contents/MacOS/pulsecode-gpui.next" "$native_bundle/Contents/MacOS/pulsecode-gpui"
+# One release only: existing shortcuts, scripts and updaters still launch the
+# pre-rename executable name. The signature below covers both copies.
+cp "$native_bundle/Contents/MacOS/pulsecode-gpui" "$native_bundle/Contents/MacOS/monocode-gpui.next"
+mv -f "$native_bundle/Contents/MacOS/monocode-gpui.next" "$native_bundle/Contents/MacOS/monocode-gpui"
 cp src-tauri/icons/icon.icns "$native_bundle/Contents/Resources/monocode.icns"
 # macOS 26 draws the Liquid Glass icon from Assets.car; the .icns covers older releases.
 cp src-tauri/macos/Assets.car "$native_bundle/Contents/Resources/Assets.car"

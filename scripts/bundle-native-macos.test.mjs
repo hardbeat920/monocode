@@ -60,6 +60,13 @@ test("Finder launches use development data for dev bundles and installed data fo
       assert.ifError(launched.error);
       assert.equal(launched.status, 0, launched.stderr);
       assert.deepEqual(launched.stdout.trim().split("\n"), ["--cwd", "a project with spaces"]);
+      // One release only: the pre-rename executable name still launches.
+      const legacy = spawnSync(join(bundle, "MacOS/monocode-gpui"), ["--cwd", "a project with spaces"], {
+        encoding: "utf8",
+      });
+      assert.ifError(legacy.error);
+      assert.equal(legacy.status, 0, legacy.stderr);
+      assert.deepEqual(legacy.stdout.trim().split("\n"), ["--cwd", "a project with spaces"]);
     });
   }
 });

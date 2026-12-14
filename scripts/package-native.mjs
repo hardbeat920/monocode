@@ -67,6 +67,26 @@ export async function runStapler(
   }
 }
 
+/**
+ * One release only: the executable name that shipped before the rename.
+ * Bundles carry the new name as primary and a copy under this name so
+ * existing shortcuts, scripts and launchers keep working.
+ */
+export const LEGACY_BINARY_NAMES = Object.freeze({
+  "pulsecode-gpui": "monocode-gpui",
+});
+export function legacyBinaryName(name) {
+  const alias = LEGACY_BINARY_NAMES[name.replace(/\.exe$/, "")];
+  if (!alias) throw new Error(`No legacy binary name is defined for ${name}`);
+  return `${alias}${name.endsWith(".exe") ? ".exe" : ""}`;
+}
+export async function copyLegacyBinary(directory, name) {
+  const alias = join(directory, legacyBinaryName(name));
+  await cp(join(directory, name), alias);
+  await chmod(alias, 0o755);
+  return alias;
+}
+
 // Count apparent bytes, including sparse files, without following the
 // Applications shortcut or any other symlinks outside the staging tree.
 async function logicalBytes(path) {
@@ -100,6 +120,7 @@ async function linuxTree(directory, binary, kind) {
   await mkdir(app, { recursive: true });
   await cp(binary, join(app, "pulsecode-gpui"));
   await chmod(join(app, "pulsecode-gpui"), 0o755);
+  await copyLegacyBinary(app, "pulsecode-gpui");
   await writeFile(
     join(app, "native-install.json"),
     JSON.stringify({ app_id: "dev.usemono.gpui", kind }),
@@ -330,6 +351,7 @@ export async function packageNative({
     const stage = join(work, "windows");
     await mkdir(stage);
     await cp(binary, join(stage, "pulsecode-gpui.exe"));
+    await copyLegacyBinary(stage, "pulsecode-gpui.exe");
     await writeFile(
       join(stage, "native-install.json"),
       JSON.stringify({ app_id: "dev.usemono.gpui", kind: "nsis" }),

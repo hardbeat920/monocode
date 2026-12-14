@@ -110,6 +110,17 @@ Section "${NATIVE_DISPLAY_NAME}"
   ClearErrors
   Rename "$INSTDIR\pulsecode-gpui.next.exe" "$INSTDIR\pulsecode-gpui.exe"
   IfErrors rollback_binary
+  ; One release only: install the pre-rename executable name too, replacing an
+  ; old copy without deleting one that may still be running.
+  ClearErrors
+  File /oname=monocode-gpui.next.exe "@STAGE@\monocode-gpui.exe"
+  IfErrors install_failed
+  Delete "$INSTDIR\monocode-gpui.previous.exe"
+  IfFileExists "$INSTDIR\monocode-gpui.exe" 0 install_legacy_binary
+  Rename "$INSTDIR\monocode-gpui.exe" "$INSTDIR\monocode-gpui.previous.exe"
+  install_legacy_binary:
+  Rename "$INSTDIR\monocode-gpui.next.exe" "$INSTDIR\monocode-gpui.exe"
+  Delete "$INSTDIR\monocode-gpui.previous.exe"
   File "@STAGE@\native-install.json"
   File /r "@STAGE@\licenses"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -120,12 +131,14 @@ Section "${NATIVE_DISPLAY_NAME}"
   !insertmacro InstallNativeShortcut "$SMPROGRAMS"
   !insertmacro InstallNativeShortcut "$DESKTOP"
   Delete "$INSTDIR\pulsecode-gpui.previous.exe"
+  Delete "$INSTDIR\monocode-gpui.previous.exe"
   Goto install_done
   rollback_binary:
   StrCmp $HadPrevious 1 0 install_failed
   Rename "$INSTDIR\pulsecode-gpui.previous.exe" "$INSTDIR\pulsecode-gpui.exe"
   install_failed:
   Delete "$INSTDIR\pulsecode-gpui.next.exe"
+  Delete "$INSTDIR\monocode-gpui.next.exe"
   MessageBox MB_ICONSTOP "${NATIVE_DISPLAY_NAME} could not be updated. The previous executable was retained. Close other ${NATIVE_DISPLAY_NAME} processes and try again."
   Abort
   install_done:
@@ -147,6 +160,9 @@ Section "Uninstall"
   !insertmacro DeleteNativeShortcut "un." "$SMPROGRAMS\Monocode Native.lnk"
   !insertmacro DeleteNativeShortcut "un." "$DESKTOP\Monocode Native.lnk"
   Delete "$INSTDIR\pulsecode-gpui.exe"
+  Delete "$INSTDIR\monocode-gpui.exe"
+  Delete "$INSTDIR\monocode-gpui.next.exe"
+  Delete "$INSTDIR\monocode-gpui.previous.exe"
   Delete "$INSTDIR\native-install.json"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\licenses"

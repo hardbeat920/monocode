@@ -88,6 +88,10 @@ jobs:
           if (-not $installer -or -not $sigFile) {
             throw "Expected signed NSIS .exe and .exe.sig artifacts"
           }
+          $expectedInstaller = "PulseCode_${version}_x64-setup.exe"
+          if ($installer.Name -ne $expectedInstaller) {
+            throw "Unexpected installer name '$($installer.Name)'; updater assets must stay $expectedInstaller"
+          }
           $signature = (Get-Content -Raw $sigFile.FullName).Trim()
 
           New-Item -ItemType Directory -Force "release-artifacts" | Out-Null

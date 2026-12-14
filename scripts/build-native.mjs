@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyLegacyBinary } from "./package-native.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const env = {
@@ -37,5 +38,9 @@ if (process.platform === "darwin") {
   run("bash", ["scripts/bundle-native-macos.sh", "release", target, app.version, "monocode-data"]);
 } else {
   const executable = process.platform === "win32" ? "pulsecode-gpui.exe" : "pulsecode-gpui";
-  console.log(`Executable: ${join(target, "release", executable)}`);
+  const release = join(target, "release");
+  // One release only: keep the previous executable name beside the new build.
+  const alias = await copyLegacyBinary(release, executable);
+  console.log(`Executable: ${join(release, executable)}`);
+  console.log(`Legacy alias: ${alias}`);
 }

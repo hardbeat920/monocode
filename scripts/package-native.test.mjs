@@ -11,7 +11,29 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
-import { packageNative, runStapler } from "./package-native.mjs";
+import {
+  copyLegacyBinary,
+  legacyBinaryName,
+  packageNative,
+  runStapler,
+} from "./package-native.mjs";
+
+test("native bundles carry the previous executable name for one release", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "native alias-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const name of ["pulsecode-gpui", "pulsecode-gpui.exe"]) {
+    await writeFile(join(directory, name), `binary:${name}`, { mode: 0o755 });
+    const alias = await copyLegacyBinary(directory, name);
+    assert.equal(alias, join(directory, legacyBinaryName(name)));
+    assert.equal(await readFile(alias, "utf8"), `binary:${name}`);
+  }
+  assert.equal(legacyBinaryName("pulsecode-gpui"), "monocode-gpui");
+  assert.equal(legacyBinaryName("pulsecode-gpui.exe"), "monocode-gpui.exe");
+  assert.throws(
+    () => legacyBinaryName("pulsecode-daemon"),
+    /No legacy binary name/,
+  );
+});
 
 test(
   "Mac preview packaging checks notarization, preserves preview identity and emits both download and updater packages",

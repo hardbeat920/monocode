@@ -75,6 +75,34 @@ const BANNED_RELEASE_TEXT = /\bclosed[- ]source\b|xenonesis\/monocode|github\.co
 const LEGACY_BRAND_TEXT = /\bmonocode-(?:daemon|host)\b|\bmonocode\.exe\b|\bMonoCode\b/i;
 
 /**
+ * One release only: native bundles ship the renamed executable as primary and
+ * its pre-rename name as a copy, and the app still finds the old daemon.
+ * Checks the packaging sources that implement that contract.
+ */
+const NATIVE_ALIAS_SOURCES = [
+  ["scripts/bundle-native-macos.sh", "pulsecode-gpui", "monocode-gpui"],
+  ["scripts/package-native.mjs", "pulsecode-gpui", "monocode-gpui"],
+  ["scripts/native-installer.nsi", "pulsecode-gpui.exe", "monocode-gpui.exe"],
+  ["src-tauri/src/daemon.rs", "pulsecode-daemon", "monocode-daemon"],
+];
+export function checkNativeBinaryAliases(root = ROOT) {
+  const errors = [];
+  for (const [file, primary, legacy] of NATIVE_ALIAS_SOURCES) {
+    let text;
+    try {
+      text = read(root, file);
+    } catch {
+      errors.push(`${file}: missing`);
+      continue;
+    }
+    for (const name of [primary, legacy]) {
+      if (!text.includes(name)) errors.push(`${file}: missing ${name}`);
+    }
+  }
+  return errors;
+}
+
+/**
  * The notes under a `## [version]` heading, up to the next release heading or
  * the end of the file. Returns null when the heading is missing. Shared with
  * publish-release.mjs so GitHub release notes match the gate's parsing.
@@ -375,6 +403,7 @@ export function verifyRelease(version, { requireClean = true } = {}) {
     ...checkVersionParity(collectVersions(), version),
     ...checkAndroidVersionCodes(),
     ...checkWebsiteCopy(),
+    ...checkNativeBinaryAliases(),
     ...checkChangelog(read(ROOT, "CHANGELOG.md"), version),
     ...websiteErrors,
     ...checkArtifacts(version),
@@ -425,6 +454,7 @@ async function main() {
     ...checkVersionParity(collectVersions()),
     ...checkAndroidVersionCodes(),
     ...checkWebsiteCopy(),
+    ...checkNativeBinaryAliases(),
   ];
   if (errors.length) fail(errors);
 

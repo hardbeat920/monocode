@@ -1,4 +1,5 @@
-//! Dual-lifetime launcher and status bridge for `monocode-daemon`, plus SSH remote daemon attachment.
+//! Dual-lifetime launcher and status bridge for `pulsecode-daemon` (legacy
+//! `monocode-daemon`), plus SSH remote daemon attachment.
 use pulsecode_daemon::remote::path_map::{
     resolve_mapped_path, PathMapDirection, WorkspacePathMapping,
 };
