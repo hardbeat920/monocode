@@ -965,6 +965,32 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             params![now_millis()],
         )?;
     }
+
+    if current < 20 {
+        // Rename the pre-rebrand transcript tables in place. The guard matters
+        // on a fresh database, where the tables below have not been created yet
+        // and there is nothing to rename. `ensure_tables` runs either way and
+        // creates the new schema, so a later call stays harmless.
+        let has_legacy: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+              WHERE type = 'table' AND name = 'mono_transcripts')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_legacy {
+            conn.execute_batch(
+                "ALTER TABLE mono_transcripts RENAME TO pulse_agent_transcripts;
+                 ALTER TABLE mono_turns RENAME TO pulse_agent_turns;
+                 ALTER TABLE mono_blocks RENAME TO pulse_agent_blocks;
+                 DROP INDEX IF EXISTS mono_blocks_user;",
+            )?;
+        }
+        crate::pulse_agent_transcript::ensure_tables(conn)?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (20, ?1)",
+            params![now_millis()],
+        )?;
+    }
     // Create even when a version row already exists (another build may have
     // used the same numbers, or a previous run recorded the version without
     // the table). Restore writes into these; missing tables look like a
@@ -1370,8 +1396,8 @@ fn search_sessions_sql(include_archived: bool, cwd_scoped: bool) -> String {
                  OR CASE WHEN octet_length(blocks_json) <= ?2
                          THEN LOWER(blocks_json) LIKE LOWER(?1) ESCAPE '\\'
                          ELSE 0 END
-                 OR EXISTS(SELECT 1 FROM mono_blocks
-                           WHERE mono_blocks.session_id = sessions.id
+                 OR EXISTS(SELECT 1 FROM pulse_agent_blocks
+                           WHERE pulse_agent_blocks.session_id = sessions.id
                              AND search_text LIKE LOWER(?1) ESCAPE '\\'))",
     );
     if !include_archived {
@@ -2733,7 +2759,7 @@ mod tests {
                        ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
                                     model, runtime_mode, title, provider_session_id,
                                     created_at, branch, archived, pinned, linked_work_item_json);
-                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19);",
+                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19, 20);",
                 )
                 .unwrap();
                 migrate(&conn).unwrap();
@@ -2953,7 +2979,7 @@ mod tests {
         conn.execute_batch(
             "DROP INDEX sessions_cwd_cover_idx;
              ALTER TABLE sessions DROP COLUMN sidebar_hidden;
-             DELETE FROM schema_migrations WHERE version = 19;",
+             DELETE FROM schema_migrations WHERE version IN (19, 20);",
         )
         .unwrap();
         migrate(&conn).unwrap();

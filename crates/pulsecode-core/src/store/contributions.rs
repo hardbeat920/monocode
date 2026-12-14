@@ -104,7 +104,7 @@ impl Store {
         let paged: bool = self
             .conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mono_blocks')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='pulse_agent_blocks')",
                 [],
                 |r| r.get(0),
             )
@@ -115,7 +115,7 @@ impl Store {
         self.conn
             .query_row(
                 &format!(
-                    "SELECT EXISTS(SELECT 1 FROM mono_blocks WHERE session_id=?1 AND ({}))",
+                    "SELECT EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id=?1 AND ({}))",
                     any("block_json")
                 ),
                 values.as_slice(),

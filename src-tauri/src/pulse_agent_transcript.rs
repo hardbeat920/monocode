@@ -11,16 +11,16 @@ const PAGE_TURNS: i64 = 10;
 
 pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS mono_transcripts (
+        "CREATE TABLE IF NOT EXISTS pulse_agent_transcripts (
            session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
          );
-         CREATE TABLE IF NOT EXISTS mono_turns (
-           session_id TEXT NOT NULL REFERENCES mono_transcripts(session_id) ON DELETE CASCADE,
+         CREATE TABLE IF NOT EXISTS pulse_agent_turns (
+           session_id TEXT NOT NULL REFERENCES pulse_agent_transcripts(session_id) ON DELETE CASCADE,
            seq INTEGER NOT NULL,
            PRIMARY KEY (session_id, seq)
          );
-         CREATE TABLE IF NOT EXISTS mono_blocks (
-           session_id TEXT NOT NULL REFERENCES mono_transcripts(session_id) ON DELETE CASCADE,
+         CREATE TABLE IF NOT EXISTS pulse_agent_blocks (
+           session_id TEXT NOT NULL REFERENCES pulse_agent_transcripts(session_id) ON DELETE CASCADE,
            seq INTEGER NOT NULL,
            block_id TEXT NOT NULL,
            block_json TEXT NOT NULL,
@@ -30,7 +30,8 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            PRIMARY KEY (session_id, seq),
            UNIQUE (session_id, block_id)
          );
-         CREATE INDEX IF NOT EXISTS mono_blocks_user ON mono_blocks(session_id, is_user, is_draft);",
+         CREATE INDEX IF NOT EXISTS pulse_agent_blocks_user
+           ON pulse_agent_blocks(session_id, is_user, is_draft);",
     )
 }
 
@@ -63,7 +64,7 @@ fn invalid(message: &str) -> rusqlite::Error {
 
 pub(crate) fn is_indexed(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM mono_transcripts WHERE session_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM pulse_agent_transcripts WHERE session_id = ?1)",
         [id],
         |row| row.get(0),
     )
@@ -75,7 +76,7 @@ pub(crate) fn matching_blocks(
     needle: &str,
     limit: usize,
 ) -> rusqlite::Result<Value> {
-    let mut statement = conn.prepare("SELECT block_json FROM mono_blocks WHERE session_id = ?1 AND instr(search_text, ?2) > 0 ORDER BY seq LIMIT ?3")?;
+    let mut statement = conn.prepare("SELECT block_json FROM pulse_agent_blocks WHERE session_id = ?1 AND instr(search_text, ?2) > 0 ORDER BY seq LIMIT ?3")?;
     let blocks = statement
         .query_map(params![id, needle, limit as i64], |row| {
             let raw: String = row.get(0)?;
@@ -86,7 +87,7 @@ pub(crate) fn matching_blocks(
 }
 
 pub(crate) fn generated_image_paths(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
-    let mut statement = conn.prepare("SELECT json_extract(block_json, '$.image.path') FROM mono_blocks WHERE session_id = ?1 AND json_extract(block_json, '$.role') = 'image' AND json_type(block_json, '$.image.path') = 'text'")?;
+    let mut statement = conn.prepare("SELECT json_extract(block_json, '$.image.path') FROM pulse_agent_blocks WHERE session_id = ?1 AND json_extract(block_json, '$.role') = 'image' AND json_type(block_json, '$.image.path') = 'text'")?;
     let paths = statement
         .query_map([id], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -123,11 +124,11 @@ fn insert_blocks(
     after: i64,
     blocks: &[Value],
 ) -> rusqlite::Result<()> {
-    let mut block_insert = conn.prepare("INSERT INTO mono_blocks(session_id, seq, block_id, block_json, search_text, is_user, is_draft) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+    let mut block_insert = conn.prepare("INSERT INTO pulse_agent_blocks(session_id, seq, block_id, block_json, search_text, is_user, is_draft) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
     let mut turn_insert =
-        conn.prepare("INSERT INTO mono_turns(session_id, seq) VALUES (?1, ?2)")?;
+        conn.prepare("INSERT INTO pulse_agent_turns(session_id, seq) VALUES (?1, ?2)")?;
     // A handoff occupies its own turn, including when a suffix is edited.
-    let mut after_handoff = conn.query_row("SELECT json_extract(block_json, '$.role') = 'handoff' FROM mono_blocks WHERE session_id = ?1 AND seq = ?2", params![id, after], |row| row.get::<_, bool>(0)).optional()?.unwrap_or(false);
+    let mut after_handoff = conn.query_row("SELECT json_extract(block_json, '$.role') = 'handoff' FROM pulse_agent_blocks WHERE session_id = ?1 AND seq = ?2", params![id, after], |row| row.get::<_, bool>(0)).optional()?.unwrap_or(false);
     for (index, block) in blocks.iter().enumerate() {
         let cleaned = crate::artifacts::retain_existing_cards(conn, block)?;
         let block = cleaned.as_ref();
@@ -193,12 +194,12 @@ fn page(
 ) -> rusqlite::Result<PulseAgentPage> {
     let end = if let Some(block) = around {
         let seq: i64 = conn.query_row(
-            "SELECT seq FROM mono_blocks WHERE session_id = ?1 AND block_id = ?2",
+            "SELECT seq FROM pulse_agent_blocks WHERE session_id = ?1 AND block_id = ?2",
             params![id, block],
             |row| row.get(0),
         )?;
         conn.query_row(
-            "SELECT seq FROM mono_turns WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT 1",
+            "SELECT seq FROM pulse_agent_turns WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT 1",
             params![id, seq],
             |row| row.get(0),
         )
@@ -208,7 +209,7 @@ fn page(
         before.unwrap_or(i64::MAX)
     };
     let mut statement = conn.prepare(
-        "SELECT seq FROM mono_turns WHERE session_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
+        "SELECT seq FROM pulse_agent_turns WHERE session_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
     )?;
     let starts = statement
         .query_map(params![id, end, PAGE_TURNS + 1], |row| row.get::<_, i64>(0))?
@@ -219,7 +220,7 @@ fn page(
         .next_back()
         .copied()
         .unwrap_or(end);
-    let mut statement = conn.prepare("SELECT block_json FROM mono_blocks WHERE session_id = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq")?;
+    let mut statement = conn.prepare("SELECT block_json FROM pulse_agent_blocks WHERE session_id = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq")?;
     let blocks = statement
         .query_map(params![id, start, end], |row| {
             let raw: String = row.get(0)?;
@@ -233,7 +234,7 @@ fn page(
         })?
         .collect::<rusqlite::Result<Vec<Value>>>()?;
     let has_newer = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM mono_blocks WHERE session_id = ?1 AND seq >= ?2)",
+        "SELECT EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id = ?1 AND seq >= ?2)",
         params![id, end],
         |row| row.get(0),
     )?;
@@ -287,7 +288,7 @@ pub fn mono_session_page(
     let before = if let Some(block) = before_block_id {
         Some(
             conn.query_row(
-                "SELECT seq FROM mono_blocks WHERE session_id = ?1 AND block_id = ?2",
+                "SELECT seq FROM pulse_agent_blocks WHERE session_id = ?1 AND block_id = ?2",
                 params![session_id, block],
                 |row| row.get(0),
             )
@@ -307,7 +308,7 @@ pub fn mono_session_find(
 ) -> Result<Vec<String>, String> {
     session_store::validate_id(&session_id, "session")?;
     let conn = store.lock_conn()?;
-    let mut statement = conn.prepare("SELECT block_id FROM mono_blocks WHERE session_id = ?1 AND instr(search_text, ?2) > 0 ORDER BY seq LIMIT 1000").map_err(|e| e.to_string())?;
+    let mut statement = conn.prepare("SELECT block_id FROM pulse_agent_blocks WHERE session_id = ?1 AND instr(search_text, ?2) > 0 ORDER BY seq LIMIT 1000").map_err(|e| e.to_string())?;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Ok(Vec::new());
@@ -336,25 +337,25 @@ fn upsert_with_mode(
     header.blocks = json!([]);
     let mut summary = session_store::upsert_session(&tx, &header)?;
     tx.execute(
-        "INSERT OR IGNORE INTO mono_transcripts(session_id) VALUES (?1)",
+        "INSERT OR IGNORE INTO pulse_agent_transcripts(session_id) VALUES (?1)",
         [&session.id],
     )?;
     if changed {
         let anchor = if append_only {
             tx.query_row(
-                "SELECT COALESCE(MAX(seq), 0) FROM mono_blocks WHERE session_id = ?1",
+                "SELECT COALESCE(MAX(seq), 0) FROM pulse_agent_blocks WHERE session_id = ?1",
                 [&session.id],
                 |row| row.get::<_, i64>(0),
             )?
         } else if let Some(id) = after {
             tx.query_row(
-                "SELECT seq FROM mono_blocks WHERE session_id = ?1 AND block_id = ?2",
+                "SELECT seq FROM pulse_agent_blocks WHERE session_id = ?1 AND block_id = ?2",
                 params![session.id, id],
                 |row| row.get::<_, i64>(0),
             )?
         } else if let Some(id) = from {
             tx.query_row(
-                "SELECT seq - 1 FROM mono_blocks WHERE session_id = ?1 AND block_id = ?2",
+                "SELECT seq - 1 FROM pulse_agent_blocks WHERE session_id = ?1 AND block_id = ?2",
                 params![session.id, id],
                 |row| row.get::<_, i64>(0),
             )?
@@ -362,11 +363,11 @@ fn upsert_with_mode(
             0
         };
         tx.execute(
-            "DELETE FROM mono_turns WHERE session_id = ?1 AND seq > ?2",
+            "DELETE FROM pulse_agent_turns WHERE session_id = ?1 AND seq > ?2",
             params![session.id, anchor],
         )?;
         tx.execute(
-            "DELETE FROM mono_blocks WHERE session_id = ?1 AND seq > ?2",
+            "DELETE FROM pulse_agent_blocks WHERE session_id = ?1 AND seq > ?2",
             params![session.id, anchor],
         )?;
         insert_blocks(
@@ -388,7 +389,7 @@ fn upsert_with_mode(
             |row| row.get(0),
         )?;
     }
-    let (has_user, draft): (bool, bool) = tx.query_row("SELECT EXISTS(SELECT 1 FROM mono_blocks WHERE session_id = ?1 AND is_user = 1), EXISTS(SELECT 1 FROM mono_blocks WHERE session_id = ?1 AND is_user = 1 AND is_draft = 1)", [&session.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let (has_user, draft): (bool, bool) = tx.query_row("SELECT EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id = ?1 AND is_user = 1), EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id = ?1 AND is_user = 1 AND is_draft = 1)", [&session.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     tx.execute(
         "UPDATE sessions SET has_user_message = ?2, is_draft = ?3 WHERE id = ?1",
         params![session.id, has_user, draft],
@@ -602,7 +603,7 @@ mod tests {
         upsert(&conn, &session, None, Some("u15"), true).unwrap();
         let total: i64 = conn
             .query_row(
-                "SELECT count(*) FROM mono_blocks WHERE session_id = 'mono'",
+                "SELECT count(*) FROM pulse_agent_blocks WHERE session_id = 'mono'",
                 [],
                 |row| row.get(0),
             )
@@ -612,7 +613,7 @@ mod tests {
         session.blocks = json!([]);
         upsert(&conn, &session, None, None, false).unwrap();
         assert_eq!(
-            conn.query_row("SELECT count(*) FROM mono_blocks", [], |row| row
+            conn.query_row("SELECT count(*) FROM pulse_agent_blocks", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
             total
@@ -637,13 +638,13 @@ mod tests {
         conn.execute("DELETE FROM sessions WHERE id = 'mono'", [])
             .unwrap();
         assert_eq!(
-            conn.query_row("SELECT count(*) FROM mono_blocks", [], |row| row
+            conn.query_row("SELECT count(*) FROM pulse_agent_blocks", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
             0
         );
         assert_eq!(
-            conn.query_row("SELECT count(*) FROM mono_turns", [], |row| row
+            conn.query_row("SELECT count(*) FROM pulse_agent_turns", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
             0
@@ -665,7 +666,7 @@ mod tests {
             "Answer 0"
         );
         assert_eq!(
-            conn.query_row("SELECT count(*) FROM mono_blocks", [], |row| row
+            conn.query_row("SELECT count(*) FROM pulse_agent_blocks", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
             21

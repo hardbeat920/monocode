@@ -138,11 +138,11 @@ impl Store {
             return Ok(None);
         }
         let original = self.persisted_session_id(id)?;
-        let indexed = super::shared::has_table(&self.conn, "mono_transcripts")?
+        let indexed = super::shared::has_table(&self.conn, "pulse_agent_transcripts")?
             && self
                 .conn
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM mono_transcripts WHERE session_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM pulse_agent_transcripts WHERE session_id=?1)",
                     [&original],
                     |r| r.get::<_, bool>(0),
                 )
@@ -150,7 +150,7 @@ impl Store {
         // Return only references and confirmed app receipts from SQLite. A Pulse
         // can have megabytes of prose/tools; none of that crosses this boundary.
         let source = if indexed {
-            "SELECT block_json AS block,seq FROM mono_blocks WHERE session_id=?1"
+            "SELECT block_json AS block,seq FROM pulse_agent_blocks WHERE session_id=?1"
         } else {
             "SELECT value AS block,key AS seq FROM sessions,json_each(sessions.blocks_json) WHERE sessions.id=?1"
         };
@@ -324,7 +324,7 @@ mod tests {
             ]);
             store.conn.execute("INSERT INTO notes(id,slug,title,body,tags_json,created_at,updated_at,content_kind,artifact_kind) VALUES('existing-artifact','existing-artifact','Saved title','<h1>Actual HTML</h1>','[]',10,20,'artifact','html')", []).unwrap();
             if indexed {
-                store.conn.execute_batch("CREATE TABLE mono_transcripts(session_id TEXT PRIMARY KEY); CREATE TABLE mono_blocks(session_id TEXT,seq INTEGER,block_json TEXT);").unwrap();
+                store.conn.execute_batch("CREATE TABLE pulse_agent_transcripts(session_id TEXT PRIMARY KEY); CREATE TABLE pulse_agent_blocks(session_id TEXT,seq INTEGER,block_json TEXT);").unwrap();
                 store
                     .conn
                     .execute("INSERT INTO mono_transcripts VALUES(?1)", [&original])
@@ -333,7 +333,7 @@ mod tests {
                     store
                         .conn
                         .execute(
-                            "INSERT INTO mono_blocks VALUES(?1,?2,?3)",
+                            "INSERT INTO pulse_agent_blocks VALUES(?1,?2,?3)",
                             rusqlite::params![
                                 original,
                                 i64::try_from(seq).unwrap(),

@@ -18,9 +18,9 @@ pub struct HistoryPage {
 
 impl Store {
     pub(super) fn shared_indexed(&self, original: &str) -> Result<bool, String> {
-        Ok(has_table(&self.conn, "mono_transcripts")?
+        Ok(has_table(&self.conn, "pulse_agent_transcripts")?
             && sql(self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM mono_transcripts WHERE session_id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM pulse_agent_transcripts WHERE session_id=?1)",
                 [original],
                 |row| row.get::<_, bool>(0),
             ))?)
@@ -36,11 +36,11 @@ impl Store {
         if let Some(from) = windows.borrow().get(&id) {
             return Ok(Some(*from));
         }
-        let from = if has_table(&self.conn, "mono_turns")? {
+        let from = if has_table(&self.conn, "pulse_agent_turns")? {
             sql(self
                 .conn
                 .query_row(
-                    "SELECT seq FROM mono_turns WHERE session_id=?1 ORDER BY seq DESC LIMIT 1 OFFSET ?2",
+                    "SELECT seq FROM pulse_agent_turns WHERE session_id=?1 ORDER BY seq DESC LIMIT 1 OFFSET ?2",
                     params![original, PAGE_TURNS as i64 - 1],
                     |row| row.get::<_, i64>(0),
                 )
@@ -59,7 +59,7 @@ impl Store {
         before: i64,
     ) -> Result<Vec<Value>, String> {
         let mut query = sql(self.conn.prepare(
-            "SELECT block_json FROM mono_blocks WHERE session_id=?1 AND seq>=?2 AND seq<?3 ORDER BY seq",
+            "SELECT block_json FROM pulse_agent_blocks WHERE session_id=?1 AND seq>=?2 AND seq<?3 ORDER BY seq",
         ))?;
         let mut records = sql(query.query(params![original, from, before]))?;
         let mut result = Vec::new();
@@ -85,7 +85,7 @@ impl Store {
             return Ok(None);
         };
         let older = sql(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mono_blocks WHERE session_id=?1 AND seq<?2)",
+            "SELECT EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id=?1 AND seq<?2)",
             params![original, from],
             |row| row.get::<_, bool>(0),
         ))?;
@@ -106,9 +106,9 @@ impl Store {
         }
         let mut start = 0;
         let mut more = false;
-        if !all && has_table(&self.conn, "mono_turns")? {
+        if !all && has_table(&self.conn, "pulse_agent_turns")? {
             let mut query = sql(self.conn.prepare(
-                "SELECT seq FROM mono_turns WHERE session_id=?1 AND seq<?2 ORDER BY seq DESC LIMIT ?3",
+                "SELECT seq FROM pulse_agent_turns WHERE session_id=?1 AND seq<?2 ORDER BY seq DESC LIMIT ?3",
             ))?;
             let starts = sql(sql(query
                 .query_map(params![original, before, PAGE_TURNS as i64 + 1], |row| {
@@ -138,7 +138,7 @@ impl Store {
                 .any(|b| b["appRequestId"].as_str() == Some(message)));
         }
         sql(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mono_blocks WHERE session_id=?1 AND is_user=1
+            "SELECT EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id=?1 AND is_user=1
              AND json_extract(block_json,'$.appRequestId')=?2)",
             params![original, message],
             |row| row.get::<_, bool>(0),

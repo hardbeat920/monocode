@@ -1000,8 +1000,8 @@ impl Store {
             // a second complete JSON history alongside its display rows.
             // The scalar count and the rows share one SQLite read snapshot.
             let mut query = sql(self.conn.prepare(
-                "SELECT block_json,(SELECT count(*) FROM mono_blocks WHERE session_id=?1 AND seq>=?2)
-                 FROM mono_blocks WHERE session_id=?1 AND seq>=?2 ORDER BY seq",
+                "SELECT block_json,(SELECT count(*) FROM pulse_agent_blocks WHERE session_id=?1 AND seq>=?2)
+                 FROM pulse_agent_blocks WHERE session_id=?1 AND seq>=?2 ORDER BY seq",
             ))?;
             let mut records = sql(query.query(params![original, from]))?;
             let mut rows = Vec::new();
@@ -1041,8 +1041,8 @@ impl Store {
             self.shared_store_indexed_blocks(&original, from, blocks)?;
             // Blocks before the window count too, and were never read.
             sql(self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM mono_blocks WHERE session_id=?1 AND is_user=1),
-                 EXISTS(SELECT 1 FROM mono_blocks WHERE session_id=?1 AND is_user=1 AND is_draft=1)",
+                "SELECT EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id=?1 AND is_user=1),
+                 EXISTS(SELECT 1 FROM pulse_agent_blocks WHERE session_id=?1 AND is_user=1 AND is_draft=1)",
                 [&original],
                 |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
             ))?
@@ -1072,13 +1072,13 @@ impl Store {
         blocks: &[Value],
     ) -> Result<(), String> {
         let mut query = sql(self.conn.prepare(
-            "SELECT seq,block_id,block_json FROM mono_blocks WHERE session_id=?1 AND seq>=?2 ORDER BY seq",
+            "SELECT seq,block_id,block_json FROM pulse_agent_blocks WHERE session_id=?1 AND seq>=?2 ORDER BY seq",
         ))?;
         let mut old = HashMap::new();
         // New blocks always land inside the window, after everything stored.
         let first = from.max(1);
         let mut max_seq = sql(self.conn.query_row(
-            "SELECT coalesce(max(seq),0) FROM mono_blocks WHERE session_id=?1",
+            "SELECT coalesce(max(seq),0) FROM pulse_agent_blocks WHERE session_id=?1",
             [original],
             |row| row.get::<_, i64>(0),
         ))?
@@ -1114,11 +1114,11 @@ impl Store {
             // An explicit insertion/reorder changes turn positions. Payloads
             // and block identities survive, in one enclosing transaction.
             sql(self.conn.execute(
-                "DELETE FROM mono_turns WHERE session_id=?1 AND seq>=?2",
+                "DELETE FROM pulse_agent_turns WHERE session_id=?1 AND seq>=?2",
                 params![original, from],
             ))?;
             sql(self.conn.execute(
-                "DELETE FROM mono_blocks WHERE session_id=?1 AND seq>=?2",
+                "DELETE FROM pulse_agent_blocks WHERE session_id=?1 AND seq>=?2",
                 params![original, from],
             ))?;
             old.clear();
@@ -1127,11 +1127,11 @@ impl Store {
             for (id, (seq, _)) in &old {
                 if !retained.contains(id.as_str()) {
                     sql(self.conn.execute(
-                        "DELETE FROM mono_turns WHERE session_id=?1 AND seq=?2",
+                        "DELETE FROM pulse_agent_turns WHERE session_id=?1 AND seq=?2",
                         params![original, seq],
                     ))?;
                     sql(self.conn.execute(
-                        "DELETE FROM mono_blocks WHERE session_id=?1 AND block_id=?2",
+                        "DELETE FROM pulse_agent_blocks WHERE session_id=?1 AND block_id=?2",
                         params![original, id],
                     ))?;
                 }
@@ -1163,7 +1163,7 @@ impl Store {
                 .collect::<Vec<_>>()
                 .join("\n")
                 .to_lowercase();
-                sql(self.conn.execute("INSERT INTO mono_blocks(session_id,seq,block_id,block_json,search_text,is_user,is_draft)
+                sql(self.conn.execute("INSERT INTO pulse_agent_blocks(session_id,seq,block_id,block_json,search_text,is_user,is_draft)
                     VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(session_id,seq) DO UPDATE SET block_json=excluded.block_json,
                     search_text=excluded.search_text,is_user=excluded.is_user,is_draft=excluded.is_draft",
                     params![original,seq,id,encode(block)?,search,block["role"]=="user",block["draft"]==true]))?;
@@ -1174,7 +1174,7 @@ impl Store {
                 || block.get("monoHabit").is_some()
             {
                 sql(self.conn.execute(
-                    "INSERT OR IGNORE INTO mono_turns(session_id,seq) VALUES(?1,?2)",
+                    "INSERT OR IGNORE INTO pulse_agent_turns(session_id,seq) VALUES(?1,?2)",
                     params![original, seq],
                 ))?;
             }
@@ -1503,9 +1503,9 @@ impl Store {
         let tx = sql(self.conn.unchecked_transaction())?;
         for (table, column) in [
             ("session_reminders", "session_id"),
-            ("mono_blocks", "session_id"),
-            ("mono_turns", "session_id"),
-            ("mono_transcripts", "session_id"),
+            ("pulse_agent_blocks", "session_id"),
+            ("pulse_agent_turns", "session_id"),
+            ("pulse_agent_transcripts", "session_id"),
             ("in_flight_sessions", "session_id"),
             ("orchestration_workers", "session_id"),
             ("orchestration_sidebar", "lead_id"),

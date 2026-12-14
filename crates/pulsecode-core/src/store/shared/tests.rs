@@ -56,7 +56,7 @@ fn streamed_indexed_pulse_agent_load_preserves_projection_and_revision_guards() 
     let mut store = Store::open_monocode(Path::new(":memory:")).unwrap();
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
     let schema = legacy
-        .split("CREATE TABLE IF NOT EXISTS mono_transcripts (")
+        .split("CREATE TABLE IF NOT EXISTS pulse_agent_transcripts (")
         .nth(1)
         .unwrap()
         .split("\",")
@@ -65,7 +65,7 @@ fn streamed_indexed_pulse_agent_load_preserves_projection_and_revision_guards() 
     store
         .conn
         .execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS mono_transcripts ({schema}"
+            "CREATE TABLE IF NOT EXISTS pulse_agent_transcripts ({schema}"
         ))
         .unwrap();
     let blocks = (0..1_000)
@@ -95,7 +95,7 @@ fn streamed_indexed_pulse_agent_load_preserves_projection_and_revision_guards() 
         loaded.append("Continue the same conversation");
         store.write_rows(id, from, &loaded.rows[from..]).unwrap();
         assert_eq!(&store.shared_blocks(id).unwrap()[..blocks.len()], &blocks);
-        store.conn.execute("UPDATE mono_blocks SET block_json=json_set(block_json,'$.future.external',true) WHERE session_id=?1 AND seq=1", [&original]).unwrap();
+        store.conn.execute("UPDATE pulse_agent_blocks SET block_json=json_set(block_json,'$.future.external',true) WHERE session_id=?1 AND seq=1", [&original]).unwrap();
         let error = store
             .write_rows(id, from, &loaded.rows[from..])
             .unwrap_err();
@@ -106,7 +106,7 @@ fn streamed_indexed_pulse_agent_load_preserves_projection_and_revision_guards() 
 fn indexed_pulse_agent(store: &mut Store, turns: usize) -> (i64, String, Vec<Value>) {
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
     let schema = legacy
-        .split("CREATE TABLE IF NOT EXISTS mono_transcripts (")
+        .split("CREATE TABLE IF NOT EXISTS pulse_agent_transcripts (")
         .nth(1)
         .unwrap()
         .split("\",")
@@ -115,7 +115,7 @@ fn indexed_pulse_agent(store: &mut Store, turns: usize) -> (i64, String, Vec<Val
     store
         .conn
         .execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS mono_transcripts ({schema}"
+            "CREATE TABLE IF NOT EXISTS pulse_agent_transcripts ({schema}"
         ))
         .unwrap();
     let blocks = (0..turns)
@@ -199,7 +199,7 @@ fn window_saves_never_rewrite_or_drop_turns_before_it() {
     let older = |store: &Store| {
         let mut query = store
             .conn
-            .prepare("SELECT seq,block_json FROM mono_blocks WHERE session_id=?1 AND block_id GLOB '*-[0-9]' ORDER BY seq")
+            .prepare("SELECT seq,block_json FROM pulse_agent_blocks WHERE session_id=?1 AND block_id GLOB '*-[0-9]' ORDER BY seq")
             .unwrap();
         query
             .query_map([&original], |r| {
@@ -233,7 +233,7 @@ fn window_saves_never_rewrite_or_drop_turns_before_it() {
     let turns: i64 = store
         .conn
         .query_row(
-            "SELECT count(*) FROM mono_turns WHERE session_id=?1",
+            "SELECT count(*) FROM pulse_agent_turns WHERE session_id=?1",
             [&original],
             |r| r.get(0),
         )
@@ -403,7 +403,7 @@ fn indexed_pulse_agent_history_stays_in_its_desktop_tables_with_block_ids_intact
     let (id, source) = saved(&store, json!([]));
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
     let schema = legacy
-        .split("CREATE TABLE IF NOT EXISTS mono_transcripts (")
+        .split("CREATE TABLE IF NOT EXISTS pulse_agent_transcripts (")
         .nth(1)
         .unwrap()
         .split("\",")
@@ -412,12 +412,12 @@ fn indexed_pulse_agent_history_stays_in_its_desktop_tables_with_block_ids_intact
     store
         .conn
         .execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS mono_transcripts ({schema}"
+            "CREATE TABLE IF NOT EXISTS pulse_agent_transcripts ({schema}"
         ))
         .unwrap();
     store
         .conn
-        .execute("INSERT INTO mono_transcripts VALUES(?1)", [&source])
+        .execute("INSERT INTO pulse_agent_transcripts VALUES(?1)", [&source])
         .unwrap();
     let blocks = vec![
         json!({"id":"mono-prompt","role":"user","text":"Mono history","future":"keep"}),
@@ -430,7 +430,7 @@ fn indexed_pulse_agent_history_stays_in_its_desktop_tables_with_block_ids_intact
     let first_raw: String = store
         .conn
         .query_row(
-            "SELECT block_json FROM mono_blocks WHERE block_id='mono-prompt'",
+            "SELECT block_json FROM pulse_agent_blocks WHERE block_id='mono-prompt'",
             [],
             |r| r.get(0),
         )
@@ -461,7 +461,7 @@ fn indexed_pulse_agent_history_stays_in_its_desktop_tables_with_block_ids_intact
         store
             .conn
             .query_row(
-                "SELECT block_json FROM mono_blocks WHERE block_id='mono-prompt'",
+                "SELECT block_json FROM pulse_agent_blocks WHERE block_id='mono-prompt'",
                 [],
                 |r| r.get::<_, String>(0)
             )
@@ -1117,7 +1117,7 @@ fn indexed_pulse_agent_turn_receipts_restore_and_save_in_the_original_block_tabl
     let (id, original) = saved(&store, json!([]));
     let legacy = include_str!("../../../../../src-tauri/src/pulse_agent_transcript.rs");
     let schema = legacy
-        .split("CREATE TABLE IF NOT EXISTS mono_transcripts (")
+        .split("CREATE TABLE IF NOT EXISTS pulse_agent_transcripts (")
         .nth(1)
         .unwrap()
         .split("\",")
@@ -1126,7 +1126,7 @@ fn indexed_pulse_agent_turn_receipts_restore_and_save_in_the_original_block_tabl
     store
         .conn
         .execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS mono_transcripts ({schema}"
+            "CREATE TABLE IF NOT EXISTS pulse_agent_transcripts ({schema}"
         ))
         .unwrap();
     store
