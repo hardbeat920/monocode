@@ -399,7 +399,10 @@ mod tests {
             "tidepool",
         );
         let preferences = DesktopPreferences::load_webkitgtk(root.path());
-        assert_eq!(preferences.get("monocode.workspaceTheme"), Some("tidepool"));
+        assert_eq!(
+            preferences.get("pulsecode.workspaceTheme"),
+            Some("tidepool")
+        );
         assert!(preferences.available);
         let mut workspace = serde_json::json!({});
         preferences.apply_workspace(&mut workspace);
@@ -498,7 +501,10 @@ mod tests {
         let source = keep_open.then_some(db);
         let before = snapshot_leveldb(root.path());
         let preferences = DesktopPreferences::read_chromium_localstorage(root.path()).unwrap();
-        assert_eq!(preferences.get("monocode.workspaceTheme"), Some("tidepool"));
+        assert_eq!(
+            preferences.get("pulsecode.workspaceTheme"),
+            Some("tidepool")
+        );
         assert!(preferences.available);
         assert_eq!(
             snapshot_leveldb(root.path()),
