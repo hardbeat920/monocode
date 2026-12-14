@@ -6,9 +6,9 @@ import {
 import { planTurnKey } from "../../../features/sessions/model/plan";
 import { sanitizeSessionForPersist } from "../../../features/sessions/data/sessionStore";
 import {
-  acknowledgeMonoMessage,
-  enqueueMonoMessage,
-} from "../../../features/monos/model/monoMessaging";
+  acknowledgePulseAgentMessage,
+  enqueuePulseAgentMessage,
+} from "../../../features/pulses/model/monoMessaging";
 import { previewFromTool } from "../providers/claude/claudeProtocol";
 import {
   appendUser,
@@ -727,7 +727,7 @@ describe("status blocks", () => {
       text: "Working",
     });
     const id = session.blocks[1].id;
-    session = enqueueMonoMessage(session, {
+    session = enqueuePulseAgentMessage(session, {
       id: "follow-up",
       text: "Check the fallback too",
       attachments: [],
@@ -740,7 +740,7 @@ describe("status blocks", () => {
     expect(session.blocks.filter((block) => block.statusKey === "caveman"))
       .toEqual([expect.objectContaining({ id, text: "Still working" })]);
 
-    session = acknowledgeMonoMessage(session, session.queuedMessages![0], {
+    session = acknowledgePulseAgentMessage(session, session.queuedMessages![0], {
       mode: "follow-up",
     });
     session = applyHarnessEvent(session, {
@@ -767,12 +767,12 @@ describe("status blocks", () => {
       key: "caveman",
       text: "First turn",
     });
-    session = enqueueMonoMessage(stopStreaming(session), {
+    session = enqueuePulseAgentMessage(stopStreaming(session), {
       id: "next-turn",
       text: "again",
       attachments: [],
     });
-    session = acknowledgeMonoMessage(session, session.queuedMessages![0], {
+    session = acknowledgePulseAgentMessage(session, session.queuedMessages![0], {
       mode: "new-turn",
     });
     session = applyHarnessEvent(session, {

@@ -7,11 +7,11 @@ import {
   type Session,
 } from "../../features/sessions/model/session";
 import type {
-  FloatingMonoHost,
-  FloatingMonoRequest,
-} from "../../features/monos/model/floatingMono";
-import { useFloatingMono } from "./useFloatingMono";
-import { saveMonoMenuBarIcon } from "../../features/settings/model/settings";
+  FloatingPulseAgentHost,
+  FloatingPulseAgentRequest,
+} from "../../features/pulses/model/floatingMono";
+import { useFloatingPulseAgent } from "./useFloatingMono";
+import { savePulseAgentMenuBarIcon } from "../../features/settings/model/settings";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -25,21 +25,21 @@ vi.mock("../../platform/tauri/platform", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   IS_MAC: true,
 }));
-vi.mock("../../features/monos/model/mono", () => ({
-  findMono: (id: string) => ({ id, sessionId: `chat-${id}` }),
-  listMonos: () =>
+vi.mock("../../features/pulses/model/mono", () => ({
+  findPulseAgent: (id: string) => ({ id, sessionId: `chat-${id}` }),
+  listPulseAgents: () =>
     ["first", "second"].map((id) => ({ id, sessionId: `chat-${id}` })),
-  monoLook: () => ({ name: "Mono", mascot: "crab", color: "#aaf" }),
-  monoState: (session: Session) => ({
+  pulseAgentLook: () => ({ name: "Mono", mascot: "crab", color: "#aaf" }),
+  pulseAgentState: (session: Session) => ({
     status: session.busy ? "working" : "idle",
   }),
 }));
 
 let container: HTMLDivElement;
 let root: Root;
-let requests: FloatingMonoRequest[];
+let requests: FloatingPulseAgentRequest[];
 let sessions: Session[];
-let host: FloatingMonoHost;
+let host: FloatingPulseAgentHost;
 
 function Harness({
   sessions,
@@ -48,7 +48,7 @@ function Harness({
   sessions: Session[];
   enabled?: boolean;
 }) {
-  useFloatingMono(sessions, "roster", enabled, host);
+  useFloatingPulseAgent(sessions, "roster", enabled, host);
   return null;
 }
 
@@ -59,9 +59,9 @@ beforeEach(() => {
     id: `chat-${id}`,
     busy: true,
   }));
-  requests = ["first", "second"].map((monoId, index) => ({
+  requests = ["first", "second"].map((pulseAgentId, index) => ({
     id: index + 1,
-    monoId,
+    monoId: pulseAgentId,
     action: { kind: "open" },
   }));
   host = {
@@ -77,12 +77,12 @@ beforeEach(() => {
   };
   native.listen.mockReset().mockResolvedValue(() => {});
   native.invoke.mockReset().mockImplementation(async (command) => {
-    if (command === "mono_chat_take") {
+    if (command === "pulse_agent_chat_take") {
       const queued = requests;
       requests = [];
       return queued;
     }
-    if (command === "mono_chat_accept") return true;
+    if (command === "pulse_agent_chat_accept") return true;
   });
   container = document.createElement("div");
   document.body.append(container);
@@ -98,12 +98,12 @@ afterEach(() => {
 it("streams each open Mono on transcript commits without waiting for a poll", async () => {
   await act(async () => root.render(createElement(Harness, { sessions })));
   const sync = native.invoke.mock.calls.find(
-    ([command]) => command === "mono_chat_sync",
+    ([command]) => command === "pulse_agent_chat_sync",
   )?.[1];
   const payload = JSON.parse(JSON.stringify(sync));
   expect(
     payload.mascots.map((mascot: { monoId: string }) => mascot.monoId),
-  ).toEqual(payload.monos.map((mono: { id: string }) => mono.id));
+  ).toEqual(payload.monos.map((pulseAgent: { id: string }) => pulseAgent.id));
   for (const mascot of payload.mascots) {
     expect(mascot.rects.length).toBeGreaterThan(0);
     expect(mascot.rects).toContainEqual(
@@ -119,11 +119,11 @@ it("streams each open Mono on transcript commits without waiting for a poll", as
   }));
   await act(async () => root.render(createElement(Harness, { sessions })));
   const published = native.invoke.mock.calls.filter(
-    ([command]) => command === "mono_chat_publish",
+    ([command]) => command === "pulse_agent_chat_publish",
   );
   expect(
-    published.map(([, { monoId, session }]) => [
-      monoId,
+    published.map(([, { pulseAgentId, session }]) => [
+      pulseAgentId,
       session.blocks[0].text,
     ]),
   ).toEqual([
@@ -143,8 +143,8 @@ it("streams each open Mono on transcript commits without waiting for a poll", as
         },
   );
   await act(async () => root.render(createElement(Harness, { sessions })));
-  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("mono_chat_publish", {
-    monoId: "first",
+  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("pulse_agent_chat_publish", {
+    pulseAgentId: "first",
     session: sessions[0],
   });
 });
@@ -158,7 +158,7 @@ it("stops publishing when Monos are disabled", async () => {
   );
   expect(
     native.invoke.mock.calls.some(
-      ([command]) => command === "mono_chat_publish",
+      ([command]) => command === "pulse_agent_chat_publish",
     ),
   ).toBe(false);
 });
@@ -171,12 +171,12 @@ it("resyncs the roster with each Mono's status for the rail", async () => {
   );
   await act(async () => root.render(createElement(Harness, { sessions })));
   const sync = native.invoke.mock.calls.find(
-    ([command]) => command === "mono_chat_sync",
+    ([command]) => command === "pulse_agent_chat_sync",
   )?.[1];
   expect(
-    sync.monos.map((mono: { id: string; status: string }) => [
-      mono.id,
-      mono.status,
+    sync.monos.map((pulseAgent: { id: string; status: string }) => [
+      pulseAgent.id,
+      pulseAgent.status,
     ]),
   ).toEqual([
     ["first", "idle"],
@@ -192,11 +192,11 @@ it("shows or hides the menu bar icon to match the setting", async () => {
     removeItem: (key: string) => stored.delete(key),
   });
   await act(async () => root.render(createElement(Harness, { sessions })));
-  expect(native.invoke).toHaveBeenCalledWith("mono_menu_bar_set_visible", {
+  expect(native.invoke).toHaveBeenCalledWith("pulse_agent_menu_bar_set_visible", {
     visible: true,
   });
-  await act(async () => saveMonoMenuBarIcon(false));
-  expect(native.invoke).toHaveBeenLastCalledWith("mono_menu_bar_set_visible", {
+  await act(async () => savePulseAgentMenuBarIcon(false));
+  expect(native.invoke).toHaveBeenLastCalledWith("pulse_agent_menu_bar_set_visible", {
     visible: false,
   });
 });

@@ -2,9 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createMono } from "../../features/monos/model/mono";
-import { loadMonosEnabled } from "../../features/settings/model/settings";
-import { MonoRailSection } from "./MonoRailSection";
+import { createPulseAgent } from "../../features/pulses/model/mono";
+import { loadPulseAgentsEnabled } from "../../features/settings/model/settings";
+import { PulseAgentRailSection } from "./MonoRailSection";
 
 let root: Root;
 let container: HTMLElement;
@@ -26,11 +26,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(props: Partial<Parameters<typeof MonoRailSection>[0]> = {}) {
+function render(props: Partial<Parameters<typeof PulseAgentRailSection>[0]> = {}) {
   const onCreate = vi.fn();
   act(() =>
     root.render(
-      createElement(MonoRailSection, {
+      createElement(PulseAgentRailSection, {
         states: new Map(),
         onOpen: () => {},
         onCreate,
@@ -60,28 +60,28 @@ it("shows the intro card in place of the list while there is no pulse", () => {
 it("turns pulses off from the intro's switch", () => {
   render();
   act(() => container.querySelector<HTMLElement>('[role="switch"]')!.click());
-  expect(loadMonosEnabled()).toBe(false);
+  expect(loadPulseAgentsEnabled()).toBe(false);
 });
 
 it("lists pulses once there are some, with the plus in the header", () => {
-  createMono();
+  createPulseAgent();
   render();
   expect(intro()).toBeNull();
   expect(container.querySelectorAll('[aria-label="New pulse"]')).toHaveLength(1);
 });
 
 it("counts a mono's unread replies, except the one open", () => {
-  const mono = createMono();
+  const pulseAgent = createPulseAgent();
   const badge = () => container.querySelector("[data-mono-unread]");
-  render({ unseenCounts: new Map([[mono.id, 3]]) });
+  render({ unseenCounts: new Map([[pulseAgent.id, 3]]) });
   expect(badge()?.textContent).toBe("3");
   expect(
     container.querySelector(`[aria-label*="3 new replies"]`),
   ).not.toBeNull();
 
-  render({ unseenCounts: new Map([[mono.id, 120]]) });
+  render({ unseenCounts: new Map([[pulseAgent.id, 120]]) });
   expect(badge()?.textContent).toBe("99+");
 
-  render({ activeId: mono.id, unseenCounts: new Map([[mono.id, 3]]) });
+  render({ activeId: pulseAgent.id, unseenCounts: new Map([[pulseAgent.id, 3]]) });
   expect(badge()).toBeNull();
 });

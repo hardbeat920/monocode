@@ -68,8 +68,8 @@ describe.each([
   ],
   [
     "pulsecode.monosEnabled",
-    settings.loadMonosEnabled,
-    settings.saveMonosEnabled,
+    settings.loadPulseAgentsEnabled,
+    settings.savePulseAgentsEnabled,
     true,
     "monocode:monos-enabled-change",
   ],

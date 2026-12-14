@@ -29,24 +29,24 @@ import { Popover, type PopoverAnchor } from "../../../shared/ui/Popover";
 import { ProjectLogoIcon } from "./ProjectLogoIcon";
 import { ProjectMascot } from "./ProjectMascot";
 import { PixelMascot } from "./PixelMascot";
-import { MonoRailMascot } from "../../monos/ui/MonoRailMascot";
-import { MONO_STATUS_LABEL, type MonoStatus } from "../../monos/model/mono";
+import { PulseAgentRailMascot } from "../../pulses/ui/MonoRailMascot";
+import { PULSE_AGENT_STATUS_LABEL, type PulseAgentStatus } from "../../pulses/model/mono";
 
 /** A Mono the picker offers beside the projects. */
-export type PickerMono = {
+export type PickerPulseAgent = {
   id: string;
   name: string;
   mascot: string;
   color: string;
-  status?: MonoStatus;
+  status?: PulseAgentStatus;
 };
 
 /** Monos listed above the projects; picking one opens it. */
-export type PickerMonos = {
-  items: readonly PickerMono[];
+export type PickerPulseAgents = {
+  items: readonly PickerPulseAgent[];
   /** The Mono open in the main area; then no project is the current one. */
   activeId?: string;
-  onOpen: (monoId: string) => void;
+  onOpen: (pulseAgentId: string) => void;
   onCreate?: () => void;
 };
 
@@ -73,7 +73,7 @@ type Props = {
   /** Keeps the dropdown open while the project's context menu or its dialogs show. */
   projectMenuActive?: boolean;
   /** Lists Monos first, for the compact rail where they have no row of their own. */
-  monos?: PickerMonos;
+  pulseAgents?: PickerPulseAgents;
 };
 
 export function SearchableProjectPicker({
@@ -90,7 +90,7 @@ export function SearchableProjectPicker({
   onOpenProject,
   onProjectContextMenu,
   projectMenuActive = false,
-  monos,
+  pulseAgents,
 }: Props) {
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -106,7 +106,7 @@ export function SearchableProjectPicker({
   const logoPath = resolveTabGroupLogo(key, groupLogos);
   const color = resolveTabGroupColor(key, groupColors, groupCustomColors, seed);
   const orderedProjects = pickerProjects(recents, cwd, railCwd);
-  const activeMono = monos?.items.find((mono) => mono.id === monos.activeId);
+  const activePulseAgent = pulseAgents?.items.find((pulseAgent) => pulseAgent.id === pulseAgents.activeId);
   const closePicker = () => setOpen(false);
   const openPicker = () => setOpen(true);
 
@@ -124,8 +124,8 @@ export function SearchableProjectPicker({
         title={
           compact
             ? undefined
-            : activeMono
-              ? `${activeMono.name}\n${MONO_STATUS_LABEL[activeMono.status ?? "idle"]}`
+            : activePulseAgent
+              ? `${activePulseAgent.name}\n${PULSE_AGENT_STATUS_LABEL[activePulseAgent.status ?? "idle"]}`
               : inProject
                 ? cwd
                 : undefined
@@ -133,17 +133,17 @@ export function SearchableProjectPicker({
         // The compact rail draws its own instant tooltip from these.
         data-rail-tip={
           compact
-            ? (activeMono?.name ?? (inProject ? label : action))
+            ? (activePulseAgent?.name ?? (inProject ? label : action))
             : undefined
         }
         data-rail-tip-detail={
-          compact && activeMono
-            ? MONO_STATUS_LABEL[activeMono.status ?? "idle"]
+          compact && activePulseAgent
+            ? PULSE_AGENT_STATUS_LABEL[activePulseAgent.status ?? "idle"]
             : undefined
         }
         aria-label={
-          activeMono
-            ? `${action}, current pulse ${activeMono.name}, ${MONO_STATUS_LABEL[activeMono.status ?? "idle"]}`
+          activePulseAgent
+            ? `${action}, current pulse ${activePulseAgent.name}, ${PULSE_AGENT_STATUS_LABEL[activePulseAgent.status ?? "idle"]}`
             : inProject
               ? `${action}, current project ${label}`
               : "Choose project for note"
@@ -168,11 +168,11 @@ export function SearchableProjectPicker({
               : "text-content/50 hover:bg-content/5 hover:text-content"
         }${buttonClassName ? ` ${buttonClassName}` : ""}`}
       >
-        {activeMono ? (
-          <MonoRailMascot
-            name={activeMono.mascot}
-            color={activeMono.color}
-            status={activeMono.status}
+        {activePulseAgent ? (
+          <PulseAgentRailMascot
+            name={activePulseAgent.mascot}
+            color={activePulseAgent.color}
+            status={activePulseAgent.status}
             className={`${compact ? "size-4" : "size-3.5"} shrink-0`}
           />
         ) : !inProject ? null : logoPath ? (
@@ -193,7 +193,7 @@ export function SearchableProjectPicker({
         {compact ? null : (
           <>
             <span className="min-w-0 truncate font-medium text-content/90">
-              {activeMono?.name ?? label}
+              {activePulseAgent?.name ?? label}
             </span>
             <ChevronDown
               className={`size-3 shrink-0 text-content/45 transition-transform ${
@@ -214,7 +214,7 @@ export function SearchableProjectPicker({
           onOpenProject={onOpenProject}
           onProjectContextMenu={onProjectContextMenu}
           projectMenuActive={projectMenuActive}
-          monos={monos}
+          pulseAgents={pulseAgents}
         />
       ) : null}
     </div>
@@ -245,7 +245,7 @@ type ProjectPickerPopoverProps = Pick<
   | "onOpenProject"
   | "onProjectContextMenu"
   | "projectMenuActive"
-  | "monos"
+  | "pulseAgents"
 > & {
   anchor: PopoverAnchor;
   projects: readonly RecentProject[];
@@ -268,7 +268,7 @@ export function ProjectPickerPopover({
   onOpenProject,
   onProjectContextMenu,
   projectMenuActive = false,
-  monos,
+  pulseAgents,
   label = "Project picker",
   emptyMessage = "No projects found",
   flyout,
@@ -280,15 +280,15 @@ export function ProjectPickerPopover({
   const { groupLabels, groupColors, groupCustomColors, groupMascots } =
     useProjectAppearance();
   const groupLogos = useTabGroupLogos();
-  const activeMono = monos?.items.find((mono) => mono.id === monos.activeId);
+  const activePulseAgent = pulseAgents?.items.find((pulseAgent) => pulseAgent.id === pulseAgents.activeId);
   // With a Mono open, no project is current: each one is a way back.
   const isCurrent = (path: string) =>
-    !activeMono &&
+    !activePulseAgent &&
     currentProject != null &&
     sameProjectPath(path, currentProject);
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const filteredMonos = (monos?.items ?? []).filter((mono) =>
-    mono.name.toLocaleLowerCase().includes(normalizedQuery),
+  const filteredPulseAgents = (pulseAgents?.items ?? []).filter((pulseAgent) =>
+    pulseAgent.name.toLocaleLowerCase().includes(normalizedQuery),
   );
   const filteredProjects = normalizedQuery
     ? projects.filter((item) => {
@@ -317,17 +317,17 @@ export function ProjectPickerPopover({
     if (!isCurrent(path)) onSelectProject(path);
   };
 
-  const pickMono = (monoId: string) => {
+  const pickPulseAgent = (pulseAgentId: string) => {
     onDismiss();
-    monos?.onOpen(monoId);
+    pulseAgents?.onOpen(pulseAgentId);
   };
 
   /** Keyboard rows: the Monos, then the projects. */
-  const rowCount = filteredMonos.length + filteredProjects.length;
+  const rowCount = filteredPulseAgents.length + filteredProjects.length;
   const pickRow = (index: number) => {
-    if (index < filteredMonos.length) pickMono(filteredMonos[index].id);
+    if (index < filteredPulseAgents.length) pickPulseAgent(filteredPulseAgents[index].id);
     else {
-      const project = filteredProjects[index - filteredMonos.length];
+      const project = filteredProjects[index - filteredPulseAgents.length];
       if (project) pickProject(project.path);
     }
   };
@@ -345,7 +345,7 @@ export function ProjectPickerPopover({
         target instanceof HTMLInputElement
           ? active
           : Array.prototype.indexOf.call(rows, target);
-      const project = filteredProjects[index - filteredMonos.length];
+      const project = filteredProjects[index - filteredPulseAgents.length];
       const row = rows[index];
       if (!project || !row) return;
       event.preventDefault();
@@ -404,7 +404,7 @@ export function ProjectPickerPopover({
             setActive(0);
           }}
           placeholder={
-            monos?.items.length
+            pulseAgents?.items.length
               ? "Search pulses and projects..."
               : "Search projects..."
           }
@@ -415,14 +415,14 @@ export function ProjectPickerPopover({
         ref={listRef}
         className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5"
       >
-        {filteredMonos.map((mono, index) => (
+        {filteredPulseAgents.map((pulseAgent, index) => (
           <button
-            key={`mono:${mono.id}`}
+            key={`mono:${pulseAgent.id}`}
             type="button"
-            title={mono.name}
-            data-picker-mono={mono.id}
+            title={pulseAgent.name}
+            data-picker-mono={pulseAgent.id}
             onMouseEnter={() => setActive(index)}
-            onClick={() => pickMono(mono.id)}
+            onClick={() => pickPulseAgent(pulseAgent.id)}
             className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left ${
               active === index
                 ? "bg-selection text-content"
@@ -430,26 +430,26 @@ export function ProjectPickerPopover({
             }`}
           >
             <span className="grid size-4 shrink-0 place-items-center">
-              {mono.id === monos?.activeId ? (
+              {pulseAgent.id === pulseAgents?.activeId ? (
                 <Check className="size-3.5" strokeWidth={2} />
               ) : (
                 <PixelMascot
-                  name={mono.mascot}
-                  color={mono.color}
+                  name={pulseAgent.mascot}
+                  color={pulseAgent.color}
                   still
                   className="size-4"
                 />
               )}
             </span>
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-              {mono.name}
+              {pulseAgent.name}
             </span>
             <span className="shrink-0 text-[11px] text-content/40">Pulse</span>
           </button>
         ))}
         {filteredProjects.length > 0 ? (
           filteredProjects.map((item, projectIndex) => {
-            const index = filteredMonos.length + projectIndex;
+            const index = filteredPulseAgents.length + projectIndex;
             const current = isCurrent(item.path);
             const itemKey = projectKey(item.path);
             const itemSeed = projectName(item.path);
@@ -519,20 +519,20 @@ export function ProjectPickerPopover({
               </button>
             );
           })
-        ) : filteredMonos.length ? null : (
+        ) : filteredPulseAgents.length ? null : (
           <p className="px-2.5 py-5 text-center text-[12px] text-content/45">
             {emptyMessage}
           </p>
         )}
       </div>
-      {onOpenProject || monos?.onCreate ? (
+      {onOpenProject || pulseAgents?.onCreate ? (
         <div className="shrink-0 border-t border-stroke p-1.5">
-          {monos?.onCreate ? (
+          {pulseAgents?.onCreate ? (
             <button
               type="button"
               onClick={() => {
                 onDismiss();
-                monos.onCreate?.();
+                pulseAgents.onCreate?.();
               }}
               className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-content/75 hover:bg-content/8 hover:text-content"
             >

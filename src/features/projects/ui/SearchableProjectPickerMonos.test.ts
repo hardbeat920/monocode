@@ -34,7 +34,7 @@ function render(activeId?: string) {
         recents: [{ path: "/code/app", openedAt: 1 }],
         compact: true,
         onSelectProject,
-        monos: {
+        pulseAgents: {
           items: [{ id: "m1", name: "MonoCat", mascot: "cat", color: "#fff" }],
           activeId,
           onOpen,
@@ -50,11 +50,11 @@ function render(activeId?: string) {
 it("lists monos above the projects and opens one", () => {
   const { trigger, onOpen } = render();
   expect(trigger.getAttribute("aria-label")).toContain("current project app");
-  const mono = document.body.querySelector<HTMLButtonElement>(
+  const pulseAgent = document.body.querySelector<HTMLButtonElement>(
     '[data-picker-mono="m1"]',
   )!;
-  expect(mono.textContent).toContain("MonoCat");
-  act(() => mono.click());
+  expect(pulseAgent.textContent).toContain("MonoCat");
+  act(() => pulseAgent.click());
   expect(onOpen).toHaveBeenCalledWith("m1");
 });
 

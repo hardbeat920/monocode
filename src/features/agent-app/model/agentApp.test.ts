@@ -118,7 +118,7 @@ function fixture() {
     notes: vi.fn(async () => [note]),
     note: vi.fn(async (id) => (id === note.id ? note : null)),
     saveNote: vi.fn(async (input) => ({ ...note, ...input })),
-    isMono: () => false,
+    isPulseAgent: () => false,
   };
   return { source, host };
 }
@@ -128,8 +128,8 @@ describe("agent app commands", () => {
     "uses the Mono's sidebar preference for both submitted and draft sessions: %s",
     async (showStartedSessionsInSidebar) => {
       const { source, host } = fixture();
-      host.isMono = () => true;
-      host.monoOf = () => ({
+      host.isPulseAgent = () => true;
+      host.pulseAgentOf = () => ({
         id: "mono",
         projects: [source.cwd],
         showStartedSessionsInSidebar,
@@ -161,7 +161,7 @@ describe("agent app commands", () => {
   it("uses the owning Mono's preference when a habit starts a session", async () => {
     const { source, host } = fixture();
     host.isHabitRun = () => true;
-    host.monoOf = () => ({
+    host.pulseAgentOf = () => ({
       id: "mono",
       projects: [source.cwd],
       showStartedSessionsInSidebar: false,
@@ -178,8 +178,8 @@ describe("agent app commands", () => {
 
   it("files a Mono's sessions into a folder named after it", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
-    host.monoOf = () => ({
+    host.isPulseAgent = () => true;
+    host.pulseAgentOf = () => ({
       id: "mono",
       projects: [source.cwd],
       showStartedSessionsInSidebar: true,
@@ -201,8 +201,8 @@ describe("agent app commands", () => {
 
   it("leaves a hidden Mono session out of its folder", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
-    host.monoOf = () => ({
+    host.isPulseAgent = () => true;
+    host.pulseAgentOf = () => ({
       id: "mono",
       projects: [source.cwd],
       showStartedSessionsInSidebar: false,
@@ -251,8 +251,8 @@ describe("agent app commands", () => {
     it("lets a Mono manage sessions in a selected assigned project", async () => {
       const { source, host } = fixture();
       source.cwd = "/home/user";
-      host.isMono = (id) => id === source.id;
-      host.monoOf = () => ({
+      host.isPulseAgent = (id) => id === source.id;
+      host.pulseAgentOf = () => ({
         id: "mono",
         projects: ["/code/app", "/code/site"],
       });
@@ -330,11 +330,11 @@ describe("agent app commands", () => {
 
     it("does not manage Mono chats, habit runs or orchestration workers", async () => {
       const { source, host } = fixture();
-      host.isMono = () => true;
+      host.isPulseAgent = () => true;
       await expect(
         handleAgentApp(source, "mono", action, { sessionId: "other" }, host),
       ).rejects.toThrow("Only regular project sessions");
-      host.isMono = () => false;
+      host.isPulseAgent = () => false;
       host.isHabitRun = () => true;
       await expect(
         handleAgentApp(source, "habit", action, { sessionId: "other" }, host),
@@ -400,7 +400,7 @@ describe("agent app commands", () => {
 
   it.each([undefined, true])("reports completion of Mono launches with notifyOnComplete=%s", async (notifyOnComplete) => {
     const { source, host } = fixture();
-    host.isMono = (id) => id === source.id;
+    host.isPulseAgent = (id) => id === source.id;
     expect(
       await handleAgentApp(
         source,
@@ -439,7 +439,7 @@ describe("agent app commands", () => {
 
   it("does not monitor a Mono's unsent draft by default", async () => {
     const { source, host } = fixture();
-    host.isMono = (id) => id === source.id;
+    host.isPulseAgent = (id) => id === source.id;
     const result = await handleAgentApp(
       source,
       "draft",
@@ -474,7 +474,7 @@ describe("agent app commands", () => {
 
   it("reports completion of a sent follow-up to its calling Mono", async () => {
     const { source, host } = fixture();
-    host.isMono = (id) => id === source.id;
+    host.isPulseAgent = (id) => id === source.id;
     expect(
       await handleAgentApp(
         source,
@@ -504,7 +504,7 @@ describe("agent app commands", () => {
     { reveal: true, placement: "right", besideSessionId: "other" },
   ])("keeps Mono-launched sessions in the background for %j", async (options) => {
     const { source, host } = fixture();
-    host.isMono = (id) => id === source.id;
+    host.isPulseAgent = (id) => id === source.id;
     await handleAgentApp(
       source,
       "background",
@@ -520,7 +520,7 @@ describe("agent app commands", () => {
 
   it("reports completion by default through split placement", async () => {
     const { source, host } = fixture();
-    host.isMono = (id) => id === source.id;
+    host.isPulseAgent = (id) => id === source.id;
     await handleAgentApp(
       source,
       "monitored-split",
@@ -582,7 +582,7 @@ describe("agent app commands", () => {
 
   it("rejects completion reports for an unsent draft", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
+    host.isPulseAgent = () => true;
     await expect(
       handleAgentApp(
         source,
@@ -601,7 +601,7 @@ describe("agent app commands", () => {
 
   it("lets a Mono page its own chat without requiring a project", async () => {
     const { source, host } = fixture();
-    host.isMono = (id) => id === source.id;
+    host.isPulseAgent = (id) => id === source.id;
     host.readConversation = vi.fn(async () => ({ sessionId: source.id, title: "Mono", busy: false, hasDraft: false, turns: [], nextBefore: "older" }));
     const options = { before: "cursor", limit: 3, maxChars: 1200 };
     expect(await handleAgentApp(source, "own-chat", "sessions.read", { sessionId: source.id, ...options }, host)).toMatchObject({ nextBefore: "older" });
@@ -856,8 +856,8 @@ describe("agent app commands", () => {
   ])("inherits a worktree only when launching in the source project: %s", async (project, expectedWorktree) => {
     const { source, host } = fixture();
     source.worktreeCwd = "/tmp/project-worktrees/source";
-    host.isMono = () => true;
-    host.monoOf = () => ({ id: "mono", projects: [source.cwd, "/tmp/other"] });
+    host.isPulseAgent = () => true;
+    host.pulseAgentOf = () => ({ id: "mono", projects: [source.cwd, "/tmp/other"] });
     await handleAgentApp(source, "launch", "sessions.start", {
       prompt: "Review the project",
       project,
@@ -871,8 +871,8 @@ describe("agent app commands", () => {
   it("validates an explicit worktree in the Mono's selected project", async () => {
     const { source, host } = fixture();
     source.worktreeCwd = "/tmp/project-worktrees/source";
-    host.isMono = () => true;
-    host.monoOf = () => ({ id: "mono", projects: [source.cwd, "/tmp/other"] });
+    host.isPulseAgent = () => true;
+    host.pulseAgentOf = () => ({ id: "mono", projects: [source.cwd, "/tmp/other"] });
     const chosen = "/tmp/other-worktrees/feature";
     vi.mocked(host.worktrees).mockResolvedValue({
       worktrees: [{ ...featureWorktree, path: chosen }],
@@ -1210,7 +1210,7 @@ describe("agent app commands", () => {
 
   it("saves artifacts separately, returns metadata, and attaches one reference on retries", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
+    host.isPulseAgent = () => true;
     let created: Artifact | null = null;
     host.artifact = vi.fn(async (id) => (id === created?.id ? created : null));
     host.saveArtifact = vi.fn(async (input) => {
@@ -1271,7 +1271,7 @@ describe("agent app commands", () => {
 
   it("revises a document without changing omitted fields and refuses note IDs", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
+    host.isPulseAgent = () => true;
     host.artifact = vi.fn(async (id) =>
       id === "artifact-1" ? { ...artifact, id } : null,
     );
@@ -1336,7 +1336,7 @@ describe("agent app commands", () => {
         host,
       ),
     ).rejects.toThrow("Only a Pulse");
-    host.isMono = () => true;
+    host.isPulseAgent = () => true;
     host.artifact = vi.fn(async () => artifact);
     host.artifacts = vi.fn(async () => [{ ...artifact, id: "artifact-1" }]);
     const result = await handleAgentApp(
@@ -1381,7 +1381,7 @@ describe("agent app commands", () => {
 
   it("saves an html visual with its kind and posts it to the reply", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
+    host.isPulseAgent = () => true;
     host.artifact = vi.fn(async () => null);
     host.saveArtifact = vi.fn(async (artifact) => ({
       ...artifact,
@@ -1409,7 +1409,7 @@ describe("agent app commands", () => {
 
   it("rejects unsupported artifact kinds before saving or posting a card", async () => {
     const { source, host } = fixture();
-    host.isMono = () => true;
+    host.isPulseAgent = () => true;
     host.artifact = vi.fn(async () => null);
     host.artifacts = vi.fn(async () => []);
     host.saveArtifact = vi.fn();

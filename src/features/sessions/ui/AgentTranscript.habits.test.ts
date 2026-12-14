@@ -8,11 +8,11 @@ import {
   stopStreaming,
 } from "../../../integrations/harness/core/apply";
 import { copyMessage } from "../../../platform/tauri/clipboard";
-import { acknowledgeMonoMessage } from "../../monos/model/monoMessaging";
+import { acknowledgePulseAgentMessage } from "../../pulses/model/monoMessaging";
 import {
-  enqueueMonoSessionCompletion,
-  monoSessionCompletionMessage,
-} from "../../monos/model/monoSessionCompletion";
+  enqueuePulseAgentSessionCompletion,
+  pulseAgentSessionCompletionMessage,
+} from "../../pulses/model/monoSessionCompletion";
 import { sanitizeSessionForPersist } from "../data/sessionStore";
 import { newSession, type Block } from "../model/session";
 import { AgentTranscript } from "./AgentTranscript";
@@ -30,7 +30,7 @@ const report: Block = {
   id: "report",
   role: "assistant",
   text: "CI failed on main.",
-  monoHabit: { id: "habit", name: "Morning check", at: postedAt },
+  pulseAgentHabit: { id: "habit", name: "Morning check", at: postedAt },
 };
 
 beforeEach(() => {
@@ -112,20 +112,20 @@ it.each(["current", "older"])(
       text: "I have started the review. I will let you know when it finishes.",
     });
     session = stopStreaming(session);
-    const notification = monoSessionCompletionMessage({
+    const notification = pulseAgentSessionCompletionMessage({
       requestId: "review",
       sessionId: "worker",
       project: "/tmp",
       prompt: "Review the API",
       outcome: { status: "completed", text: "The API fix passed all tests." },
     });
-    session = enqueueMonoSessionCompletion(session, notification);
-    session = acknowledgeMonoMessage(session, notification, {
+    session = enqueuePulseAgentSessionCompletion(session, notification);
+    session = acknowledgePulseAgentMessage(session, notification, {
       mode: "new-turn",
       cards: {
         internal: true,
         appRequestId: notification.id,
-        monoSessionCompletion: notification.monoSessionCompletion,
+        pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion,
       },
     });
     session = applyHarnessEvent(session, {
@@ -138,7 +138,7 @@ it.each(["current", "older"])(
         ...session,
         blocks: session.blocks.map((block) =>
           block.id === notification.id
-            ? { ...block, monoSessionCompletion: undefined }
+            ? { ...block, pulseAgentSessionCompletion: undefined }
             : block,
         ),
       };
@@ -213,15 +213,15 @@ it.each(["current", "older"])(
       expect(previousTurn.textContent).toContain("Captain Awesome");
       expect(previousTurn.textContent).not.toContain("worked for");
     };
-    const notification = monoSessionCompletionMessage({
+    const notification = pulseAgentSessionCompletionMessage({
       requestId: "review",
       sessionId: "worker",
       project: "/tmp",
       prompt: "Quick review",
       outcome: { status: "completed", text: "The checkout is clean." },
     });
-    session = acknowledgeMonoMessage(
-      enqueueMonoSessionCompletion(session, notification),
+    session = acknowledgePulseAgentMessage(
+      enqueuePulseAgentSessionCompletion(session, notification),
       notification,
       {
         mode: "new-turn",
@@ -229,7 +229,7 @@ it.each(["current", "older"])(
           internal: true,
           appRequestId: notification.id,
           ...(version === "current"
-            ? { monoSessionCompletion: notification.monoSessionCompletion }
+            ? { pulseAgentSessionCompletion: notification.pulseAgentSessionCompletion }
             : {}),
         },
       },
@@ -325,7 +325,7 @@ it("keeps a posted report actionable while the conversation is still running", a
 });
 
 it("renders the identity and actions for older standalone reports missing their habit tag", () => {
-  const { monoHabit: _habit, ...legacy } = report;
+  const { pulseAgentHabit: _habit, ...legacy } = report;
   render([legacy]);
   expect(container.querySelector(".pixel-mascot")).not.toBeNull();
   expect(container.textContent).toContain("Captain Awesome");

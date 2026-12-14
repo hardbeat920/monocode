@@ -34,7 +34,7 @@ import {
 import { flushSync } from "react-dom";
 import { AttachmentChip } from "./AttachmentChip";
 import { GeneratedImage } from "./GeneratedImage";
-import { MonocodeSparkles } from "./MonocodeSparkles";
+import { PulsecodeSparkles } from "./MonocodeSparkles";
 import { OrchestratorConstellation } from "./OrchestratorConstellation";
 import { PlanStepsBurst } from "./PlanStepsBurst";
 import { settleCatchUpFades } from "./wordFade";
@@ -68,16 +68,16 @@ import { ThoughtLine } from "../../../shared/ui/ThoughtLine";
 import { Popover } from "../../../shared/ui/Popover";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { PixelMascot } from "../../projects/ui/PixelMascot";
-import type { MonoLook } from "../../monos/model/mono";
+import type { PulseAgentLook } from "../../pulses/model/mono";
 import {
   launchAnchors,
-  monoSpawnedSessions,
+  pulseAgentSpawnedSessions,
   type LaunchedSessionView,
-} from "../../monos/model/monoSpawnedSessions";
-import type { MonoSpawnedSession } from "../model/session";
-import { LaunchedSessionCard } from "../../monos/ui/LaunchedSessionCard";
-import type { MessageDelivery } from "../../monos/model/monoMessaging";
-import { monoReactionBlocks } from "../../monos/model/monoReaction";
+} from "../../pulses/model/monoSpawnedSessions";
+import type { PulseAgentSpawnedSession } from "../model/session";
+import { LaunchedSessionCard } from "../../pulses/ui/LaunchedSessionCard";
+import type { MessageDelivery } from "../../pulses/model/monoMessaging";
+import { pulseAgentReactionBlocks } from "../../pulses/model/monoReaction";
 import type { ApprovalDecision } from "../../../integrations/harness";
 import {
   isHarnessAuthError,
@@ -123,8 +123,8 @@ import { useBottomChatMotion } from "../hooks/useBottomChatMotion";
 import { useTranscriptSelection } from "../hooks/useTranscriptSelection";
 import type { TranscriptLayout } from "../../settings/model/appearance";
 import { AgentMarkdown } from "./AgentMarkdown";
-import { MonoWorkTicker } from "./MonoWorkTicker";
-import { monoWorkStatus } from "../model/monoWorkStatus";
+import { PulseAgentWorkTicker } from "./MonoWorkTicker";
+import { pulseAgentWorkStatus } from "../model/monoWorkStatus";
 import { isEmojiOnlyMessage } from "../model/emojiMessage";
 import { attachmentPreviewSrc } from "../model/attachments";
 import { TranscriptSelectionMenu } from "./TranscriptSelectionMenu";
@@ -158,8 +158,8 @@ import {
   workKind,
   workSummaryLine,
   joinedTurnStart,
-  monoTurnLatestStart,
-  monoTurnRuns,
+  pulseAgentTurnLatestStart,
+  pulseAgentTurnRuns,
   opensNewStretch,
   type ActivityPhase,
   type ActivityPhaseKind,
@@ -168,9 +168,9 @@ import {
 } from "../model/transcriptActivity";
 import { lastUserTurnBlock } from "../model/editLastTurn";
 import {
-  monoCodeToolCall,
-  monoCodeWorkSummary,
-  type MonoCodeToolCall,
+  pulseAgentCodeToolCall,
+  pulseAgentCodeWorkSummary,
+  type PulseCodeToolCall,
 } from "../model/monocodeToolCall";
 import {
   isOperatorUserTurn,
@@ -228,7 +228,7 @@ type Props = {
   /** Who the turns are by, in place of the model: a Mono's name. */
   agentName?: string;
   /** A Mono's mascot and color, in place of the provider's mark. */
-  agentMascot?: Pick<MonoLook, "mascot" | "color">;
+  agentMascot?: Pick<PulseAgentLook, "mascot" | "color">;
   /** Keeps short conversations at the bottom and skips prompt-to-top anchoring. */
   bottomAligned?: boolean;
   /** Keeps process in the activity trail, with live progress in the header. */
@@ -347,11 +347,11 @@ function AgentTranscriptComponent({
   onScrollerChange,
   managed = false,
 }: Props) {
-  const isMonoChat = !!agentMascot;
+  const isPulseAgentChat = !!agentMascot;
   const blocks = useMemo(() => {
     // A Mono's reaction sits on the message it answers, not in a bubble.
-    const chatBlocks = isMonoChat
-      ? monoReactionBlocks(sourceBlocks)
+    const chatBlocks = isPulseAgentChat
+      ? pulseAgentReactionBlocks(sourceBlocks)
       : sourceBlocks;
     if (!harness || !supportsHarnessLogin(harness)) return chatBlocks;
     const visibleBlocks = chatBlocks.filter(
@@ -365,7 +365,7 @@ function AgentTranscriptComponent({
     return visibleBlocks.length === chatBlocks.length
       ? chatBlocks
       : visibleBlocks;
-  }, [harness, isMonoChat, sourceBlocks]);
+  }, [harness, isPulseAgentChat, sourceBlocks]);
   const editableUserBlockId = useMemo(
     () => lastUserTurnBlock(blocks)?.id,
     [blocks],
@@ -802,7 +802,7 @@ function AgentTranscriptComponent({
   // A scheduled update can land while the chat's own turn is still running.
   const activeTurnIndex = turns.reduce(
     (latest, turn, index) =>
-      turn[0].monoHabit || turn[0].role === "handoff" ? latest : index,
+      turn[0].pulseAgentHabit || turn[0].role === "handoff" ? latest : index,
     -1,
   );
   const firstVisibleTurn = Math.max(0, turns.length - visibleTurnCount);
@@ -1183,15 +1183,15 @@ function AgentTranscriptComponent({
           const isLastTurn = firstVisibleTurn + turnIndex === turns.length - 1;
           // A Mono's own follow-up replies join the turn they follow; each
           // run keeps its prompt, but the turn reads as one message.
-          const runs = inlineWork ? monoTurnRuns(turn) : [turn];
+          const runs = inlineWork ? pulseAgentTurnRuns(turn) : [turn];
           const userBlock = inlineWork
-            ? monoTurnUserBlock(runs[0], messageDeliveries)
+            ? pulseAgentTurnUserBlock(runs[0], messageDeliveries)
             : turnUserBlock(turn, managed);
           const lastRun =
             runs.length > 1
-              ? monoTurnUserBlock(runs[runs.length - 1], messageDeliveries)
+              ? pulseAgentTurnUserBlock(runs[runs.length - 1], messageDeliveries)
               : userBlock;
-          const habit = turn[0].monoHabit;
+          const habit = turn[0].pulseAgentHabit;
           // Older saved reports may have lost their habit tag. A Mono's
           // standalone reply still needs its identity and response actions.
           const standaloneReply =
@@ -1201,7 +1201,7 @@ function AgentTranscriptComponent({
               ? sumDurations(
                   runs.map(
                     (run) =>
-                      monoTurnUserBlock(run, messageDeliveries)?.durationMs,
+                      pulseAgentTurnUserBlock(run, messageDeliveries)?.durationMs,
                   ),
                 )
               : userBlock?.durationMs;
@@ -1232,9 +1232,9 @@ function AgentTranscriptComponent({
           const previousAt = !previousTurn
             ? undefined
             : inlineWork
-              ? monoTurnLatestStart(previousTurn)
+              ? pulseAgentTurnLatestStart(previousTurn)
               : (turnUserBlock(previousTurn, managed)?.startedAt ??
-                previousTurn[0].monoHabit?.at ??
+                previousTurn[0].pulseAgentHabit?.at ??
                 previousTurn[0].startedAt);
           const stampAt =
             daySeparators &&
@@ -1262,10 +1262,10 @@ function AgentTranscriptComponent({
           // Work the turn has already answered for folds away behind one line,
           // leaving the prompt and the answer to it.
           const turnId = turn[0].id;
-          const spawnedSessions = inlineWork ? monoSpawnedSessions(turn) : [];
+          const spawnedSessions = inlineWork ? pulseAgentSpawnedSessions(turn) : [];
           const launchCards = launchAnchors(items, spawnedSessions);
           const renderLaunches = (
-            launches: readonly MonoSpawnedSession[],
+            launches: readonly PulseAgentSpawnedSession[],
             key: string,
             spacing: string,
           ) => (
@@ -1344,7 +1344,7 @@ function AgentTranscriptComponent({
               (item) => item.type === "block" && item.block.role === "user",
             ) &&
             items.some(
-              (item) => item.type === "block" && !!item.block.monoReaction,
+              (item) => item.type === "block" && !!item.block.pulseAgentReaction,
             );
           const showFoldLine =
             !reactedOnly &&
@@ -1416,7 +1416,7 @@ function AgentTranscriptComponent({
               />
             ) : item.type !== "block" ? (
               inlineWork ? (
-                <MonoWorkApprovals
+                <PulseAgentWorkApprovals
                   key={item.blocks[0].id}
                   blocks={item.blocks}
                   cwd={cwd}
@@ -1460,7 +1460,7 @@ function AgentTranscriptComponent({
                 }
                 layout={transcriptLayout}
                 bubbleTail={!!agentMascot}
-                localMedia={isMonoChat}
+                localMedia={isPulseAgentChat}
                 compactFollowUp={isCompactFollowUp(item, itemIndex)}
                 stackedOnPrevious={
                   itemIndex === 0
@@ -1526,7 +1526,7 @@ function AgentTranscriptComponent({
           const foldLineRow = (
             <TurnRow key="work-fold" folded={!showFoldLine}>
               {inlineWork ? (
-                <MonoTurnHeader
+                <PulseAgentTurnHeader
                   blocks={turn}
                   title={foldTitle}
                   name={turnModelName}
@@ -2657,7 +2657,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
  * A Mono's emoji answer, on the corner of the message it answers. The top
  * left keeps it clear of the hover actions below.
  */
-function MonoReactionBadge({ emoji, live }: { emoji: string; live: boolean }) {
+function PulseAgentReactionBadge({ emoji, live }: { emoji: string; live: boolean }) {
   return (
     <span
       role="img"
@@ -2707,15 +2707,15 @@ function UserMessageBlock({
   const [overflows, setOverflows] = useState(false);
   const [singleLine, setSingleLine] = useState(false);
   // Only a reaction that arrives while the chat is open pops in.
-  const [reactionAtMount] = useState(block.monoReaction);
+  const [reactionAtMount] = useState(block.pulseAgentReaction);
   const textRef = useRef<HTMLElement>(null);
   const card = block.secondOpinion;
   const note = block.noteCard;
-  const monocode = isOperatorUserTurn(block);
+  const pulsecode = isOperatorUserTurn(block);
   const text =
     card && card.kind !== "handoff"
       ? ""
-      : visibleUserPrompt(monocode ? operatorUserPrompt(block) : block.text);
+      : visibleUserPrompt(pulsecode ? operatorUserPrompt(block) : block.text);
   const messageLink = text ? parseUserMessageLink(text) : null;
   const displayText = messageLink
     ? `${messageLink.beforeText}${messageLink.afterText}`
@@ -2843,7 +2843,7 @@ function UserMessageBlock({
     bubbleTail &&
     chat &&
     textOnly &&
-    !monocode &&
+    !pulsecode &&
     !messageLink &&
     isEmojiOnlyMessage(displayText)
   ) {
@@ -2860,10 +2860,10 @@ function UserMessageBlock({
           className="relative select-none font-sans text-6xl leading-none"
         >
           {displayText.trim()}
-          {block.monoReaction ? (
-            <MonoReactionBadge
-              emoji={block.monoReaction}
-              live={block.monoReaction !== reactionAtMount}
+          {block.pulseAgentReaction ? (
+            <PulseAgentReactionBadge
+              emoji={block.pulseAgentReaction}
+              live={block.pulseAgentReaction !== reactionAtMount}
             />
           ) : null}
         </div>
@@ -2907,7 +2907,7 @@ function UserMessageBlock({
           {bubbleEmpty ? null : (
             <div
               data-draft={block.draft ? "true" : undefined}
-              data-monocode={monocode ? "true" : undefined}
+              data-monocode={pulsecode ? "true" : undefined}
               data-chat-message={photos.length ? undefined : block.id}
               data-chat-message-role={photos.length ? undefined : "user"}
               className={`user-message-bubble relative min-w-0 px-3 py-2 font-sans text-content transition-[background-color] duration-200 ${
@@ -3021,8 +3021,8 @@ function UserMessageBlock({
                   </span>
                 </div>
               ) : null}
-              {monocode ? (
-                <MonocodeSparkles
+              {pulsecode ? (
+                <PulsecodeSparkles
                   blockId={block.id}
                   startedAt={block.startedAt}
                 />
@@ -3037,10 +3037,10 @@ function UserMessageBlock({
                   startedAt={block.startedAt}
                 />
               ) : null}
-              {block.monoReaction ? (
-                <MonoReactionBadge
-                  emoji={block.monoReaction}
-                  live={block.monoReaction !== reactionAtMount}
+              {block.pulseAgentReaction ? (
+                <PulseAgentReactionBadge
+                  emoji={block.pulseAgentReaction}
+                  live={block.pulseAgentReaction !== reactionAtMount}
                 />
               ) : null}
             </div>
@@ -3232,10 +3232,10 @@ function WorkFoldLine({
   // A settled Mono turn signs off in a pill, like the day separators.
   const content =
     agentMascot && !live ? (
-      <MonoSignaturePill>
+      <PulseAgentSignaturePill>
         {icon}
         {label}
-      </MonoSignaturePill>
+      </PulseAgentSignaturePill>
     ) : (
       <>
         {icon}
@@ -3271,7 +3271,7 @@ function WorkFoldLine({
   );
 }
 
-function MonoSignaturePill({ children }: { children: ReactNode }) {
+function PulseAgentSignaturePill({ children }: { children: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-content/[0.07] py-0.5 pr-3 pl-2">
       {children}
@@ -3492,7 +3492,7 @@ function markScrollEdges(el: HTMLElement) {
 }
 
 /** The live ticker shares the identity line instead of adding a work row. */
-function MonoTurnHeader({
+function PulseAgentTurnHeader({
   blocks,
   title,
   name,
@@ -3524,7 +3524,7 @@ function MonoTurnHeader({
     [blocks],
   );
   let status = useMemo(
-    () => monoWorkStatus(activity, active),
+    () => pulseAgentWorkStatus(activity, active),
     [activity, active],
   );
   if (active && waitingForAnswers && !activity.some(needsApproval)) {
@@ -3552,7 +3552,7 @@ function MonoTurnHeader({
     <ActivityPhaseIcon kind={status.kind} />
   );
   const ticker = (
-    <MonoWorkTicker status={{ ...status, active: live }} showIcon={false} />
+    <PulseAgentWorkTicker status={{ ...status, active: live }} showIcon={false} />
   );
   return (
     <div
@@ -3568,14 +3568,14 @@ function MonoTurnHeader({
             // the ticker runs beside it.
             <>
               <span className="max-w-[45%] shrink-0">
-                <MonoSignaturePill>
+                <PulseAgentSignaturePill>
                   {mark}
                   {name ? (
                     <span className="min-w-0 truncate font-medium text-content/80">
                       {name}
                     </span>
                   ) : null}
-                </MonoSignaturePill>
+                </PulseAgentSignaturePill>
               </span>
               <span aria-hidden className="shrink-0 text-content/25">
                 ·
@@ -3610,10 +3610,10 @@ function MonoTurnHeader({
           )}
         </>
       ) : agentMascot ? (
-        <MonoSignaturePill>
+        <PulseAgentSignaturePill>
           {mark}
           <span className="min-w-0 truncate">{title}</span>
-        </MonoSignaturePill>
+        </PulseAgentSignaturePill>
       ) : (
         <>
           {mark}
@@ -3624,19 +3624,19 @@ function MonoTurnHeader({
   );
 }
 
-type MonoWorkApprovalsProps = Pick<
+type PulseAgentWorkApprovalsProps = Pick<
   ActivityPhasesProps,
   "blocks" | "cwd" | "onApproval" | "onOpenFile" | "onOpenDiff"
 >;
 
 /** Pending approvals stay actionable while the rest of the work is hidden. */
-const MonoWorkApprovals = memo(function MonoWorkApprovals({
+const PulseAgentWorkApprovals = memo(function PulseAgentWorkApprovals({
   blocks,
   cwd,
   onApproval,
   onOpenFile,
   onOpenDiff,
-}: MonoWorkApprovalsProps) {
+}: PulseAgentWorkApprovalsProps) {
   return (
     <div className="flex min-w-0 flex-col px-4">
       {blocks.filter(needsApproval).map((block) => (
@@ -3655,7 +3655,7 @@ const MonoWorkApprovals = memo(function MonoWorkApprovals({
 }, sameActivity);
 
 /** Full turn activity in transcript order, without the chat's work folding. */
-export function MonoActivityTrail({
+export function PulseAgentActivityTrail({
   blocks,
   live = false,
   cwd,
@@ -3812,7 +3812,7 @@ function ActivityPhaseGroup({
   }, [phase.steps]);
   const turnFor = useStepQueue();
   const title = activityPhaseTitle(phase, active);
-  const monoCodePhase = !!monoCodeWorkSummary(phase.steps, active);
+  const pulseAgentCodePhase = !!pulseAgentCodeWorkSummary(phase.steps, active);
   // Opening a group on purpose is also how you read the line that titled it,
   // whole. The auto-open while it runs is a live view, not a reading one, and
   // a one-line note the header already shows in full has nothing to add.
@@ -3827,7 +3827,7 @@ function ActivityPhaseGroup({
   if (!phase.headline && phase.steps.length === 1) {
     return (
       <div className="flex min-w-0 items-start gap-1.5">
-        {monoCodePhase ? null : (
+        {pulseAgentCodePhase ? null : (
           <ActivityPhaseIcon kind={phase.kind} className="mt-[7px]" />
         )}
         <div className="min-w-0 flex-1">
@@ -3882,8 +3882,8 @@ function ActivityPhaseGroup({
          * between them leaves both half-drawn on top of each other.
          */}
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          {monoCodePhase ? (
-            <MonoCodeMark className="size-3.5 group-hover:opacity-0" />
+          {pulseAgentCodePhase ? (
+            <PulseCodeMark className="size-3.5 group-hover:opacity-0" />
           ) : (
             <ActivityPhaseIcon
               kind={phase.kind}
@@ -4693,10 +4693,10 @@ function ActivityToolRow({
 }) {
   const [errorOpen, setErrorOpen] = useState(false);
   const output = useToolDetail(block, errorOpen);
-  const appCall = monoCodeToolCall(block);
+  const appCall = pulseAgentCodeToolCall(block);
   if (appCall) {
     return (
-      <MonoCodeCallRow block={block} call={appCall} onApproval={onApproval} />
+      <PulseCodeCallRow block={block} call={appCall} onApproval={onApproval} />
     );
   }
   const label = toolCallLabel(block, cwd);
@@ -4773,18 +4773,18 @@ function ActivityToolRow({
   );
 }
 
-function MonoCodeMark({ className = "size-4" }: { className?: string }) {
+function PulseCodeMark({ className = "size-4" }: { className?: string }) {
   return <PulseCodeLogo variant="mark" className={`shrink-0 ${className}`} />;
 }
 
 /** MonoCode commands read like the other activity rows; failures expose their output. */
-function MonoCodeCallRow({
+function PulseCodeCallRow({
   block,
   call,
   onApproval,
 }: {
   block: Block;
-  call: MonoCodeToolCall;
+  call: PulseCodeToolCall;
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
 }) {
   const state = toolCallState(block);
@@ -4813,7 +4813,7 @@ function MonoCodeCallRow({
         className={`flex min-w-0 max-w-full items-center gap-1 rounded bg-content/6 px-1 font-mono text-[13px] ${state === "rejected" ? "text-red-400" : "text-content/70"}`}
         title={command}
       >
-        <MonoCodeMark className="size-3.5" />
+        <PulseCodeMark className="size-3.5" />
         <span className="min-w-0 truncate">{command}</span>
       </span>
       <ToolCallStatusIcon state={state} />
@@ -4994,11 +4994,11 @@ function ToolCall({
 
   const frame = embedded ? "py-0.5" : "px-4 py-1";
 
-  const appCall = monoCodeToolCall(block);
+  const appCall = pulseAgentCodeToolCall(block);
   if (appCall) {
     return (
       <div className={frame}>
-        <MonoCodeCallRow block={block} call={appCall} onApproval={onApproval} />
+        <PulseCodeCallRow block={block} call={appCall} onApproval={onApproval} />
       </div>
     );
   }
@@ -5409,19 +5409,19 @@ function stacksAfterReaction(
   const start = next?.[0];
   return (
     !!start &&
-    turn.some((block) => !!block.monoReaction) &&
+    turn.some((block) => !!block.pulseAgentReaction) &&
     start.role === "user" &&
     !start.internal &&
-    !start.monoHabit &&
+    !start.pulseAgentHabit &&
     !(
       daySeparators &&
       start.startedAt != null &&
-      opensNewStretch(start.startedAt, monoTurnLatestStart(turn))
+      opensNewStretch(start.startedAt, pulseAgentTurnLatestStart(turn))
     )
   );
 }
 
-function monoTurnUserBlock(
+function pulseAgentTurnUserBlock(
   blocks: Block[],
   deliveries?: ReadonlyMap<string, MessageDelivery>,
 ): Block | undefined {

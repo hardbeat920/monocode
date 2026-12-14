@@ -41,7 +41,7 @@ describe("Operator composer command", () => {
   it("keeps access for later turns when a submitted user turn enabled it", () => {
     expect(
       operatorEnabledInThread([
-        { id: "first", role: "user", text: "list notes", monocode: true },
+        { id: "first", role: "user", text: "list notes", pulsecode: true },
         { id: "reply", role: "assistant", text: "Here are your notes." },
         { id: "followup", role: "user", text: "Start two sessions" },
       ]),
@@ -53,7 +53,7 @@ describe("Operator composer command", () => {
           role: "user",
           text: "list notes",
           draft: true,
-          monocode: true,
+          pulsecode: true,
         },
         { id: "other", role: "user", text: "Explain /operator" },
       ]),

@@ -87,7 +87,7 @@ describe("mobile transcript", () => {
         tool("t", "Read src/app.ts"),
         reply("a", "All green."),
       ]),
-      { busy: false, mono: { name: "Pip" } },
+      { busy: false, pulseAgent: { name: "Pip" } },
     );
     expect(turn.stampAt).toBe(at);
     expect(turn.items.map((item) => item.type)).toEqual([
@@ -101,7 +101,7 @@ describe("mobile transcript", () => {
   it("pins a Mono's reaction to the message it answers", () => {
     const [turn] = mobileTranscript(
       session([prompt("u", "thanks!"), reply("a", "<reaction>👍</reaction>")]),
-      { busy: false, mono: { name: "Pip" } },
+      { busy: false, pulseAgent: { name: "Pip" } },
     );
     expect(turn.items).toEqual([
       expect.objectContaining({ type: "user", reaction: "👍" }),
@@ -119,13 +119,13 @@ describe("mobile transcript", () => {
     };
     const [turn] = mobileTranscript(
       session([
-        prompt("u", "Fix the build", { monoSpawnedSessions: [launch] }),
+        prompt("u", "Fix the build", { pulseAgentSpawnedSessions: [launch] }),
         reply("a", "Started a session on it."),
         reply("b", "It's done."),
       ]),
       {
         busy: false,
-        mono: { name: "Pip" },
+        pulseAgent: { name: "Pip" },
         launch: (entry) => ({
           id: entry.sessionId,
           projectId: "repo",

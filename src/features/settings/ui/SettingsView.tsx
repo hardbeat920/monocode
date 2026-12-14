@@ -269,11 +269,11 @@ import {
   usePacedReveal,
   saveMaskEmails,
   saveNewLayoutPromptDismissed,
-  saveRailMonosPinned,
+  saveRailPulseAgentsPinned,
   saveShowRemainingUsage,
   useComposerAutocorrect,
   useMaskEmails,
-  useRailMonosPinned,
+  useRailPulseAgentsPinned,
   useShowRemainingUsage,
 } from "../model/displayPrefs";
 import {
@@ -333,17 +333,17 @@ import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { PixelMascot } from "../../projects/ui/PixelMascot";
 import {
-  defaultMonoName,
-  listMonos,
-  monoLook,
-  monoProjectsPhrase,
-  monosSnapshot,
-  subscribeMonos,
-  updateMono,
-  type Mono,
-} from "../../monos/model/mono";
-import { resetMonoDefaults } from "../../monos/model/monoFiles";
-import { ConfirmReset } from "../../monos/ui/ConfirmReset";
+  defaultPulseAgentName,
+  listPulseAgents,
+  pulseAgentLook,
+  pulseAgentProjectsPhrase,
+  pulseAgentsSnapshot,
+  subscribePulseAgents,
+  updatePulseAgent,
+  type PulseAgent,
+} from "../../pulses/model/mono";
+import { resetPulseAgentDefaults } from "../../pulses/model/monoFiles";
+import { ConfirmReset } from "../../pulses/ui/ConfirmReset";
 import {
   filterKeybindings,
   currentKeybindings,
@@ -360,11 +360,11 @@ import {
   loadLiveAgentsEnabled,
   loadModelControls,
   loadNotesEnabled,
-  loadMonosEnabled,
-  loadMonoMenuBarIcon,
+  loadPulseAgentsEnabled,
+  loadPulseAgentMenuBarIcon,
   loadKeybindingOverrides,
-  saveMonoMenuBarIcon,
-  subscribeMonoMenuBarIcon,
+  savePulseAgentMenuBarIcon,
+  subscribePulseAgentMenuBarIcon,
   loadQuickComposerEnabled,
   loadQuickComposerShortcut,
   loadTabAnimationsEnabled,
@@ -383,8 +383,8 @@ import {
   saveLiveAgentsEnabled,
   saveModelControls,
   saveNotesEnabled,
-  saveMonosEnabled,
-  subscribeMonosEnabled,
+  savePulseAgentsEnabled,
+  subscribePulseAgentsEnabled,
   saveKeybindingOverride,
   validateKeybindingShortcut,
   saveQuickComposerEnabled,
@@ -680,7 +680,7 @@ export function SettingsView({
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
-              {section === "monos" ? <MonosPage /> : null}
+              {section === "pulseAgents" ? <PulseAgentsPage /> : null}
               {section === "mcp" ? (
                 <McpSettings cwd={cwd} recents={recents} />
               ) : null}
@@ -4663,20 +4663,20 @@ function formatDate(value: number): string {
 }
 
 /** Monos on or off, and each Mono the user has. */
-function MonosPage() {
+function PulseAgentsPage() {
   const enabled = useSyncExternalStore(
-    subscribeMonosEnabled,
-    loadMonosEnabled,
+    subscribePulseAgentsEnabled,
+    loadPulseAgentsEnabled,
     () => true,
   );
   const menuBarIcon = useSyncExternalStore(
-    subscribeMonoMenuBarIcon,
-    loadMonoMenuBarIcon,
+    subscribePulseAgentMenuBarIcon,
+    loadPulseAgentMenuBarIcon,
     () => true,
   );
-  const railPinned = useRailMonosPinned();
-  const snapshot = useSyncExternalStore(subscribeMonos, monosSnapshot);
-  const monos = useMemo(() => listMonos(), [snapshot]);
+  const railPinned = useRailPulseAgentsPinned();
+  const snapshot = useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
+  const pulseAgents = useMemo(() => listPulseAgents(), [snapshot]);
 
   return (
     <>
@@ -4686,7 +4686,7 @@ function MonosPage() {
           label="Show pulses"
           description="Agents of your own on the project rail. Each works on the projects you give it, remembers what matters and picks up habits it runs on its own. Turn this off to hide them."
         >
-          <Toggle label="Show pulses" on={enabled} onChange={saveMonosEnabled} />
+          <Toggle label="Show pulses" on={enabled} onChange={savePulseAgentsEnabled} />
         </Row>
         <Row
           id="rail-monos-pinned"
@@ -4696,7 +4696,7 @@ function MonosPage() {
           <Toggle
             label="Pin pulses to the icon rail"
             on={railPinned}
-            onChange={saveRailMonosPinned}
+            onChange={saveRailPulseAgentsPinned}
             disabled={!enabled}
           />
         </Row>
@@ -4709,7 +4709,7 @@ function MonosPage() {
             <Toggle
               label="Menu bar icon"
               on={menuBarIcon}
-              onChange={saveMonoMenuBarIcon}
+              onChange={savePulseAgentMenuBarIcon}
             />
           </Row>
         )}
@@ -4719,8 +4719,8 @@ function MonosPage() {
         title="Your pulses"
         description="Choose whether new sessions started by each Pulse appear in the sidebar. Hidden sessions remain saved and can be opened from the Pulse's chat. Add a Pulse with the plus on the rail and choose its projects from its details."
       >
-        {monos.length ? (
-          monos.map((mono) => <MonoRow key={mono.id} mono={mono} />)
+        {pulseAgents.length ? (
+          pulseAgents.map((pulseAgent) => <PulseAgentRow key={pulseAgent.id} pulseAgent={pulseAgent} />)
         ) : (
           <p className="px-4 py-3.5 text-[12px] text-content/45">
             No pulses yet.
@@ -4731,8 +4731,8 @@ function MonosPage() {
   );
 }
 
-function MonoRow({ mono }: { mono: Mono }) {
-  const look = monoLook(mono);
+function PulseAgentRow({ pulseAgent }: { pulseAgent: PulseAgent }) {
+  const look = pulseAgentLook(pulseAgent);
   return (
     <Row
       label={
@@ -4748,7 +4748,7 @@ function MonoRow({ mono }: { mono: Mono }) {
       }
       description={
         look.projects.length
-          ? `Works on ${monoProjectsPhrase(look.projects)}`
+          ? `Works on ${pulseAgentProjectsPhrase(look.projects)}`
           : "No projects yet"
       }
     >
@@ -4757,9 +4757,9 @@ function MonoRow({ mono }: { mono: Mono }) {
       </span>
       <Toggle
         label={`Show sessions started by ${look.name} in sidebar`}
-        on={mono.showStartedSessionsInSidebar === true}
+        on={pulseAgent.showStartedSessionsInSidebar === true}
         onChange={(on) =>
-          updateMono(mono.id, (entry) => ({
+          updatePulseAgent(pulseAgent.id, (entry) => ({
             ...entry,
             showStartedSessionsInSidebar: on,
           }))
@@ -4768,10 +4768,10 @@ function MonoRow({ mono }: { mono: Mono }) {
       <ConfirmReset
         label="Reset Pulse"
         title={`Reset ${look.name} to its defaults?`}
-        body={`Its soul goes back to the default and its name to ${defaultMonoName(look.mascot)}. Changes to its soul can't be recovered.`}
+        body={`Its soul goes back to the default and its name to ${defaultPulseAgentName(look.mascot)}. Changes to its soul can't be recovered.`}
         kept="Its conversation, projects, memory and habits will be kept."
         failure="Could not reset the Pulse."
-        onConfirm={() => resetMonoDefaults(mono.id)}
+        onConfirm={() => resetPulseAgentDefaults(pulseAgent.id)}
       >
         {(open, ref) => (
           <button

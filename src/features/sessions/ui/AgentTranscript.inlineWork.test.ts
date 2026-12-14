@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { copyMessage } from "../../../platform/tauri/clipboard";
 import type { Block } from "../model/session";
-import { AgentTranscript, MonoActivityTrail } from "./AgentTranscript";
+import { AgentTranscript, PulseAgentActivityTrail } from "./AgentTranscript";
 import { PACED_REVEAL_KEY, WORD_FADE_MS } from "./wordFade";
 
 vi.mock("../../../platform/tauri/clipboard", () => ({
@@ -165,7 +165,7 @@ it("shows launched sessions as cards with live status, only in their turn", () =
       role: "user",
       text: "Review",
       durationMs: 1000,
-      monoSpawnedSessions: launches,
+      pulseAgentSpawnedSessions: launches,
     },
     { id: "answer", role: "assistant", text: "Started your reviewer." },
   ];
@@ -230,7 +230,7 @@ it("keeps launched sessions under the reply that started them when the Mono repo
       text: "Write two articles",
       startedAt: 1000,
       durationMs: 1000,
-      monoSpawnedSessions: [launch],
+      pulseAgentSpawnedSessions: [launch],
     },
     tool("start"),
     { id: "started", role: "assistant", text: "Both are running." },
@@ -276,7 +276,7 @@ it("keeps launched session cards in place while the Mono's report back arrives",
     role: "user",
     text: "Write two articles",
     startedAt: 1000,
-    monoSpawnedSessions: [launch],
+    pulseAgentSpawnedSessions: [launch],
   };
   const started: Block = {
     id: "started",
@@ -433,7 +433,7 @@ it("waits for the final reply's reveal, then shows its artifact before the actio
     text: "Review",
     startedAt: 1000,
     artifactCards: [{ id: "review", kind: "document", title: "PR review" }],
-    monoSpawnedSessions: [
+    pulseAgentSpawnedSessions: [
       {
         sessionId: "app-review",
         cwd: "/repo",
@@ -765,7 +765,7 @@ it("copies and saves only the final answer while the activity trail retains ever
   expect(container.textContent).not.toContain("Weighing the options.");
   expect(container.textContent).not.toContain("Checking more files.");
 
-  act(() => root.render(createElement(MonoActivityTrail, { blocks })));
+  act(() => root.render(createElement(PulseAgentActivityTrail, { blocks })));
   expect(
     [
       ...container.querySelectorAll<HTMLElement>("[data-mono-activity-block]"),
@@ -1052,7 +1052,7 @@ it.each(["Follow up", "👍"])(
 it("expands a thought's full trace when clicked", () => {
   act(() =>
     root.render(
-      createElement(MonoActivityTrail, {
+      createElement(PulseAgentActivityTrail, {
         blocks: [
           tool("before"),
           {

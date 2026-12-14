@@ -13,7 +13,7 @@ import {
 import {
   killChild,
   resolveCodexBinary,
-  restoreMonoCodexAgentState,
+  restorePulseAgentCodexAgentState,
   spawnChild,
   unwatchChild,
   watchChild,
@@ -48,7 +48,7 @@ import {
 } from "./codexQuestions";
 import { codexMcpConfirmation } from "./codexElicitation";
 import { snapshotRemainder } from "../../core/streamText";
-import { prepareCodexMonoContext } from "./codexStore";
+import { prepareCodexPulseAgentContext } from "./codexStore";
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -473,14 +473,14 @@ export function bindCodexSession(
   });
 }
 
-export async function migrateMonoCodexSession(input: {
+export async function migratePulseAgentCodexSession(input: {
   sessionId: string;
   threadId: string;
   cwd: string;
   providerAccountId?: string;
 }): Promise<void> {
   const { path } = await resolveCodexBinaryImpl();
-  await prepareCodexMonoContext({ ...input, path, migrationOnly: true });
+  await prepareCodexPulseAgentContext({ ...input, path, migrationOnly: true });
 }
 
 /** Ephemeral context exists only while its app-server is alive. */
@@ -555,7 +555,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   const { path } = await resolveCodexBinaryImpl();
   const store =
     codexStore === "mono"
-      ? await prepareCodexMonoContext({
+      ? await prepareCodexPulseAgentContext({
           sessionId: input.sessionId,
           path,
           cwd: input.cwd,
@@ -675,7 +675,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     });
     await rpc.notify("initialized", undefined);
     if (store?.hasThread && canResume && resume) {
-      await restoreMonoCodexAgentState(
+      await restorePulseAgentCodexAgentState(
         input.providerAccountId,
         resume.threadId,
       );

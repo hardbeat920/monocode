@@ -210,7 +210,7 @@ fn menu_bar_hidden_marker(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// Show or hide the menu bar icon, remembering the choice for next launch.
 #[tauri::command]
-pub fn mono_menu_bar_set_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+pub fn pulse_agent_menu_bar_set_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     let marker = menu_bar_hidden_marker(&app).ok_or("No app data directory.")?;
     if visible {
         match std::fs::remove_file(&marker) {
@@ -367,7 +367,7 @@ fn panel(app: &AppHandle, window: &WebviewWindow) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn mono_chat_sync(
+pub fn pulse_agent_chat_sync(
     app: AppHandle,
     window: WebviewWindow,
     monos: Vec<PulseAgentEntry>,
@@ -550,7 +550,7 @@ fn switch(app: &AppHandle, window: &WebviewWindow, to: &str) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub fn mono_chat_switch(
+pub fn pulse_agent_chat_switch(
     app: AppHandle,
     window: WebviewWindow,
     from: String,
@@ -681,7 +681,7 @@ fn build(app: &AppHandle, pulse_agent_id: &str) -> tauri::Result<WebviewWindow> 
 }
 
 #[tauri::command]
-pub async fn mono_chat_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+pub async fn pulse_agent_chat_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     panel(&app, &window)?;
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let handle = app.clone();
@@ -718,7 +718,7 @@ pub async fn mono_chat_ready(app: AppHandle, window: WebviewWindow) -> Result<()
 }
 
 #[tauri::command]
-pub fn mono_chat_state(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
+pub fn pulse_agent_chat_state(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
     let id = panel(&app, &window)?;
     Ok(app
         .state::<PulseAgentChatState>()
@@ -730,7 +730,7 @@ pub fn mono_chat_state(app: AppHandle, window: WebviewWindow) -> Result<View, St
 }
 
 #[tauri::command]
-pub fn mono_chat_publish(
+pub fn pulse_agent_chat_publish(
     app: AppHandle,
     window: WebviewWindow,
     pulse_agent_id: String,
@@ -749,7 +749,7 @@ pub fn mono_chat_publish(
 }
 
 #[tauri::command]
-pub fn mono_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Vec<Request>, String> {
+pub fn pulse_agent_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Vec<Request>, String> {
     workspace(&window)?;
     Ok(app
         .state::<PulseAgentChatState>()
@@ -764,7 +764,7 @@ pub fn mono_chat_take(app: AppHandle, window: WebviewWindow) -> Result<Vec<Reque
 }
 
 #[tauri::command]
-pub fn mono_chat_accept(app: AppHandle, window: WebviewWindow, id: u32) -> Result<bool, String> {
+pub fn pulse_agent_chat_accept(app: AppHandle, window: WebviewWindow, id: u32) -> Result<bool, String> {
     workspace(&window)?;
     Ok(app
         .state::<PulseAgentChatState>()
@@ -775,7 +775,7 @@ pub fn mono_chat_accept(app: AppHandle, window: WebviewWindow, id: u32) -> Resul
 }
 
 #[tauri::command]
-pub fn mono_chat_reply(
+pub fn pulse_agent_chat_reply(
     app: AppHandle,
     window: WebviewWindow,
     id: u32,
@@ -818,7 +818,7 @@ pub fn mono_chat_reply(
 }
 
 #[tauri::command]
-pub async fn mono_chat_action(
+pub async fn pulse_agent_chat_action(
     app: AppHandle,
     window: WebviewWindow,
     pulse_agent_id: String,
@@ -889,7 +889,7 @@ pub async fn mono_chat_action(
 }
 
 #[tauri::command]
-pub fn mono_chat_keep_alive(app: AppHandle, window: WebviewWindow) -> bool {
+pub fn pulse_agent_chat_keep_alive(app: AppHandle, window: WebviewWindow) -> bool {
     let state = app.state::<PulseAgentChatState>();
     let inner = state.0.lock().unwrap();
     inner.views.keys().any(|id| {

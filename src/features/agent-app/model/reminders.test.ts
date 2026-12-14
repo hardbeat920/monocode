@@ -12,7 +12,7 @@ const source = {
 
 function host(overrides: Partial<AgentAppHost> = {}): AgentAppHost {
   return {
-    isMono: () => false,
+    isPulseAgent: () => false,
     agentFiles: async () => ({}) as never,
     readAgentFile: async () => ({ text: null, hash: "" }),
     writeAgentFile: async () => "",

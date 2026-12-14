@@ -294,7 +294,7 @@ fn save(
 }
 
 #[tauri::command]
-pub async fn mono_load(
+pub async fn pulse_agent_load(
     app: AppHandle,
     mono: String,
     legacy_project: Option<String>,
@@ -306,7 +306,7 @@ pub async fn mono_load(
 }
 
 #[tauri::command]
-pub async fn mono_read(
+pub async fn pulse_agent_read(
     app: AppHandle,
     mono: String,
     legacy_project: Option<String>,
@@ -321,7 +321,7 @@ pub async fn mono_read(
 }
 
 #[tauri::command]
-pub async fn mono_save(
+pub async fn pulse_agent_save(
     app: AppHandle,
     mono: String,
     legacy_project: Option<String>,

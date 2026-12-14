@@ -2,24 +2,24 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { MonoWorkStatus } from "../model/monoWorkStatus";
-import { MonoWorkTicker } from "./MonoWorkTicker";
+import type { PulseAgentWorkStatus } from "../model/monoWorkStatus";
+import { PulseAgentWorkTicker } from "./MonoWorkTicker";
 
 let root: Root;
 let container: HTMLDivElement;
-const running: MonoWorkStatus = {
+const running: PulseAgentWorkStatus = {
   key: "command",
   label: "Running command…",
   kind: "run",
   active: true,
 };
-const thinking: MonoWorkStatus = {
+const thinking: PulseAgentWorkStatus = {
   key: "note",
   label: "Thinking…",
   kind: "think",
   active: true,
 };
-const editing: MonoWorkStatus = {
+const editing: PulseAgentWorkStatus = {
   key: "edit",
   label: "Editing file…",
   kind: "edit",
@@ -42,8 +42,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(status: MonoWorkStatus) {
-  act(() => root.render(createElement(MonoWorkTicker, { status })));
+function render(status: PulseAgentWorkStatus) {
+  act(() => root.render(createElement(PulseAgentWorkTicker, { status })));
 }
 
 function advance(ms: number) {

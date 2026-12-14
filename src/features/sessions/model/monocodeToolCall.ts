@@ -1,6 +1,6 @@
 import type { Block } from "./session";
 
-export type MonoCodeToolCall = {
+export type PulseCodeToolCall = {
   action: string;
   label: string;
   command: string;
@@ -82,7 +82,7 @@ function shellWords(command: string): string[] | undefined {
 }
 
 /** Recognize the actual app CLI command, not a mention of it in prose/output. */
-export function monoCodeToolCall(block: Block): MonoCodeToolCall | undefined {
+export function pulseAgentCodeToolCall(block: Block): PulseCodeToolCall | undefined {
   if (block.role !== "tool" && block.role !== "approval") return undefined;
   // A shell preview retains the original command when the display title was
   // simplified. Never accept a shorter title in place of that command.
@@ -117,7 +117,7 @@ export function monoCodeToolCall(block: Block): MonoCodeToolCall | undefined {
 }
 
 /** A group of only MonoCode calls can be named for the app, not the shell. */
-export function monoCodeWorkSummary(
+export function pulseAgentCodeWorkSummary(
   steps: Block[],
   live: boolean,
 ): string | undefined {
@@ -127,7 +127,7 @@ export function monoCodeWorkSummary(
   const calls = steps.filter(
     (block) => block.role === "tool" || block.role === "approval",
   );
-  if (calls.length === 0 || calls.some((block) => !monoCodeToolCall(block))) {
+  if (calls.length === 0 || calls.some((block) => !pulseAgentCodeToolCall(block))) {
     return undefined;
   }
   return live ? "Using PulseCode" : "Used PulseCode";

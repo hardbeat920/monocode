@@ -1,8 +1,8 @@
 import {
   acquireHarnessBridge,
-  copyMonoCodexThreads,
+  copyPulseAgentCodexThreads,
   killChild,
-  prepareMonoCodexStore,
+  preparePulseAgentCodexStore,
   spawnChild,
   unwatchChild,
   watchChild,
@@ -42,7 +42,7 @@ const inFlight = new Map<
 
 /** Read account configuration in its original home, then retain exact native
  * rollouts privately. No inference or transcript summarization is involved. */
-export function prepareCodexMonoContext(input: {
+export function prepareCodexPulseAgentContext(input: {
   sessionId: string;
   path: string;
   cwd: string;
@@ -58,7 +58,7 @@ export function prepareCodexMonoContext(input: {
       pending.migrationOnly === input.migrationOnly
     )
       return pending.task;
-    return pending.task.then(() => prepareCodexMonoContext(input));
+    return pending.task.then(() => prepareCodexPulseAgentContext(input));
   }
   const task = prepare(input).finally(() => {
     if (inFlight.get(key)?.task === task) inFlight.delete(key);
@@ -72,9 +72,9 @@ export function prepareCodexMonoContext(input: {
 }
 
 async function prepare(
-  input: Parameters<typeof prepareCodexMonoContext>[0],
+  input: Parameters<typeof prepareCodexPulseAgentContext>[0],
 ): Promise<PreparedContext> {
-  const store = await prepareMonoCodexStore(
+  const store = await preparePulseAgentCodexStore(
     input.providerAccountId,
     input.threadId,
   );
@@ -189,7 +189,7 @@ async function prepare(
           throw new Error("Codex did not retain a Pulse thread file");
         paths.push(retained.thread.path);
       }
-      await copyMonoCodexThreads(
+      await copyPulseAgentCodexThreads(
         input.providerAccountId,
         root.id,
         paths,

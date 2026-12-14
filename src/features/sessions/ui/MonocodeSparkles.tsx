@@ -34,7 +34,7 @@ function makeSparkles(): Sparkle[] {
 }
 
 /** A one-shot burst of rising sparkles inside a freshly sent /operator bubble. */
-export function MonocodeSparkles({
+export function PulsecodeSparkles({
   blockId,
   startedAt,
 }: {

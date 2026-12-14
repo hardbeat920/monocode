@@ -2,12 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Habit } from "../../features/monos/model/monoHabits";
+import type { Habit } from "../../features/pulses/model/monoHabits";
 import type { Block, Session } from "../../features/sessions/model/session";
 
 let stored: Habit[] = [];
 let fileVersion = 0;
-const MONO = {
+const PULSE_AGENT = {
   id: "mono-1",
   sessionId: "mono",
   mascot: "skull",
@@ -15,30 +15,30 @@ const MONO = {
   projects: ["/code/app"],
 };
 
-vi.mock("../../features/monos/model/mono", async (original) => ({
+vi.mock("../../features/pulses/model/mono", async (original) => ({
   ...(await original<object>()),
-  listMonos: () => [MONO],
-  findMono: (id: string) => (id === MONO.id ? MONO : undefined),
-  monoLook: () => ({
+  listPulseAgents: () => [PULSE_AGENT],
+  findPulseAgent: (id: string) => (id === PULSE_AGENT.id ? PULSE_AGENT : undefined),
+  pulseAgentLook: () => ({
     name: "Skull",
     mascot: "skull",
     color: "#fff",
     projects: [{ path: "/code/app", name: "app" }],
   }),
 }));
-vi.mock("../../features/monos/model/monoFiles", async (original) => {
+vi.mock("../../features/pulses/model/monoFiles", async (original) => {
   const actual =
-    await original<typeof import("../../features/monos/model/monoFiles")>();
+    await original<typeof import("../../features/pulses/model/monoFiles")>();
   return {
     ...actual,
-    loadMonoFiles: vi.fn(async () => ({
+    loadPulseAgentFiles: vi.fn(async () => ({
       id: "a",
-      dir: "/data/monos/a",
+      dir: "/data/pulses/a",
       soul: "Be brief.",
       soulHash: "s",
       memory: "",
       memoryHash: "m",
-      memoryPath: "/data/monos/a/MEMORY.md",
+      memoryPath: "/data/pulses/a/MEMORY.md",
       topics: [],
     })),
     readAgentFile: vi.fn(async () => ({
@@ -47,21 +47,21 @@ vi.mock("../../features/monos/model/monoFiles", async (original) => {
     })),
     // Model the native store's atomic compare-and-save, including conflicts
     // between independent window schedulers.
-    writeAgentFile: vi.fn(async (_monoId, _path, text, expectedHash) => {
+    writeAgentFile: vi.fn(async (_pulseAgentId, _path, text, expectedHash) => {
       if (expectedHash !== String(fileVersion))
-        throw new actual.MonoFileConflict();
+        throw new actual.PulseAgentFileConflict();
       stored = JSON.parse(text) as Habit[];
       return String(++fileVersion);
     }),
   };
 });
 
-const { useMonoHabits } = await import("./useMonoHabits");
+const { usePulseAgentHabits } = await import("./useMonoHabits");
 const { shouldPersistSession } =
   await import("../../features/sessions/data/sessionStore");
 const { checkHabitsNow, noteHabitRunLaunch, relayApproval } =
-  await import("../../features/monos/model/monoHabits");
-const { loadMonoFiles } = await import("../../features/monos/model/monoFiles");
+  await import("../../features/pulses/model/monoHabits");
+const { loadPulseAgentFiles } = await import("../../features/pulses/model/monoFiles");
 
 let root: Root;
 let extraRoots: Root[] = [];
@@ -114,17 +114,17 @@ function setup(
 }
 
 function makeHost(reply: string, approve?: { wait: Promise<void> }) {
-  const mono = {
+  const pulseAgent = {
     id: "mono",
     cwd: "/code/app",
     harness: "claude",
     model: "claude:x",
     blocks: [],
   } as unknown as Session;
-  const sessions: Session[] = [mono];
+  const sessions: Session[] = [pulseAgent];
   const host = {
     sessions: () => sessions,
-    open: vi.fn(async () => mono),
+    open: vi.fn(async () => pulseAgent),
     add: vi.fn((session: Session) => sessions.push(session)),
     run: vi.fn(async (id: string, prompt: string) => {
       const run = sessions.find((session) => session.id === id)!;
@@ -162,9 +162,9 @@ function makeHost(reply: string, approve?: { wait: Promise<void> }) {
     post: vi.fn(),
     // Like the app: the request is relayed, so later polls skip it.
     askApproval: vi.fn(
-      (monoId: string, _habit: Habit, runId: string, block: Block) =>
+      (pulseAgentId: string, _habit: Habit, runId: string, block: Block) =>
         relayApproval({
-          monoId,
+          pulseAgentId,
           runId,
           requestId: block.approval!.requestId,
           blockId: "b",
@@ -181,7 +181,7 @@ function mountHost(
   surface = originalWindow,
 ) {
   function Probe() {
-    useMonoHabits(host);
+    usePulseAgentHabits(host);
     return null;
   }
   vi.stubGlobal("window", surface);
@@ -224,8 +224,8 @@ function deferred() {
 it("runs a due habit in a hidden session and posts what it found", async () => {
   const host = setup("CI is red on main since #712.");
   await vi.waitFor(() => expect(host.post).toHaveBeenCalled());
-  const [monoId, habit, text, name] = host.post.mock.calls[0];
-  expect([monoId, habit.id, text, name]).toEqual([
+  const [pulseAgentId, habit, text, name] = host.post.mock.calls[0];
+  expect([pulseAgentId, habit.id, text, name]).toEqual([
     "mono",
     "h1",
     "CI is red on main since #712.",
@@ -372,8 +372,8 @@ it(
     await vi.waitFor(() => expect(host.askApproval).toHaveBeenCalled(), {
       timeout: 5_000,
     });
-    const [monoId, habit, runId, block] = host.askApproval.mock.calls[0];
-    expect([monoId, habit.id, block.approval.requestId]).toEqual([
+    const [pulseAgentId, habit, runId, block] = host.askApproval.mock.calls[0];
+    expect([pulseAgentId, habit.id, block.approval.requestId]).toEqual([
       "mono",
       "h1",
       7,
@@ -448,8 +448,8 @@ it.each(["removed", "paused", "rescheduled"] as const)(
 
 it("rechecks a habit removed while its files were being prepared", async () => {
   const hold = deferred();
-  const load = vi.mocked(loadMonoFiles);
-  const files = await load(MONO.id);
+  const load = vi.mocked(loadPulseAgentFiles);
+  const files = await load(PULSE_AGENT.id);
   load.mockImplementationOnce(async () => {
     await hold.promise;
     return files;

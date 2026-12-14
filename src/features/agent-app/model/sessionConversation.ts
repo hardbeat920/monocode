@@ -33,7 +33,7 @@ export function sessionConversationPage(
   for (const block of session.blocks) {
     if (
       block.role === "user" &&
-      (!block.internal || block.monoSessionCompletion) &&
+      (!block.internal || block.pulseAgentSessionCompletion) &&
       !block.draft
     ) {
       exchanges.push({ user: block, assistants: [] });
@@ -63,10 +63,10 @@ export function sessionConversationPage(
     turns: selected.map(({ user, assistants }) => ({
       turnId: user.id,
       user: capped(
-        user.monoSessionCompletion
-          ? user.monoSessionCompletion.sessionCount
-            ? `PulseCode: results from ${user.monoSessionCompletion.sessionCount} sessions`
-            : `PulseCode: session ${user.monoSessionCompletion.status}: ${user.monoSessionCompletion.title}`
+        user.pulseAgentSessionCompletion
+          ? user.pulseAgentSessionCompletion.sessionCount
+            ? `PulseCode: results from ${user.pulseAgentSessionCompletion.sessionCount} sessions`
+            : `PulseCode: session ${user.pulseAgentSessionCompletion.status}: ${user.pulseAgentSessionCompletion.title}`
           : operatorUserPrompt(user),
         maxChars,
       ),

@@ -64,7 +64,7 @@ describe("AgentTranscript collapsed work", () => {
 
   it("shows a /operator request without the command in its amber bubble", () => {
     const markup = render([
-      { id: "user", role: "user", text: "list my notes", monocode: true },
+      { id: "user", role: "user", text: "list my notes", pulsecode: true },
     ]);
     expect(markup).toContain('data-monocode="true"');
     expect(markup).toContain("list my notes");
@@ -855,7 +855,7 @@ describe("AgentTranscript collapsed work", () => {
 });
 
 describe("Mono inline work", () => {
-  function renderMono(blocks: Block[], busy = false) {
+  function renderPulseAgent(blocks: Block[], busy = false) {
     return renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks,
@@ -898,7 +898,7 @@ describe("Mono inline work", () => {
             ]
           : []),
       ];
-      const markup = renderMono(blocks, busy);
+      const markup = renderPulseAgent(blocks, busy);
       const header = markup.indexOf(
         busy ? "Running command…" : "MonoCat worked for 9s",
       );
@@ -920,7 +920,7 @@ describe("Mono inline work", () => {
   it.each([true, false])(
     "keeps a single tool call in the activity trail (busy=%s)",
     (busy) => {
-      const markup = renderMono(
+      const markup = renderPulseAgent(
         [
           { id: "user", role: "user", text: "Run this", durationMs: 1_000 },
           {
@@ -946,13 +946,13 @@ describe("Mono inline work", () => {
       durationMs: 1_000,
     };
     const approval = tool("approval", { requestId: 1 });
-    const waiting = renderMono([user, approval], true);
+    const waiting = renderPulseAgent([user, approval], true);
     expect(waiting).toContain("hidden-detail-approval");
     expect(waiting).toContain("Allow</button>");
     expect(waiting).toContain("Deny</button>");
     expect(waiting).toContain("Waiting for approval…");
     expect(waiting).not.toContain('aria-label="Show the steps');
-    const approved = renderMono([
+    const approved = renderPulseAgent([
       user,
       {
         ...approval,
@@ -966,7 +966,7 @@ describe("Mono inline work", () => {
   });
 
   it("keeps delegated tool work compact, including failed runs", () => {
-    const markup = renderMono([
+    const markup = renderPulseAgent([
       { id: "user", role: "user", text: "Delegate this", durationMs: 1_000 },
       { id: "intro", role: "assistant", text: "I will ask for a review." },
       {

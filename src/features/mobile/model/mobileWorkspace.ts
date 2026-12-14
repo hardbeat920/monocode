@@ -38,7 +38,7 @@ import {
   loadPinnedProjects,
   sameProjectPath,
 } from "../../projects/model/recents";
-import { listMonos, monoLook, monoState } from "../../monos/model/mono";
+import { listPulseAgents, pulseAgentLook, pulseAgentState } from "../../pulses/model/mono";
 import { displayPath, pathKey, projectName } from "../../../shared/lib/paths";
 import {
   getSession,
@@ -54,11 +54,11 @@ import {
   newDefaultSession,
   sessionDisplayTitle,
   type HarnessId,
-  type MonoSpawnedSession,
+  type PulseAgentSpawnedSession,
   type RuntimeMode,
   type Session,
 } from "../../sessions/model/session";
-import { launchedSessionState } from "../../monos/model/monoSpawnedSessions";
+import { launchedSessionState } from "../../pulses/model/monoSpawnedSessions";
 import {
   isPickerProviderVisible,
   mergeModelSettings,
@@ -101,12 +101,12 @@ export async function mobileCatalog(
   live: readonly Session[],
   runtimeMode?: RuntimeMode,
 ) {
-  const roster = listMonos();
+  const roster = listPulseAgents();
   const paths = [
     ...new Set([
       ...loadRecents().map((project) => project.path),
       ...loadPinnedProjects(),
-      ...roster.flatMap((mono) => mono.projects),
+      ...roster.flatMap((pulseAgent) => pulseAgent.projects),
     ]),
   ].filter((path) => path && path !== "~");
   const colors = loadTabGroupColors();
@@ -148,7 +148,7 @@ export async function mobileCatalog(
       session.inboxAsk ||
       session.orchestrationLeadId ||
       session.sidebarHidden ||
-      roster.some((mono) => mono.sessionId === session.id)
+      roster.some((pulseAgent) => pulseAgent.sessionId === session.id)
     )
       continue;
     if (paths.some((path) => sameProjectPath(path, session.cwd)))
@@ -171,12 +171,12 @@ export async function mobileCatalog(
         live: true,
       });
   }
-  const monos = await Promise.all(
-    roster.map(async (mono) => {
+  const pulseAgents = await Promise.all(
+    roster.map(async (pulseAgent) => {
       const session =
-        live.find((session) => session.id === mono.sessionId) ??
-        (mono.sessionId
-          ? await getSession(mono.sessionId).catch(() => undefined)
+        live.find((session) => session.id === pulseAgent.sessionId) ??
+        (pulseAgent.sessionId
+          ? await getSession(pulseAgent.sessionId).catch(() => undefined)
           : undefined);
       const messages = session ? mobileMessages(session) : [];
       const last = messages[messages.length - 1];
@@ -185,16 +185,16 @@ export async function mobileCatalog(
             ?.startedAt ?? 0)
         : 0;
       return {
-        id: mono.id,
-        name: monoLook(mono).name,
-        mascot: mono.mascot,
-        color: mono.color,
-        projectIds: mono.projects.map(mobileProjectId),
+        id: pulseAgent.id,
+        name: pulseAgentLook(pulseAgent).name,
+        mascot: pulseAgent.mascot,
+        color: pulseAgent.color,
+        projectIds: pulseAgent.projects.map(mobileProjectId),
         unread: 0,
-        status: session ? monoState(session).status : "idle",
+        status: session ? pulseAgentState(session).status : "idle",
         busy: !!session?.busy,
-        live: live.some((current) => current.id === mono.sessionId),
-        sessionId: mono.sessionId,
+        live: live.some((current) => current.id === pulseAgent.sessionId),
+        sessionId: pulseAgent.sessionId,
         harness: session?.harness,
         model: session?.model,
         lastMessage: last?.text ?? "",
@@ -204,7 +204,7 @@ export async function mobileCatalog(
   );
   return {
     projects,
-    monos,
+    pulseAgents,
     sessions: [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt),
   };
 }
@@ -261,7 +261,7 @@ export function mobileMessages(session: Session) {
  * A session a Mono started, as its card shows it. One the desktop no longer
  * has open cannot be running, so it reads as done, as on the desktop.
  */
-function mobileLaunch(launch: MonoSpawnedSession, live: readonly Session[]) {
+function mobileLaunch(launch: PulseAgentSpawnedSession, live: readonly Session[]) {
   const session = live.find((entry) => entry.id === launch.sessionId);
   return {
     id: launch.sessionId,
@@ -283,12 +283,12 @@ export async function mobileConversation(
   saved?: Map<string, Session>,
   range?: (turnIds: string[]) => [number, number],
 ) {
-  const mono = id.startsWith("mono:")
-    ? listMonos().find((mono) => mono.id === id.slice(5))
+  const pulseAgent = id.startsWith("mono:")
+    ? listPulseAgents().find((pulseAgent) => pulseAgent.id === id.slice(5))
     : undefined;
-  if (id.startsWith("mono:") && !mono)
+  if (id.startsWith("mono:") && !pulseAgent)
     throw new Error("Pulse is no longer available");
-  const sessionId = mono ? mono.sessionId : id;
+  const sessionId = pulseAgent ? pulseAgent.sessionId : id;
   const session = sessionId
     ? (live.find((session) => session.id === sessionId) ??
       (await readSaved(sessionId, saved)))
@@ -299,11 +299,11 @@ export async function mobileConversation(
     turns: session
       ? mobileTranscript(session, {
           busy: !!session.busy,
-          mono: mono ? { name: monoLook(mono).name } : undefined,
+          pulseAgent: pulseAgent ? { name: pulseAgentLook(pulseAgent).name } : undefined,
           pendingQuestion: !!session.pendingQuestion,
           backgroundTasks: session.backgroundTasks,
-          ...(mono
-            ? { launch: (launch: MonoSpawnedSession) => mobileLaunch(launch, live) }
+          ...(pulseAgent
+            ? { launch: (launch: PulseAgentSpawnedSession) => mobileLaunch(launch, live) }
             : {}),
           range,
         })
@@ -343,10 +343,10 @@ export async function mobileModels(
   );
   let current: Session | undefined;
   if (params.conversationId) {
-    const mono = params.conversationId.startsWith("mono:")
-      ? listMonos().find((mono) => mono.id === params.conversationId!.slice(5))
+    const pulseAgent = params.conversationId.startsWith("mono:")
+      ? listPulseAgents().find((pulseAgent) => pulseAgent.id === params.conversationId!.slice(5))
       : undefined;
-    const sessionId = mono ? mono.sessionId : params.conversationId;
+    const sessionId = pulseAgent ? pulseAgent.sessionId : params.conversationId;
     current = sessionId
       ? (live.find((session) => session.id === sessionId) ??
         (await readSaved(sessionId, saved)) ??
@@ -519,7 +519,7 @@ function mobileProjectPaths() {
   return [
     ...loadRecents().map((project) => project.path),
     ...loadPinnedProjects(),
-    ...listMonos().flatMap((mono) => mono.projects),
+    ...listPulseAgents().flatMap((pulseAgent) => pulseAgent.projects),
   ];
 }
 

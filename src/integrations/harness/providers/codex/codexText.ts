@@ -2,7 +2,7 @@ import { modelsFor } from "../../../../features/sessions/model/models";
 import {
   killChild,
   resolveCodexBinary,
-  restoreMonoCodexAgentState,
+  restorePulseAgentCodexAgentState,
   spawnChild,
   unwatchChild,
   watchChild,
@@ -17,7 +17,7 @@ import {
 } from "./codexProtocol";
 import type { HarnessEvent } from "../../core/types";
 import { JsonRpcClient, type JsonRpcId } from "../../core/jsonRpc";
-import { prepareCodexMonoContext } from "./codexStore";
+import { prepareCodexPulseAgentContext } from "./codexStore";
 import type { TextPromptInput } from "../../core/registry";
 
 import { mergeStream, streamTextDelta } from "../../core/streamText";
@@ -284,7 +284,7 @@ async function startLive(
   const { path } = await resolveCodexBinary();
   const store =
     codexStore === "mono"
-      ? await prepareCodexMonoContext({
+      ? await prepareCodexPulseAgentContext({
           sessionId: TEXT_CHILD_ID,
           path,
           cwd,
@@ -381,7 +381,7 @@ async function openThread(
   cwd: string,
   requestedThreadId: string | undefined,
   ephemeral: boolean,
-  preparedStore?: Awaited<ReturnType<typeof prepareCodexMonoContext>>,
+  preparedStore?: Awaited<ReturnType<typeof prepareCodexPulseAgentContext>>,
 ): Promise<void> {
   let opened: { thread?: { id?: string } } | undefined;
   let hasSavedContext = false;
@@ -389,7 +389,7 @@ async function openThread(
     const { path } = await resolveCodexBinary();
     const store =
       preparedStore ??
-      (await prepareCodexMonoContext({
+      (await prepareCodexPulseAgentContext({
         sessionId: TEXT_CHILD_ID,
         path,
         cwd,
@@ -399,7 +399,7 @@ async function openThread(
     session.storeConfig = store.config;
     hasSavedContext = store.hasThread;
     if (requestedThreadId && hasSavedContext)
-      await restoreMonoCodexAgentState(
+      await restorePulseAgentCodexAgentState(
         session.providerAccountId,
         requestedThreadId,
       );

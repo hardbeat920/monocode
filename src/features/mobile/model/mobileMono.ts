@@ -4,28 +4,28 @@ import { PROJECT_MASCOTS } from "../../projects/model/projectMascots";
 import { getSession } from "../../sessions/data/sessionStore";
 import type { Session } from "../../sessions/model/session";
 import {
-  MONO_COLORS,
-  MONO_STATUS_LABEL,
-  addMonoProject,
-  createMono,
-  findMono,
-  listMonos,
-  monoLook,
-  monoState,
-  removeMonoProject,
-  updateMono,
-} from "../../monos/model/mono";
+  PULSE_AGENT_COLORS,
+  PULSE_AGENT_STATUS_LABEL,
+  addPulseAgentProject,
+  createPulseAgent,
+  findPulseAgent,
+  listPulseAgents,
+  pulseAgentLook,
+  pulseAgentState,
+  removePulseAgentProject,
+  updatePulseAgent,
+} from "../../pulses/model/mono";
 import {
-  loadMonoFiles,
-  saveMonoFile,
-  type MonoFile,
-} from "../../monos/model/monoFiles";
+  loadPulseAgentFiles,
+  savePulseAgentFile,
+  type PulseAgentFile,
+} from "../../pulses/model/monoFiles";
 import {
   habitRunningSince,
   habitScheduleLabel,
   habitsToday,
   loadHabits,
-} from "../../monos/model/monoHabits";
+} from "../../pulses/model/monoHabits";
 import { mobileProjectId } from "./mobileWorkspace";
 
 function formatRelative(msDiff: number): string {
@@ -42,33 +42,33 @@ function knownProjectPath(projectId: string): string | undefined {
   const paths = [
     ...loadRecents().map((p) => p.path),
     ...loadPinnedProjects(),
-    ...listMonos().flatMap((m) => m.projects),
+    ...listPulseAgents().flatMap((m) => m.projects),
   ];
   return paths.find((path) => mobileProjectId(path) === projectId);
 }
 
-function parseMonoFile(value: unknown): MonoFile {
+function parsePulseAgentFile(value: unknown): PulseAgentFile {
   if (value === "soul" || value === "memory") return value;
   throw new Error("Unsupported Pulse file");
 }
 
-export async function handleMobileMonoProfile(
-  monoId: string,
+export async function handleMobilePulseAgentProfile(
+  pulseAgentId: string,
   liveSessions: readonly Session[],
 ) {
-  const mono = findMono(monoId);
-  if (!mono) throw new Error("Pulse is no longer available");
+  const pulseAgent = findPulseAgent(pulseAgentId);
+  if (!pulseAgent) throw new Error("Pulse is no longer available");
   const now = Date.now();
   const session =
-    liveSessions.find((s) => s.id === mono.sessionId) ??
-    (mono.sessionId ? await getSession(mono.sessionId).catch(() => undefined) : undefined);
-  const current = session ? monoState(session) : { status: "idle" as const };
+    liveSessions.find((s) => s.id === pulseAgent.sessionId) ??
+    (pulseAgent.sessionId ? await getSession(pulseAgent.sessionId).catch(() => undefined) : undefined);
+  const current = session ? pulseAgentState(session) : { status: "idle" as const };
   const statusText =
     current.activity && current.status !== "idle"
       ? current.activity
-      : MONO_STATUS_LABEL[current.status];
+      : PULSE_AGENT_STATUS_LABEL[current.status];
 
-  const habits = await loadHabits(monoId).catch(() => []);
+  const habits = await loadHabits(pulseAgentId).catch(() => []);
   const todayStats = habitsToday(habits, now);
   const habitsRanToday = todayStats.filter((h) => h.state === "done").length;
   const habitsTotalToday = todayStats.length;
@@ -139,30 +139,30 @@ export async function handleMobileMonoProfile(
       runs: habit.runs ?? [],
     })),
     documents,
-    colors: [...MONO_COLORS],
+    colors: [...PULSE_AGENT_COLORS],
     mascots: PROJECT_MASCOTS.map((m) => m.name),
   };
 }
 
-export function handleMobileMonoCreate() {
-  const mono = createMono();
-  return { monoId: mono.id };
+export function handleMobilePulseAgentCreate() {
+  const pulseAgent = createPulseAgent();
+  return { pulseAgentId: pulseAgent.id };
 }
 
-export function handleMobileMonoUpdate(params: Record<string, unknown>) {
-  const monoId = String(params.monoId ?? "");
-  const mono = findMono(monoId);
-  if (!mono) throw new Error("Pulse is no longer available");
+export function handleMobilePulseAgentUpdate(params: Record<string, unknown>) {
+  const pulseAgentId = String(params.pulseAgentId ?? "");
+  const pulseAgent = findPulseAgent(pulseAgentId);
+  if (!pulseAgent) throw new Error("Pulse is no longer available");
   if (typeof params.addProject === "string" && params.addProject) {
     const path = knownProjectPath(params.addProject);
     if (!path) throw new Error("Project is no longer available");
-    addMonoProject(monoId, path);
+    addPulseAgentProject(pulseAgentId, path);
   }
   if (typeof params.removeProject === "string" && params.removeProject) {
     const targetId = params.removeProject;
-    for (const project of mono.projects) {
+    for (const project of pulseAgent.projects) {
       if (mobileProjectId(project) === targetId) {
-        removeMonoProject(monoId, project);
+        removePulseAgentProject(pulseAgentId, project);
       }
     }
   }
@@ -170,39 +170,39 @@ export function handleMobileMonoUpdate(params: Record<string, unknown>) {
   const hasMascot = typeof params.mascot === "string";
   const hasColor = typeof params.color === "string";
   if (hasName || hasMascot || hasColor) {
-    updateMono(monoId, (current) => ({
+    updatePulseAgent(pulseAgentId, (current) => ({
       ...current,
       ...(hasName ? { name: (params.name as string).trim().slice(0, 80) } : {}),
       ...(hasMascot ? { mascot: params.mascot as string } : {}),
       ...(hasColor ? { color: params.color as string } : {}),
     }));
   }
-  const updated = findMono(monoId);
-  return { monoId, ...(updated ? monoLook(updated) : {}) };
+  const updated = findPulseAgent(pulseAgentId);
+  return { pulseAgentId, ...(updated ? pulseAgentLook(updated) : {}) };
 }
 
-export async function handleMobileMonoFile(params: Record<string, unknown>) {
-  const monoId = String(params.monoId ?? "");
-  if (!findMono(monoId)) throw new Error("Pulse is no longer available");
-  const file = parseMonoFile(params.file);
-  const files = await loadMonoFiles(monoId);
+export async function handleMobilePulseAgentFile(params: Record<string, unknown>) {
+  const pulseAgentId = String(params.pulseAgentId ?? "");
+  if (!findPulseAgent(pulseAgentId)) throw new Error("Pulse is no longer available");
+  const file = parsePulseAgentFile(params.file);
+  const files = await loadPulseAgentFiles(pulseAgentId);
   return file === "soul"
     ? { text: files.soul, hash: files.soulHash }
     : { text: files.memory, hash: files.memoryHash };
 }
 
-export async function handleMobileMonoSaveFile(params: Record<string, unknown>) {
-  const monoId = String(params.monoId ?? "");
-  if (!findMono(monoId)) throw new Error("Pulse is no longer available");
-  const file = parseMonoFile(params.file);
+export async function handleMobilePulseAgentSaveFile(params: Record<string, unknown>) {
+  const pulseAgentId = String(params.pulseAgentId ?? "");
+  if (!findPulseAgent(pulseAgentId)) throw new Error("Pulse is no longer available");
+  const file = parsePulseAgentFile(params.file);
   const text = typeof params.text === "string" ? params.text : "";
   const expectedHash =
     typeof params.expectedHash === "string" ? params.expectedHash : undefined;
-  const hash = await saveMonoFile(monoId, file, text, expectedHash);
+  const hash = await savePulseAgentFile(pulseAgentId, file, text, expectedHash);
   return { hash };
 }
 
-export async function handleMobileMonoDocument(params: Record<string, unknown>) {
+export async function handleMobilePulseAgentDocument(params: Record<string, unknown>) {
   const id = String(params.documentId ?? "");
   if (!id) throw new Error("Document is no longer available");
   const doc = await getArtifact(id);

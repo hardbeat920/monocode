@@ -36,9 +36,9 @@ vi.mock("../../orchestration/model/orchestration", async (original) => ({
     hydrate: async () => {},
   },
 }));
-vi.mock("../../monos/model/mono", async (original) => ({
-  ...(await original<typeof import("../../monos/model/mono")>()),
-  monoForSession: () => ({
+vi.mock("../../pulses/model/mono", async (original) => ({
+  ...(await original<typeof import("../../pulses/model/mono")>()),
+  pulseAgentForSession: () => ({
     id: "mono",
     sessionId: "chat",
     name: "Captain",
@@ -261,7 +261,7 @@ it("keeps a completion notification queued beside the Mono's composer", () => {
         id: "notification",
         text: "Hidden completion review prompt",
         attachments: [],
-        monoSessionCompletion: {
+        pulseAgentSessionCompletion: {
           sessionId: "worker",
           title: "API fix",
           status: "completed",
@@ -283,7 +283,7 @@ it("keeps ready completion notifications out of the composer while they deliver"
     id: "notification",
     text: "Hidden completion review prompt",
     attachments: [],
-    monoSessionCompletion: {
+    pulseAgentSessionCompletion: {
       sessionId: "worker",
       title: "API fix",
       status: "completed" as const,
@@ -320,7 +320,7 @@ it("keeps failed completion notifications visible and lets the user retry them",
         text: "Hidden completion review prompt",
         attachments: [],
         error: "Connection lost",
-        monoSessionCompletion: {
+        pulseAgentSessionCompletion: {
           sessionId: "worker",
           title: "API fix",
           status: "completed",

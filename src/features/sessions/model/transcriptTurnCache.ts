@@ -1,10 +1,10 @@
 import type { Block } from "./session";
 import {
-  groupMonoChatTurns,
-  groupMonoTurnItems,
+  groupPulseAgentChatTurns,
+  groupPulseAgentTurnItems,
   groupTurnItems,
   groupTurns,
-  monoTurnRuns,
+  pulseAgentTurnRuns,
   type TurnItem,
 } from "./transcriptActivity";
 
@@ -42,7 +42,7 @@ export class TranscriptTurnCache {
       ]),
     );
     const grouped = inlineWork
-      ? groupMonoChatTurns(source, managed)
+      ? groupPulseAgentChatTurns(source, managed)
       : groupTurns(source, managed);
     const next = prefix.concat(
       grouped.map((turn) => {
@@ -97,8 +97,8 @@ export class TranscriptTurnCache {
     // Each run in a merged Mono turn folds on its own: an earlier answer is
     // not narration for the work that the next run went on to do.
     const items = inlineWork
-      ? monoTurnRuns(turn).flatMap((run, index, runs) =>
-          groupMonoTurnItems(visible(run), {
+      ? pulseAgentTurnRuns(turn).flatMap((run, index, runs) =>
+          groupPulseAgentTurnItems(visible(run), {
             live: !settled && index === runs.length - 1,
             undeliveredMessageIds,
           }),

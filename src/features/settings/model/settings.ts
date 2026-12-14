@@ -27,7 +27,7 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
-  | "monos"
+  | "pulseAgents"
   | "inbox"
   | "worktrees"
   | "archive";
@@ -121,7 +121,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "skill instructions prompt",
   },
   {
-    id: "monos",
+    id: "pulseAgents",
     group: "agents",
     label: "Pulses",
     description:
@@ -196,19 +196,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "monos-enabled",
-    section: "monos",
+    section: "pulseAgents",
     label: "Show pulses",
     keywords: "pulse mono agent rail hide",
   },
   {
     id: "rail-monos-pinned",
-    section: "monos",
+    section: "pulseAgents",
     label: "Pin pulses to the icon rail",
     keywords: "pulse mono rail compact collapsed icons top divider project picker",
   },
   {
     id: "mono-list",
-    section: "monos",
+    section: "pulseAgents",
     label: "Your pulses",
     keywords:
       "pulse mono reset soul name projects sessions sidebar visibility hidden show",
@@ -1007,53 +1007,53 @@ export function subscribeNotesEnabled(onStoreChange: () => void) {
     window.removeEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const MONOS_ENABLED_KEY = "pulsecode.monosEnabled";
+const PULSE_AGENTS_ENABLED_KEY = "pulsecode.monosEnabled";
 
-export const MONOS_ENABLED_DEFAULT = true;
+export const PULSE_AGENTS_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when monos are shown or hidden. */
-export const MONOS_ENABLED_CHANGE_EVENT = "monocode:monos-enabled-change";
+export const PULSE_AGENTS_ENABLED_CHANGE_EVENT = "monocode:monos-enabled-change";
 
 /** Whether monos show in the title bar at all, across every project. */
-export function loadMonosEnabled(): boolean {
-  return readFlag(MONOS_ENABLED_KEY) ?? MONOS_ENABLED_DEFAULT;
+export function loadPulseAgentsEnabled(): boolean {
+  return readFlag(PULSE_AGENTS_ENABLED_KEY) ?? PULSE_AGENTS_ENABLED_DEFAULT;
 }
 
-export function saveMonosEnabled(value: boolean) {
-  writeFlag(MONOS_ENABLED_KEY, value);
+export function savePulseAgentsEnabled(value: boolean) {
+  writeFlag(PULSE_AGENTS_ENABLED_KEY, value);
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent<boolean>(MONOS_ENABLED_CHANGE_EVENT, { detail: value }),
+    new CustomEvent<boolean>(PULSE_AGENTS_ENABLED_CHANGE_EVENT, { detail: value }),
   );
 }
 
-export function subscribeMonosEnabled(onStoreChange: () => void) {
+export function subscribePulseAgentsEnabled(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(MONOS_ENABLED_CHANGE_EVENT, onStoreChange);
+  window.addEventListener(PULSE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
   return () =>
-    window.removeEventListener(MONOS_ENABLED_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(PULSE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const MONO_MENU_BAR_KEY = "pulsecode.monoMenuBarIcon";
+const PULSE_AGENT_MENU_BAR_KEY = "pulsecode.monoMenuBarIcon";
 
 /** Fired on `window` when the menu bar icon is shown or hidden. */
-export const MONO_MENU_BAR_CHANGE_EVENT = "monocode:mono-menu-bar-change";
+export const PULSE_AGENT_MENU_BAR_CHANGE_EVENT = "monocode:mono-menu-bar-change";
 
-export function loadMonoMenuBarIcon(): boolean {
-  return readFlag(MONO_MENU_BAR_KEY) ?? true;
+export function loadPulseAgentMenuBarIcon(): boolean {
+  return readFlag(PULSE_AGENT_MENU_BAR_KEY) ?? true;
 }
 
-export function saveMonoMenuBarIcon(value: boolean) {
-  writeFlag(MONO_MENU_BAR_KEY, value);
+export function savePulseAgentMenuBarIcon(value: boolean) {
+  writeFlag(PULSE_AGENT_MENU_BAR_KEY, value);
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(MONO_MENU_BAR_CHANGE_EVENT));
+  window.dispatchEvent(new CustomEvent(PULSE_AGENT_MENU_BAR_CHANGE_EVENT));
 }
 
-export function subscribeMonoMenuBarIcon(onStoreChange: () => void) {
+export function subscribePulseAgentMenuBarIcon(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(MONO_MENU_BAR_CHANGE_EVENT, onStoreChange);
+  window.addEventListener(PULSE_AGENT_MENU_BAR_CHANGE_EVENT, onStoreChange);
   return () =>
-    window.removeEventListener(MONO_MENU_BAR_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(PULSE_AGENT_MENU_BAR_CHANGE_EVENT, onStoreChange);
 }
 
 const QUICK_COMPOSER_ENABLED_KEY = "pulsecode.quickComposerEnabled";

@@ -34,14 +34,14 @@ export function readHarnessTextFile(path: string): Promise<string> {
   });
 }
 
-export function prepareMonoCodexStore(
+export function preparePulseAgentCodexStore(
   providerAccountId?: string,
   threadId?: string,
 ): Promise<{ home: string; hasThread: boolean }> {
   return invoke("codex_mono_store_prepare", { providerAccountId, threadId });
 }
 
-export function copyMonoCodexThreads(
+export function copyPulseAgentCodexThreads(
   providerAccountId: string | undefined,
   threadId: string,
   paths: string[],
@@ -71,7 +71,7 @@ export function transferProviderSession(
   });
 }
 
-export function restoreMonoCodexAgentState(
+export function restorePulseAgentCodexAgentState(
   providerAccountId: string | undefined,
   threadId: string,
 ): Promise<void> {

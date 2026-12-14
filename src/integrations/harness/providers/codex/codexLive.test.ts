@@ -16,10 +16,10 @@ const deleteGeneratedImages = vi.hoisted(() => vi.fn(async () => undefined));
 const spawnChild = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => undefined),
 );
-const restoreMonoCodexAgentState = vi.hoisted(() =>
+const restorePulseAgentCodexAgentState = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => undefined),
 );
-const prepareCodexMonoContext = vi.hoisted(() =>
+const prepareCodexPulseAgentContext = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => ({
     config: {
       sqlite_home: "/private/mono",
@@ -28,12 +28,12 @@ const prepareCodexMonoContext = vi.hoisted(() =>
     hasThread: true,
   })),
 );
-vi.mock("./codexStore", () => ({ prepareCodexMonoContext }));
+vi.mock("./codexStore", () => ({ prepareCodexPulseAgentContext }));
 
 vi.mock("../../core/child", () => ({
   resolveCodexBinary: async () => ({ path: "/fake/codex" }),
   spawnChild,
-  restoreMonoCodexAgentState,
+  restorePulseAgentCodexAgentState,
   killChild: async () => undefined,
   unwatchChild: () => undefined,
   watchChild: (_id: string, line: (l: string) => void) => {
@@ -183,8 +183,8 @@ describe("codex live turn sequence", () => {
     saveGeneratedImage.mockClear();
     deleteGeneratedImages.mockClear();
     spawnChild.mockClear();
-    restoreMonoCodexAgentState.mockClear();
-    prepareCodexMonoContext.mockClear();
+    restorePulseAgentCodexAgentState.mockClear();
+    prepareCodexPulseAgentContext.mockClear();
   });
 
   afterEach(async () => {
@@ -316,9 +316,9 @@ describe("codex live turn sequence", () => {
     ).not.toHaveProperty("ephemeral");
     expect(hasLiveCodexSession("codex-live", false)).toBe(true);
     expect(hasLiveCodexSession("codex-live", true)).toBe(false);
-    expect(prepareCodexMonoContext).not.toHaveBeenCalled();
+    expect(prepareCodexPulseAgentContext).not.toHaveBeenCalled();
     expect(spawnChild.mock.calls[0][6]).toBeUndefined();
-    expect(restoreMonoCodexAgentState).not.toHaveBeenCalled();
+    expect(restorePulseAgentCodexAgentState).not.toHaveBeenCalled();
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await turn;
   });
@@ -349,10 +349,10 @@ describe("codex live turn sequence", () => {
       config: { sqlite_home: "/private/mono" },
     });
     expect(parse().some((m) => m.method === "thread/start")).toBe(false);
-    expect(prepareCodexMonoContext).toHaveBeenLastCalledWith(
+    expect(prepareCodexPulseAgentContext).toHaveBeenLastCalledWith(
       expect.objectContaining({ threadId: "thr_1" }),
     );
-    expect(restoreMonoCodexAgentState).toHaveBeenCalledWith(undefined, "thr_1");
+    expect(restorePulseAgentCodexAgentState).toHaveBeenCalledWith(undefined, "thr_1");
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await next.turn;
   });
@@ -371,8 +371,8 @@ describe("codex live turn sequence", () => {
       config: { sqlite_home: "/private/mono" },
     });
     expect(parse().some((m) => m.method === "thread/start")).toBe(false);
-    expect(restoreMonoCodexAgentState).toHaveBeenCalledWith("work", "thr_1");
-    expect(prepareCodexMonoContext).toHaveBeenCalledWith(
+    expect(restorePulseAgentCodexAgentState).toHaveBeenCalledWith("work", "thr_1");
+    expect(prepareCodexPulseAgentContext).toHaveBeenCalledWith(
       expect.objectContaining({ providerAccountId: "work", threadId: "thr_1" }),
     );
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });

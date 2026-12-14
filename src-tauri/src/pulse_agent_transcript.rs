@@ -249,7 +249,7 @@ fn page(
 }
 
 #[tauri::command(async)]
-pub fn mono_session_get(
+pub fn pulse_agent_session_get(
     store: State<'_, SessionStore>,
     session_id: String,
 ) -> Result<Option<PulseAgentRecord>, String> {
@@ -278,7 +278,7 @@ pub fn mono_session_get(
 }
 
 #[tauri::command(async)]
-pub fn mono_session_page(
+pub fn pulse_agent_session_page(
     store: State<'_, SessionStore>,
     session_id: String,
     before: Option<i64>,
@@ -304,7 +304,7 @@ pub fn mono_session_page(
 }
 
 #[tauri::command(async)]
-pub fn mono_session_find(
+pub fn pulse_agent_session_find(
     store: State<'_, SessionStore>,
     session_id: String,
     query: String,
@@ -403,7 +403,7 @@ fn upsert_with_mode(
 }
 
 #[tauri::command(async)]
-pub fn mono_session_upsert(
+pub fn pulse_agent_session_upsert(
     store: State<'_, SessionStore>,
     session: SessionUpsert,
     after_block_id: Option<String>,

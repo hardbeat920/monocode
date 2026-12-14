@@ -9,22 +9,22 @@ import {
   Wrench,
 } from "../../../shared/ui/icons";
 import { Shimmer } from "../../../shared/ui/Shimmer";
-import type { MonoWorkStatus } from "../model/monoWorkStatus";
+import type { PulseAgentWorkStatus } from "../model/monoWorkStatus";
 
 const TICK_MS = 340;
 const HOLD_MS = 850;
 
 /** One fixed-height line: the new status pushes the previous one upward. */
-export function MonoWorkTicker({
+export function PulseAgentWorkTicker({
   status,
   showIcon = true,
 }: {
-  status: MonoWorkStatus;
+  status: PulseAgentWorkStatus;
   showIcon?: boolean;
 }) {
   const [frame, setFrame] = useState(() => ({
     current: status,
-    previous: null as MonoWorkStatus | null,
+    previous: null as PulseAgentWorkStatus | null,
     sequence: 0,
   }));
   const lastTick = useRef(performance.now());
@@ -100,7 +100,7 @@ function StatusRow({
   status,
   showIcon,
 }: {
-  status: MonoWorkStatus;
+  status: PulseAgentWorkStatus;
   showIcon: boolean;
 }) {
   const Icon = {

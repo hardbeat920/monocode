@@ -28,11 +28,11 @@ import {
 } from "../../sessions/model/session";
 import { saveMaskEmails, saveShowRemainingUsage } from "../model/displayPrefs";
 import {
-  createMono,
-  findMono,
-  monoLook,
-  updateMono,
-} from "../../monos/model/mono";
+  createPulseAgent,
+  findPulseAgent,
+  pulseAgentLook,
+  updatePulseAgent,
+} from "../../pulses/model/mono";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => undefined),
@@ -127,28 +127,28 @@ afterEach(async () => {
 
 describe("settings pages", () => {
   it("saves each Mono's session visibility and restores it when settings reopen", async () => {
-    const mono = createMono();
-    const other = createMono();
+    const pulseAgent = createPulseAgent();
+    const other = createPulseAgent();
     const toggle = (id: string) =>
       container.querySelector<HTMLButtonElement>(
-        `[role="switch"][aria-label="Show sessions started by ${monoLook(findMono(id)!).name} in sidebar"]`,
+        `[role="switch"][aria-label="Show sessions started by ${pulseAgentLook(findPulseAgent(id)!).name} in sidebar"]`,
       )!;
-    await render("monos");
+    await render("pulseAgents");
     // Off until turned on: a Mono's sessions stay in its overview.
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("false");
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("false");
     expect(toggle(other.id).getAttribute("aria-checked")).toBe("false");
-    await act(async () => toggle(mono.id).click());
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("true");
-    expect(findMono(mono.id)?.showStartedSessionsInSidebar).toBe(true);
+    await act(async () => toggle(pulseAgent.id).click());
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("true");
+    expect(findPulseAgent(pulseAgent.id)?.showStartedSessionsInSidebar).toBe(true);
     expect(toggle(other.id).getAttribute("aria-checked")).toBe("false");
     await render("general");
-    await render("monos");
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("true");
-    await act(async () => updateMono(mono.id, (entry) => ({
+    await render("pulseAgents");
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("true");
+    await act(async () => updatePulseAgent(pulseAgent.id, (entry) => ({
       ...entry,
       showStartedSessionsInSidebar: false,
     })));
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("false");
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("false");
   });
 
   it("blurs account emails by default and hides them when settings reopen", async () => {

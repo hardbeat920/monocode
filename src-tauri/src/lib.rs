@@ -601,10 +601,10 @@ pub fn run() {
             session_store::cancel_session_search,
             session_store::session_get,
             session_store::session_tool_detail,
-            pulse_agent_transcript::mono_session_get,
-            pulse_agent_transcript::mono_session_page,
-            pulse_agent_transcript::mono_session_upsert,
-            pulse_agent_transcript::mono_session_find,
+            pulse_agent_transcript::pulse_agent_session_get,
+            pulse_agent_transcript::pulse_agent_session_page,
+            pulse_agent_transcript::pulse_agent_session_upsert,
+            pulse_agent_transcript::pulse_agent_session_find,
             session_store::session_delete,
             session_store::session_set_archived,
             session_store::session_set_pinned,
@@ -631,9 +631,9 @@ pub fn run() {
             notes::notes_delete,
             notes::notes_save_image,
             notes::notes_image_path,
-            pulse_agent::mono_load,
-            pulse_agent::mono_read,
-            pulse_agent::mono_save,
+            pulse_agent::pulse_agent_load,
+            pulse_agent::pulse_agent_read,
+            pulse_agent::pulse_agent_save,
             checkpoint::session_checkpoint_ensure,
             checkpoint::session_checkpoint_begin_turn,
             checkpoint::session_checkpoint_finish_turn,
@@ -688,27 +688,27 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             quick_composer::git_popup::quick_composer_dismiss,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_sync,
+            pulse_agent_chat::pulse_agent_chat_sync,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_publish,
+            pulse_agent_chat::pulse_agent_chat_publish,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_state,
+            pulse_agent_chat::pulse_agent_chat_state,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_ready,
+            pulse_agent_chat::pulse_agent_chat_ready,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_action,
+            pulse_agent_chat::pulse_agent_chat_action,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_take,
+            pulse_agent_chat::pulse_agent_chat_take,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_accept,
+            pulse_agent_chat::pulse_agent_chat_accept,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_reply,
+            pulse_agent_chat::pulse_agent_chat_reply,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_keep_alive,
+            pulse_agent_chat::pulse_agent_chat_keep_alive,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_chat_switch,
+            pulse_agent_chat::pulse_agent_chat_switch,
             #[cfg(target_os = "macos")]
-            pulse_agent_chat::mono_menu_bar_set_visible,
+            pulse_agent_chat::pulse_agent_menu_bar_set_visible,
             window_transfer::stage_window_transfer,
             window_transfer::take_window_transfer,
             chat_background::save_chat_background,

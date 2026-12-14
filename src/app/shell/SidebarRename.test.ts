@@ -13,9 +13,9 @@ import {
 import { useProjectDiffStats } from "../../features/source-control/hooks/useProjectDiffStats";
 import { copyText } from "../../platform/tauri/clipboard";
 import {
-  createMono,
-  saveMonoSessionId,
-} from "../../features/monos/model/mono";
+  createPulseAgent,
+  savePulseAgentSessionId,
+} from "../../features/pulses/model/mono";
 import { daemonPulsesStore } from "../../features/orchestration/model/daemonPulses";
 
 // Keep native services out of these menu/input interaction tests.
@@ -378,7 +378,7 @@ describe("inset session previews", () => {
 });
 
 it("leaves the resident agent and its description out of the session list", () => {
-  saveMonoSessionId(createMono(["/workspace/project"]).id, "resident");
+  savePulseAgentSessionId(createPulseAgent(["/workspace/project"]).id, "resident");
   props.sessions = [
     ...props.sessions,
     {
@@ -498,16 +498,16 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
     ["Automations", "automationsActive", "onOpenAutomations"],
     ["Search", "searchActive", "onSearch"],
   ] as const)("selects only %s while it covers a Mono", async (label, active, open) => {
-    const mono = createMono();
+    const pulseAgent = createPulseAgent();
     props = {
       ...props,
       projectRailOpen: !compact,
       compactProjectRail: compact,
       onSelectProject: vi.fn(),
       onOpenProject: vi.fn(),
-      monoViewActive: true,
-      monos: {
-        activeId: mono.id,
+      pulseAgentViewActive: true,
+      pulseAgents: {
+        activeId: pulseAgent.id,
         states: new Map(),
         onOpen: vi.fn(),
         onCreate: vi.fn(),
@@ -519,25 +519,25 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
       },
     };
     await act(async () => render());
-    const monoSelected = () => compact
+    const pulseAgentSelected = () => compact
       ? container.querySelector('[aria-label^="Switch project"]')!
           .getAttribute("aria-label")!.includes("current pulse")
       : !!container.querySelector('[data-mono-rail] [aria-current="true"]');
-    expect(monoSelected()).toBe(true);
+    expect(pulseAgentSelected()).toBe(true);
 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!.click(),
     );
     expect(container.querySelector(`button[aria-label^="${label}"]`)!.classList)
       .toContain("bg-selection");
-    expect(monoSelected()).toBe(false);
+    expect(pulseAgentSelected()).toBe(false);
     expect(container.querySelector('[data-mono-rail] [data-selected="true"]')).toBeNull();
-    expect(props.monos?.activeId).toBe(mono.id);
+    expect(props.pulseAgents?.activeId).toBe(pulseAgent.id);
 
     // Back reveals the same conversation and restores its rail selection.
     props = { ...props, [active]: false };
     await act(async () => render());
-    expect(monoSelected()).toBe(true);
+    expect(pulseAgentSelected()).toBe(true);
   });
 });
 
@@ -890,12 +890,12 @@ describe("sidebar session IDs", () => {
     await act(async () => copyHarnessId.click());
     expect(copyText).toHaveBeenNthCalledWith(1, "harness-session-2");
 
-    const monocodeMenu = openCopyIdMenu("session-2");
-    const copyMonoCodeId = Array.from(
-      monocodeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    const pulsecodeMenu = openCopyIdMenu("session-2");
+    const copyPulseCodeId = Array.from(
+      pulsecodeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((item) => item.textContent === "PulseCode session ID")!;
-    expect(copyMonoCodeId.disabled).toBe(false);
-    await act(async () => copyMonoCodeId.click());
+    expect(copyPulseCodeId.disabled).toBe(false);
+    await act(async () => copyPulseCodeId.click());
     expect(copyText).toHaveBeenNthCalledWith(2, "session-2");
   });
 
@@ -905,12 +905,12 @@ describe("sidebar session IDs", () => {
     const copyHarnessId = Array.from(
       copyMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((item) => item.textContent === "Harness session ID")!;
-    const copyMonoCodeId = Array.from(
+    const copyPulseCodeId = Array.from(
       copyMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((item) => item.textContent === "PulseCode session ID")!;
     expect(copyHarnessId.disabled).toBe(true);
-    expect(copyMonoCodeId.disabled).toBe(false);
-    await act(async () => copyMonoCodeId.click());
+    expect(copyPulseCodeId.disabled).toBe(false);
+    await act(async () => copyPulseCodeId.click());
     expect(copyText).toHaveBeenCalledExactlyOnceWith("session-1");
   });
 });

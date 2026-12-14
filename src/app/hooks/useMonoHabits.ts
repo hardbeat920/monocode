@@ -3,15 +3,15 @@ import type { ControlOutcome } from "../../features/orchestration/model/orchestr
 import {
   newSession,
   type Block,
-  type MonoSpawnedSession,
+  type PulseAgentSpawnedSession,
   type Session,
 } from "../../features/sessions/model/session";
 import {
-  findMono,
-  listMonos,
-  monoLook,
-} from "../../features/monos/model/mono";
-import { loadMonoFiles } from "../../features/monos/model/monoFiles";
+  findPulseAgent,
+  listPulseAgents,
+  pulseAgentLook,
+} from "../../features/pulses/model/mono";
+import { loadPulseAgentFiles } from "../../features/pulses/model/monoFiles";
 import {
   artifactCards,
   type ArtifactCard,
@@ -33,7 +33,7 @@ import {
   subscribeCheckHabitsNow,
   updateHabits,
   type Habit,
-} from "../../features/monos/model/monoHabits";
+} from "../../features/pulses/model/monoHabits";
 
 const TICK_MS = 60_000;
 
@@ -45,7 +45,7 @@ const TICK_MS = 60_000;
 const OWNER = "__monoHabitsScheduler";
 type OwnedWindow = Window & { [OWNER]?: symbol };
 
-export type MonoHabitHost = {
+export type PulseAgentHabitHost = {
   sessions(): Session[];
   /** Loads a session into the app if it is not open. */
   open(sessionId: string): Promise<Session | undefined>;
@@ -57,16 +57,16 @@ export type MonoHabitHost = {
   remove(sessionId: string): Promise<void>;
   /** Adds a message to the Mono's chat and lets the user know. */
   post(
-    monoSessionId: string,
+    pulseAgentSessionId: string,
     habit: Habit,
     text: string,
     title: string,
     artifacts?: ArtifactCard[],
-    launches?: MonoSpawnedSession[],
+    launches?: PulseAgentSpawnedSession[],
   ): void;
   /** Puts an approval the run is waiting on to the user, in the Mono's chat. */
   askApproval(
-    monoSessionId: string,
+    pulseAgentSessionId: string,
     habit: Habit,
     runId: string,
     block: Block,
@@ -95,8 +95,8 @@ function finalReply(session: Session | undefined): string {
  * waiting on the user has its own, much longer limit.
  */
 async function watchRun(
-  host: MonoHabitHost,
-  monoId: string,
+  host: PulseAgentHabitHost,
+  pulseAgentId: string,
   habit: Habit,
   runId: string,
   start: () => Promise<ControlOutcome>,
@@ -124,7 +124,7 @@ async function watchRun(
       [];
     for (const block of pending)
       if (!isRelayed(runId, block.approval!.requestId))
-        host.askApproval(monoId, habit, runId, block);
+        host.askApproval(pulseAgentId, habit, runId, block);
     if (pending.length) waiting += POLL_MS;
     else working += POLL_MS;
     if (working >= HABIT_RUN_TIMEOUT_MS || waiting >= HABIT_APPROVAL_WAIT_MS)
@@ -146,7 +146,7 @@ async function watchRun(
  * something to say. One run at a time across all Monos keeps a wake from
  * sleep from starting several agents at once.
  */
-export function useMonoHabits(host: MonoHabitHost, enabled = true) {
+export function usePulseAgentHabits(host: PulseAgentHabitHost, enabled = true) {
   const hostRef = useRef(host);
   hostRef.current = host;
 
@@ -160,43 +160,43 @@ export function useMonoHabits(host: MonoHabitHost, enabled = true) {
     let checkAgain = false;
 
     const runHabit = async (
-      monoId: string,
-      monoSessionId: string,
+      pulseAgentId: string,
+      pulseAgentSessionId: string,
       habitId: string,
     ) => {
       const host = hostRef.current;
-      const mono = await host.open(monoSessionId);
-      if (!mono || stopped || !findMono(monoId)) return;
-      const files = await loadMonoFiles(monoId);
-      if (stopped || !findMono(monoId)) return;
+      const pulseAgent = await host.open(pulseAgentSessionId);
+      if (!pulseAgent || stopped || !findPulseAgent(pulseAgentId)) return;
+      const files = await loadPulseAgentFiles(pulseAgentId);
+      if (stopped || !findPulseAgent(pulseAgentId)) return;
       const now = Date.now();
       // Claim after preparation, from the latest definition. A queued habit
       // may have been removed, paused, rescheduled or claimed in another window.
-      const habit = await claimHabit(monoId, habitId, now);
-      const record = findMono(monoId);
+      const habit = await claimHabit(pulseAgentId, habitId, now);
+      const record = findPulseAgent(pulseAgentId);
       if (!habit || stopped || !record) return;
-      const look = monoLook(record);
+      const look = pulseAgentLook(record);
       const run: Session = {
         // Nobody is watching a habit's run, so it cannot stop to ask before
         // each step. Anything the harness still asks goes to the user below.
         ...newSession(
-          mono.harness,
-          mono.cwd,
-          mono.model,
+          pulseAgent.harness,
+          pulseAgent.cwd,
+          pulseAgent.model,
           "full-access",
-          mono.modelSettings,
+          pulseAgent.modelSettings,
         ),
         title: `${look.name} · ${habit.name}`,
         ephemeral: true,
       };
-      markHabitRun(run.id, monoId);
+      markHabitRun(run.id, pulseAgentId);
       setHabitRunning(habit.id, now);
       host.add(run);
       let outcome: ControlOutcome;
       try {
         // /operator gives the run the same app access the Mono has.
         const prompt = `/operator ${habitRunPrompt(look, files, habit, now)}`;
-        outcome = await watchRun(host, mono.id, habit, run.id, () =>
+        outcome = await watchRun(host, pulseAgent.id, habit, run.id, () =>
           host.run(run.id, prompt),
         );
       } catch (error) {
@@ -224,7 +224,7 @@ export function useMonoHabits(host: MonoHabitHost, enabled = true) {
       // run that started one posts even when it has nothing else to say.
       if (report || launches.length)
         host.post(
-          monoSessionId,
+          pulseAgentSessionId,
           habit,
           report ??
             (launches.length === 1
@@ -234,7 +234,7 @@ export function useMonoHabits(host: MonoHabitHost, enabled = true) {
           artifacts,
           launches,
         );
-      await updateHabits(monoId, (habits) => ({
+      await updateHabits(pulseAgentId, (habits) => ({
         habits: habits.map((entry) =>
           entry.id === habit.id
             ? afterRun(entry, Date.now(), {
@@ -266,7 +266,7 @@ export function useMonoHabits(host: MonoHabitHost, enabled = true) {
       running = true;
       checkAgain = false;
       try {
-        for (const { id, sessionId } of listMonos()) {
+        for (const { id, sessionId } of listPulseAgents()) {
           if (stopped) return;
           // Habits are set up in its chat, so one never opened has none.
           if (!sessionId) continue;
