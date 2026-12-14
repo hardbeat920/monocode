@@ -82,7 +82,10 @@ fn streamed_indexed_pulse_agent_load_preserves_projection_and_revision_guards() 
         let original = store.persisted_session_id(id).unwrap();
         store
             .conn
-            .execute("INSERT INTO mono_transcripts VALUES(?1)", [&original])
+            .execute(
+                "INSERT INTO pulse_agent_transcripts VALUES(?1)",
+                [&original],
+            )
             .unwrap();
         store.shared_store_blocks(id, &blocks).unwrap();
         let mut loaded = store.load(id).unwrap();
@@ -132,7 +135,10 @@ fn indexed_pulse_agent(store: &mut Store, turns: usize) -> (i64, String, Vec<Val
     let original = store.persisted_session_id(id).unwrap();
     store
         .conn
-        .execute("INSERT INTO mono_transcripts VALUES(?1)", [&original])
+        .execute(
+            "INSERT INTO pulse_agent_transcripts VALUES(?1)",
+            [&original],
+        )
         .unwrap();
     store.shared_store_blocks(id, &blocks).unwrap();
     // As a newly opened store would: no window or revision chosen yet.
@@ -1131,7 +1137,10 @@ fn indexed_pulse_agent_turn_receipts_restore_and_save_in_the_original_block_tabl
         .unwrap();
     store
         .conn
-        .execute("INSERT INTO mono_transcripts VALUES(?1)", [&original])
+        .execute(
+            "INSERT INTO pulse_agent_transcripts VALUES(?1)",
+            [&original],
+        )
         .unwrap();
     let source = vec![
         json!({"id":"mono-prompt","role":"user","text":"Saved Mono","startedAt":100,"durationMs":7000,
