@@ -39,7 +39,7 @@ npm run tauri dev
 ## Experimental GPUI work
 
 The PulseCode production React/Tauri app continues to use the commands above. GPUI work
-lives in `crates/monocode-core` and `crates/monocode-gpui`, with an independent
+lives in `crates/pulsecode-core` and `crates/pulsecode-gpui`, with an independent
 Cargo workspace and lockfile. Use `npm run native:dev` to develop,
 `npm run native:build` to package an optimized build, and
 `npm run native:check` for its checks. Keep PulseCode production UI behavior, dependencies,

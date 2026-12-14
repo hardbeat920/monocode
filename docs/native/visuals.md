@@ -25,9 +25,9 @@ The check executes the program and validates its native component tree and repre
 The equivalent commands work with a source file:
 
 ```sh
-monocode-gpui visual docs
-monocode-gpui visual check --input /path/to/explanation.js
-monocode-gpui visual show --input /path/to/explanation.js --title "Explanation"
+pulsecode-gpui visual docs
+pulsecode-gpui visual check --input /path/to/explanation.js
+pulsecode-gpui visual show --input /path/to/explanation.js --title "Explanation"
 ```
 
 Reading the reference and checking also work outside a running app. Showing requires the capability inherited by the agent of a live session. CLI discovery supplies the executable path; it is also available to the agent through `PULSECODE_VISUAL_EXECUTABLE`.
@@ -113,7 +113,7 @@ The [dashboard example](examples/visual-dashboard.js) exercises charts, tabs, st
 To seed them into an isolated development conversation:
 
 ```sh
-cargo run --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-gpui --profile native-dev -- --dev-data --visual-fixture
+cargo run --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-gpui --profile native-dev -- --dev-data --visual-fixture
 ```
 
 The fixture cannot be written into the production database.
