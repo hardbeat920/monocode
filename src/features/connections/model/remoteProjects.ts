@@ -15,7 +15,7 @@ export type RemoteProject = {
 };
 
 const KEY = "pulsecode.remote-projects.v2";
-export const REMOTE_PROJECTS_CHANGED = "monocode:remote-projects-changed";
+export const REMOTE_PROJECTS_CHANGED = "pulsecode:remote-projects-changed";
 
 const slashed = (path: string) => path.replace(/\\/g, "/");
 

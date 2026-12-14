@@ -753,7 +753,7 @@ export const COLLAPSED_PROJECT_RAIL_MODE_DEFAULT: CollapsedProjectRailMode =
   "compact";
 
 export const COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT =
-  "monocode:collapsed-project-rail-mode-change";
+  "pulsecode:collapsed-project-rail-mode-change";
 
 export function loadCollapsedProjectRailMode(): CollapsedProjectRailMode {
   try {
@@ -800,7 +800,7 @@ export type ModelControls = "menu" | "beside";
 export const MODEL_CONTROLS_DEFAULT: ModelControls = "menu";
 
 /** Fired on `window` when the composer model controls setting flips. */
-export const MODEL_CONTROLS_CHANGE_EVENT = "monocode:model-controls-change";
+export const MODEL_CONTROLS_CHANGE_EVENT = "pulsecode:model-controls-change";
 
 export function loadModelControls(): ModelControls {
   try {
@@ -842,7 +842,7 @@ export function subscribeModelControls(onStoreChange: () => void) {
 export const COMPOSER_RUNNER_DEFAULT = true;
 
 /** Fired on `window` when the composer mascot setting flips. */
-export const COMPOSER_RUNNER_CHANGE_EVENT = "monocode:composer-runner-change";
+export const COMPOSER_RUNNER_CHANGE_EVENT = "pulsecode:composer-runner-change";
 
 const VOICE_DICTATION_KEY = "pulsecode.voiceDictationEnabled";
 
@@ -986,7 +986,7 @@ const NOTES_ENABLED_KEY = "pulsecode.notesEnabled";
 export const NOTES_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when the Notes UI setting flips. */
-export const NOTES_ENABLED_CHANGE_EVENT = "monocode:notes-enabled-change";
+export const NOTES_ENABLED_CHANGE_EVENT = "pulsecode:notes-enabled-change";
 
 export function loadNotesEnabled(): boolean {
   return readFlag(NOTES_ENABLED_KEY) ?? NOTES_ENABLED_DEFAULT;
@@ -1007,12 +1007,12 @@ export function subscribeNotesEnabled(onStoreChange: () => void) {
     window.removeEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const PULSE_AGENTS_ENABLED_KEY = "pulsecode.monosEnabled";
+const PULSE_AGENTS_ENABLED_KEY = "pulsecode.pulseAgentsEnabled";
 
 export const PULSE_AGENTS_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when monos are shown or hidden. */
-export const PULSE_AGENTS_ENABLED_CHANGE_EVENT = "monocode:monos-enabled-change";
+export const PULSE_AGENTS_ENABLED_CHANGE_EVENT = "pulsecode:pulse-agents-enabled-change";
 
 /** Whether monos show in the title bar at all, across every project. */
 export function loadPulseAgentsEnabled(): boolean {
@@ -1034,10 +1034,10 @@ export function subscribePulseAgentsEnabled(onStoreChange: () => void) {
     window.removeEventListener(PULSE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const PULSE_AGENT_MENU_BAR_KEY = "pulsecode.monoMenuBarIcon";
+const PULSE_AGENT_MENU_BAR_KEY = "pulsecode.pulseAgentMenuBarIcon";
 
 /** Fired on `window` when the menu bar icon is shown or hidden. */
-export const PULSE_AGENT_MENU_BAR_CHANGE_EVENT = "monocode:mono-menu-bar-change";
+export const PULSE_AGENT_MENU_BAR_CHANGE_EVENT = "pulsecode:pulse-agent-menu-bar-change";
 
 export function loadPulseAgentMenuBarIcon(): boolean {
   return readFlag(PULSE_AGENT_MENU_BAR_KEY) ?? true;
@@ -1099,7 +1099,7 @@ export const LIVE_AGENTS_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when the working-agents rail card setting flips. */
 export const LIVE_AGENTS_ENABLED_CHANGE_EVENT =
-  "monocode:live-agents-enabled-change";
+  "pulsecode:live-agents-enabled-change";
 
 export function loadLiveAgentsEnabled(): boolean {
   return readFlag(LIVE_AGENTS_ENABLED_KEY) ?? LIVE_AGENTS_ENABLED_DEFAULT;
@@ -1142,7 +1142,7 @@ export const GRID_ARCADE_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when the empty-session games setting flips. */
 export const GRID_ARCADE_ENABLED_CHANGE_EVENT =
-  "monocode:grid-arcade-enabled-change";
+  "pulsecode:grid-arcade-enabled-change";
 
 export function loadGridArcadeEnabled(): boolean {
   return readFlag(GRID_ARCADE_ENABLED_KEY) ?? GRID_ARCADE_ENABLED_DEFAULT;
@@ -1172,7 +1172,7 @@ export type DiffViewer = "editor" | "unified";
 export const DIFF_VIEWER_DEFAULT: DiffViewer = "editor";
 
 /** Fired on `window` when the working-tree diff layout flips. */
-export const DIFF_VIEWER_CHANGE_EVENT = "monocode:diff-viewer-change";
+export const DIFF_VIEWER_CHANGE_EVENT = "pulsecode:diff-viewer-change";
 
 function isDiffViewer(value: unknown): value is DiffViewer {
   return value === "editor" || value === "unified";
@@ -1221,7 +1221,7 @@ export function saveFormatOnSave(value: boolean) {
 }
 
 const AUTOSAVE_KEY = "pulsecode.autosave";
-const AUTOSAVE_CHANGE_EVENT = "monocode:autosave-change";
+const AUTOSAVE_CHANGE_EVENT = "pulsecode:autosave-change";
 
 export const AUTOSAVE_DEFAULT = false;
 
@@ -1415,7 +1415,7 @@ export const KEYBINDINGS: KeybindingRow[] = [
 ];
 
 const KEYBINDING_OVERRIDES_KEY = "pulsecode.keybindingOverrides";
-const KEYBINDINGS_CHANGE_EVENT = "monocode:keybindings-change";
+const KEYBINDINGS_CHANGE_EVENT = "pulsecode:keybindings-change";
 
 export type KeybindingOverride = {
   disabled?: boolean;

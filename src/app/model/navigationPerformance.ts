@@ -22,9 +22,9 @@ export function commitTabSwitch(id: string) {
       pending = undefined;
       // The second frame is an upper bound on presentation, not a claim that
       // JavaScript can observe the compositor's exact presentation timestamp.
-      if (performance.getEntriesByName("monocode:tab-switch").length >= 100)
-        performance.clearMeasures("monocode:tab-switch");
-      performance.measure("monocode:tab-switch", {
+      if (performance.getEntriesByName("pulsecode:tab-switch").length >= 100)
+        performance.clearMeasures("pulsecode:tab-switch");
+      performance.measure("pulsecode:tab-switch", {
         start: sample.start,
         end: performance.now(),
         detail: { commitMs: commit - sample.start },

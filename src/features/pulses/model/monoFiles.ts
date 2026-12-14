@@ -48,7 +48,7 @@ export class PulseAgentFileConflict extends Error {
 export const MEMORY_MAX_LINES = 200;
 export const MEMORY_MAX_BYTES = 24 * 1024;
 
-const FILES_CHANGED = "monocode:mono-files-changed";
+const FILES_CHANGED = "pulsecode:pulse-files-changed";
 
 const NO_INSTRUCTIONS = "- (Add anything it should always keep in mind.)";
 

@@ -16,6 +16,7 @@ import {
 } from "../settings/model/appearance";
 import { QuickGitPopup } from "./ui/QuickGitPopup";
 import { QuickComposer } from "./ui/QuickComposer";
+import { migrateLegacyStorageKeys } from "../../shared/lib/storageMigration";
 import "../../styles/index.css";
 
 /**
@@ -36,6 +37,7 @@ function applyAppearance() {
     .catch(() => undefined);
 }
 
+migrateLegacyStorageKeys();
 applyAppearance();
 installNativeContextMenuGuard();
 

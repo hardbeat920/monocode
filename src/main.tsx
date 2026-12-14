@@ -26,14 +26,17 @@ import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu";
 import { reconcileAppVersionOnBoot } from "./app/model/updateNotice";
 import { readAppVersion } from "./app/model/updater";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
+import { migrateLegacyStorageKeys } from "./shared/lib/storageMigration";
 // Lets file commands reach a connected machine for `remote://` paths.
 import "./features/connections/model/remoteCommands";
 import "./styles/index.css";
 
-performance.mark("monocode:bootstrap");
+performance.mark("pulsecode:bootstrap");
 // Let local boot IPC overlap loading/evaluating the workspace UI.
 const appLoaded = import("./app/App");
 
+// Renamed preferences keep their old entries; copy them before anything reads.
+migrateLegacyStorageKeys();
 initAppearance();
 initSounds();
 installPreferencesMirrorLifecycle();
@@ -65,10 +68,10 @@ function dismissBootSplash() {
     splash.classList.add("boot-splash-out");
     window.setTimeout(() => {
       splash.remove();
-      performance.mark("monocode:ui-ready");
-      performance.measure("monocode:navigation-to-ui", {
+      performance.mark("pulsecode:ui-ready");
+      performance.measure("pulsecode:navigation-to-ui", {
         start: 0,
-        end: "monocode:ui-ready",
+        end: "pulsecode:ui-ready",
       });
     }, 180);
   };
@@ -121,7 +124,7 @@ void Promise.all([
     appVersion,
     { default: App },
   ]) => {
-    performance.mark("monocode:workspace-ready");
+    performance.mark("pulsecode:workspace-ready");
     const installedUpdate = reconcileAppVersionOnBoot(appVersion, {
       windowTransfer: Boolean(windowTransfer),
     });

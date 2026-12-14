@@ -359,7 +359,7 @@ const CORTEX = "/Users/me/cortex/agentbase";
 
 describe("project appearance keys", () => {
   beforeEach(() => {
-    mockLocalStorage({ "monocode:tab-group:key-version": "2" });
+    mockLocalStorage({ "pulsecode:tab-group:key-version": "2" });
   });
 
   it("keeps same-named projects in different folders apart", () => {
@@ -388,8 +388,8 @@ describe("migrateProjectAppearanceKeys", () => {
         { path: FINANCE, openedAt: 2 },
         { path: CORTEX, openedAt: 1 },
       ]),
-      "monocode:tab-group:labels": JSON.stringify({ agentbase: "Agentbase" }),
-      "monocode:tab-group:colors": JSON.stringify({ agentbase: "4" }),
+      "pulsecode:tab-group:labels": JSON.stringify({ agentbase: "Agentbase" }),
+      "pulsecode:tab-group:colors": JSON.stringify({ agentbase: "4" }),
     });
 
     const labels = loadTabGroupLabels();
@@ -397,7 +397,7 @@ describe("migrateProjectAppearanceKeys", () => {
     expect(labels[projectKey(CORTEX)]).toBe("Agentbase");
     expect(labels.agentbase).toBeUndefined();
     expect(loadTabGroupColors()[projectKey(CORTEX)]).toBe(4);
-    expect(store.get("monocode:tab-group:key-version")).toBe("2");
+    expect(store.get("pulsecode:tab-group:key-version")).toBe("2");
 
     // Renaming one afterwards leaves the other alone.
     saveTabGroupLabel(projectKey(CORTEX), "Cortex");
@@ -408,24 +408,24 @@ describe("migrateProjectAppearanceKeys", () => {
 
   it("leaves entries for projects it no longer knows about", () => {
     const store = mockLocalStorage({
-      "monocode:tab-group:labels": JSON.stringify({ gone: "Gone" }),
+      "pulsecode:tab-group:labels": JSON.stringify({ gone: "Gone" }),
     });
     expect(loadTabGroupLabels().gone).toBe("Gone");
     // Unfinished: a later launch must still get the chance to claim it.
-    expect(store.get("monocode:tab-group:key-version")).toBeUndefined();
+    expect(store.get("pulsecode:tab-group:key-version")).toBeUndefined();
   });
 
   it("claims an entry once its project is remembered again", () => {
     // Evicted from the 20-slot recents cap, so the first pass cannot match it.
     mockLocalStorage({
-      "monocode:tab-group:labels": JSON.stringify({ agentbase: "Finance" }),
+      "pulsecode:tab-group:labels": JSON.stringify({ agentbase: "Finance" }),
     });
     expect(loadTabGroupLabels()[projectKey(FINANCE)]).toBeUndefined();
 
     // Next launch, with the project reopened.
     mockLocalStorage({
       "pulsecode.recentProjects": JSON.stringify([{ path: FINANCE, openedAt: 1 }]),
-      "monocode:tab-group:labels": JSON.stringify({ agentbase: "Finance" }),
+      "pulsecode:tab-group:labels": JSON.stringify({ agentbase: "Finance" }),
     });
     expect(loadTabGroupLabels()[projectKey(FINANCE)]).toBe("Finance");
   });
@@ -435,7 +435,7 @@ describe("migrateProjectAppearanceKeys", () => {
       "pulsecode.recentProjects": JSON.stringify([
         { path: "C:\\Users\\me\\cortex\\Agentbase", openedAt: 1 },
       ]),
-      "monocode:tab-group:labels": JSON.stringify({ Agentbase: "Finance" }),
+      "pulsecode:tab-group:labels": JSON.stringify({ Agentbase: "Finance" }),
     });
     const labels = loadTabGroupLabels();
     expect(labels[projectKey("C:/Users/me/cortex/agentbase")]).toBe("Finance");

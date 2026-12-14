@@ -25,7 +25,10 @@ import { homeDir } from "../../platform/tauri/fs";
 import { setHomeDir } from "../../shared/lib/paths";
 import { IS_MAC } from "../../platform/tauri/platform";
 import { installNativeContextMenuGuard } from "../../shared/lib/nativeContextMenu";
+import { migrateLegacyStorageKeys } from "../../shared/lib/storageMigration";
 import "../../styles/index.css";
+
+migrateLegacyStorageKeys();
 
 let appearanceKey = "";
 function applyFloatingAppearance() {

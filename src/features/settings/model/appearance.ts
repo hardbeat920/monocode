@@ -54,7 +54,7 @@ let glassFadeTimer: number | undefined;
 let glassSyncGeneration = 0;
 
 export const CHAT_BACKGROUND_PATH_CHANGE_EVENT =
-  "monocode:chat-background-path-change";
+  "pulsecode:chat-background-path-change";
 
 export type ColorScheme = "dark" | "light";
 export type ThemePreference = ColorScheme | "system";
@@ -100,7 +100,7 @@ export const THEME_PREFERENCE_DEFAULT: ThemePreference = "dark";
 export const ACCENT_COLOR_DEFAULT = null;
 
 /** Fired on `window` whenever the color scheme flips (detail: ColorScheme). */
-export const SCHEME_CHANGE_EVENT = "monocode:schemechange";
+export const SCHEME_CHANGE_EVENT = "pulsecode:schemechange";
 
 export const TRANSCRIPT_LAYOUT_DEFAULT: TranscriptLayout = "chat";
 
@@ -111,16 +111,16 @@ export const DIFF_PALETTE_DEFAULT: DiffPalette = "default";
 export const TRANSCRIPT_ANCHOR_DEFAULT = true;
 
 /** Fired on `window` whenever prompt-to-top anchoring flips (detail: boolean). */
-export const TRANSCRIPT_ANCHOR_CHANGE_EVENT = "monocode:transcriptanchorchange";
+export const TRANSCRIPT_ANCHOR_CHANGE_EVENT = "pulsecode:transcriptanchorchange";
 
 /** Fired on `window` whenever the transcript layout flips (detail: TranscriptLayout). */
-export const TRANSCRIPT_LAYOUT_CHANGE_EVENT = "monocode:transcriptlayoutchange";
+export const TRANSCRIPT_LAYOUT_CHANGE_EVENT = "pulsecode:transcriptlayoutchange";
 
 export const SHOW_EXCLUDED_FILES_DEFAULT = false;
 
 /** Fired on `window` whenever the explorer excluded-files setting flips (detail: boolean). */
 export const SHOW_EXCLUDED_FILES_CHANGE_EVENT =
-  "monocode:showexcludedfileschange";
+  "pulsecode:showexcludedfileschange";
 
 export type SidebarTabId = "files" | "sessions" | "changes" | "inbox";
 
@@ -165,7 +165,7 @@ export const INSET_LAYOUT_DEFAULT = false;
 export const INSET_GLASS_DEFAULT = true;
 
 /** Fired on `window` when the inset layout setting flips. */
-export const INSET_LAYOUT_CHANGE_EVENT = "monocode:inset-layout-change";
+export const INSET_LAYOUT_CHANGE_EVENT = "pulsecode:inset-layout-change";
 
 /** The inset layout's fixed glass: the 80% tint over the blur and the blur
  * radius its macOS window sets. The shell grey comes from the

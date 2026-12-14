@@ -65,7 +65,7 @@ export type JiraStatus = {
 };
 
 const PROJECT_IDS_KEY = "pulsecode.jiraHiddenProjects";
-export const JIRA_CHANGE_EVENT = "monocode:jira-change";
+export const JIRA_CHANGE_EVENT = "pulsecode:jira-change";
 
 // Keyed by issue key (ENG-42): the REST paths and browse URLs both take it.
 const detailsByKey = new Map<string, JiraIssueDetails>();

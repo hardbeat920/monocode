@@ -1,4 +1,5 @@
 import { projectKey, projectName } from "../../../shared/lib/paths";
+import { readMigratedStorage } from "../../../shared/lib/storageMigration";
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
@@ -54,9 +55,11 @@ export type PulseAgent = {
   legacyProject?: string;
 };
 
-const ROSTER_KEY = "monocode:mono-roster";
-const PULSE_AGENTS_CHANGED = "monocode:monos-changed";
-export const HANDED_KEY = "monocode:mono-handed";
+const ROSTER_KEY = "pulsecode:pulse-roster";
+const LEGACY_ROSTER_KEY = "monocode:mono-roster";
+const PULSE_AGENTS_CHANGED = "pulsecode:pulses-changed";
+export const HANDED_KEY = "pulsecode:pulse-handed";
+const LEGACY_HANDED_KEY = "monocode:mono-handed";
 
 /** Storage from when each project had one Mono, keyed by project. */
 const LEGACY_AGENTS_KEY = "monocode:monos";
@@ -99,6 +102,8 @@ export function migrateLegacyPulseAgentStorage(): void {
       if (localStorage.getItem(key) == null) localStorage.setItem(key, value);
       localStorage.removeItem?.(legacy);
     }
+    readMigratedStorage(ROSTER_KEY, LEGACY_ROSTER_KEY);
+    readMigratedStorage(HANDED_KEY, LEGACY_HANDED_KEY);
     if (localStorage.getItem(ROSTER_KEY) != null) return;
     const agents = record(readJson(LEGACY_AGENTS_KEY));
     const profiles = record(readJson(LEGACY_PROFILES_KEY));
@@ -239,12 +244,16 @@ export function createPulseAgent(projects: readonly string[] = []): PulseAgent {
   return pulseAgent;
 }
 
-const OPEN_PULSE_AGENT_KEY = "monocode:open-mono";
+const OPEN_PULSE_AGENT_KEY = "pulsecode:open-pulse-agent";
+const LEGACY_OPEN_PULSE_AGENT_KEY = "monocode:open-mono";
 
 /** The Mono whose conversation was open, so the next launch reopens it. */
 export function loadOpenPulseAgent(): string | undefined {
   try {
-    return localStorage.getItem(OPEN_PULSE_AGENT_KEY) ?? undefined;
+    return (
+      readMigratedStorage(OPEN_PULSE_AGENT_KEY, LEGACY_OPEN_PULSE_AGENT_KEY) ??
+      undefined
+    );
   } catch {
     return undefined;
   }

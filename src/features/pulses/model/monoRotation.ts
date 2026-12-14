@@ -1,5 +1,6 @@
 import type { Block, Session } from "../../sessions/model/session";
 import { contextRatio } from "../../sessions/model/contextUsage";
+import { readMigratedStorage } from "../../../shared/lib/storageMigration";
 
 /**
  * A Mono's chat never ends, but the provider session behind it does. Every
@@ -210,11 +211,14 @@ export function planRotation(
   return { rotation, brief };
 }
 
-const ROTATIONS_KEY = "monocode:mono-rotations";
+const ROTATIONS_KEY = "pulsecode:pulse-rotations";
+const LEGACY_ROTATIONS_KEY = "monocode:mono-rotations";
 
 function readRotations(): Record<string, PulseAgentRotation> {
   try {
-    const parsed = JSON.parse(localStorage.getItem(ROTATIONS_KEY) ?? "{}");
+    const parsed = JSON.parse(
+      readMigratedStorage(ROTATIONS_KEY, LEGACY_ROTATIONS_KEY) ?? "{}",
+    );
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};

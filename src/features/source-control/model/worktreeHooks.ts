@@ -94,7 +94,7 @@ function scheduleDismiss(runId: string) {
 
 function ensureEventListener() {
   if (eventBridge || !isTauri()) return;
-  eventBridge = listen<WorktreeHookEvent>("monocode:worktree-hook", (event) => {
+  eventBridge = listen<WorktreeHookEvent>("pulsecode:worktree-hook", (event) => {
     const payload = event.payload;
     if (!payload) return;
     updateRuns((runs) =>

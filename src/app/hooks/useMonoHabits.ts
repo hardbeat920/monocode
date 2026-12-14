@@ -152,7 +152,7 @@ export function usePulseAgentHabits(host: PulseAgentHabitHost, enabled = true) {
 
   useEffect(() => {
     if (!enabled) return;
-    const owner = Symbol("mono-habits");
+    const owner = Symbol("pulse-habits");
     (window as OwnedWindow)[OWNER] = owner;
     let stopped = false;
     let running = false;

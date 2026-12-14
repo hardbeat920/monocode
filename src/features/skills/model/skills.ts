@@ -29,7 +29,7 @@ export {
 const DISABLED_SKILL_PATHS_KEY = "pulsecode.disabledSkillPaths";
 
 /** Fired on `window` when a skill is enabled or disabled in Settings. */
-export const SKILLS_CHANGE_EVENT = "monocode:skills-change";
+export const SKILLS_CHANGE_EVENT = "pulsecode:skills-change";
 
 export function loadDisabledSkillPaths(): string[] {
   try {

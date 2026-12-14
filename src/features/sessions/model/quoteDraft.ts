@@ -1,5 +1,5 @@
-export const ADD_TO_CHAT_EVENT = "monocode:add-to-chat";
-export const ADD_ELEMENT_TO_CHAT_EVENT = "monocode:add-element-to-chat";
+export const ADD_TO_CHAT_EVENT = "pulsecode:add-to-chat";
+export const ADD_ELEMENT_TO_CHAT_EVENT = "pulsecode:add-element-to-chat";
 
 export type AddToChatMode = "quote" | "plain";
 

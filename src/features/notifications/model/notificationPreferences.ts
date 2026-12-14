@@ -24,7 +24,7 @@ export type ProjectNotificationPreference = {
 };
 type Preferences = Record<string, ProjectNotificationPreference>;
 const KEY = "pulsecode.projectNotifications.v1";
-const CHANGE = "monocode:project-notifications-change";
+const CHANGE = "pulsecode:project-notifications-change";
 
 /** `after` is the last suppressed millisecond, shared with native delivery. */
 export type ProjectNotificationRule = { enabled: boolean; after: number };

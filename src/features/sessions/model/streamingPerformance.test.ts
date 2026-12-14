@@ -66,7 +66,7 @@ it("reports receive-to-commit separately from delayed reveal and excludes hidden
     frames.shift()!(now);
     now = 230;
     frames.shift()!(now);
-    expect(measure).toHaveBeenCalledWith("monocode:stream-visible", {
+    expect(measure).toHaveBeenCalledWith("pulsecode:stream-visible", {
       start: 0,
       end: 230,
       detail: { queueMs: 10, commitMs: 0, revealMs: 200, presentationMs: 20 },

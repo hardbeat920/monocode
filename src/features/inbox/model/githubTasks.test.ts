@@ -239,7 +239,7 @@ describe("dedupeInboxItems", () => {
     expect(deduped).toHaveLength(1);
     expect(deduped[0]?.projectPath).toBe("/tmp/monocode");
     expect(inboxItemKey(deduped[0]!)).toBe(
-      "github:hardbeat920/monocode:issue:10",
+      "github:hardbeat920/pulsecode:issue:10",
     );
   });
 

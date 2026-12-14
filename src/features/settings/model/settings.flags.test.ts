@@ -50,28 +50,28 @@ describe.each([
     settings.loadComposerRunner,
     settings.saveComposerRunner,
     true,
-    "monocode:composer-runner-change",
+    "pulsecode:composer-runner-change",
   ],
   [
     "pulsecode.notesEnabled",
     settings.loadNotesEnabled,
     settings.saveNotesEnabled,
     true,
-    "monocode:notes-enabled-change",
+    "pulsecode:notes-enabled-change",
   ],
   [
     "pulsecode.liveAgentsEnabled",
     settings.loadLiveAgentsEnabled,
     settings.saveLiveAgentsEnabled,
     true,
-    "monocode:live-agents-enabled-change",
+    "pulsecode:live-agents-enabled-change",
   ],
   [
-    "pulsecode.monosEnabled",
+    "pulsecode.pulseAgentsEnabled",
     settings.loadPulseAgentsEnabled,
     settings.savePulseAgentsEnabled,
     true,
-    "monocode:monos-enabled-change",
+    "pulsecode:pulse-agents-enabled-change",
   ],
   [
     "pulsecode.closeToTray",
@@ -85,7 +85,7 @@ describe.each([
     settings.loadGridArcadeEnabled,
     settings.saveGridArcadeEnabled,
     true,
-    "monocode:grid-arcade-enabled-change",
+    "pulsecode:grid-arcade-enabled-change",
   ],
   [
     "pulsecode.claudeHooks",
@@ -120,7 +120,7 @@ describe.each([
     appearance.loadTranscriptAnchor,
     appearance.saveTranscriptAnchor,
     true,
-    "monocode:transcriptanchorchange",
+    "pulsecode:transcriptanchorchange",
   ],
 ] as const)("%s", (key, load, save, fallback, eventName) => {
   it("uses its default when unset or unreadable", () => {

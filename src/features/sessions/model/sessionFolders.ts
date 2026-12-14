@@ -6,7 +6,7 @@ import { orderByIds } from "../../../shared/lib/reorder";
 import { TAB_GROUP_COLORS } from "../../workspace/model/tabGroups";
 
 const KEY = "pulsecode.sessionFolders";
-const CHANGE_EVENT = "monocode:session-folders-change";
+const CHANGE_EVENT = "pulsecode:session-folders-change";
 const PINNED_COLLAPSED_KEY = "pulsecode.pinnedSessionsCollapsed";
 const REMINDERS_COLLAPSED_KEY = "pulsecode.reminderSessionsCollapsed";
 

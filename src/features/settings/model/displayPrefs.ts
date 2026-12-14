@@ -4,7 +4,7 @@ import { readFlag, writeFlag } from "./storageFlags";
 const SHOW_REMAINING_USAGE_KEY = "pulsecode.showRemainingUsage";
 const MASK_EMAILS_KEY = "pulsecode.maskEmails";
 const COMPOSER_AUTOCORRECT_KEY = "pulsecode.composerAutocorrect";
-const RAIL_PULSE_AGENTS_PINNED_KEY = "pulsecode.railMonosPinned";
+const RAIL_PULSE_AGENTS_PINNED_KEY = "pulsecode.railPulseAgentsPinned";
 export const PACED_REVEAL_KEY = "pulsecode.pacedReveal";
 
 export const SHOW_REMAINING_USAGE_DEFAULT = false;
@@ -14,14 +14,14 @@ export const RAIL_PULSE_AGENTS_PINNED_DEFAULT = false;
 
 /** Fired on `window` whenever the usage meter direction flips (detail: boolean). */
 export const SHOW_REMAINING_USAGE_CHANGE_EVENT =
-  "monocode:showremainingusagechange";
+  "pulsecode:showremainingusagechange";
 /** Fired on `window` whenever email masking flips (detail: boolean). */
-export const MASK_EMAILS_CHANGE_EVENT = "monocode:maskemailschange";
+export const MASK_EMAILS_CHANGE_EVENT = "pulsecode:maskemailschange";
 /** Fired on `window` whenever composer autocorrect flips (detail: boolean). */
 export const COMPOSER_AUTOCORRECT_CHANGE_EVENT =
-  "monocode:composerautocorrectchange";
+  "pulsecode:composerautocorrectchange";
 /** Fired on `window` whenever Monos are pinned to or unpinned from the icon rail (detail: boolean). */
-export const RAIL_PULSE_AGENTS_PINNED_CHANGE_EVENT = "monocode:railmonospinnedchange";
+export const RAIL_PULSE_AGENTS_PINNED_CHANGE_EVENT = "pulsecode:railpulseagentspinnedchange";
 
 function flagStore(key: string, fallback: boolean, event: string) {
   // Holds a saved value only while storage failed to keep it, so the switch
@@ -76,7 +76,7 @@ const railPulseAgentsPinned = flagStore(
 const pacedReveal = flagStore(
   PACED_REVEAL_KEY,
   true,
-  "monocode:pacedrevealchange",
+  "pulsecode:pacedrevealchange",
 );
 export const loadPacedReveal = pacedReveal.load;
 export const savePacedReveal = pacedReveal.save;
@@ -85,7 +85,7 @@ export const usePacedReveal = pacedReveal.useFlag;
 const newLayoutPromptDismissed = flagStore(
   "pulsecode.newLayoutPromptDismissed",
   false,
-  "monocode:newlayoutpromptdismissedchange",
+  "pulsecode:newlayoutpromptdismissedchange",
 );
 export const saveNewLayoutPromptDismissed = newLayoutPromptDismissed.save;
 export const useNewLayoutPromptDismissed = newLayoutPromptDismissed.useFlag;

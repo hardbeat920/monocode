@@ -1,8 +1,9 @@
+import { readStorageWithLegacy } from "../../../shared/lib/storageMigration";
 import { schedulePreferencesMirror } from "./kvPreferences";
 
 export function readFlag(key: string): boolean | null {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readStorageWithLegacy(key);
     if (raw == null) return null;
     return raw === "1" || raw === "true";
   } catch {

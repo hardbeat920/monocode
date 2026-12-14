@@ -6,8 +6,8 @@ const KEY = "pulsecode.recentProjects";
 const RAIL_ORDER_KEY = "pulsecode.projectRailOrder";
 const RAIL_PINNED_KEY = "pulsecode.projectRailPinned";
 const ARCHIVED_KEY = "pulsecode.archivedProjects";
-const ARCHIVED_CHANGED = "monocode:archived-projects-changed";
-const PROJECT_PATHS_CHANGED = "monocode:project-paths-changed";
+const ARCHIVED_CHANGED = "pulsecode:archived-projects-changed";
+const PROJECT_PATHS_CHANGED = "pulsecode:project-paths-changed";
 const MAX = 20;
 
 export type RecentProject = {
