@@ -11,11 +11,11 @@ impl DesktopPreferences {
         if !self.is_available() {
             return None;
         }
-        let projects = self.json("monocode.projectProviderSettings.v1");
+        let projects = self.json("pulsecode.projectProviderSettings.v1");
         let key = crate::files::path_key(cwd);
         let project = projects.as_ref().and_then(|values| values.get(&key));
-        let defaults = self.json("monocode.defaultModels");
-        let last = self.json("monocode.lastModel");
+        let defaults = self.json("pulsecode.defaultModels");
+        let last = self.json("pulsecode.lastModel");
         let model = project
             .and_then(|project| project["models"][provider].as_str())
             .or_else(|| {
@@ -35,7 +35,7 @@ impl DesktopPreferences {
             })
             .and_then(|model| crate::store::native_model(model, provider));
         let controls: HashMap<String, String> = self
-            .json("monocode.lastModelSettings")
+            .json("pulsecode.lastModelSettings")
             .as_ref()
             .and_then(Value::as_object)
             .into_iter()
@@ -119,11 +119,11 @@ mod tests {
     fn desktop_model_keys_and_remembered_effort_seed_new_conversations() {
         let source = preferences(&[
             (
-                "monocode.defaultModels",
+                "pulsecode.defaultModels",
                 json!({"codex":"codex:gpt-6.1-sol"}),
             ),
             (
-                "monocode.lastModelSettings",
+                "pulsecode.lastModelSettings",
                 json!({"effort":"medium","reasoningEffort":"xhigh","serviceTier":"default","thinking":"high","variant":"xhigh"}),
             ),
         ]);
@@ -141,15 +141,15 @@ mod tests {
     fn project_models_win_and_other_provider_last_choices_do_not_leak() {
         let source = preferences(&[
             (
-                "monocode.projectProviderSettings.v1",
+                "pulsecode.projectProviderSettings.v1",
                 json!({"/work":{"defaultHarness":"claude","defaultModel":"claude:opus-4.8","models":{"codex":"codex:gpt-project"}}}),
             ),
             (
-                "monocode.defaultModels",
+                "pulsecode.defaultModels",
                 json!({"codex":"codex:gpt-global"}),
             ),
             (
-                "monocode.lastModel",
+                "pulsecode.lastModel",
                 json!({"harness":"codex","model":"codex:gpt-last"}),
             ),
         ]);

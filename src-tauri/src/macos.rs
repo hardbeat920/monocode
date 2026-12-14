@@ -852,7 +852,7 @@ pub(crate) fn install_dock_menu(app: &AppHandle) {
 #[cfg(debug_assertions)]
 pub(crate) fn ensure_dev_bundle(version: &str, bundle_version: &str) {
     if let Err(err) = relaunch_from_dev_bundle(version, bundle_version) {
-        eprintln!("monocode: macos dev bundle: {err}");
+        eprintln!("pulsecode: macos dev bundle: {err}");
     }
 }
 
@@ -940,7 +940,7 @@ fn relaunch_from_dev_bundle(version: &str, bundle_version: &str) -> Result<(), S
         .map(|status| status.success())
         .unwrap_or(false);
     if !signed {
-        eprintln!("monocode: macos dev bundle: codesign failed; notifications stay off");
+        eprintln!("pulsecode: macos dev bundle: codesign failed; notifications stay off");
     }
 
     let err = Command::new(&bundled)

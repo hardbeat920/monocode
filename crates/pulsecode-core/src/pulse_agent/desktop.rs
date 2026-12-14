@@ -22,7 +22,7 @@ impl Roster {
         store: &Store,
         preferences: &DesktopPreferences,
     ) -> Result<(), String> {
-        let Some(raw) = preferences.get("monocode:mono-roster") else {
+        let Some(raw) = preferences.get("pulsecode:pulse-roster") else {
             return Ok(());
         };
         let roster: Value = serde_json::from_str(raw)
@@ -30,7 +30,7 @@ impl Roster {
         let entries = roster
             .as_array()
             .ok_or("Desktop Mono roster is not an array")?;
-        let backgrounds = preferences.json("monocode:project-chat-backgrounds");
+        let backgrounds = preferences.json("pulsecode:project-chat-backgrounds");
         let source = entries
             .iter()
             .filter_map(|value| desktop_pulse_agent(store, value, backgrounds.as_ref()))

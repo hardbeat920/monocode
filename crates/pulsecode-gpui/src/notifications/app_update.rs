@@ -8,12 +8,16 @@ use crate::{
 use gpui::{Context, EventEmitter, FontWeight, Render, Role, Window, div, img, prelude::*, px};
 use pulsecode_core::store::Store;
 use std::time::Instant;
-const MARKER: &str = "monocode.installedUpdate";
+const MARKER: &str = "pulsecode.installedUpdate";
+const LEGACY_MARKER: &str = "monocode.installedUpdate";
 
 /// Show the marker once, after the expected version is actually running. The
 /// settings abstraction has no delete operation, so an empty value is cleared.
 pub(crate) fn consume_installed_update(store: &Store) -> Result<Option<String>, String> {
-    let Some(raw) = store.setting(MARKER)? else {
+    let Some(raw) = store
+        .setting(MARKER)?
+        .or_else(|| store.setting(LEGACY_MARKER).ok().flatten())
+    else {
         return Ok(None);
     };
     if raw.is_empty() {

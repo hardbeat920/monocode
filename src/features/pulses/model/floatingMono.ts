@@ -5,8 +5,8 @@ import { displayAttachments } from "../../sessions/model/attachments";
 import { listPulseAgents, pulseAgentLook, pulseAgentState, type PulseAgentStatus } from "./mono";
 import { pixelLayers } from "../../projects/model/pixelMascots";
 
-export const FLOATING_PULSE_AGENT_CHANGED = "mono_chat_changed";
-export const FLOATING_PULSE_AGENT_REQUEST = "mono_chat_request";
+export const FLOATING_PULSE_AGENT_CHANGED = "pulse_chat_changed";
+export const FLOATING_PULSE_AGENT_REQUEST = "pulse_chat_request";
 export type FloatingPulseAgentEntry = {
   id: string;
   name: string;

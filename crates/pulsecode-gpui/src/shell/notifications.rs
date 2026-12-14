@@ -916,7 +916,11 @@ impl Shell {
         let weak = view.downgrade();
         let store = self.store.clone();
         let work = cx.background_executor().spawn(async move {
-            locked(&store).and_then(|store| store.setting("monocode.nativeReleaseNotes"))
+            locked(&store).and_then(|store| {
+                Ok(store
+                    .setting("pulsecode.nativeReleaseNotes")?
+                    .or_else(|| store.setting("monocode.nativeReleaseNotes").ok().flatten()))
+            })
         });
         cx.spawn(async move |_, cx| {
             if let Ok(Some(raw)) = work.await

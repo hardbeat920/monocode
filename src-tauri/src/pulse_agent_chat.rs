@@ -22,8 +22,8 @@ mod menu_bar;
 
 const TRAY: &str = "mono-menu-bar";
 const SELECT: &str = "mono-chat:";
-const CHANGED: &str = "mono_chat_changed";
-const REQUEST: &str = "mono_chat_request";
+const CHANGED: &str = "pulse_chat_changed";
+const REQUEST: &str = "pulse_chat_request";
 /// A 384pt conversation plus the 56pt Pulse rail beside it.
 const WIDTH: f64 = 440.0;
 const HEIGHT: f64 = 560.0;
@@ -295,7 +295,7 @@ fn menu(
             if let Some(icon) = menu_bar::icon_for(&mono.id, mascots) {
                 item = item.icon(icon);
             } else {
-                eprintln!("monocode: missing menu portrait for Mono {}", mono.id);
+                eprintln!("pulsecode: missing menu portrait for Mono {}", mono.id);
             }
             let item = item.build(app)?;
             builder = builder.item(&item);
@@ -482,7 +482,7 @@ pub fn open(app: &AppHandle, pulse_agent_id: String) -> Result<(), String> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
         if let Err(error) = select(&handle, &pulse_agent_id) {
-            eprintln!("monocode: open floating Mono: {error}");
+            eprintln!("pulsecode: open floating Mono: {error}");
             handle
                 .state::<PulseAgentChatState>()
                 .0
@@ -573,7 +573,7 @@ pub fn pulse_agent_chat_switch(
             None => select(&handle, &to),
         };
         if let Err(error) = result {
-            eprintln!("monocode: switch floating Mono: {error}");
+            eprintln!("pulsecode: switch floating Mono: {error}");
             handle
                 .state::<PulseAgentChatState>()
                 .0
@@ -707,7 +707,7 @@ pub async fn pulse_agent_chat_ready(app: AppHandle, window: WebviewWindow) -> Re
                 .ready
                 .insert(window.label().to_owned());
         } else if let Err(error) = &result {
-            eprintln!("monocode: {error}");
+            eprintln!("pulsecode: {error}");
         }
         let _ = tx.try_send(result);
     })

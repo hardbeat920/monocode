@@ -8,8 +8,8 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::session_store::{now_millis, validate_id, SessionStore};
 
-pub(crate) const CHANGED: &str = "monocode:reminders-changed";
-const OPEN: &str = "monocode:reminder-open";
+pub(crate) const CHANGED: &str = "pulsecode:reminders-changed";
+const OPEN: &str = "pulsecode:reminder-open";
 pub(crate) const NOTIFICATION_PREFIX: &str = "reminder:";
 
 #[derive(Clone, Debug, Serialize)]

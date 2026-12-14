@@ -16,6 +16,43 @@ pub struct DesktopPreferences {
     available: bool,
 }
 
+const CURRENT_PREFIX: &str = "pulsecode";
+const LEGACY_PREFIX: &str = "monocode";
+
+/// Keys renamed beyond the brand prefix, newest first.
+const PRIOR_KEYS: &[(&str, &str)] = &[
+    (
+        "pulsecode.railPulseAgentsPinned",
+        "pulsecode.railMonosPinned",
+    ),
+    (
+        "pulsecode.pulseAgentMenuBarIcon",
+        "pulsecode.monoMenuBarIcon",
+    ),
+    ("pulsecode:pulse-roster", "pulsecode:mono-roster"),
+    ("pulsecode:pulse-handed", "pulsecode:mono-handed"),
+    ("pulsecode:pulse-rotations", "pulsecode:mono-rotations"),
+    (
+        "pulsecode:pulse-declined-habits",
+        "pulsecode:mono-declined-habits",
+    ),
+    ("pulsecode:open-pulse-agent", "pulsecode:open-mono"),
+];
+
+/// Every stored key that may hold the value for a canonical preference.
+fn legacy_keys(key: &str) -> Vec<String> {
+    if let Some((_, previous)) = PRIOR_KEYS.iter().find(|(current, _)| *current == key) {
+        let mut keys = vec![(*previous).to_string()];
+        if let Some(rest) = previous.strip_prefix(CURRENT_PREFIX) {
+            keys.push(format!("{LEGACY_PREFIX}{rest}"));
+        }
+        return keys;
+    }
+    key.strip_prefix(CURRENT_PREFIX)
+        .map(|rest| vec![format!("{LEGACY_PREFIX}{rest}")])
+        .unwrap_or_default()
+}
+
 impl DesktopPreferences {
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
         self.values
@@ -53,8 +90,14 @@ impl DesktopPreferences {
     pub fn is_available(&self) -> bool {
         self.available
     }
+    /// Reads the canonical key, then the legacy spellings it replaced.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.values.get(key).map(String::as_str)
+        if let Some(value) = self.values.get(key) {
+            return Some(value.as_str());
+        }
+        legacy_keys(key)
+            .iter()
+            .find_map(|legacy| self.values.get(legacy).map(String::as_str))
     }
     pub fn json(&self, key: &str) -> Option<Value> {
         serde_json::from_str(self.get(key)?).ok()
@@ -141,10 +184,10 @@ impl DesktopPreferences {
             }
             next.insert("appearance".into(), Value::Object(source));
         }
-        let model_controls = json!(match self.get("monocode.modelControls") {
+        let model_controls = json!(match self.get("pulsecode.modelControls") {
             Some("beside") => "beside",
             None if matches!(
-                self.get("monocode.composerEffortVisible"),
+                self.get("pulsecode.composerEffortVisible"),
                 Some("1" | "true")
             ) =>
                 "beside",
@@ -165,7 +208,7 @@ impl DesktopPreferences {
         }
         next.insert("model_controls".into(), model_controls);
         let provider = self
-            .json("monocode.lastModel")
+            .json("pulsecode.lastModel")
             .and_then(|last| last["harness"].as_str().map(str::to_owned))
             .filter(|id| crate::provider::Kind::parse(id).is_some());
         if provider.is_some() || baseline.get("default_provider").is_some() {
@@ -178,7 +221,7 @@ impl DesktopPreferences {
             );
         }
         // Convert desktop model IDs before they reach native launch controls.
-        let projects = self.json("monocode.projectProviderSettings.v1");
+        let projects = self.json("pulsecode.projectProviderSettings.v1");
         if projects.is_some() || baseline.get("project_providers").is_some() {
             let empty = Map::new();
             let projects = projects
@@ -226,10 +269,10 @@ impl DesktopPreferences {
     }
 
     fn projects(&self) -> Option<Vec<String>> {
-        let recents = self.json("monocode.recentProjects")?;
+        let recents = self.json("pulsecode.recentProjects")?;
         let recents = recents.as_array()?;
         let archived: HashSet<String> = self
-            .json("monocode.archivedProjects")
+            .json("pulsecode.archivedProjects")
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()
             .iter()
@@ -246,11 +289,11 @@ impl DesktopPreferences {
             }
         }
         let order = self
-            .json("monocode.projectRailOrder")
+            .json("pulsecode.projectRailOrder")
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
         let pinned = self
-            .json("monocode.projectRailPinned")
+            .json("pulsecode.projectRailPinned")
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
         let pinned: HashSet<String> = pinned
@@ -283,7 +326,7 @@ impl DesktopPreferences {
             ("colors", "color"),
             ("custom-colors", "color"),
         ] {
-            let Some(values) = self.json(&format!("monocode:tab-group:{key}")) else {
+            let Some(values) = self.json(&format!("pulsecode:tab-group:{key}")) else {
                 continue;
             };
             let Some(values) = values.as_object() else {
@@ -346,7 +389,7 @@ impl DesktopPreferences {
                 record.entry(field).or_insert(default);
             }
         }
-        if let Some(backgrounds) = self.json("monocode:project-chat-backgrounds") {
+        if let Some(backgrounds) = self.json("pulsecode:project-chat-backgrounds") {
             for (path, settings) in backgrounds.as_object().into_iter().flatten() {
                 let Some(path_value) = settings["path"]
                     .as_str()
@@ -384,7 +427,7 @@ impl DesktopPreferences {
                     .as_str()
                     .filter(|s| ["empty", "all"].contains(s))
                     .or_else(|| {
-                        self.get("monocode.chatBackgroundScope")
+                        self.get("pulsecode.chatBackgroundScope")
                             .filter(|s| ["empty", "all"].contains(s))
                     })
                     .unwrap_or("all");
@@ -553,12 +596,12 @@ mod tests {
             let value: Vec<u8> = label.encode_utf16().flat_map(u16::to_le_bytes).collect();
             conn.execute(
                 "INSERT INTO ItemTable VALUES(?1,?2)",
-                rusqlite::params!["monocode.test", value],
+                rusqlite::params!["pulsecode.test", value],
             )
             .unwrap();
         }
         let preferences = DesktopPreferences::load_webkit(root.path());
-        assert_eq!(preferences.get("monocode.test"), Some("Monocode 🦀"));
+        assert_eq!(preferences.get("pulsecode.test"), Some("Monocode 🦀"));
         assert!(!desktop_origin(&origin("http", "localhost")));
         assert!(desktop_origin(&origin("https", "tauri.localhost")));
         assert!(!desktop_origin(b"tauri localhost"));
@@ -569,27 +612,27 @@ mod tests {
     fn canonical_preferences_replace_stale_sidecar_projects_and_appearance() {
         let preferences = prefs(&[
             (
-                "monocode.recentProjects",
+                "pulsecode.recentProjects",
                 json!([{"path":"/code/agent-terminal"},{"path":"/code/noodle"},{"path":"/code/archived"}]),
             ),
             (
-                "monocode.projectRailOrder",
+                "pulsecode.projectRailOrder",
                 json!(["/code/noodle", "/code/agent-terminal"]),
             ),
             (
-                "monocode.projectRailPinned",
+                "pulsecode.projectRailPinned",
                 json!(["/code/agent-terminal"]),
             ),
             (
-                "monocode.archivedProjects",
+                "pulsecode.archivedProjects",
                 json!([{"path":"/code/archived"}]),
             ),
             (
-                "monocode:tab-group:labels",
+                "pulsecode:tab-group:labels",
                 json!({"/code/agent-terminal":"Monocode"}),
             ),
             (
-                "monocode:tab-group:logos",
+                "pulsecode:tab-group:logos",
                 json!({"/code/agent-terminal":"/logos/saved.png"}),
             ),
         ]);
@@ -620,10 +663,10 @@ mod tests {
     fn native_edits_survive_until_the_corresponding_desktop_setting_changes() {
         let initial = prefs(&[
             (
-                "monocode.recentProjects",
+                "pulsecode.recentProjects",
                 json!([{"path":"/code/a"},{"path":"/code/b"}]),
             ),
-            ("monocode:tab-group:labels", json!({"/code/a":"Desktop"})),
+            ("pulsecode:tab-group:labels", json!({"/code/a":"Desktop"})),
         ]);
         let mut workspace = json!({});
         initial.apply_workspace(&mut workspace);
@@ -644,11 +687,11 @@ mod tests {
         assert_eq!(workspace["project_appearance"]["/code/a"]["mascot"], "cat");
         let changed = prefs(&[
             (
-                "monocode.recentProjects",
+                "pulsecode.recentProjects",
                 json!([{"path":"/code/a"},{"path":"/code/new"}]),
             ),
             (
-                "monocode:tab-group:labels",
+                "pulsecode:tab-group:labels",
                 json!({"/code/a":"Renamed in desktop"}),
             ),
         ]);
@@ -668,7 +711,7 @@ mod tests {
     fn model_control_placement_matches_desktop_and_retains_explicit_native_edits() {
         let beside = DesktopPreferences {
             available: true,
-            values: BTreeMap::from([("monocode.modelControls".into(), "beside".into())]),
+            values: BTreeMap::from([("pulsecode.modelControls".into(), "beside".into())]),
         };
         let mut workspace = json!({"preferences":{"model_controls":"menu"}});
         beside.apply_workspace(&mut workspace);
@@ -684,7 +727,7 @@ mod tests {
         assert_eq!(workspace["preferences"]["model_controls"], "menu");
         let legacy = DesktopPreferences {
             available: true,
-            values: BTreeMap::from([("monocode.composerEffortVisible".into(), "1".into())]),
+            values: BTreeMap::from([("pulsecode.composerEffortVisible".into(), "1".into())]),
         };
         legacy.apply_workspace(&mut workspace);
         assert_eq!(workspace["preferences"]["model_controls"], "beside");
@@ -694,11 +737,11 @@ mod tests {
     fn desktop_provider_choices_seed_defaults_and_preserve_explicit_native_edits() {
         let source = prefs(&[
             (
-                "monocode.lastModel",
+                "pulsecode.lastModel",
                 json!({"harness":"claude","model":"claude:opus-4.8"}),
             ),
             (
-                "monocode.projectProviderSettings.v1",
+                "pulsecode.projectProviderSettings.v1",
                 json!({"/project":{"defaultHarness":"codex"}}),
             ),
         ]);

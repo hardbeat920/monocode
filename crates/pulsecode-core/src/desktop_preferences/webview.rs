@@ -101,7 +101,10 @@ impl DesktopPreferences {
         conn.busy_timeout(std::time::Duration::from_millis(150))
             .map_err(|e| e.to_string())?;
         let mut query = conn
-            .prepare("SELECT key,value FROM ItemTable WHERE key LIKE 'monocode%' ")
+            .prepare(
+                "SELECT key,value FROM ItemTable \
+                 WHERE key LIKE 'pulsecode%' OR key LIKE 'monocode%'",
+            )
             .map_err(|e| e.to_string())?;
         let rows = query
             .query_map([], |row| {
@@ -198,7 +201,7 @@ impl DesktopPreferences {
         while let Some((key, value)) = rusty_leveldb::LdbIterator::next(&mut iter) {
             if let (Some(rank), Some((key, value))) = (
                 chromium_item_rank(&key),
-                chromium_monocode_entry(&key, &value),
+                chromium_preference_entry(&key, &value),
             ) {
                 if rank < best_rank {
                     values.clear();
@@ -315,10 +318,10 @@ fn chromium_item_origin(key: &[u8]) -> Option<(&str, &[u8])> {
 }
 
 #[cfg(any(windows, test))]
-fn chromium_monocode_entry(key: &[u8], value: &[u8]) -> Option<(String, String)> {
+fn chromium_preference_entry(key: &[u8], value: &[u8]) -> Option<(String, String)> {
     let script = chromium_item_origin(key)?.1;
     let name = decode_chromium_string(script)?;
-    if !name.starts_with("monocode") {
+    if !name.starts_with("pulsecode") && !name.starts_with("monocode") {
         return None;
     }
     Some((name, decode_chromium_string(value)?))
@@ -387,12 +390,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write_localstorage(
             &root.path().join("http_localhost_1420.localstorage"),
-            "monocode.workspaceTheme",
+            "pulsecode.workspaceTheme",
             "ember",
         );
         write_localstorage(
             &root.path().join("tauri_localhost_0.localstorage"),
-            "monocode.workspaceTheme",
+            "pulsecode.workspaceTheme",
             "tidepool",
         );
         let preferences = DesktopPreferences::load_webkitgtk(root.path());
@@ -420,12 +423,12 @@ mod tests {
             .collect();
         write_localstorage(
             &root.path().join("https_tauri.localhost_0.localstorage"),
-            "monocode.recentProjects",
+            "pulsecode.recentProjects",
             &serde_json::to_string(&projects).unwrap(),
         );
         let loaded = DesktopPreferences::load_webkitgtk(root.path());
         assert_eq!(
-            loaded.json("monocode.recentProjects"),
+            loaded.json("pulsecode.recentProjects"),
             Some(serde_json::json!(projects))
         );
         loaded.apply_workspace(&mut workspace);
@@ -453,17 +456,17 @@ mod tests {
     #[test]
     fn chromium_strings_accept_type_prefixes_and_plain_utf8() {
         let mut utf16_prefixed = vec![0];
-        utf16_prefixed.extend(utf16("monocode.colorScheme"));
+        utf16_prefixed.extend(utf16("pulsecode.colorScheme"));
         assert_eq!(
             decode_chromium_string(&utf16_prefixed).as_deref(),
-            Some("monocode.colorScheme")
+            Some("pulsecode.colorScheme")
         );
         let mut latin1 = vec![1];
         latin1.extend(b"tidepool");
         assert_eq!(decode_chromium_string(&latin1).as_deref(), Some("tidepool"));
         assert_eq!(
-            decode_chromium_string(b"monocode.workspaceTheme").as_deref(),
-            Some("monocode.workspaceTheme")
+            decode_chromium_string(b"pulsecode.workspaceTheme").as_deref(),
+            Some("pulsecode.workspaceTheme")
         );
     }
 

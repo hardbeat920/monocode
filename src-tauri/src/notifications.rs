@@ -14,7 +14,7 @@ use tauri::AppHandle;
 /// Emitted to every window when the user clicks a notification. Payload is
 /// the session id; the window that owns that session handles it.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub const CLICK_EVENT: &str = "monocode:notification-click";
+pub const CLICK_EVENT: &str = "pulsecode:notification-click";
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn handle_click(app: &AppHandle, identifier: &str) {

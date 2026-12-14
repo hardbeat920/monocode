@@ -14,7 +14,7 @@ use crate::fs::{expand_home, path_to_js, resolve_repo_path};
 use crate::session_store::{now_millis, SessionStore};
 use crate::worktrees::{list as list_worktrees, path_contains_symlink};
 
-pub const HOOK_EVENT: &str = "monocode:worktree-hook";
+pub const HOOK_EVENT: &str = "pulsecode:worktree-hook";
 
 const HOOK_CONFIG_PATH: &str = ".pulsecode/worktree.json";
 const UNIX_SETUP_PATH: &str = ".pulsecode/setup.sh";

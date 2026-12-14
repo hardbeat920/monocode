@@ -377,16 +377,17 @@ impl Workspace {
             return;
         };
         let read = |key: &str| -> Option<serde_json::Value> {
-            metadata
-                .get(key)?
-                .as_str()
-                .and_then(|s| serde_json::from_str(s).ok())
+            let stored = metadata.get(key).or_else(|| {
+                key.strip_prefix("pulsecode")
+                    .and_then(|rest| metadata.get(&format!("monocode{rest}")))
+            })?;
+            stored.as_str().and_then(|s| serde_json::from_str(s).ok())
         };
         if let Some(value) = read("monocode.railMonosPinned") {
             self.project_rail_monos_pinned = value.as_bool().unwrap_or(false);
         }
         if self.classic_sidebar_tab_order.is_empty()
-            && let Some(value) = read("monocode.sidebarTabOrder")
+            && let Some(value) = read("pulsecode.sidebarTabOrder")
         {
             self.classic_sidebar_tab_order = serde_json::from_value::<Vec<String>>(value)
                 .unwrap_or_default()
@@ -395,7 +396,7 @@ impl Workspace {
                 .collect();
         }
         if self.classic_sidebar_tabs.is_empty()
-            && let Some(value) = read("monocode.projectSidebarTabs.v1")
+            && let Some(value) = read("pulsecode.projectSidebarTabs.v1")
         {
             self.classic_sidebar_tabs = serde_json::from_value::<HashMap<String, String>>(value)
                 .unwrap_or_default()
@@ -403,16 +404,16 @@ impl Workspace {
                 .filter(|(_, tab)| ["sessions", "files", "changes"].contains(&tab.as_str()))
                 .collect();
         }
-        if let Some(value) = read("monocode.projectRailPinned") {
+        if let Some(value) = read("pulsecode.projectRailPinned") {
             self.project_rail_pinned = serde_json::from_value(value).unwrap_or_default();
         }
-        if let Some(value) = read("monocode.projectGroups") {
+        if let Some(value) = read("pulsecode.projectGroups") {
             self.project_rail_groups = serde_json::from_value(value).unwrap_or_default();
         }
-        if let Some(value) = read("monocode.projectGroupAssignments") {
+        if let Some(value) = read("pulsecode.projectGroupAssignments") {
             self.project_rail_assignments = serde_json::from_value(value).unwrap_or_default();
         }
-        if let Some(value) = read("monocode.projectRailOrder")
+        if let Some(value) = read("pulsecode.projectRailOrder")
             && let Ok(order) = serde_json::from_value::<Vec<String>>(value)
         {
             let mut projects: Vec<_> = order

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path};
 
-pub const HOOK_EVENT: &str = "monocode:worktree-hook";
+pub const HOOK_EVENT: &str = "pulsecode:worktree-hook";
 
 pub const HOOK_CONFIG_PATH: &str = ".pulsecode/worktree.json";
 pub const LIFECYCLE_HOOKS_CONFIG_PATH: &str = ".pulsecode/hooks.json";
