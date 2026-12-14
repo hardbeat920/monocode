@@ -45,6 +45,7 @@ import {
   devinPromptBlocks,
   devinRestoreError,
   devinSessionMissing,
+  devinSessionModeIds,
   devinSessionTitle,
   devinStartupError,
   devinToolInfo,
@@ -69,6 +70,8 @@ type Live = {
   /** Effort/speed variants behind each grouped picker model. */
   modelFamilies: DevinModelFamily[];
   modeId: DevinModeId | "";
+  /** Session modes this child advertises; Devin ignores the others. */
+  offeredModes?: readonly string[];
   muteUpdates: boolean;
   cancelled: boolean;
   /** Permission requests are only answered while a prompt is running. */
@@ -474,6 +477,7 @@ async function startLive(input: HarnessSessionInput, startup: Startup): Promise<
       configOptions: readConfigOptions(asRecord(setup)?.configOptions),
       modelFamilies: devinModelFamilies(devinModelChoices(setup)),
       modeId: "",
+      offeredModes: devinSessionModeIds(setup),
       muteUpdates: didLoad,
       cancelled: false,
       promptInFlight: false,
@@ -587,7 +591,7 @@ async function applyRuntimeMode(
   runtimeMode: RuntimeMode,
   planning: boolean,
 ): Promise<void> {
-  const modeId = devinModeId(runtimeMode, planning);
+  const modeId = devinModeId(runtimeMode, planning, live.offeredModes);
   if (modeId === live.modeId) return;
   // Fail closed: a rejected downgrade must not leave bypass active.
   await live.rpc.request(
@@ -658,6 +662,8 @@ function handleUpdate(
     live.configOptions = readConfigOptions(update.configOptions);
     const choices = devinModelChoices(update.configOptions);
     if (choices.length > 0) live.modelFamilies = devinModelFamilies(choices);
+    const modes = devinSessionModeIds({ configOptions: update.configOptions });
+    if (modes.length > 0) live.offeredModes = modes;
     return;
   }
   if (update?.sessionUpdate === "current_mode_update") {

@@ -73,6 +73,8 @@ export function checkVersionParity(versions, expected) {
 
 const BANNED_RELEASE_TEXT = /\bclosed[- ]source\b|xenonesis\/monocode|github\.com\/xenonesis/i;
 const LEGACY_BRAND_TEXT = /\bmonocode-(?:daemon|host)\b|\bmonocode\.exe\b|\bMonoCode\b/i;
+/** Public copy describes the product now, never a rebrand or a previous name. */
+const REBRAND_COPY_TEXT = /\brebrand\b|\brenamed\b|\bformerly\b|legacy brand|(?<![\w-])mono(?:code|s)?\b/i;
 
 /**
  * One release only: native bundles ship the renamed executable as primary and
@@ -189,6 +191,9 @@ export function checkChangelog(text, version) {
   if (BANNED_RELEASE_TEXT.test(notes)) {
     return [`CHANGELOG.md: section "## [${version}]" exposes internal phrasing or repository URL`];
   }
+  if (REBRAND_COPY_TEXT.test(notes)) {
+    return [`CHANGELOG.md: section "## [${version}]" mentions rebranding or a previous product name`];
+  }
   return [];
 }
 
@@ -225,6 +230,9 @@ export function checkWebsiteCopy(root = ROOT) {
     }
     if (LEGACY_BRAND_TEXT.test(text)) {
       errors.push(`${rel}: exposes legacy upstream branding`);
+    }
+    if (REBRAND_COPY_TEXT.test(text)) {
+      errors.push(`${rel}: mentions rebranding or a previous product name`);
     }
   }
   return errors;
@@ -268,6 +276,8 @@ export function checkLatestJson(buffer, version, signature) {
     errors.push("latest.json: notes must not be empty");
   } else if (BANNED_RELEASE_TEXT.test(data.notes)) {
     errors.push("latest.json: notes expose internal phrasing or repository URL");
+  } else if (REBRAND_COPY_TEXT.test(data.notes)) {
+    errors.push("latest.json: notes mention rebranding or a previous product name");
   }
   if (typeof data.pub_date !== "string" || !data.pub_date.trim()) {
     errors.push("latest.json: pub_date must not be empty");

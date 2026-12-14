@@ -17,6 +17,8 @@ mod devin_usage;
 mod external_editor;
 mod fs;
 mod gitlab;
+#[cfg(target_os = "windows")]
+mod hang_watchdog;
 mod harness;
 mod harness_updates;
 mod inbox_media;
@@ -349,6 +351,10 @@ pub fn run() {
                     let _ = window.set_shadow(true);
                     #[cfg(target_os = "windows")]
                     windows_permissions::install_mic_permission(&window);
+                    #[cfg(target_os = "windows")]
+                    if let (Ok(hwnd), Ok(data_dir)) = (window.hwnd(), app.path().app_data_dir()) {
+                        hang_watchdog::start(hwnd.0, data_dir);
+                    }
                 }
             }
             Ok(())

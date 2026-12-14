@@ -74,7 +74,12 @@ import type {
   WorkspaceMode,
   ComposerTurnOptions,
 } from "../model/session";
-import { HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
+import {
+  HARNESS_TITLE,
+  effectiveRuntimeMode,
+  harnessSupportsAttachments,
+  runtimeModesForHarness,
+} from "../model/session";
 import type {
   UserQuestionPrompt,
   UserQuestionReply,
@@ -2572,7 +2577,8 @@ export function Composer({
                 ) : null}
                 {!compact && harness !== "fx" ? (
                   <AccessPicker
-                    value={runtimeMode}
+                    value={effectiveRuntimeMode(harness, runtimeMode)}
+                    modes={runtimeModesForHarness(harness)}
                     busy={busy}
                     onChange={onRuntimeModeChange}
                     onClose={() => ref.current?.focus()}

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   spawnChild: vi.fn(),
   killChild: vi.fn(),
   frames: [] as Array<(record: Record<string, unknown>) => void>,
+  writeChild: vi.fn(),
 }));
 
 vi.mock("../../core/child", () => ({
@@ -16,7 +17,7 @@ vi.mock("../../core/child", () => ({
   spawnChild: mocks.spawnChild,
   unwatchChild: vi.fn(),
   watchChild: vi.fn(),
-  writeChild: vi.fn(),
+  writeChild: mocks.writeChild,
 }));
 
 vi.mock("./piClient", () => ({
@@ -44,6 +45,8 @@ describe("Pi live session", () => {
     mocks.resolveBinary.mockReset();
     mocks.spawnChild.mockReset();
     mocks.killChild.mockReset();
+    mocks.writeChild.mockReset();
+    mocks.writeChild.mockResolvedValue(undefined);
     mocks.frames.length = 0;
     mocks.resolveBinary.mockResolvedValue({ path: "/fake/pi" });
     mocks.spawnChild.mockResolvedValue(undefined);
@@ -125,6 +128,34 @@ describe("Pi live session", () => {
       window: 200_000,
     });
     await stopPiSession("pi-compact");
+  });
+
+  it("answers permission confirmations itself in full access", async () => {
+    await compactPiContext({
+      sessionId: "pi-full",
+      cwd: "/repo",
+      model: "pi:default",
+      runtimeMode: "full-access",
+      onEvent: () => undefined,
+    });
+    mocks.frames[0]!({
+      type: "extension_ui_request",
+      id: "perm-full",
+      method: "confirm",
+      title: "Run command",
+      message: "npm test",
+    });
+    await vi.waitFor(() =>
+      expect(mocks.writeChild).toHaveBeenCalledWith(
+        "pi-full",
+        JSON.stringify({
+          type: "extension_ui_response",
+          id: "perm-full",
+          confirmed: true,
+        }),
+      ),
+    );
+    await stopPiSession("pi-full");
   });
 
   it("publishes readable Ponytail status and extension notifications", async () => {

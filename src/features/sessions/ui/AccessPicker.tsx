@@ -26,6 +26,7 @@ type Props = {
   busy?: boolean;
   side?: "top" | "bottom";
   variant?: "pill" | "plain";
+  modes?: readonly RuntimeMode[];
 };
 
 const MENU_WIDTH = 288;
@@ -44,10 +45,11 @@ export function AccessPicker({
   busy = false,
   side = "top",
   variant = "pill",
+  modes = RUNTIME_MODES,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(() =>
-    Math.max(0, RUNTIME_MODES.indexOf(value)),
+    Math.max(0, modes.indexOf(value)),
   );
   const root = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -61,8 +63,8 @@ export function AccessPicker({
 
   useEffect(() => {
     if (!open) return;
-    setActive(Math.max(0, RUNTIME_MODES.indexOf(value)));
-  }, [open, value]);
+    setActive(Math.max(0, modes.indexOf(value)));
+  }, [modes, open, value]);
 
   const pick = (mode: RuntimeMode) => {
     onChange(mode);
@@ -72,7 +74,7 @@ export function AccessPicker({
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((i) => Math.min(RUNTIME_MODES.length - 1, i + 1));
+      setActive((i) => Math.min(modes.length - 1, i + 1));
       return;
     }
     if (e.key === "ArrowUp") {
@@ -82,7 +84,7 @@ export function AccessPicker({
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      const mode = RUNTIME_MODES[active];
+      const mode = modes[active];
       if (mode) pick(mode);
     }
   };
@@ -144,7 +146,7 @@ export function AccessPicker({
           onKeyDown={onMenuKey}
           className="p-1"
         >
-          {RUNTIME_MODES.map((mode, index) => {
+          {modes.map((mode, index) => {
             const ModeIcon = ICONS[mode];
             const selected = mode === value;
             const highlighted = index === active;

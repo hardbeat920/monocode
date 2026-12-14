@@ -88,7 +88,7 @@ pub fn rewind_last_turn(
         if state["isStreaming"] == true || state["isCompacting"] == true {
             return Err("Stop the current turn before editing the last message".into());
         }
-        let messages = rpc.call("get_fork_messages", json!({}))?;
+        let messages = rpc.call(fork_messages_command(request.kind), json!({}))?;
         let entry = last_fork_entry(&messages)?;
         let fork = rpc.call("fork", json!({"entryId":entry}))?;
         if fork["cancelled"] == true {
@@ -141,6 +141,14 @@ pub fn rewind_last_turn(
     Ok(session.into())
 }
 
+/// Pi renamed this RPC to `get_fork_messages`; omp still exposes the old name.
+fn fork_messages_command(kind: Kind) -> &'static str {
+    if kind == Kind::Omp {
+        "get_branch_messages"
+    } else {
+        "get_fork_messages"
+    }
+}
 fn last_fork_entry(data: &Value) -> Result<String, String> {
     data["messages"]
         .as_array()
@@ -269,6 +277,11 @@ mod tests {
                 matches!(kind, Kind::Codex | Kind::Pi | Kind::Omp | Kind::OpenCode)
             );
         }
+    }
+    #[test]
+    fn omp_keeps_the_legacy_branch_message_command() {
+        assert_eq!(fork_messages_command(Kind::Pi), "get_fork_messages");
+        assert_eq!(fork_messages_command(Kind::Omp), "get_branch_messages");
     }
     #[test]
     fn pi_fork_uses_the_last_valid_user_entry_and_rejects_missing_entries() {

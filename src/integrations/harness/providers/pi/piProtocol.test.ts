@@ -79,6 +79,30 @@ describe("buildPiSpawnArgs", () => {
       "--tools",
       "read,grep,find,ls",
     ]);
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, {
+        plan: true,
+        runtimeMode: "full-access",
+      }),
+    ).toContain("--approval-mode");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, {
+        plan: true,
+        runtimeMode: "full-access",
+      }),
+    ).toContain("always-ask");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, { runtimeMode: "supervised" }),
+    ).toContain("always-ask");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, { runtimeMode: "auto-accept-edits" }),
+    ).toContain("write");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, { runtimeMode: "full-access" }),
+    ).toContain("yolo");
+    expect(
+      buildPiSpawnArgs(PI_FLAVOR, { runtimeMode: "full-access" }),
+    ).not.toContain("--approval-mode");
     expect(buildPiSpawnArgs(OMP_FLAVOR, { plan: true })).toEqual([
       "--mode",
       "rpc",

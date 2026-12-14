@@ -2,6 +2,7 @@ import { TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import { normalizeProjectPath } from "../../../../features/projects/model/recents";
+import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import type { UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
 import type {
   CommandContext,
@@ -29,6 +30,7 @@ import {
   buildPiSpawnArgs,
   buildPiSteer,
   contextFromSessionStats,
+  autoApproveExtensionUiRequest,
   contextFromUsage,
   extensionUiResponse,
   extensionUiTitle,
@@ -94,6 +96,7 @@ type Live = {
   fastModeEnabled?: boolean;
   fastModeRequested?: boolean;
   planning: boolean;
+  runtimeMode: RuntimeMode;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, PendingApproval>;
   questions: Map<
@@ -234,6 +237,7 @@ export async function sendTurn(
   if (cancelledThreads.delete(input.sessionId)) return;
 
   live.onEvent = input.onEvent;
+  live.runtimeMode = input.runtimeMode;
   live.turns = live.turns
     .catch(() => undefined)
     .then(async () => {
@@ -264,6 +268,7 @@ export async function compactContext(
   if (state.cancelledThreads.delete(input.sessionId)) return;
 
   live.onEvent = input.onEvent;
+  live.runtimeMode = input.runtimeMode;
   live.turns = live.turns
     .catch(() => undefined)
     .then(async () => {
@@ -302,7 +307,9 @@ export async function rewindLastTurn(
     throw new Error("Stop the current turn before editing the last message");
   }
 
-  const forkMessages = await live.rpc.request({ type: "get_fork_messages" });
+  const forkMessages = await live.rpc.request({
+    type: flavor.forkMessagesCommand,
+  });
   const messages = forkMessagesFromRpcData(forkMessages.data);
   const last = messages[messages.length - 1];
   if (!last) throw new Error("No user message to edit");
@@ -448,6 +455,7 @@ async function ensureLive(
     existing.planning === wantPlanning
   ) {
     existing.onEvent = input.onEvent;
+    existing.runtimeMode = input.runtimeMode;
     await applyModel(flavor, existing, input);
     return existing;
   }
@@ -507,6 +515,7 @@ async function startLive(
     fastModeEnabled: undefined,
     fastModeRequested: undefined,
     planning: input.intent === "plan",
+    runtimeMode: input.runtimeMode,
     onEvent: input.onEvent,
     approvals: new Map(),
     questions: new Map(),
@@ -566,6 +575,7 @@ async function startLive(
       resume,
       model: modelRef ? native : undefined,
       plan: input.intent === "plan",
+      runtimeMode: input.runtimeMode,
     }),
     input.cwd,
     undefined,
@@ -1049,6 +1059,14 @@ async function handleExtensionUi(
     return;
   }
 
+  const autoDecision = autoApproveExtensionUiRequest(live.runtimeMode, request);
+  if (autoDecision) {
+    await writeChild(
+      sessionId,
+      JSON.stringify(extensionUiResponse(request, autoDecision)),
+    ).catch(() => undefined);
+    return;
+  }
   if (
     flavor.id === "omp" &&
     (request.method === "select" ||

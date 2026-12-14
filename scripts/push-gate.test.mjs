@@ -54,6 +54,11 @@ test("changelog heading", () => {
     checkChangelog("## [0.1.5] - x\n- Built closed-source release on Xenonesis/monocode", "0.1.5").length,
     1,
   );
+  assert.equal(
+    checkChangelog("## [0.1.5] - x\n- **Rebrand**: The app formerly said Mono(s).", "0.1.5").length,
+    1,
+  );
+  assert.deepEqual(checkChangelog("## [0.1.5] - x\n- **Pulse Agents**: Sessions run as Pulse agents.", "0.1.5"), []);
 });
 
 test("latest.json accepts a valid manifest", () => {
@@ -69,6 +74,13 @@ test("latest.json requires pub_date and notes", () => {
     manifest[field] = "   ";
     assert.ok(checkLatestJson(Buffer.from(JSON.stringify(manifest)), "0.1.5", sig).length >= 1);
   }
+});
+
+test("latest.json rejects rebrand wording", () => {
+  const manifest = good("0.1.5");
+  manifest.notes = "Rebranded from Mono";
+  const errors = checkLatestJson(Buffer.from(JSON.stringify(manifest)), "0.1.5", sig);
+  assert.ok(errors.some((e) => e.includes("rebranding")), errors.join(", "));
 });
 
 test("release notes stop at the next heading or EOF", () => {
@@ -162,10 +174,12 @@ test("website copy rejects internal phrasing and legacy branding", () => {
   writeFileSync(join(root, "website/src/components/Bad.tsx"), "const url = 'https://github.com/xenonesis/monocode';\n");
   writeFileSync(join(root, "website/src/app/legacy.tsx"), "const cmd = 'monocode-daemon --service';\n");
   const errors = checkWebsiteCopy(root);
-  // The repository URL is both internal phrasing and legacy branding.
-  assert.equal(errors.length, 3);
+  // Both files trip the internal-phrasing and rebrand checks; the command also
+  // exposes legacy upstream branding.
+  assert.equal(errors.length, 5);
   assert.ok(errors.some((e) => e.includes("repository URL")));
   assert.ok(errors.some((e) => e.includes("legacy")));
+  assert.ok(errors.some((e) => e.includes("rebranding")));
 });
 
 test("android versionCode parity is checked when gradle exists", () => {

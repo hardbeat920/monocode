@@ -455,6 +455,35 @@ export const RUNTIME_MODES: RuntimeMode[] = [
   "full-access",
 ];
 
+/**
+ * Only these CLIs advertise a native AI-review permission mode. The others
+ * either ignore the request or turn it into blanket auto-approval, which is
+ * not what "Auto" promises.
+ */
+const NATIVE_AI_REVIEW_HARNESSES: Partial<Record<HarnessId, true>> = {
+  claude: true,
+  codex: true,
+  grok: true,
+};
+
+export function runtimeModesForHarness(
+  harness: HarnessId,
+): readonly RuntimeMode[] {
+  return NATIVE_AI_REVIEW_HARNESSES[harness] === true
+    ? RUNTIME_MODES
+    : RUNTIME_MODES.filter((mode) => mode !== "auto");
+}
+
+/** A saved unsupported mode follows the closest supported behavior. */
+export function effectiveRuntimeMode(
+  harness: HarnessId,
+  mode: RuntimeMode,
+): RuntimeMode {
+  return runtimeModesForHarness(harness).includes(mode)
+    ? mode
+    : "auto-accept-edits";
+}
+
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "supervised";
 
 export const RUNTIME_MODE_LABEL: Record<RuntimeMode, string> = {

@@ -65,7 +65,7 @@ const RELEASES: Release[] = [
     highlights: [
       "Hardened SSH remote stability, encrypted companion relay reliability, and mobile workspace synchronization.",
       "Strengthened ACP transport handling, provider discovery, worktree hook execution, and voice dictation responsiveness.",
-      "Unified PulseCode branding across desktop, companion mobile, installers, notifications, and release verification.",
+      "Polished the desktop, companion mobile, installer, notification, and release surfaces.",
     ],
     links: [
       {
@@ -79,7 +79,7 @@ const RELEASES: Release[] = [
     ],
   },
   {
-    version: "v0.1.6 — Android Branding, What's New Redesign & Portal Polish",
+    version: "v0.1.6 — Android Polish, What's New Redesign & Portal Polish",
     tag: "Release",
     date: "2026-12-12",
     highlights: [
@@ -125,15 +125,15 @@ const RELEASES: Release[] = [
       "Added a voice dictation engine selector (Auto vs Whisper), a speech language selector (English US, English India, Hindi/Hinglish, System default), and Whisper transcription fallback in Settings.",
       "Added live voice dictation and the animated effort selector (Faster -> Smarter) inside Quick Composer.",
       "Fixed signed Windows installer packaging and updater feed generation for reliable automatic updates.",
-      "Resolved provider discovery edge cases, sidebar rail labels, and remaining legacy brand strings.",
+      "Resolved provider discovery edge cases, sidebar rail labels, and remaining user-facing string inconsistencies.",
     ],
   },
   {
-    version: "v0.1.1 — Pulses Starburst Rebrand & Provider Discovery",
+    version: "v0.1.1 — Pulse Agents, Starburst Identity & Provider Discovery",
     tag: "Release",
     date: "2026-12-09",
     highlights: [
-      "Renamed autonomous workers to Pulses with custom Living Core Starburst iconography.",
+      "Introduced Pulse agents with custom Living Core Starburst iconography.",
       "Improved global Windows binary and model discovery for Pi, omp, and Antigravity.",
       "Added expandable dynamic reasoning steps, live desktop voice dictation, and effort controls.",
     ],

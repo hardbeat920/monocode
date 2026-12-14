@@ -71,6 +71,13 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
+// Metro parses React Native's Flow entry; Vitest cannot, so keep the package out.
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
+
 vi.mock("expo-haptics", () => ({
   impactAsync: vi.fn(),
   ImpactFeedbackStyle: { Medium: "medium" },

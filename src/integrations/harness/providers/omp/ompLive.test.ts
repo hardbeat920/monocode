@@ -96,7 +96,8 @@ beforeEach(() => {
           ? { sessionId: transport.stateSessionId ?? "provider-session" }
           : command.type === "get_available_commands"
             ? { commands: [{ name: "workflow", source: "custom" }] }
-            : command.type === "get_fork_messages"
+            : command.type === "get_fork_messages" ||
+                command.type === "get_branch_messages"
               ? { messages: [{ entryId: "entry", text: "latest" }] }
               : command.type === "fork"
                 ? (transport.forkData ?? {})
@@ -155,6 +156,28 @@ describe("Pi-family edit recovery", () => {
         onEvent: () => undefined,
       }),
     ).rejects.toThrow("Edit cancelled");
+  });
+
+  it("uses OMP's legacy branch-message RPC during rewind", async () => {
+    const running = await started();
+    frame("omp-test", {
+      type: "prompt_result",
+      id: running.request.id,
+      agentInvoked: false,
+    });
+    await running.turn;
+
+    await rewindOmpLastTurn({
+      sessionId: "omp-test",
+      cwd: "/repo",
+      model: "omp:default",
+      runtimeMode: "supervised",
+      onEvent: () => undefined,
+    });
+
+    const commandTypes = transport.requests.map((request) => request.command.type);
+    expect(commandTypes).toContain("get_branch_messages");
+    expect(commandTypes).not.toContain("get_fork_messages");
   });
 
   it("rebinds to the provider session created by fork", async () => {
@@ -451,7 +474,7 @@ describe("OMP command lifecycle over the real RPC multiplexer", () => {
     expect(transport.spawnChild).toHaveBeenCalledWith(
       "omp-test",
       "/fake/omp",
-      ["--mode", "rpc"],
+      ["--mode", "rpc", "--approval-mode", "always-ask"],
       "/repo",
       undefined,
       "omp",

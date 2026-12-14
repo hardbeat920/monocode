@@ -4,6 +4,7 @@ import {
   ChevronRight,
   MessageMultiple,
   Replace,
+  Search,
   type IconComponent,
 } from "../../../shared/ui/icons";
 import {
@@ -157,6 +158,7 @@ export function SecondOpinionButton({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [modelActive, setModelActive] = useState(0);
+  const [modelQuery, setModelQuery] = useState("");
   const [effortActive, setEffortActive] = useState(0);
   const [menuLevel, setMenuLevel] = useState<"providers" | "models" | "effort">(
     "providers",
@@ -196,7 +198,14 @@ export function SecondOpinionButton({
         ? fromModel
         : preferredModelId(activeHarness)
       : undefined;
-  const activeModel = models[modelActive];
+  const visibleModels = useMemo(() => {
+    const needle = modelQuery.trim().toLowerCase();
+    if (!needle) return models;
+    return models.filter((model) =>
+      `${model.name} ${model.id}`.toLowerCase().includes(needle),
+    );
+  }, [models, modelQuery]);
+  const activeModel = visibleModels[modelActive];
   const activeEffort = activeModel
     ? modelEffortSetting(activeModel)
     : undefined;
@@ -219,16 +228,26 @@ export function SecondOpinionButton({
   useEffect(() => {
     setActive(0);
     setMenuLevel("providers");
+    setModelQuery("");
   }, [open, targets.join(",")]);
+
+  useEffect(() => {
+    setModelQuery("");
+    setModelActive(0);
+  }, [active]);
 
   useEffect(() => {
     if (!activeHarness) {
       setModelActive(0);
       return;
     }
-    const index = models.findIndex((model) => model.id === preferred);
+    if (modelQuery.trim()) {
+      setModelActive(0);
+      return;
+    }
+    const index = visibleModels.findIndex((model) => model.id === preferred);
     setModelActive(index >= 0 ? index : 0);
-  }, [activeHarness, preferred, models]);
+  }, [activeHarness, preferred, visibleModels, modelQuery]);
 
   useEffect(() => {
     if (!activeEffort) {
@@ -306,8 +325,10 @@ export function SecondOpinionButton({
   };
 
   const moveModel = (dir: 1 | -1) => {
-    if (models.length === 0) return;
-    setModelActive((index) => (index + dir + models.length) % models.length);
+    if (visibleModels.length === 0) return;
+    setModelActive(
+      (index) => (index + dir + visibleModels.length) % visibleModels.length,
+    );
   };
 
   const moveEffort = (dir: 1 | -1) => {
@@ -359,6 +380,41 @@ export function SecondOpinionButton({
         return;
       }
       openModels();
+    }
+  };
+
+  const onModelSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      event.stopPropagation();
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      if (menuLevel === "effort") moveEffort(direction);
+      else moveModel(direction);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menuLevel === "effort") {
+        const option = activeEffort?.options[effortActive];
+        if (activeModel && option) pick(activeModel, option.value);
+      } else if (activeModel) {
+        openEffortOrPick(activeModel);
+      }
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (menuLevel !== "effort" && activeEffort?.options.length) {
+        setMenuLevel("effort");
+      }
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      event.stopPropagation();
+      setMenuLevel(menuLevel === "effort" ? "models" : "providers");
     }
   };
 
@@ -499,60 +555,84 @@ export function SecondOpinionButton({
                 )
               }
               data-provider-target
-              className="overflow-y-auto overscroll-none p-1"
+              className="flex flex-col overflow-hidden p-1"
             >
-              {models.map((model, index) => {
-                const highlighted = index === modelActive;
-                return (
-                  <button
-                    key={model.id}
-                    ref={highlighted ? setActiveModelRow : undefined}
-                    data-model-index={index}
-                    type="button"
-                    role="menuitem"
-                    aria-haspopup={
-                      modelEffortSetting(model)?.options.length
-                        ? "menu"
-                        : undefined
-                    }
-                    aria-expanded={highlighted && showEffort}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => {
-                      setModelActive(index);
-                      setMenuLevel(
-                        modelEffortSetting(model)?.options.length
-                          ? "effort"
-                          : "models",
-                      );
-                    }}
-                    onClick={() => {
-                      setModelActive(index);
-                      openEffortOrPick(model);
-                    }}
-                    className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-none ${
-                      highlighted
-                        ? "bg-selection text-content"
-                        : "text-content hover:bg-content/5"
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {model.name}
-                    </span>
-                    {model.id === preferred ? (
-                      <Check
-                        className="size-3 shrink-0 text-content/45"
-                        strokeWidth={2}
-                      />
-                    ) : null}
-                    {modelEffortSetting(model)?.options.length ? (
-                      <ChevronRight
-                        className="size-3.5 shrink-0 text-content/40"
-                        strokeWidth={1.75}
-                      />
-                    ) : null}
-                  </button>
-                );
-              })}
+              <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-2 py-2 text-content/50">
+                <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
+                <input
+                  type="text"
+                  value={modelQuery}
+                  placeholder="Search models"
+                  aria-label="Search models"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
+                  onChange={(event) => {
+                    setModelQuery(event.target.value);
+                    setModelActive(0);
+                    setMenuLevel("models");
+                  }}
+                  onKeyDown={onModelSearchKey}
+                />
+              </label>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-none">
+                {visibleModels.length === 0 ? (
+                  <div className="px-2 py-3 text-[12px] text-content/50">
+                    No matching models
+                  </div>
+                ) : (
+                  visibleModels.map((model, index) => {
+                    const highlighted = index === modelActive;
+                    return (
+                      <button
+                        key={model.id}
+                        ref={highlighted ? setActiveModelRow : undefined}
+                        data-model-index={index}
+                        type="button"
+                        role="menuitem"
+                        aria-haspopup={
+                          modelEffortSetting(model)?.options.length
+                            ? "menu"
+                            : undefined
+                        }
+                        aria-expanded={highlighted && showEffort}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => {
+                          setModelActive(index);
+                          setMenuLevel(
+                            modelEffortSetting(model)?.options.length
+                              ? "effort"
+                              : "models",
+                          );
+                        }}
+                        onClick={() => {
+                          setModelActive(index);
+                          openEffortOrPick(model);
+                        }}
+                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-none ${
+                          highlighted
+                            ? "bg-selection text-content"
+                            : "text-content hover:bg-content/5"
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {model.name}
+                        </span>
+                        {model.id === preferred ? (
+                          <Check
+                            className="size-3 shrink-0 text-content/45"
+                            strokeWidth={2}
+                          />
+                        ) : null}
+                        {modelEffortSetting(model)?.options.length ? (
+                          <ChevronRight
+                            className="size-3.5 shrink-0 text-content/40"
+                            strokeWidth={1.75}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </Popover>
           ) : null}
           {showEffort ? (

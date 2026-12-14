@@ -1,4 +1,9 @@
-import type { Attachment, ToolPreview, TurnMetrics } from "../../../../features/sessions/model/session";
+import type {
+  Attachment,
+  RuntimeMode,
+  ToolPreview,
+  TurnMetrics,
+} from "../../../../features/sessions/model/session";
 import {
   attachmentPathText,
   promptText,
@@ -7,6 +12,7 @@ import type { AgentModel, ModelSetting } from "../../../../features/sessions/mod
 import { isTaskListToolName } from "../../../../features/sessions/model/taskList";
 import type { PiFlavor } from "./piFlavor";
 import { extractToolPreview, titleFromToolInput } from "../../core/preview";
+import type { ApprovalDecision } from "../../core/types";
 import { upstreamProviderName } from "../../core/providerNames";
 import { streamTextDelta } from "../../core/streamText";
 
@@ -150,6 +156,7 @@ export function buildPiSpawnArgs(
     /** Titles and other one-shot prompts: no tools, skills, or project context. */
     isolated?: boolean;
     plan?: boolean;
+    runtimeMode?: RuntimeMode;
   },
 ): string[] {
   const args = ["--mode", "rpc"];
@@ -160,12 +167,25 @@ export function buildPiSpawnArgs(
   } else if (input.plan) {
     args.push("--tools", flavor.planTools.join(","));
   }
+  if (flavor.id === "omp" && input.runtimeMode) {
+    args.push(
+      "--approval-mode",
+      input.plan ? "always-ask" : ompApprovalMode(input.runtimeMode),
+    );
+  }
   if (input.resume?.trim()) {
     args.push(flavor.resumeFlag, input.resume.trim());
   }
   const model = input.model?.trim();
   if (model) args.push("--model", model);
   return args;
+}
+
+/** OMP's global config may be yolo; the session mode must override it. */
+function ompApprovalMode(mode: RuntimeMode): string {
+  if (mode === "full-access") return "yolo";
+  if (mode === "auto-accept-edits" || mode === "auto") return "write";
+  return "always-ask";
 }
 
 export function parsePiModelRef(
@@ -318,6 +338,40 @@ export function parseExtensionUiRequest(
   return null;
 }
 
+/**
+ * Pi has no native permission-mode switch. Apply the runtime mode at the
+ * confirmation boundary instead, and never answer select/input prompts.
+ */
+export function autoApproveExtensionUiRequest(
+  runtimeMode: RuntimeMode,
+  request: PiExtensionUiRequest,
+): ApprovalDecision | null {
+  if (request.method === "select" && isOmpToolApproval(request)) {
+    if (runtimeMode === "full-access") return "allow";
+    if (runtimeMode === "supervised") return null;
+    const tool = /^allow tool:\s*([^\n]+)/i.exec(extensionUiTitle(request))?.[1];
+    return tool && /\b(edit|write|patch|create|delete|move|rename)\b/i.test(tool)
+      ? "allow"
+      : null;
+  }
+  if (request.method !== "confirm") return null;
+  if (runtimeMode === "full-access") return "allow";
+  if (runtimeMode === "supervised") return null;
+  const text = `${request.title} ${request.message}`;
+  return /\b(edit|write|patch|create|delete|move|rename)\b/i.test(text)
+    ? "allow"
+    : null;
+}
+
+function isOmpToolApproval(request: PiExtensionUiRequest): boolean {
+  if (request.method !== "select") return false;
+  if (!/^allow tool:\s*\S+/i.test(extensionUiTitle(request))) return false;
+  return (
+    request.options.some((option) => /^approve\b/i.test(option.trim())) &&
+    request.options.some((option) => /^(deny|reject)\b/i.test(option.trim()))
+  );
+}
+
 export function extensionUiResponse(
   request: PiExtensionUiRequest,
   decision: "allow" | "deny",
@@ -329,7 +383,11 @@ export function extensionUiResponse(
     return { type: "extension_ui_response", id: request.id, confirmed: true };
   }
   if (request.method === "select") {
-    const value = request.options[0] ?? "";
+    const value =
+      request.options.find((option) => /^approve$/i.test(option.trim())) ??
+      request.options.find((option) => /^approve\b/i.test(option.trim())) ??
+      request.options[0] ??
+      "";
     return { type: "extension_ui_response", id: request.id, value };
   }
   return { type: "extension_ui_response", id: request.id, cancelled: true };

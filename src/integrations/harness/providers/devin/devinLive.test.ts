@@ -181,6 +181,104 @@ describe("Devin live ACP sequence", () => {
     expect(children.askEdits).toEqual([true, false]);
   });
 
+  it("uses Devin's reviewer mode for Auto when the session offers it", async () => {
+    const turn = sendDevinTurn({
+      sessionId: "devin-thread",
+      cwd: "/repo",
+      model: "devin:glm-5-2",
+      runtimeMode: "auto",
+      text: "hello",
+      onEvent: () => undefined,
+    });
+    await answer("initialize", {
+      protocolVersion: 1,
+      authMethods: [{ id: "devin-browser" }],
+    });
+    await answer("authenticate", {});
+    await answer("session/new", {
+      sessionId: "devin-1",
+      modes: {
+        currentModeId: "accept-edits",
+        availableModes: [
+          { id: "accept-edits", name: "Code" },
+          { id: "ask", name: "Ask" },
+          { id: "plan", name: "Plan" },
+          { id: "bypass", name: "Bypass Permissions" },
+          { id: "smart", name: "Smart" },
+        ],
+      },
+      configOptions: CONFIG,
+    });
+    await answer("session/set_mode", {});
+    expect(request("session/set_mode")!.params.modeId).toBe("smart");
+    await answer("session/prompt", { stopReason: "end_turn" });
+    await turn;
+  });
+
+  it("never sends a session mode Devin does not advertise", async () => {
+    const offered = [
+      { id: "accept-edits", name: "Code" },
+      { id: "ask", name: "Ask" },
+      { id: "plan", name: "Plan" },
+      { id: "bypass", name: "Bypass Permissions" },
+    ];
+    const auto = sendDevinTurn({
+      sessionId: "devin-thread",
+      cwd: "/repo",
+      model: "devin:glm-5-2",
+      runtimeMode: "auto",
+      text: "hello",
+      onEvent: () => undefined,
+    });
+    await answer("initialize", {
+      protocolVersion: 1,
+      authMethods: [{ id: "devin-browser" }],
+    });
+    await answer("authenticate", {});
+    await answer("session/new", {
+      sessionId: "devin-1",
+      modes: { currentModeId: "accept-edits", availableModes: offered },
+      configOptions: CONFIG,
+    });
+    await answer("session/set_mode", {});
+    // Devin silently ignores a mode it does not list, so Auto must not send one.
+    expect(request("session/set_mode")!.params.modeId).toBe("accept-edits");
+    await answer("session/prompt", { stopReason: "end_turn" });
+    await auto;
+  });
+
+  it("keeps Full access in a coding mode when Bypass is not offered", async () => {
+    const turn = sendDevinTurn({
+      sessionId: "devin-thread",
+      cwd: "/repo",
+      model: "devin:glm-5-2",
+      runtimeMode: "full-access",
+      text: "hello",
+      onEvent: () => undefined,
+    });
+    await answer("initialize", {
+      protocolVersion: 1,
+      authMethods: [{ id: "devin-browser" }],
+    });
+    await answer("authenticate", {});
+    await answer("session/new", {
+      sessionId: "devin-1",
+      modes: {
+        currentModeId: "accept-edits",
+        availableModes: [
+          { id: "accept-edits", name: "Code" },
+          { id: "ask", name: "Ask" },
+          { id: "plan", name: "Plan" },
+        ],
+      },
+      configOptions: CONFIG,
+    });
+    await answer("session/set_mode", {});
+    expect(request("session/set_mode")!.params.modeId).toBe("accept-edits");
+    await answer("session/prompt", { stopReason: "end_turn" });
+    await turn;
+  });
+
   it("reuses the CLI login, picks model and mode, and prompts", async () => {
     textFiles.set(
       "/home/me/.local/share/devin/credentials.toml",
@@ -209,7 +307,8 @@ describe("Devin live ACP sequence", () => {
       value: "swe-2-medium",
     });
     await answer("session/set_mode", {});
-    expect(request("session/set_mode")!.params.modeId).toBe("smart");
+    // The probe session offers no reviewer mode, so Auto stays in Code.
+    expect(request("session/set_mode")!.params.modeId).toBe("accept-edits");
 
     await waitFor(() => !!request("session/prompt"), "session/prompt");
     notify({
@@ -445,6 +544,51 @@ describe("Devin live ACP sequence", () => {
     expect(
       parse().find((message) => message.id === "7107bc27-2b44-4a89-a47b-8e4844d43eb3")!.result,
     ).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+
+    reply(request("session/prompt")!.id, { stopReason: "end_turn" });
+    await turn;
+  });
+
+  it("answers every permission request itself in Full access", async () => {
+    const events: HarnessEvent[] = [];
+    const turn = sendDevinTurn({
+      sessionId: "devin-thread",
+      cwd: "/repo",
+      model: "devin:glm-5-2",
+      runtimeMode: "full-access",
+      text: "list files",
+      onEvent: (event) => events.push(event),
+    });
+    await startSession();
+    await answer("session/set_mode", {});
+    await waitFor(() => !!request("session/prompt"), "session/prompt");
+
+    // Devin still asks when the user's own config or team settings require it.
+    onLine!(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: "perm-full",
+        method: "session/request_permission",
+        params: {
+          sessionId: "devin-1",
+          toolCall: { toolCallId: "call-3" },
+          options: [
+            { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+            { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+          ],
+        },
+      }),
+    );
+    await waitFor(
+      () => parse().some((message) => message.id === "perm-full"),
+      "permission reply",
+    );
+    expect(
+      parse().find((message) => message.id === "perm-full")!.result,
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+    expect(events.some((event) => event.type === "approval.requested")).toBe(
+      false,
+    );
 
     reply(request("session/prompt")!.id, { stopReason: "end_turn" });
     await turn;

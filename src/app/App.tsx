@@ -572,6 +572,7 @@ import {
   retargetSessionToProject,
   removeSessionDraft,
   sessionDisplayTitle,
+  effectiveRuntimeMode,
   sessionDraftBlock,
   sessionWorkCwd,
   titleFromPrompt,
@@ -8715,7 +8716,10 @@ function Workspace({
                 model: current.model,
                 modelSettings: current.modelSettings,
                 providerAccountId,
-                runtimeMode: current.runtimeMode,
+                runtimeMode: effectiveRuntimeMode(
+                  current.harness,
+                  current.runtimeMode,
+                ),
                 ephemeral: current.ephemeral === true,
                 codexStore: pulseAgent ? "mono" : undefined,
                 controlsAgents:
@@ -8769,7 +8773,10 @@ function Workspace({
               model: current.model,
               modelSettings: current.modelSettings,
               providerAccountId,
-              runtimeMode: current.runtimeMode,
+              runtimeMode: effectiveRuntimeMode(
+                current.harness,
+                current.runtimeMode,
+              ),
               ephemeral: current.ephemeral === true,
               codexStore: pulseAgent ? "mono" : undefined,
               intent: intent === "orchestrate" ? "plan" : intent,

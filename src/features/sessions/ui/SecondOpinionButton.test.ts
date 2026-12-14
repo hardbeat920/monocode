@@ -72,6 +72,25 @@ function hover(element: Element) {
   });
 }
 
+function keyDown(target: EventTarget, key: string) {
+  act(() => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+  });
+}
+
+function inputText(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  act(() => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 describe("secondary model target picker", () => {
   it("opens effort beside a hovered model and selects both atomically", () => {
     const onPick = vi.fn();
@@ -118,6 +137,48 @@ describe("secondary model target picker", () => {
       harness: "grok",
       model: "grok:review",
       modelSettings: { effort: "xhigh" },
+    });
+  });
+
+  it("filters models from the submenu search and picks with Enter", () => {
+    const onPick = vi.fn();
+    act(() =>
+      root.render(
+        createElement(SecondOpinionButton, {
+          from: "cursor",
+          onPick,
+        }),
+      ),
+    );
+
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Second opinion"]')!
+        .click(),
+    );
+    const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (row) => row.textContent?.includes("Grok Build"),
+    )!;
+    hover(provider);
+
+    const search = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Search models"]',
+    )!;
+    const modelMenu = document.querySelector(
+      '[role="menu"][aria-label="Grok Build models"]',
+    )!;
+    inputText(search, "missing");
+    expect(modelMenu.textContent).toContain("No matching models");
+
+    inputText(search, "quick");
+    expect(modelMenu.textContent).toContain("Quick Model");
+    expect(modelMenu.textContent).not.toContain("Review Model");
+
+    keyDown(search, "Enter");
+    expect(onPick).toHaveBeenCalledWith({
+      harness: "grok",
+      model: "grok:quick",
+      modelSettings: {},
     });
   });
 

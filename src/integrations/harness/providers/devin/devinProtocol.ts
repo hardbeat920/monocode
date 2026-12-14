@@ -3,7 +3,12 @@ import type { AgentModel, ModelSetting } from "../../../../features/sessions/mod
 import type { Attachment, RuntimeMode, ToolPreview } from "../../../../features/sessions/model/session";
 import { nativeCommandInvocation, type NativeCommand } from "../../core/nativeCommands";
 import type { HarnessEvent } from "../../core/types";
-import { asRecord, eventsFromAcpUpdate, stringField } from "../antigravity/antigravityProtocol";
+import {
+  asRecord,
+  eventsFromAcpUpdate,
+  readConfigOptions,
+  stringField,
+} from "../antigravity/antigravityProtocol";
 
 export const DEVIN_AUTH_HELP =
   "Run `devin auth login` in a terminal, then retry.";
@@ -11,22 +16,72 @@ export const DEVIN_AUTH_HELP =
 /** Devin only advertises a browser method; an API key rides on its `_meta`. */
 export const DEVIN_AUTH_METHOD = "devin-browser";
 
-export type DevinModeId = "accept-edits" | "smart" | "plan" | "bypass";
+export type DevinModeId = "accept-edits" | "ask" | "smart" | "plan" | "bypass";
+
+/**
+ * The session modes Devin's ACP server advertises (probe of `devin acp`
+ * 2026.8.18: it also accepts `session/set_mode` for ids it does not list and
+ * then silently keeps the previous mode). `smart` is only offered when the
+ * CLI build and the organization policy allow it, so it is never assumed.
+ */
+export const DEVIN_SESSION_MODES: readonly DevinModeId[] = [
+  "accept-edits",
+  "ask",
+  "plan",
+  "bypass",
+];
+
+/**
+ * The mode ids a `session/new` or `session/load` result advertises: its
+ * `modes.availableModes`, or the `mode` select when the server lists them as
+ * a config option instead. Empty when the result carries neither.
+ */
+export function devinSessionModeIds(raw: unknown): string[] {
+  const record = asRecord(raw);
+  const state =
+    asRecord(record?.modes) ?? asRecord(asRecord(record?.session)?.modes);
+  const available = state?.availableModes ?? state?.available_modes;
+  if (Array.isArray(available)) {
+    const ids = available.flatMap((mode) => {
+      const entry = asRecord(mode);
+      const id =
+        stringField(entry ?? {}, "id") ?? stringField(entry ?? {}, "modeId");
+      return id ? [id] : [];
+    });
+    if (ids.length > 0) return ids;
+  }
+  const modeOption = readConfigOptions(record?.configOptions).find(
+    (option) => option.id === "mode" || option.category === "mode",
+  );
+  return [...(modeOption?.choices ?? [])];
+}
 
 /**
  * Devin's ACP server has no "ask before every edit" mode: its most careful
  * coding mode still accepts edits and prompts for commands. Supervised adds a
  * permission rule instead (see `devinAsksBeforeEdits`). Plan intent uses
  * Devin's native plan mode; client-side gating still denies writes.
+ *
+ * Every mode is picked from the ids the session advertises: Devin ignores a
+ * mode it does not offer, so a hardcoded one would leave the session in its
+ * previous mode. `auto` uses Devin's AI reviewer (`smart`) when the CLI and
+ * organization policy offer it, and otherwise the same accept-edits mode as
+ * `auto-accept-edits`, which is Devin's own fallback when the reviewer is
+ * unavailable: prompts instead of unreviewed execution.
  */
 export function devinModeId(
   runtimeMode: RuntimeMode,
   planning = false,
+  offered: readonly string[] = DEVIN_SESSION_MODES,
 ): DevinModeId {
-  if (planning) return "plan";
-  if (runtimeMode === "full-access") return "bypass";
-  if (runtimeMode === "auto") return "smart";
-  return "accept-edits";
+  const modes = offered.length > 0 ? offered : DEVIN_SESSION_MODES;
+  const advertised = (...preferred: DevinModeId[]): DevinModeId =>
+    preferred.find((mode) => modes.includes(mode)) ?? preferred[0];
+  if (planning) return advertised("plan", "accept-edits");
+  if (runtimeMode === "full-access")
+    return advertised("bypass", "smart", "accept-edits");
+  if (runtimeMode === "auto") return advertised("smart", "accept-edits");
+  return advertised("accept-edits");
 }
 
 /**

@@ -10,6 +10,12 @@ Nothing reaches GitHub unless the gate passes. Never work around it.
 - `gh release create` must use `--draft`. Publish only with `node scripts/publish-release.mjs X.Y.Z`.
 - If the gate fails, fix the cause. Do not retry with a bypass. If it cannot be fixed, stop and tell the user.
 
+### Public copy (mandatory)
+
+- Release notes, `CHANGELOG.md` sections, `latest.json` notes, and website copy describe what the product does now. Never say the product was rebranded, renamed, or formerly had another name, and never name previous brands (`mono`, `monos`, `monocode`, "Mono(s)") in those surfaces.
+- Old identifiers belong only in internal migration code and internal docs, never in shipped copy.
+- `scripts/push-gate.mjs` rejects rebrand/rename wording in the release section, `latest.json` notes, and `website/src`.
+
 ### Release order
 
 1. `npm run set-version -- X.Y.Z` (syncs all manifests incl. `website/src/lib/site.ts`; Android `versionCode` becomes the highest of `app.json`/`build.gradle` plus one in both files) and add `## [X.Y.Z]` to `CHANGELOG.md`.

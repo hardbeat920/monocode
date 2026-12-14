@@ -9,10 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **PulseCode Naming Throughout**: Crates, binaries, commands, and prompts now use PulseCode and Pulse names, and CLI help and documentation match. Desktop bundles still ship the old `monocode-*` command aliases for one release; the next release removes them.
-- **Pulse Agents And Automatic Migration**: Agent sessions and chats are Pulse agents. Saved tabs, the transcript database, and the `monos/` data folder migrate automatically on first launch. A `pulsecode.db.bak-<timestamp>` copy is written before the transcript tables are renamed: downgrading to an older build is not supported after this update, and the backup is for a manual rollback.
-- **Settings Keys Keep Working**: Old settings and localStorage keys still resolve, and the app writes the new keys from then on.
-- **Mobile And Companion Compatibility**: The mobile and companion event and catalog keys use the new names and fall back to the legacy `monos` keys for one release.
+- **Pulse Agents And Automatic Migration**: Agent sessions and chats are Pulse agents. Saved tabs, transcript data, and agent files carry over automatically on first launch. A `pulsecode.db.bak-<timestamp>` copy is written before the data tables are updated: downgrading to an older build is not supported after this update, and the backup is for a manual rollback.
+- **Settings Carry Over**: Existing settings and localStorage entries stay in effect, and the app saves to the current keys from then on.
+- **Mobile And Companion Compatibility**: The mobile and companion event and catalog formats stay compatible with the previous release.
+
+### Fixed
+
+- **OMP Edit And Resend**: omp still exposes the pre-rename `get_branch_messages` RPC, so editing the last message no longer stops at `Unknown command: get_fork_messages`.
+- **Devin Permissions**: Runtime modes now use only the modes a Devin session advertises, unsupported AI review is hidden, so Full access no longer falls back to Devin's default mode; Full access also answers standing permission requests without prompting.
+- **Dynamic Permissions**: Auto is offered only for CLIs with a native AI reviewer. OMP now passes the chosen approval mode at launch, overriding a global yolo default; its permission prompts are answered by mode (Full access approves, Auto-accept edits approves edits, Supervised asks).
 
 ## [0.1.9] - 2026-12-13
 
@@ -23,8 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **PulseCode Branding Everywhere**: The Windows binary and publisher are PulseCode, and the companion UI no longer says "Mono(s)".
-- **Website Polish**: The navbar no longer overflows on small screens, and the loader, SEO metadata, download selector, and docs stop pointing at legacy `monocode` instructions.
+- **Website Polish**: The navbar no longer overflows on small screens, and the loader, SEO metadata, download selector, and docs are current.
 
 ### Fixed
 
