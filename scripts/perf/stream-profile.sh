@@ -25,12 +25,12 @@ mkdir -p "$work/data" "$work/project" "$out"
 
 # The reply streams a little longer than the capture, so it covers it whole.
 export REPLAY_SECONDS=$((seconds + 15)) REPLAY_MARK="$work/streaming"
-MONOCODE_NATIVE_DATA_DIR="$work/data" MONOCODE_CLAUDE_BINARY="$replay" \
+PULSECODE_NATIVE_DATA_DIR="$work/data" PULSECODE_CLAUDE_BINARY="$replay" \
     "$app" --dev-data --cwd "$work/project" >"$work/app.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT INT TERM
 
-echo "Started Monocode (PID $pid) on $work/data."
+echo "Started PulseCode (PID $pid) on $work/data."
 echo "Send any message in a Claude chat there; profiling starts when the reply streams."
 until [ -e "$work/streaming" ]; do
     kill -0 "$pid" 2>/dev/null || { echo "Monocode exited; see $work/app.log" >&2; exit 1; }

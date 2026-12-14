@@ -109,7 +109,7 @@ Development stores `monocode.db` under:
 | Linux | `$XDG_DATA_HOME/Monocode Development/`, or `~/.local/share/Monocode Development/` |
 | Windows | `%LOCALAPPDATA%\Monocode Development\` |
 
-`MONOCODE_NATIVE_DATA_DIR` overrides this development directory.
+`PULSECODE_NATIVE_DATA_DIR` overrides this development directory.
 
 Release builds open `com.monocode.desktop/monocode.db` under macOS Application
 Support, Linux's XDG data directory, or Windows' `%APPDATA%`. The app uses the
@@ -158,7 +158,7 @@ A synthetic long-history fixture uses development data and makes no provider
 request:
 
 ```sh
-MONOCODE_NATIVE_DATA_DIR=/tmp/monocode-native-lab npm run native:dev -- --fixture
+PULSECODE_NATIVE_DATA_DIR=/tmp/pulsecode-native-lab npm run native:dev -- --fixture
 ```
 
 Fixtures are refused with production data. Use a fresh temporary directory when

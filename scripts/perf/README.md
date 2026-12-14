@@ -19,8 +19,8 @@ scripts/perf/stream-profile.sh target/release/pulsecode-gpui 30   # a local buil
 ```
 
 - `frame-run.sh [binary] [seconds]` does the same hands-off:
-  `MONOCODE_PERF_PROMPT` makes the first chat switch to the replayed Claude
-  and send a message by itself, and `MONOCODE_FRAME_LOG` writes one line per
+  `PULSECODE_PERF_PROMPT` makes the first chat switch to the replayed Claude
+  and send a message by itself, and `PULSECODE_FRAME_LOG` writes one line per
   second. It prints the log and its averages. `PROFILE=1` also samples stacks
   over the same window.
 
@@ -44,7 +44,7 @@ reused. `by` names the views whose own `notify` asked for those frames. After
 `|` come counts the app adds with `gpui::frame_stats::count` / `add`: fresh
 row measurements in microseconds by row kind, and lines and characters GPUI
 had to shape because its line cache missed. Any run of the app takes
-`MONOCODE_FRAME_LOG=<file>`, not just the replay.
+`PULSECODE_FRAME_LOG=<file>`, not just the replay.
 
 Compare a change with the report from before it (CPU, main thread, and the
 view and layout rows). Profile a release build; a debug build's numbers say
