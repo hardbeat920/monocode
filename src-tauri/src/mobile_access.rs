@@ -733,18 +733,33 @@ pub fn mobile_publish(
     if !crate::window::is_workspace_window(window.label()) {
         return Err("Only workspace windows can publish mobile data".into());
     }
-    if !catalog["projects"].is_array()
-        || !catalog["monos"].is_array()
-        || !catalog["sessions"].is_array()
-    {
+    if !valid_catalog(&catalog) {
         return Err("Invalid mobile catalog".into());
     }
     host.inner
         .lock()
         .map_err(|_| "Mobile service unavailable")?
         .catalogs
-        .insert(window.label().into(), catalog);
+        .insert(window.label().into(), normalized_catalog(catalog));
     Ok(())
+}
+/// Whether a window's catalog carries the lists the phone reads, with its
+/// agents under the new `pulses` key or the legacy `monos`.
+fn valid_catalog(catalog: &Value) -> bool {
+    catalog["projects"].is_array()
+        && (catalog["pulses"].is_array() || catalog["monos"].is_array())
+        && catalog["sessions"].is_array()
+}
+/// Keep every window's agents under `pulses`; a window that has not moved to
+/// the new key yet still publishes them as `monos`.
+fn normalized_catalog(mut catalog: Value) -> Value {
+    if !catalog["pulses"].is_array() {
+        catalog["pulses"] = catalog["monos"].clone();
+    }
+    if let Some(catalog) = catalog.as_object_mut() {
+        catalog.remove("monos");
+    }
+    catalog
 }
 #[tauri::command]
 pub fn mobile_reply(
@@ -895,8 +910,8 @@ fn merged_catalog(app: &AppHandle, inner: &mut Inner) -> Value {
     inner
         .catalogs
         .retain(|window, _| app.get_webview_window(window).is_some());
-    let mut result = json!({"projects":[],"monos":[],"sessions":[]});
-    for field in ["projects", "monos", "sessions"] {
+    let mut result = json!({"projects":[],"pulses":[],"sessions":[]});
+    for field in ["projects", "pulses", "sessions"] {
         let mut items = HashMap::new();
         for catalog in inner.catalogs.values() {
             for item in catalog[field].as_array().into_iter().flatten() {
@@ -929,6 +944,9 @@ fn merged_catalog(app: &AppHandle, inner: &mut Inner) -> Value {
         });
         result[field] = json!(items);
     }
+    // One release of compatibility: phones and desktops that still read the
+    // old key see the same roster.
+    result["monos"] = result["pulses"].clone();
     result
 }
 /// How many of a project's sessions the workspace poll carries; the sessions
@@ -1004,7 +1022,7 @@ fn pick_owner(catalogs: &HashMap<String, Value>, method: &str, entity: &str) -> 
             let (field, id) = if method == "session.start" || method == "project.changes" {
                 ("projects", entity)
             } else if let Some(mono) = entity.strip_prefix("mono:") {
-                ("monos", mono)
+                ("pulses", mono)
             } else {
                 ("sessions", entity)
             };
@@ -1295,6 +1313,27 @@ pub(super) fn router_claim(host: &MobileHost) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn catalog_supports_old_and_new_agent_keys() {
+        let published = serde_json::json!({
+            "projects": [],
+            "monos": [{"id": "p1", "name": "Pulse"}],
+            "sessions": []
+        });
+        assert!(valid_catalog(&published));
+        let merged = normalized_catalog(published);
+        assert_eq!(
+            merged["pulses"],
+            serde_json::json!([{"id": "p1", "name": "Pulse"}])
+        );
+        let moved = serde_json::json!({
+            "projects": [],
+            "pulses": [{"id": "p2", "name": "Pulse"}],
+            "sessions": []
+        });
+        assert!(valid_catalog(&moved));
+        assert_eq!(normalized_catalog(moved)["pulses"][0]["id"], "p2");
+    }
     #[test]
     fn approval_responses_are_allowed_from_the_phone() {
         assert!(ALLOWED_MOBILE_APP_METHODS.contains(&"session.respondApproval"));

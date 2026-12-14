@@ -35,6 +35,7 @@ import {
   subscribeTransport,
   type ActiveTransport,
 } from "./relayRouter";
+import { catalogAgents, type AgentCatalog } from "./catalog";
 import { normalizeSelection, type MobileSelection } from "./selection";
 
 export type PulseSummary = {
@@ -55,7 +56,6 @@ export type Catalog = {
   projects: Project[];
   monos: Mono[];
   sessions: SessionSummary[];
-  pulses?: PulseSummary[];
   headless?: boolean;
   addresses?: Desktop["addresses"];
   /** The desktop answers Mono profiles, editing, reset, delete and create;
@@ -148,27 +148,30 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     const version = generation.current;
     refreshing.current = true;
     try {
-      const next = await request<Catalog>(value, "workspace.list");
+      const next = await request<
+        AgentCatalog<Mono> & Omit<Catalog, "monos">
+      >(value, "workspace.list");
       if (active.current !== value || version !== generation.current) return;
       if (
         !Array.isArray(next.projects) ||
-        !Array.isArray(next.monos) ||
+        !Array.isArray(next.pulses ?? next.monos) ||
         !Array.isArray(next.sessions)
       )
         throw new Error("Desktop sent an invalid workspace");
+      const catalog: Catalog = { ...next, monos: catalogAgents(next) };
       if (next.addresses?.length) {
         value.desktop.addresses = next.addresses;
         await Storage.setItem(PAIRING, JSON.stringify(value.desktop));
       }
       // The poll repeats every few seconds; only a changed workspace is saved
       // and re-rendered.
-      const { addresses: _, ...workspace } = next;
+      const { addresses: _, ...workspace } = catalog;
       const serialized = JSON.stringify(workspace);
       if (serialized !== lastCatalog.current) {
         await Storage.setItem(key(value.desktop.fingerprint, "catalog"), serialized);
         if (active.current !== value) return;
         lastCatalog.current = serialized;
-        setCatalog((previous) => withUnchanged(previous, next));
+        setCatalog((previous) => withUnchanged(previous, catalog));
       }
       setConnected(true);
       setError(null);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { catalogAgents } from "@/features/connection/catalog";
 import {
   normalizeSelection,
   selectedWorkspace,
@@ -14,6 +15,13 @@ const catalog = {
   ],
 };
 describe("mobile workspace choices", () => {
+  it("reads the agents from pulses, falling back to monos", () => {
+    expect(
+      catalogAgents({ pulses: [{ id: "p" }], monos: [{ id: "m" }] }),
+    ).toEqual([{ id: "p" }]);
+    expect(catalogAgents({ monos: [{ id: "m" }] })).toEqual([{ id: "m" }]);
+    expect(catalogAgents({})).toEqual([]);
+  });
   it("shows the picked projects and monos, with their sessions", () => {
     const selected = selectedWorkspace(catalog, {
       projectIds: ["a"],

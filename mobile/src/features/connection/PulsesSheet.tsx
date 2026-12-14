@@ -88,8 +88,8 @@ function normalizePulsesPayload(res: PulsesListPayload | undefined): NormalizedP
 export function PulsesSheet({ isPresented, onDismiss }: PulsesSheetProps) {
   const colors = useColors();
   const styles = useStyles();
-  const { catalog, command } = useConnection();
-  const [pulses, setPulses] = useState<NormalizedPulse[]>(catalog.pulses ?? []);
+  const { command } = useConnection();
+  const [pulses, setPulses] = useState<NormalizedPulse[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [draftByPulse, setDraftByPulse] = useState<Record<string, string>>({});
@@ -102,12 +102,12 @@ export function PulsesSheet({ isPresented, onDismiss }: PulsesSheetProps) {
       const res = await command<PulsesListPayload>("pulses.list", {});
       setPulses(normalizePulsesPayload(res));
     } catch (reason) {
-      setPulses(catalog.pulses ?? []);
+      setPulses([]);
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setLoading(false);
     }
-  }, [catalog.pulses, command]);
+  }, [command]);
 
   useEffect(() => {
     if (!isPresented) return;
