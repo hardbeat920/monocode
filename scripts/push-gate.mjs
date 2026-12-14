@@ -77,17 +77,79 @@ const LEGACY_BRAND_TEXT = /\bmonocode-(?:daemon|host)\b|\bmonocode\.exe\b|\bMono
 /**
  * One release only: native bundles ship the renamed executable as primary and
  * its pre-rename name as a copy, and the app still finds the old daemon.
- * Checks the packaging sources that implement that contract.
+ * Each file must contain the actual install/sign code, not just a mention, so a
+ * comment or an uninstall-only line cannot satisfy the contract.
  */
 const NATIVE_ALIAS_SOURCES = [
-  ["scripts/bundle-native-macos.sh", "pulsecode-gpui", "monocode-gpui"],
-  ["scripts/package-native.mjs", "pulsecode-gpui", "monocode-gpui"],
-  ["scripts/native-installer.nsi", "pulsecode-gpui.exe", "monocode-gpui.exe"],
-  ["src-tauri/src/daemon.rs", "pulsecode-daemon", "monocode-daemon"],
+  [
+    "scripts/bundle-native-macos.sh",
+    [
+      [
+        /^cp "\$native_bundle\/Contents\/MacOS\/pulsecode-gpui" "\$native_bundle\/Contents\/MacOS\/monocode-gpui\.next"$/m,
+        "legacy alias copy",
+      ],
+      [
+        /^mv -f "\$native_bundle\/Contents\/MacOS\/monocode-gpui\.next" "\$native_bundle\/Contents\/MacOS\/monocode-gpui"$/m,
+        "legacy alias move",
+      ],
+      [
+        /^sign_native_binary "\$native_bundle\/Contents\/MacOS\/monocode-gpui"$/m,
+        "legacy alias signature",
+      ],
+    ],
+  ],
+  [
+    "scripts/package-native.mjs",
+    [
+      [
+        /^export const LEGACY_BINARY_NAMES = Object\.freeze\(\{$/m,
+        "legacy binary map",
+      ],
+      [/^ {2}"pulsecode-gpui": "monocode-gpui",$/m, "legacy binary entry"],
+      [
+        /^\s*await copyLegacyBinary\(app, "pulsecode-gpui"\);$/m,
+        "Linux legacy copy",
+      ],
+      [
+        /^\s*await copyLegacyBinary\(stage, "pulsecode-gpui\.exe"\);$/m,
+        "Windows legacy copy",
+      ],
+    ],
+  ],
+  [
+    "scripts/native-installer.nsi",
+    [
+      [
+        /^\s*File \/oname=pulsecode-gpui\.next\.exe "@STAGE@\\pulsecode-gpui\.exe"$/m,
+        "primary executable install",
+      ],
+      [
+        /^\s*File \/oname=monocode-gpui\.next\.exe "@STAGE@\\monocode-gpui\.exe"$/m,
+        "legacy executable install",
+      ],
+      [
+        /^\s*Rename "\$INSTDIR\\monocode-gpui\.next\.exe" "\$INSTDIR\\monocode-gpui\.exe"$/m,
+        "legacy executable replace",
+      ],
+      [
+        /^\s*StrCmp \$4 "\$INSTDIR\\monocode-gpui\.exe" 0 legacy_target_ok$/m,
+        "legacy shortcut target",
+      ],
+    ],
+  ],
+  [
+    "src-tauri/src/daemon.rs",
+    [
+      [
+        /^\s*\["pulsecode-daemon", "monocode-daemon"\]$/m,
+        "daemon new-then-old lookup",
+      ],
+    ],
+  ],
 ];
 export function checkNativeBinaryAliases(root = ROOT) {
   const errors = [];
-  for (const [file, primary, legacy] of NATIVE_ALIAS_SOURCES) {
+  for (const [file, required] of NATIVE_ALIAS_SOURCES) {
     let text;
     try {
       text = read(root, file);
@@ -95,8 +157,8 @@ export function checkNativeBinaryAliases(root = ROOT) {
       errors.push(`${file}: missing`);
       continue;
     }
-    for (const name of [primary, legacy]) {
-      if (!text.includes(name)) errors.push(`${file}: missing ${name}`);
+    for (const [pattern, label] of required) {
+      if (!pattern.test(text)) errors.push(`${file}: missing ${label}`);
     }
   }
   return errors;

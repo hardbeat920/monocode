@@ -95,18 +95,41 @@ test("release notes stop at the next heading or EOF", () => {
 test("native bundles must keep the previous executable names for one release", () => {
   const root = mkdtempSync(join(tmpdir(), "pulsecode-aliases-"));
   const files = {
-    "scripts/bundle-native-macos.sh": "cp pulsecode-gpui monocode-gpui\n",
-    "scripts/package-native.mjs": 'const names = { "pulsecode-gpui": "monocode-gpui" };\n',
-    "scripts/native-installer.nsi": 'File "@STAGE@\\pulsecode-gpui.exe"\nFile "@STAGE@\\monocode-gpui.exe"\n',
-    "src-tauri/src/daemon.rs": '["pulsecode-daemon", "monocode-daemon"]\n',
+    "scripts/bundle-native-macos.sh": [
+      'cp "$native_bundle/Contents/MacOS/pulsecode-gpui" "$native_bundle/Contents/MacOS/monocode-gpui.next"',
+      'mv -f "$native_bundle/Contents/MacOS/monocode-gpui.next" "$native_bundle/Contents/MacOS/monocode-gpui"',
+      'sign_native_binary "$native_bundle/Contents/MacOS/monocode-gpui"',
+    ].join("\n"),
+    "scripts/package-native.mjs": [
+      "export const LEGACY_BINARY_NAMES = Object.freeze({",
+      '  "pulsecode-gpui": "monocode-gpui",',
+      "});",
+      'await copyLegacyBinary(app, "pulsecode-gpui");',
+      'await copyLegacyBinary(stage, "pulsecode-gpui.exe");',
+    ].join("\n"),
+    "scripts/native-installer.nsi": [
+      '  File /oname=pulsecode-gpui.next.exe "@STAGE@\\pulsecode-gpui.exe"',
+      '  File /oname=monocode-gpui.next.exe "@STAGE@\\monocode-gpui.exe"',
+      '  Rename "$INSTDIR\\monocode-gpui.next.exe" "$INSTDIR\\monocode-gpui.exe"',
+      '  StrCmp $4 "$INSTDIR\\monocode-gpui.exe" 0 legacy_target_ok',
+    ].join("\n"),
+    "src-tauri/src/daemon.rs": '    ["pulsecode-daemon", "monocode-daemon"]\n',
   };
   for (const [rel, body] of Object.entries(files)) {
     mkdirSync(dirname(join(root, rel)), { recursive: true });
     writeFileSync(join(root, rel), body);
   }
   assert.deepEqual(checkNativeBinaryAliases(root), []);
-  writeFileSync(join(root, "scripts/bundle-native-macos.sh"), "cp pulsecode-gpui pulsecode-gpui\n");
-  assert.ok(checkNativeBinaryAliases(root).some((e) => e.includes("monocode-gpui")));
+  // A comment or an uninstall-only mention must not satisfy the install contract.
+  writeFileSync(
+    join(root, "scripts/native-installer.nsi"),
+    '; File /oname=monocode-gpui.next.exe "@STAGE@\\monocode-gpui.exe"\nDelete "$INSTDIR\\monocode-gpui.exe"\n',
+  );
+  assert.ok(
+    checkNativeBinaryAliases(root).some(
+      (e) => e.includes("native-installer.nsi") && e.includes("legacy executable install"),
+    ),
+  );
   rmSync(join(root, "src-tauri/src/daemon.rs"));
   assert.ok(checkNativeBinaryAliases(root).some((e) => e.includes("daemon.rs: missing")));
   rmSync(root, { recursive: true, force: true });

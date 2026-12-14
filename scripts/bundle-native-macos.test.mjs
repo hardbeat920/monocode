@@ -19,7 +19,7 @@ test("Finder launches use development data for dev bundles and installed data fo
   // Exercise packaging without signing or opening an app.
   for (const [name, script] of [
     ["uname", "#!/bin/sh\nprintf 'Darwin\\n'\n"],
-    ["codesign", "#!/bin/sh\nexit 0\n"],
+    ["codesign", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.log\"\nexit 0\n"],
   ]) {
     await writeFile(join(bin, name), script);
     await chmod(join(bin, name), 0o755);
@@ -33,6 +33,7 @@ test("Finder launches use development data for dev bundles and installed data fo
     await t.test(`${profile}: ${override ?? "default"}`, async () => {
       const output = join(target, profile);
       await mkdir(output, { recursive: true });
+      await rm(join(bin, "codesign.log"), { force: true });
       const executable = join(output, "pulsecode-gpui");
       await writeFile(executable, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
       await chmod(executable, 0o755);
@@ -53,6 +54,13 @@ test("Finder launches use development data for dev bundles and installed data fo
       assert.ok(plist.includes(`<key>MonocodeDataMode</key><string>${mode}</string>`));
       // macOS rejects menu bar items from a process that exec'd after launch.
       assert.ok(plist.includes("<key>CFBundleExecutable</key><string>pulsecode-gpui</string>"));
+      // Both executables are signed before the bundle that seals them.
+      const signed = (await readFile(join(bin, "codesign.log"), "utf8")).trim().split("\n");
+      const aliasIndex = signed.findIndex((line) => line.endsWith(join(bundle, "MacOS/monocode-gpui")));
+      const bundleIndex = signed.findIndex((line) => line.endsWith("Monocode Native.app"));
+      assert.ok(signed.some((line) => line.endsWith(join(bundle, "MacOS/pulsecode-gpui"))), signed.join("\n"));
+      assert.ok(aliasIndex >= 0, signed.join("\n"));
+      assert.ok(bundleIndex > aliasIndex, signed.join("\n"));
       await assert.rejects(access(join(bundle, "MacOS/monocode-launcher")));
       const launched = spawnSync(join(bundle, "MacOS/pulsecode-gpui"), ["--cwd", "a project with spaces"], {
         encoding: "utf8",

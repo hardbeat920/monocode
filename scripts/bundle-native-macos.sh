@@ -78,10 +78,23 @@ cat > "$native_bundle/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 native_identity="${MONOCODE_NATIVE_SIGNING_IDENTITY:--}"
+native_entitlements="src-tauri/Entitlements.plist"
+# Sign both Mach-O files first so the outer bundle signature seals two signed
+# executables; an unsigned alias would fail notarization and `--deep` verification.
+sign_native_binary() {
+  if [ "$native_identity" = - ]; then
+    codesign --force --sign - "$1"
+  else
+    codesign --force --sign "$native_identity" --options runtime --timestamp \
+      --entitlements "$native_entitlements" "$1"
+  fi
+}
+sign_native_binary "$native_bundle/Contents/MacOS/pulsecode-gpui"
+sign_native_binary "$native_bundle/Contents/MacOS/monocode-gpui"
 if [ "$native_identity" = - ]; then
   codesign --force --sign - "$native_bundle"
 else
   codesign --force --sign "$native_identity" --options runtime --timestamp \
-    --entitlements src-tauri/Entitlements.plist "$native_bundle"
+    --entitlements "$native_entitlements" "$native_bundle"
 fi
 printf 'App: %s\n' "$native_bundle"

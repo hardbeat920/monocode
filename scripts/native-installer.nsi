@@ -22,6 +22,7 @@ VIAddVersionKey "FileVersion" "@VERSION@"
 !insertmacro MUI_LANGUAGE "English"
 Var UpdatePID
 Var HadPrevious
+Var HadLegacyPrevious
 
 ; Only clean up links to this installation, not unrelated links with the same name.
 ; Input: $0 (path); output: $5 (1 if it matches); scratch: $1-$4.
@@ -42,7 +43,11 @@ Function ${PREFIX}NativeShortcutMatches
   StrCmp $1 0 0 release_link
   System::Call '$2->3(w .r4, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r1'
   StrCmp $1 0 0 release_link
-  StrCmp $4 "$INSTDIR\pulsecode-gpui.exe" 0 release_link
+  ; One release only: links created before the rename target the legacy copy.
+  StrCmp $4 "$INSTDIR\pulsecode-gpui.exe" 0 legacy_target_ok
+  StrCmp $4 "$INSTDIR\monocode-gpui.exe" 0 legacy_target_ok
+  Goto release_link
+  legacy_target_ok:
   System::Call '$2->10(w .r4, i ${NSIS_MAX_STRLEN}) i .r1'
   StrCmp $1 0 0 release_link
   StrCmp $4 "" 0 release_link
@@ -110,17 +115,30 @@ Section "${NATIVE_DISPLAY_NAME}"
   ClearErrors
   Rename "$INSTDIR\pulsecode-gpui.next.exe" "$INSTDIR\pulsecode-gpui.exe"
   IfErrors rollback_binary
-  ; One release only: install the pre-rename executable name too, replacing an
-  ; old copy without deleting one that may still be running.
+  ; One release only: install the pre-rename executable name too. This copy is
+  ; optional; its failure never rolls back the already-replaced primary binary.
   ClearErrors
   File /oname=monocode-gpui.next.exe "@STAGE@\monocode-gpui.exe"
-  IfErrors install_failed
+  IfErrors install_legacy_failed
+  StrCpy $HadLegacyPrevious 0
+  IfFileExists "$INSTDIR\monocode-gpui.exe" 0 replace_legacy_binary
   Delete "$INSTDIR\monocode-gpui.previous.exe"
-  IfFileExists "$INSTDIR\monocode-gpui.exe" 0 install_legacy_binary
+  ClearErrors
   Rename "$INSTDIR\monocode-gpui.exe" "$INSTDIR\monocode-gpui.previous.exe"
-  install_legacy_binary:
+  IfErrors install_legacy_failed
+  StrCpy $HadLegacyPrevious 1
+  replace_legacy_binary:
+  ClearErrors
   Rename "$INSTDIR\monocode-gpui.next.exe" "$INSTDIR\monocode-gpui.exe"
+  IfErrors rollback_legacy_binary
   Delete "$INSTDIR\monocode-gpui.previous.exe"
+  Goto legacy_done
+  rollback_legacy_binary:
+  StrCmp $HadLegacyPrevious 1 0 install_legacy_failed
+  Rename "$INSTDIR\monocode-gpui.previous.exe" "$INSTDIR\monocode-gpui.exe"
+  install_legacy_failed:
+  Delete "$INSTDIR\monocode-gpui.next.exe"
+  legacy_done:
   File "@STAGE@\native-install.json"
   File /r "@STAGE@\licenses"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -131,14 +149,12 @@ Section "${NATIVE_DISPLAY_NAME}"
   !insertmacro InstallNativeShortcut "$SMPROGRAMS"
   !insertmacro InstallNativeShortcut "$DESKTOP"
   Delete "$INSTDIR\pulsecode-gpui.previous.exe"
-  Delete "$INSTDIR\monocode-gpui.previous.exe"
   Goto install_done
   rollback_binary:
   StrCmp $HadPrevious 1 0 install_failed
   Rename "$INSTDIR\pulsecode-gpui.previous.exe" "$INSTDIR\pulsecode-gpui.exe"
   install_failed:
   Delete "$INSTDIR\pulsecode-gpui.next.exe"
-  Delete "$INSTDIR\monocode-gpui.next.exe"
   MessageBox MB_ICONSTOP "${NATIVE_DISPLAY_NAME} could not be updated. The previous executable was retained. Close other ${NATIVE_DISPLAY_NAME} processes and try again."
   Abort
   install_done:
