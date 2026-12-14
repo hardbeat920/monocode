@@ -31,7 +31,9 @@ export function isOperatorUserTurn(block: Block): boolean {
     !block.draft &&
     !block.internal &&
     // This persisted field keeps its original name for saved session compatibility.
-    (block.pulsecode === true || LEGACY_COMMAND.test(block.text))
+    (block.pulsecode === true ||
+      block.monocode === true ||
+      LEGACY_COMMAND.test(block.text))
   );
 }
 

@@ -48,8 +48,8 @@ From a checkout of this version of PulseCode on the host:
 ```sh
 npm ci
 npm run host:build
-node build/host/monocode-host.mjs start
-node build/host/monocode-host.mjs pair --name "My laptop"
+node build/host/pulsecode-host.mjs start
+node build/host/pulsecode-host.mjs pair --name "My laptop"
 ```
 
 `start` launches the host independently of the terminal. `pair` prints a device ID and a device token; copy the token to the receiving desktop. Create a separate credential for each desktop. Tokens grant control of the host as its OS user, including provider execution and workspace reads.
@@ -71,11 +71,11 @@ HTTPS endpoints can also be entered if you operate a reverse proxy to the loopba
 ## Manage the host
 
 ```sh
-node build/host/monocode-host.mjs status
-node build/host/monocode-host.mjs devices
-node build/host/monocode-host.mjs revoke DEVICE_ID
-node build/host/monocode-host.mjs stop
-node build/host/monocode-host.mjs service uninstall
+node build/host/pulsecode-host.mjs status
+node build/host/pulsecode-host.mjs devices
+node build/host/pulsecode-host.mjs revoke DEVICE_ID
+node build/host/pulsecode-host.mjs stop
+node build/host/pulsecode-host.mjs service uninstall
 ```
 
 SSH setup names each device credential after the desktop's computer name. Removing a saved connection from the desktop does not stop the host. It revokes the device credential only when you choose **Revoke access and remove**. Otherwise, use `devices` and `revoke` on the host to remove access. Stopping the host interrupts active turns; restarting retains their transcripts and marks them interrupted. No uncertain provider operation is automatically replayed after a host crash.

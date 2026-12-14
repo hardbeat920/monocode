@@ -81,6 +81,8 @@ export type SessionSummary = {
 type SessionRecord = {
   sidebarHidden?: boolean;
   pulseAgentTranscript?: Session["pulseAgentTranscript"];
+  /** Older desktop builds serialized this key; read it for one release. */
+  monoTranscript?: Session["pulseAgentTranscript"];
   orchestrationLeadId?: string;
   id: string;
   cwd: string;
@@ -982,7 +984,10 @@ function sanitizeBlock(
   const turnModel = sanitizeTurnModel(block.turnModel);
   if (block.role === "user" && turnModel) next.turnModel = turnModel;
   if (block.role === "user" && block.draft) next.draft = true;
-  if (block.role === "user" && block.pulsecode) next.pulsecode = true;
+  if (block.role === "user" && (block.pulsecode || block.monocode)) {
+    next.pulsecode = true;
+    next.monocode = true;
+  }
   if (
     block.role === "user" &&
     (block.intent === "plan" || block.intent === "orchestrate")
@@ -1503,7 +1508,9 @@ function recordToSession(record: SessionRecord): Session {
     ...(queuedMessages.length
       ? { queuedMessages, queueStatus: "paused" as const }
       : {}),
-    ...(record.pulseAgentTranscript ? { pulseAgentTranscript: record.pulseAgentTranscript } : {}),
+    ...((record.pulseAgentTranscript ?? record.monoTranscript)
+      ? { pulseAgentTranscript: record.pulseAgentTranscript ?? record.monoTranscript }
+      : {}),
     busy: false,
     orchestrationLeadId:
       record.orchestrationLeadId ??

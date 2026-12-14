@@ -6,6 +6,7 @@ import type { InboxAskContext } from "../../inbox/model/inboxAsk";
 import type { NoteCardMeta, NoteComposerCard } from "../../notes";
 import type { OrchestrationProposal } from "../../orchestration/model/orchestrationPlan";
 import type { LinkedWorkItemUpdateCard } from "../../inbox/model/linkedWorkItemActivity";
+import type { PulseAgentCard } from "../../pulses/model/monoCards";
 import {
   defaultSessionChoice,
   firstEnabledHarness,
@@ -365,6 +366,8 @@ export type Block = {
   draft?: boolean;
   /** This user turn activated MonoCode app access for its thread. */
   pulsecode?: boolean;
+  /** Persisted before the rename; kept so existing turns retain app access. */
+  monocode?: boolean;
   /** The Plan or Orchestrator mode this user turn was sent in. */
   intent?: Extract<TurnIntent, "plan" | "orchestrate">;
   /** Stable CLI request that submitted this turn, for safe retries. */
@@ -426,7 +429,7 @@ export type Block = {
   /** Posted to a Mono's chat by one of its habits, outside any turn. */
   monoHabit?: { id: string; name: string; at: number };
   /** A card a Mono put in its chat; see `features/pulses/model/monoCards`. */
-  pulseAgentCard?: import("../../pulses/model/monoCards").PulseAgentCard;
+  monoCard?: PulseAgentCard;
   /**
    * The emoji a Mono answered this user message with. Drawn from its reply
    * when the chat renders; see `features/pulses/model/monoReaction`.

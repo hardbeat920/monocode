@@ -55,7 +55,7 @@ pub struct PulseAgentTranscript {
 pub struct PulseAgentRecord {
     #[serde(flatten)]
     session: SessionRecord,
-    mono_transcript: PulseAgentTranscript,
+    pulse_agent_transcript: PulseAgentTranscript,
 }
 
 fn invalid(message: &str) -> rusqlite::Error {
@@ -270,7 +270,7 @@ pub fn pulse_agent_session_get(
     session.blocks = json!(page.blocks);
     Ok(Some(PulseAgentRecord {
         session,
-        mono_transcript: PulseAgentTranscript {
+        pulse_agent_transcript: PulseAgentTranscript {
             before: page.before,
             first_block_id,
         },

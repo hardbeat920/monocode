@@ -69,4 +69,15 @@ describe("Operator composer command", () => {
       expect(operatorEnabledInThread([legacy])).toBe(true);
     }
   });
+
+  it("keeps app access for turns saved with the pre-rename flag", () => {
+    const saved = {
+      id: "saved",
+      role: "user" as const,
+      text: "summarize the repo",
+      monocode: true,
+    };
+    expect(isOperatorUserTurn(saved)).toBe(true);
+    expect(operatorEnabledInThread([saved])).toBe(true);
+  });
 });

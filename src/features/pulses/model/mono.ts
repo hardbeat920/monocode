@@ -262,7 +262,12 @@ export function loadOpenPulseAgent(): string | undefined {
 export function saveOpenPulseAgent(pulseAgentId: string | undefined): void {
   try {
     if (pulseAgentId) localStorage.setItem(OPEN_PULSE_AGENT_KEY, pulseAgentId);
-    else localStorage.removeItem(OPEN_PULSE_AGENT_KEY);
+    else {
+      localStorage.removeItem(OPEN_PULSE_AGENT_KEY);
+      // The boot migration copies this legacy pointer forward; clear it too so a
+      // deliberate close is not undone on the next launch.
+      localStorage.removeItem(LEGACY_OPEN_PULSE_AGENT_KEY);
+    }
   } catch {
     // The next launch opens the workspace instead; harmless.
   }
