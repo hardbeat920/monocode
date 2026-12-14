@@ -44,8 +44,8 @@ Function ${PREFIX}NativeShortcutMatches
   System::Call '$2->3(w .r4, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r1'
   StrCmp $1 0 0 release_link
   ; One release only: links created before the rename target the legacy copy.
-  StrCmp $4 "$INSTDIR\pulsecode-gpui.exe" 0 legacy_target_ok
-  StrCmp $4 "$INSTDIR\monocode-gpui.exe" 0 legacy_target_ok
+  StrCmp $4 "$INSTDIR\pulsecode-gpui.exe" legacy_target_ok
+  StrCmp $4 "$INSTDIR\monocode-gpui.exe" legacy_target_ok
   Goto release_link
   legacy_target_ok:
   System::Call '$2->10(w .r4, i ${NSIS_MAX_STRLEN}) i .r1'

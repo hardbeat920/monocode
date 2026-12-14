@@ -132,7 +132,11 @@ const NATIVE_ALIAS_SOURCES = [
         "legacy executable replace",
       ],
       [
-        /^\s*StrCmp \$4 "\$INSTDIR\\monocode-gpui\.exe" 0 legacy_target_ok$/m,
+        /^\s*StrCmp \$4 "\$INSTDIR\\pulsecode-gpui\.exe" legacy_target_ok$/m,
+        "primary shortcut target",
+      ],
+      [
+        /^\s*StrCmp \$4 "\$INSTDIR\\monocode-gpui\.exe" legacy_target_ok$/m,
         "legacy shortcut target",
       ],
     ],

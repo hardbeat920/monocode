@@ -111,7 +111,8 @@ test("native bundles must keep the previous executable names for one release", (
       '  File /oname=pulsecode-gpui.next.exe "@STAGE@\\pulsecode-gpui.exe"',
       '  File /oname=monocode-gpui.next.exe "@STAGE@\\monocode-gpui.exe"',
       '  Rename "$INSTDIR\\monocode-gpui.next.exe" "$INSTDIR\\monocode-gpui.exe"',
-      '  StrCmp $4 "$INSTDIR\\monocode-gpui.exe" 0 legacy_target_ok',
+      '  StrCmp $4 "$INSTDIR\\pulsecode-gpui.exe" legacy_target_ok',
+      '  StrCmp $4 "$INSTDIR\\monocode-gpui.exe" legacy_target_ok',
     ].join("\n"),
     "src-tauri/src/daemon.rs": '    ["pulsecode-daemon", "monocode-daemon"]\n',
   };
@@ -128,6 +129,22 @@ test("native bundles must keep the previous executable names for one release", (
   assert.ok(
     checkNativeBinaryAliases(root).some(
       (e) => e.includes("native-installer.nsi") && e.includes("legacy executable install"),
+    ),
+  );
+  // A foreign shortcut target must not count as the legacy match either.
+  writeFileSync(
+    join(root, "scripts/native-installer.nsi"),
+    [
+      '  File /oname=pulsecode-gpui.next.exe "@STAGE@\\pulsecode-gpui.exe"',
+      '  File /oname=monocode-gpui.next.exe "@STAGE@\\monocode-gpui.exe"',
+      '  Rename "$INSTDIR\\monocode-gpui.next.exe" "$INSTDIR\\monocode-gpui.exe"',
+      '  StrCmp $4 "$INSTDIR\\pulsecode-gpui.exe" legacy_target_ok',
+      '  StrCmp $4 "Other\\thing.exe" legacy_target_ok',
+    ].join("\n"),
+  );
+  assert.ok(
+    checkNativeBinaryAliases(root).some(
+      (e) => e.includes("native-installer.nsi") && e.includes("legacy shortcut target"),
     ),
   );
   rmSync(join(root, "src-tauri/src/daemon.rs"));
