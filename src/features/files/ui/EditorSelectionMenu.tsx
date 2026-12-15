@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { MessageSquarePlus } from "../../../shared/ui/icons";
+import { MessageSquarePlus, Sparkles } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import {
   formatEditorSelectionReference,
@@ -13,9 +13,11 @@ export type EditorSelectionTarget = EditorCodeSelection & {
 
 export function EditorSelectionMenu({
   selection,
+  onEditWithAi,
   onDismiss,
 }: {
   selection: EditorSelectionTarget | null;
+  onEditWithAi?: (selection: EditorSelectionTarget) => void;
   onDismiss: () => void;
 }) {
   const onDismissRef = useRef(onDismiss);
@@ -45,8 +47,27 @@ export function EditorSelectionMenu({
       onDismiss={onDismiss}
       role="toolbar"
       aria-label="Selected code actions"
-      className="p-1"
+      className="flex items-center gap-0.5 p-1"
     >
+      {onEditWithAi ? (
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onEditWithAi(selection);
+            onDismiss();
+          }}
+          className="flex h-7 items-center gap-1.5 rounded-lg px-2 font-sans text-[13px] leading-none text-content outline-none ring-accent/40 hover:bg-content/5 focus-visible:ring-2"
+        >
+          <Sparkles
+            aria-hidden="true"
+            className="size-3.5 text-accent"
+            strokeWidth={1.75}
+          />
+          Edit
+          <kbd className="ml-0.5 text-[11px] text-content/50">Ctrl+K</kbd>
+        </button>
+      ) : null}
       <button
         type="button"
         onMouseDown={(event) => event.preventDefault()}

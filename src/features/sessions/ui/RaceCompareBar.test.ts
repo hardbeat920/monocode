@@ -95,4 +95,79 @@ describe("RaceCompareBar", () => {
       });
     }
   });
+
+  it("opens merge modal trigger and supports undo merge control", async () => {
+    const onFocusSession = vi.fn();
+    const onPickWinner = vi.fn();
+    const onOpenMerge = vi.fn();
+    const onUndoMerge = vi.fn();
+    const onDismiss = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    const mergedGroup: RaceGroup = {
+      ...SAMPLE_GROUP,
+      winnerSessionId: "s-1",
+      mergeState: {
+        winnerSessionId: "s-1",
+        mode: "working_tree",
+        appliedFiles: ["src/a.ts", "src/b.ts"],
+        conflictedFiles: [],
+        rollbackRef: "refs/pulsecode/race-rollback/race-1",
+      },
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(RaceCompareBar, {
+            group: SAMPLE_GROUP,
+            focusedSessionId: "s-1",
+            onFocusSession,
+            onPickWinner,
+            onOpenMerge,
+            onUndoMerge,
+            onDismiss,
+          }),
+        );
+      });
+
+      const mergeButtons = [...document.querySelectorAll("button")].filter(
+        (b) => b.textContent?.includes("Pick & Merge"),
+      );
+      expect(mergeButtons).toHaveLength(2);
+      await act(async () => {
+        mergeButtons[0].click();
+      });
+      expect(onOpenMerge).toHaveBeenCalledWith("race-1", "s-1");
+
+      await act(async () => {
+        root.render(
+          createElement(RaceCompareBar, {
+            group: mergedGroup,
+            focusedSessionId: "s-1",
+            onFocusSession,
+            onPickWinner,
+            onOpenMerge,
+            onUndoMerge,
+            onDismiss,
+          }),
+        );
+      });
+
+      const undoBtn = [...document.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Undo Merge"),
+      );
+      expect(undoBtn).toBeDefined();
+      await act(async () => {
+        undoBtn?.click();
+      });
+      expect(onUndoMerge).toHaveBeenCalledWith("race-1");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
 });

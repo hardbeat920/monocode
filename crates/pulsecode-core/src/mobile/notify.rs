@@ -68,6 +68,13 @@ fn message(to: &str, notice: &Notice) -> Value {
     if let Some(subtitle) = &notice.subtitle {
         message["subtitle"] = json!(subtitle);
     }
+    if let Some(category_id) = notice.data["categoryId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        message["categoryId"] = json!(category_id);
+    }
     message
 }
 
@@ -93,13 +100,14 @@ mod tests {
     fn messages_carry_the_tap_target_and_unregistered_phones_are_found_in_order() {
         let notice = Notice {
             title: "Fix the build".into(),
-            subtitle: Some("monocode".into()),
+            subtitle: Some("PulseCode".into()),
             body: "Finished".into(),
-            data: json!({"sessionId":"s"}),
+            data: json!({"sessionId":"s","categoryId":"approval"}),
         };
         let message = message("ExponentPushToken[a]", &notice);
         assert_eq!(message["data"]["sessionId"], "s");
-        assert_eq!(message["subtitle"], "monocode");
+        assert_eq!(message["subtitle"], "PulseCode");
+        assert_eq!(message["categoryId"], "approval");
         let tokens = vec!["ExponentPushToken[a]".into(), "ExponentPushToken[b]".into()];
         let response = json!({"data":[
             {"status":"ok","id":"1"},

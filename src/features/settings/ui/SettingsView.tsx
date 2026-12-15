@@ -45,6 +45,10 @@ import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { JiraSettings } from "./JiraSettings";
 import { GradientBlurBackground } from "./GradientBlurBackground";
 import { McpSettings } from "./McpSettings";
+import { WebhooksSettings } from "./WebhooksSettings";
+import { RulesPage } from "../../rules/ui/RulesPage";
+import { AnalyticsPage } from "../../analytics/ui/AnalyticsPage";
+import { SandboxPage } from "../../sandbox/ui/SandboxPage";
 import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
 import { WindowControls } from "../../../app/shell/WindowControls";
@@ -356,6 +360,8 @@ import {
   loadFileTabMode,
   loadFollowUpBehavior,
   loadFormatOnSave,
+  loadLspAutoFix,
+  loadTabNextEdit,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadModelControls,
@@ -379,6 +385,8 @@ import {
   saveFileTabMode,
   saveFollowUpBehavior,
   saveFormatOnSave,
+  saveLspAutoFix,
+  saveTabNextEdit,
   saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
   saveModelControls,
@@ -684,9 +692,15 @@ export function SettingsView({
               {section === "mcp" ? (
                 <McpSettings cwd={cwd} recents={recents} />
               ) : null}
+              {section === "rules" ? <RulesPage cwd={cwd} /> : null}
+              {section === "analytics" ? (
+                <AnalyticsPage cwd={cwd} recents={recents} />
+              ) : null}
+              {section === "sandbox" ? <SandboxPage /> : null}
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
               ) : null}
+              {section === "webhooks" ? <WebhooksSettings /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
                   cwd={cwd}
@@ -1087,6 +1101,8 @@ function ChatPage() {
     useState<ModelControls>(loadModelControls);
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer);
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
+  const [lspAutoFix, setLspAutoFix] = useState(loadLspAutoFix);
+  const [tabNextEdit, setTabNextEdit] = useState(loadTabNextEdit);
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
   const voiceDictation = useSyncExternalStore(
     subscribeVoiceDictation,
@@ -1146,6 +1162,15 @@ function ChatPage() {
   const onFormatOnSave = (next: boolean) => {
     saveFormatOnSave(next);
     setFormatOnSave(next);
+  };
+
+  const onLspAutoFix = (next: boolean) => {
+    saveLspAutoFix(next);
+    setLspAutoFix(next);
+  };
+
+  const onTabNextEdit = (next: boolean) => {
+    setTabNextEdit(saveTabNextEdit(next));
   };
 
   const onComposerRunner = (next: boolean) => {
@@ -1371,6 +1396,28 @@ function ChatPage() {
             label="Format on save"
             on={formatOnSave}
             onChange={onFormatOnSave}
+          />
+        </Row>
+        <Row
+          id="lsp-auto-fix"
+          label="Auto-fix LSP & compiler errors after agent edits"
+          description="Automatically run type-checker and language server diagnostics after an agent turn edits files, and ask the agent to fix reported errors (up to 2 passes)."
+        >
+          <Toggle
+            label="Auto-fix LSP & compiler errors after agent edits"
+            on={lspAutoFix}
+            onChange={onLspAutoFix}
+          />
+        </Row>
+        <Row
+          id="tab-next-edit"
+          label="Tab Next-Edit inline suggestions"
+          description="Show muted inline ghost-text completions in the code editor after pausing typing (press Tab to accept, Esc to dismiss, or Alt+\\ to trigger)."
+        >
+          <Toggle
+            label="Tab Next-Edit inline suggestions"
+            on={tabNextEdit}
+            onChange={onTabNextEdit}
           />
         </Row>
       </Group>

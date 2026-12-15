@@ -1,3 +1,10 @@
+import type {
+  RaceApplyMode,
+  RaceCandidateFile,
+  RaceCandidateSummary,
+  RaceMergeConflict,
+  RaceMergeOverride,
+} from "../../../platform/tauri/fs";
 import {
   HARNESSES,
   HARNESS_TITLE,
@@ -19,6 +26,23 @@ export type RaceDiffStats = {
   deletions: number;
 };
 
+export type RaceVerifyResult = {
+  status: "idle" | "running" | "passed" | "failed";
+  exitCode?: number;
+  durationMs?: number;
+  output?: string;
+};
+
+export type RaceMergeState = {
+  winnerSessionId: string;
+  mode: RaceApplyMode;
+  appliedFiles: string[];
+  conflictedFiles: string[];
+  rollbackRef?: string;
+  resolverSessionId?: string;
+  rolledBack?: boolean;
+};
+
 export type RaceEntry = {
   sessionId: string;
   harness: HarnessId;
@@ -28,15 +52,20 @@ export type RaceEntry = {
   status: RaceCandidateStatus;
   errorMessage?: string;
   diffStats?: RaceDiffStats;
+  changedFiles?: RaceCandidateFile[];
+  verifyResult?: RaceVerifyResult;
 };
 
 export type RaceGroup = {
   raceId: string;
   tabId: string;
   baseCwd: string;
+  baseSha?: string;
   prompt: string;
   createdAt: number;
   winnerSessionId?: string;
+  verifyCommand?: string;
+  mergeState?: RaceMergeState;
   entries: RaceEntry[];
 };
 
@@ -157,4 +186,86 @@ export function availableRaceHarnesses(options: {
     if (!options.probed) return true;
     return options.installed(id);
   });
+}
+
+export function raceSummaryToDiffStats(summary: RaceCandidateSummary): RaceDiffStats {
+  return {
+    files: summary.files.length,
+    additions: summary.totalAdditions,
+    deletions: summary.totalDeletions,
+  };
+}
+
+/** Suggest a default verification command without auto-running anything. */
+export function suggestRaceVerifyCommand(hints: {
+  storedCommand?: string;
+  packageScripts?: Record<string, string>;
+  hasCargoToml?: boolean;
+}): string {
+  if (hints.storedCommand?.trim()) return hints.storedCommand.trim();
+  const scripts = hints.packageScripts ?? {};
+  if (scripts.typecheck) return "npm run typecheck";
+  if (scripts.test) return "npm test";
+  if (hints.hasCargoToml) return "cargo check --workspace";
+  return "";
+}
+
+/** Build the conflict-resolution prompt submitted to an AI Merge session. */
+export function buildRaceConflictPrompt(params: {
+  racePrompt: string;
+  winnerLabel: string;
+  winnerBranch: string;
+  overrides?: readonly RaceMergeOverride[];
+  appliedFiles: readonly string[];
+  conflicts: readonly RaceMergeConflict[];
+  verifyCommand?: string;
+}): string {
+  const lines: string[] = [
+    "Merge conflict resolution needed after picking a winning A/B race implementation.",
+    "",
+    `Original task prompt: ${params.racePrompt || "(attachment prompt)"}`,
+    `Winning candidate: ${params.winnerLabel} (${params.winnerBranch})`,
+  ];
+
+  if (params.overrides && params.overrides.length > 0) {
+    lines.push(
+      "Additional candidate file overrides:",
+      ...params.overrides.map((o) => `- ${o.relative} (from ${o.label})`),
+    );
+  }
+
+  if (params.appliedFiles.length > 0) {
+    lines.push(
+      `Already applied cleanly (${params.appliedFiles.length}): ${params.appliedFiles.join(", ")}`,
+    );
+  }
+
+  lines.push("", `Conflicted files to resolve (${params.conflicts.length}):`);
+  for (const conflict of params.conflicts) {
+    lines.push(
+      `- ${conflict.relative} [${conflict.kind}, ${conflict.conflictCount} conflict(s), candidate: ${conflict.sourceLabel}]`,
+    );
+    if (conflict.kind !== "content") {
+      if (conflict.oursPreview) {
+        lines.push("  Current workspace version:", "```", conflict.oursPreview, "```");
+      }
+      if (conflict.theirsPreview) {
+        lines.push("  Candidate version:", "```", conflict.theirsPreview, "```");
+      }
+    }
+  }
+
+  lines.push(
+    "",
+    "Instructions:",
+    "1. Inspect the conflicted files in the current workspace (text conflicts already contain standard <<<<<<< / ||||||| / ======= / >>>>>>> diff3 markers).",
+    "2. Preserve intentional behavior from both Current Workspace and the Winning Candidate, remove all conflict markers, and keep types/imports consistent.",
+  );
+  if (params.verifyCommand?.trim()) {
+    lines.push(`3. Run \`${params.verifyCommand.trim()}\` to verify your resolved merge compiles and passes.`);
+    lines.push("4. Report what you resolved and the verification result.");
+  } else {
+    lines.push("3. Run relevant typecheck/tests if available and summarize the resolution.");
+  }
+  return lines.join("\n");
 }

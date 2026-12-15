@@ -66,7 +66,7 @@ pub struct ElementPickPayload {
     pub viewport: ViewportSize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsoleErrorPayload {
     pub message: String,
@@ -74,6 +74,16 @@ pub struct ConsoleErrorPayload {
     pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +132,16 @@ struct PreviewConsoleErrorEvent {
     source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,12 +190,6 @@ impl PartialEq for ElementPickPayload {
             && self.styles == other.styles
             && self.rect == other.rect
             && self.viewport == other.viewport
-    }
-}
-
-impl PartialEq for ConsoleErrorPayload {
-    fn eq(&self, other: &Self) -> bool {
-        self.message == other.message && self.source == other.source && self.line == other.line
     }
 }
 
@@ -261,6 +275,29 @@ pub fn validate_ipc_message(expected_nonce: &str, raw: &str) -> Result<PreviewIp
                 .map_err(|err| format!("Invalid consoleError payload: {err}"))?;
             payload.message = truncate_chars(&payload.message, MAX_CONSOLE_ERROR_LEN);
             payload.source = payload.source.map(|src| truncate_chars(&src, 256));
+            payload.kind = payload.kind.and_then(|kind| {
+                let normalized = kind.trim().to_ascii_lowercase();
+                match normalized.as_str() {
+                    "runtime" | "console" | "network" | "resource" => Some(normalized),
+                    _ => None,
+                }
+            });
+            payload.method = payload.method.and_then(|method| {
+                let trimmed = truncate_chars(method.trim(), 16).to_ascii_uppercase();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                }
+            });
+            payload.request_url = payload.request_url.and_then(|url| {
+                let trimmed = truncate_chars(url.trim(), 256);
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                }
+            });
             Ok(PreviewIpcMessage::ConsoleError(payload))
         }
         "measure" => {
@@ -417,6 +454,11 @@ pub(crate) fn handle_raw_ipc_message(app: &AppHandle, preview_id: &str, raw: &st
                     message: err.message,
                     source: err.source,
                     line: err.line,
+                    kind: err.kind,
+                    method: err.method,
+                    status: err.status,
+                    duration_ms: err.duration_ms,
+                    request_url: err.request_url,
                 },
             );
         }
@@ -938,6 +980,71 @@ mod tests {
             let expected_x = (40.0 * dpr) as u8;
             let expected_y = (20.0 * dpr) as u8;
             assert_eq!(&pixels[0..4], &[expected_x, expected_y, 0x55, 0xFF]);
+        }
+    }
+
+    #[test]
+    fn validate_ipc_message_accepts_legacy_and_extended_console_errors() {
+        let legacy = serde_json::json!({
+            "__pulseNonce": "nonce-1",
+            "type": "consoleError",
+            "payload": {
+                "message": "ReferenceError: foo is not defined",
+                "source": "http://localhost:3000/main.js",
+                "line": 12
+            }
+        })
+        .to_string();
+        match validate_ipc_message("nonce-1", &legacy).unwrap() {
+            PreviewIpcMessage::ConsoleError(err) => {
+                assert_eq!(err.message, "ReferenceError: foo is not defined");
+                assert_eq!(err.kind, None);
+                assert_eq!(err.status, None);
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+
+        let network = serde_json::json!({
+            "__pulseNonce": "nonce-1",
+            "type": "consoleError",
+            "payload": {
+                "kind": "NETWORK",
+                "message": "POST 500 Internal Server Error",
+                "method": "post_very_long_method_name",
+                "status": 500,
+                "durationMs": 42,
+                "requestUrl": format!("https://api.example.com/{}", "a".repeat(300))
+            }
+        })
+        .to_string();
+        match validate_ipc_message("nonce-1", &network).unwrap() {
+            PreviewIpcMessage::ConsoleError(err) => {
+                assert_eq!(err.kind.as_deref(), Some("network"));
+                assert_eq!(err.method.as_deref(), Some("POST_VERY_LONG_M"));
+                assert_eq!(err.status, Some(500));
+                assert_eq!(err.duration_ms, Some(42));
+                assert_eq!(
+                    err.request_url.as_ref().map(|s| s.chars().count()),
+                    Some(256)
+                );
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+
+        let unknown_kind = serde_json::json!({
+            "__pulseNonce": "nonce-1",
+            "type": "consoleError",
+            "payload": {
+                "kind": "unknown_category",
+                "message": "Something happened"
+            }
+        })
+        .to_string();
+        match validate_ipc_message("nonce-1", &unknown_kind).unwrap() {
+            PreviewIpcMessage::ConsoleError(err) => {
+                assert_eq!(err.kind, None);
+            }
+            other => panic!("unexpected variant: {other:?}"),
         }
     }
 }

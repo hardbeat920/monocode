@@ -218,6 +218,7 @@ it("shows changes/count and opens the correct working copy", async () => {
     pathname: "/changes",
     params: {
       projectId: "project",
+      sessionId: "session",
       worktreePath: "/repo/worktree",
       harness: "codex",
     },

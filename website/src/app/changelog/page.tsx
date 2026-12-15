@@ -19,8 +19,29 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.0 — Pulse Agents, Automatic Migration & Per-CLI Permissions",
+    version: "v0.2.1 — Worktree Races, Inline AI Editing, Diagnostics, Rules & Docker Sandbox",
     tag: "Latest",
+    date: "2026-12-15",
+    highlights: [
+      "Run two agent approaches side by side in isolated worktrees, inspect comparative diffs, and merge the winning branch.",
+      "Edit code inline with Ctrl+K, accept Tab ghost-text completions, search the local semantic codebase index, and trigger LSP diagnostic auto-fixes.",
+      "Capture live browser runtime and network errors in the preview pane and run an automated QA loop, alongside mobile diff hunk triage, push alerts, and voice dictation.",
+      "Manage shared project rules, persistent project memory, token spend analytics, and isolated Docker container sandboxing for agent CLI turns.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.1",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.1",
+      },
+    ],
+  },
+  {
+    version: "v0.2.0 — Pulse Agents, Automatic Migration & Per-CLI Permissions",
+    tag: "Release",
     date: "2026-12-15",
     highlights: [
       "Agent sessions and chats are Pulse agents. Existing tabs, transcripts, and agent files migrate automatically, with a backup written before the update.",

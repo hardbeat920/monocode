@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-15
+
+### Added
+
+- **Worktree A/B Race & Merge**: Run competing agent approaches side by side in isolated worktrees, compare diffs in the race bar, and merge the winning branch.
+- **Mobile Diff Triage, Push Alerts & Voice Dictation**: Triage diff hunks from the mobile companion, receive actionable push alerts, and dictate prompts by voice.
+- **Preview Runtime Capture & Auto-QA Loop**: Capture live browser runtime and network errors in the preview pane and trigger an automated QA verification loop.
+- **Inline Ctrl+K Edits & Tab Next-Edit**: Edit selections inline with `Ctrl+K` and accept Tab ghost-text completions in the file editor.
+- **Local Codebase Semantic Index**: Index workspace files locally for fast context retrieval and semantic symbol search.
+- **LSP Diagnostics Auto-Fix**: Surface language-server diagnostics in the editor and send them to the agent for targeted fixes.
+- **Unified Project Rules & Memory**: Manage shared project rules and persistent project memory from Settings.
+- **Token Spend & ROI Analytics**: Inspect token usage, estimated spend, and productivity metrics in the Analytics settings view.
+- **Docker Sandbox Mode**: Run agent CLI turns inside ephemeral Docker containers with configurable workspace mounts, network policy, CPU/memory caps, and a per-session composer toggle.
+
 ## [0.2.0] - 2026-12-15
 
 ### Changed

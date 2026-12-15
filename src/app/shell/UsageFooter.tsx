@@ -41,6 +41,8 @@ import {
   type UsageChipVariant,
 } from "./UsageProviderChip";
 import { PiUsage } from "./PiUsage";
+import { ProblemsChip } from "../../features/diagnostics/ui/ProblemsPopover";
+import type { LspDiagnostic } from "../../features/diagnostics/model/lspDiagnosticsStore";
 import {
   ProviderSignInPanel,
   type ProviderSignInState,
@@ -79,6 +81,9 @@ export function UsageFooter({
   projectTerminalOpen = false,
   onSelectAccount,
   onManageAccounts,
+  problemsWorkspaceRoot,
+  onOpenFile,
+  onAskAgentToFix,
   inset = false,
   pressureSlot,
 }: {
@@ -97,6 +102,12 @@ export function UsageFooter({
     accountId: string,
   ) => void;
   onManageAccounts?: (provider: ProviderAccountProvider) => void;
+  problemsWorkspaceRoot?: string;
+  onOpenFile?: (
+    path: string,
+    navigation?: { line: number; column?: number },
+  ) => void;
+  onAskAgentToFix?: (diagnostics: LspDiagnostic[]) => void;
   /** Sits on the inset layout's outer glass, below the card. */
   inset?: boolean;
   /** Receives the slot beside the terminal button for the pressure chip. */
@@ -153,6 +164,15 @@ export function UsageFooter({
           ) : null
         }
       />
+      {problemsWorkspaceRoot ? (
+        <ProblemsChip
+          workspaceRoot={problemsWorkspaceRoot}
+          sessionId={session?.id}
+          variant={inset ? "inset" : "footer"}
+          onOpenFile={onOpenFile}
+          onAskAgentToFix={onAskAgentToFix}
+        />
+      ) : null}
       {showTerminals || showTerminalButton || pressureSlot ? (
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {pressureSlot ? (

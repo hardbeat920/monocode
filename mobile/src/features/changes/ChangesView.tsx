@@ -42,6 +42,7 @@ const TYPE_ICON = 14;
 export function ChangesView({
   projectId,
   worktreePath,
+  sessionId,
   active,
   fresh = false,
   files,
@@ -52,6 +53,7 @@ export function ChangesView({
 }: {
   projectId: string;
   worktreePath?: string;
+  sessionId?: string;
   /** Whether the page is showing, so the branch is only read when looked at. */
   active: boolean;
   /** A new worktree yet to be made: nothing to commit or push. */
@@ -144,7 +146,18 @@ export function ChangesView({
   };
 
   const open = (file: ChangedFile) =>
-    router.push({ pathname: "/diff", params: { id: keepDiff(file) } });
+    router.push({
+      pathname: "/diff",
+      params: {
+        id: keepDiff(file, {
+          projectId,
+          worktreePath,
+          harness,
+          sessionId,
+          onChanged,
+        }),
+      },
+    });
 
   const list = (section: ChangedFile[]) =>
     section.map((file, index) => (
@@ -349,7 +362,7 @@ function FileChange({
   const partly = !!file.staged && !!file.unstaged;
   const diff = useDiffTheme();
   // As on desktop, a deleted file has no diff to open.
-  const openable = file.lines.length > 0;
+  const openable = file.lines.length > 0 || (file.stagedLines?.length ?? 0) > 0;
 
   return (
     // Laid out like the SessionCard in the drawer.

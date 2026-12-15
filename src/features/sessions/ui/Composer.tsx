@@ -7,6 +7,8 @@ import {
   FilePlus,
   Plus,
   Share,
+  Shield,
+  Sparkles,
   Square,
   StickyNote,
   X,
@@ -43,6 +45,7 @@ import {
   peekProjectFiles,
   recentOpenedFiles,
   subscribeProjectFiles,
+  type RankedFile,
 } from "../../files/model/fileIndex";
 import {
   fileMentionParts,
@@ -102,6 +105,12 @@ import {
   type SlashToken,
 } from "../../skills/model/skills";
 import { AccessPicker } from "./AccessPicker";
+import {
+  isSessionSandboxEnabled,
+  loadSandboxConfig,
+  saveSandboxConfig,
+  setSessionSandboxEnabled,
+} from "../../sandbox/model/sandbox";
 import { ComposerRunner } from "./ComposerRunner";
 import { ContextMeter } from "./ContextMeter";
 import { AttachmentChip } from "./AttachmentChip";
@@ -156,6 +165,12 @@ import {
   subscribeNotesEnabled,
   subscribeVoiceDictation,
 } from "../../settings/model/settings";
+import {
+  CODEBASE_MENTION_LABEL,
+  codebaseAsProjectFile,
+  isCodebaseMentionPath,
+} from "../../codebase/codebaseMentions";
+import { indexCodebase } from "../../../platform/tauri/codebaseIndex";
 import {
   isNoteMentionPath,
   loadNotes,
@@ -472,6 +487,23 @@ export function Composer({
   const positionedInitialDraft = useRef(false);
   const slashRef = useRef<SlashToken | null>(null);
   const mentionRef = useRef<MentionToken | null>(null);
+  const [sandboxEnabled, setSandboxEnabled] = useState(() =>
+    isSessionSandboxEnabled(sessionId),
+  );
+  useEffect(() => {
+    setSandboxEnabled(isSessionSandboxEnabled(sessionId));
+  }, [sessionId]);
+  const toggleSandbox = useCallback(() => {
+    setSandboxEnabled((prev) => {
+      const next = !prev;
+      if (sessionId) {
+        setSessionSandboxEnabled(sessionId, next);
+      } else {
+        saveSandboxConfig({ ...loadSandboxConfig(), enabled: next });
+      }
+      return next;
+    });
+  }, [sessionId]);
   const [draft, setDraft] = useState(initialDraft ?? "");
   // React rewrites a textarea's text node whenever defaultValue changes, and
   // WebKit then resets the field, committing any IME composition. Parents
@@ -687,16 +719,24 @@ export function Composer({
     // The indent can rewrap the first line after the input already resized.
     if (ref.current) resizeComposer(ref.current);
   }, [modeIndent]);
-  const mentionIndex = useMemo(
-    () =>
-      sharedMentionIndex(files, notesEnabled ? notesAsProjectFiles(notes) : []),
-    [files, notes, notesEnabled],
-  );
+  const mentionIndex = useMemo(() => {
+    const extras = [
+      ...(looksLikeProject(executionCwd) ? [codebaseAsProjectFile()] : []),
+      ...(notesEnabled ? notesAsProjectFiles(notes) : []),
+    ];
+    return sharedMentionIndex(files, extras);
+  }, [executionCwd, files, notes, notesEnabled]);
   const mentionIndexRef = useRef<MentionIndex>(mentionIndex);
   mentionIndexRef.current = mentionIndex;
   const rankedFiles = useMemo(() => {
     if (!mentionOpen) return [];
-    const fileHits = looksLikeProject(executionCwd)
+    const rawQuery = (mention?.query ?? "").trim().toLowerCase();
+    const isLocal = looksLikeProject(executionCwd);
+    const codebaseHit: RankedFile[] =
+      isLocal && (!rawQuery || CODEBASE_MENTION_LABEL.includes(rawQuery))
+        ? [{ ...codebaseAsProjectFile(), positions: [], score: 1 }]
+        : [];
+    const fileHits = isLocal
       ? rankMentionFiles(
           files,
           mention?.query ?? "",
@@ -706,8 +746,15 @@ export function Composer({
     const noteHits = notesEnabled
       ? rankNoteFiles(notes, mention?.query ?? "")
       : [];
-    const seen = new Set(noteHits.map((file) => file.path));
-    return [...noteHits, ...fileHits.filter((file) => !seen.has(file.path))];
+    const seen = new Set([
+      ...codebaseHit.map((file) => file.path),
+      ...noteHits.map((file) => file.path),
+    ]);
+    return [
+      ...codebaseHit,
+      ...noteHits,
+      ...fileHits.filter((file) => !seen.has(file.path)),
+    ];
   }, [executionCwd, files, mention?.query, mentionOpen, notes, notesEnabled]);
 
   const syncHasValue = useCallback(
@@ -1228,9 +1275,14 @@ export function Composer({
         setMention(null);
         return;
       }
-      const label = isNoteMentionPath(file.path)
-        ? file.relative
-        : mentionLabel(file, mentionIndexRef.current);
+      const label = isCodebaseMentionPath(file.path)
+        ? CODEBASE_MENTION_LABEL
+        : isNoteMentionPath(file.path)
+          ? file.relative
+          : mentionLabel(file, mentionIndexRef.current);
+      if (isCodebaseMentionPath(file.path) && executionCwd) {
+        void indexCodebase(executionCwd).catch(() => undefined);
+      }
       const next = replaceMentionToken(el.value, token, label);
       el.value = next;
       resizeComposer(el);
@@ -2584,6 +2636,32 @@ export function Composer({
                     onClose={() => ref.current?.focus()}
                   />
                 ) : null}
+                {!compact && harness !== "fx" && !remoteSession ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={toggleSandbox}
+                    title={
+                      sandboxEnabled
+                        ? "Docker sandbox enabled for this session (click to run on Host)"
+                        : "Running on Host (click to isolate in Docker sandbox)"
+                    }
+                    aria-label={
+                      sandboxEnabled
+                        ? "Docker sandbox enabled"
+                        : "Docker sandbox disabled"
+                    }
+                    className={`flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition disabled:opacity-50 ${
+                      sandboxEnabled
+                        ? "border-accent/45 bg-accent/15 text-accent"
+                        : "border-transparent text-content/55 hover:bg-content/8 hover:text-content"
+                    }`}
+                  >
+                    <Shield className="size-3" strokeWidth={1.8} />
+                    <span>{sandboxEnabled ? "Docker" : "Host"}</span>
+                  </button>
+                ) : null}
               </div>
             </div>
 
@@ -2810,7 +2888,9 @@ function FileMentionRuns({
               {/* `indent-0`: a leading mode command indents the first line,
                   and this box would otherwise inherit that indent. */}
               <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 indent-0">
-                {part.file && isNoteMentionPath(part.file.path) ? (
+                {part.file && isCodebaseMentionPath(part.file.path) ? (
+                  <Sparkles className="size-3.5" strokeWidth={1.75} />
+                ) : part.file && isNoteMentionPath(part.file.path) ? (
                   <StickyNote className="size-3.5" strokeWidth={1.75} />
                 ) : (
                   <FileTypeIcon

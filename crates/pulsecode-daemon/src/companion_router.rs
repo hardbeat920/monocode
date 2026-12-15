@@ -312,7 +312,51 @@ impl CompanionRouter {
     }
 }
 
+fn strip_relay_metadata(params: &mut Value) {
+    if let Some(map) = params.as_object_mut() {
+        map.retain(|key, _| !key.starts_with("_relay"));
+    }
+}
+
 pub async fn dispatch_companion_rpc(
+    state: &Arc<DaemonState>,
+    method: &str,
+    mut params: Value,
+) -> Result<Value, (i64, String)> {
+    strip_relay_metadata(&mut params);
+    if method == "device.push" {
+        return Err((
+            -32601,
+            "Push token registration is only permitted over authenticated mobile channels."
+                .to_string(),
+        ));
+    }
+    dispatch_companion_inner(state, method, params).await
+}
+
+/// Dispatch an RPC arrived over an authenticated E2EE Relay room, tagging
+/// verified AEAD sender and room metadata for `device.push` registration.
+pub async fn dispatch_relay_companion_rpc(
+    state: &Arc<DaemonState>,
+    sender_id: &str,
+    room_id: &str,
+    method: &str,
+    mut params: Value,
+) -> Result<Value, (i64, String)> {
+    strip_relay_metadata(&mut params);
+    if method == "device.push" {
+        if !params.is_object() {
+            params = json!({});
+        }
+        if let Some(map) = params.as_object_mut() {
+            map.insert("_relaySenderId".to_string(), json!(sender_id));
+            map.insert("_relayRoomId".to_string(), json!(room_id));
+        }
+    }
+    dispatch_companion_inner(state, method, params).await
+}
+
+async fn dispatch_companion_inner(
     state: &Arc<DaemonState>,
     method: &str,
     params: Value,
@@ -320,7 +364,9 @@ pub async fn dispatch_companion_rpc(
     // 1. Try attached Tauri GUI first when available for live workspace methods.
     let supports_gui_forward = matches!(
         method,
-        "workspace.list"
+        "device.push"
+            | "voice.transcribe"
+            | "workspace.list"
             | "sessions.list"
             | "conversation.read"
             | "conversation.older"

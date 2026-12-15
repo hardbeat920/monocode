@@ -328,6 +328,14 @@ export function gitDiscardFile(cwd: string, relative: string): Promise<void> {
   return invoke<void>("git_discard_file", { cwd, relative });
 }
 
+export function gitWriteWorktreeFile(
+  cwd: string,
+  relative: string,
+  contents: string,
+): Promise<void> {
+  return invoke<void>("git_write_worktree_file", { cwd, relative, contents });
+}
+
 export function gitDiscardAll(cwd: string): Promise<void> {
   return invoke<void>("git_discard_all", { cwd });
 }
@@ -655,6 +663,134 @@ export function saveGeneratedImage(input: {
 
 export function deleteGeneratedImages(paths: string[]): Promise<void> {
   return invoke<void>("delete_generated_images", { paths });
+}
+
+export type RaceCandidateFile = {
+  relative: string;
+  status: "added" | "deleted" | "modified" | string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+};
+
+export type RaceCandidateSummary = {
+  baseSha: string;
+  files: RaceCandidateFile[];
+  totalAdditions: number;
+  totalDeletions: number;
+};
+
+export type RaceMergeOverride = {
+  relative: string;
+  worktreeCwd: string;
+  label: string;
+};
+
+export type RaceApplyMode = "working_tree" | "stage" | "commit";
+
+export type RaceMergeInput = {
+  raceId: string;
+  baseCwd: string;
+  baseSha: string;
+  winnerWorktreeCwd: string;
+  winnerLabel: string;
+  overrides: RaceMergeOverride[];
+  mode: RaceApplyMode;
+  commitMessage?: string;
+};
+
+export type RaceMergeConflict = {
+  relative: string;
+  kind: "content" | "delete_modify" | "binary" | string;
+  sourceLabel: string;
+  conflictCount: number;
+  oursPreview: string;
+  basePreview: string;
+  theirsPreview: string;
+};
+
+export type RaceMergePreview = {
+  cleanFiles: string[];
+  conflictedFiles: RaceMergeConflict[];
+  unchangedCount: number;
+};
+
+export type RaceMergeApplyResult = {
+  appliedFiles: string[];
+  conflictedFiles: RaceMergeConflict[];
+  unchangedCount: number;
+  rollbackRef: string;
+  stagedOrCommitted: boolean;
+};
+
+export type RaceCheckResult = {
+  exitCode: number;
+  passed: boolean;
+  durationMs: number;
+  output: string;
+  timedOut: boolean;
+};
+
+export function gitRaceCandidateSummary(
+  baseCwd: string,
+  worktreeCwd: string,
+  baseSha: string,
+): Promise<RaceCandidateSummary> {
+  return invoke<RaceCandidateSummary>("git_race_candidate_summary", {
+    baseCwd,
+    worktreeCwd,
+    baseSha,
+  });
+}
+
+export function gitRaceCandidateFileDiff(
+  worktreeCwd: string,
+  baseSha: string,
+  relative: string,
+): Promise<GitFileDiff> {
+  return invoke<GitFileDiff>("git_race_candidate_file_diff", {
+    worktreeCwd,
+    baseSha,
+    relative,
+  });
+}
+
+export function gitRacePreviewMerge(
+  input: RaceMergeInput,
+): Promise<RaceMergePreview> {
+  return invoke<RaceMergePreview>("git_race_preview_merge", { input });
+}
+
+export async function gitRaceApplyMerge(
+  input: RaceMergeInput,
+): Promise<RaceMergeApplyResult> {
+  const result = await invoke<RaceMergeApplyResult>("git_race_apply_merge", {
+    input,
+  });
+  notifyGitChanged();
+  return result;
+}
+
+export async function gitRaceRollback(
+  baseCwd: string,
+  raceId: string,
+): Promise<void> {
+  await invoke<void>("git_race_rollback", { baseCwd, raceId });
+  notifyGitChanged();
+}
+
+export function gitRaceForgetRollback(
+  baseCwd: string,
+  raceId: string,
+): Promise<void> {
+  return invoke<void>("git_race_forget_rollback", { baseCwd, raceId });
+}
+
+export function gitRaceRunCheck(
+  cwd: string,
+  command: string,
+): Promise<RaceCheckResult> {
+  return invoke<RaceCheckResult>("git_race_run_check", { cwd, command });
 }
 
 export function writeTextFile(path: string, content: string): Promise<void> {

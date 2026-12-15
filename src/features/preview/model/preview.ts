@@ -36,11 +36,18 @@ export type PreviewPickPayload = {
   capture?: PreviewCaptureResult;
 };
 
+export type PreviewErrorKind = "runtime" | "console" | "network" | "resource";
+
 export type PreviewConsoleErrorPayload = {
   previewId: string;
   message: string;
   source?: string;
   line?: number;
+  kind?: PreviewErrorKind | string;
+  method?: string;
+  status?: number;
+  durationMs?: number;
+  requestUrl?: string;
 };
 
 export type PreviewNavigatedPayload = {

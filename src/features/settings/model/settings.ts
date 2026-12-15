@@ -27,9 +27,13 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
+  | "rules"
+  | "analytics"
+  | "sandbox"
   | "monos"
   | "inbox"
   | "worktrees"
+  | "webhooks"
   | "archive";
 
 /** Rail buckets. Sections list in order under their group label. */
@@ -151,6 +155,40 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description: "Manage additional worktrees for each project.",
     keywords: "git branch worktree working copy project create delete",
   },
+  {
+    id: "webhooks",
+    group: "workspace",
+    label: "Webhooks",
+    description:
+      "Send signed session, approval, pull request, and CI events to your own endpoint.",
+    keywords: "webhook endpoint hmac event automation integration callback",
+  },
+  {
+    id: "rules",
+    group: "workspace",
+    label: "Rules & Memory",
+    description:
+      "Sync project rules across CLIs (AGENTS.md, CLAUDE.md, .cursorrules) and share persistent project memory.",
+    keywords:
+      "rules memory agents claude cursorrules copilot instructions sync",
+  },
+  {
+    id: "analytics",
+    group: "workspace",
+    label: "Spend & ROI",
+    description:
+      "Track token consumption, prompt-cache savings, cost per edit, and monthly budgets across harnesses.",
+    keywords: "analytics token spend cost roi budget cache savings csv",
+  },
+  {
+    id: "sandbox",
+    group: "workspace",
+    label: "Sandbox",
+    description:
+      "Isolate agent CLI execution inside Docker containers with filesystem, network, and resource limits.",
+    keywords:
+      "docker container sandbox isolation security network mount limits",
+  },
 ];
 
 export function settingsSectionsByGroup(): {
@@ -204,7 +242,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "rail-monos-pinned",
     section: "monos",
     label: "Pin pulses to the icon rail",
-    keywords: "pulse mono rail compact collapsed icons top divider project picker",
+    keywords:
+      "pulse mono rail compact collapsed icons top divider project picker",
   },
   {
     id: "mono-list",
@@ -218,6 +257,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "worktrees",
     label: "Project worktrees",
     keywords: "git branch working copy create delete manage",
+  },
+  {
+    id: "outbound-webhooks",
+    section: "webhooks",
+    label: "Outbound webhooks",
+    keywords:
+      "webhook endpoint hmac event session approval pull request ci callback",
   },
   {
     id: "update",
@@ -433,7 +479,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "composer-voice-engine",
     section: "chat",
     label: "Voice engine",
-    keywords: "voice engine whisper groq openai speech recognition windows dictation",
+    keywords:
+      "voice engine whisper groq openai speech recognition windows dictation",
   },
   {
     id: "composer-voice-language",
@@ -452,6 +499,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "chat",
     label: "Format on save",
     keywords: "prettier quotes editor save format",
+  },
+  {
+    id: "lsp-auto-fix",
+    section: "chat",
+    label: "Auto-fix LSP & compiler errors",
+    keywords: "lsp diagnostics typecheck tsc rust-analyzer auto fix errors",
+  },
+  {
+    id: "tab-next-edit",
+    section: "chat",
+    label: "Tab Next-Edit inline suggestions",
+    keywords:
+      "tab next edit ghost text autocomplete inline ai completion ctrl+k",
   },
   {
     id: "diff-view",
@@ -899,7 +959,11 @@ function readVoiceString(key: string, fallback: string): string {
 function writeVoiceString(key: string, value: string, fallback?: string) {
   if (typeof localStorage === "undefined") return;
   try {
-    if (fallback !== undefined && value === fallback && typeof localStorage.removeItem === "function") {
+    if (
+      fallback !== undefined &&
+      value === fallback &&
+      typeof localStorage.removeItem === "function"
+    ) {
       localStorage.removeItem(key);
     } else {
       localStorage.setItem(key, value);
@@ -1012,7 +1076,8 @@ const PULSE_AGENTS_ENABLED_KEY = "pulsecode.pulseAgentsEnabled";
 export const PULSE_AGENTS_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when monos are shown or hidden. */
-export const PULSE_AGENTS_ENABLED_CHANGE_EVENT = "pulsecode:pulse-agents-enabled-change";
+export const PULSE_AGENTS_ENABLED_CHANGE_EVENT =
+  "pulsecode:pulse-agents-enabled-change";
 
 /** Whether monos show in the title bar at all, across every project. */
 export function loadPulseAgentsEnabled(): boolean {
@@ -1023,7 +1088,9 @@ export function savePulseAgentsEnabled(value: boolean) {
   writeFlag(PULSE_AGENTS_ENABLED_KEY, value);
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent<boolean>(PULSE_AGENTS_ENABLED_CHANGE_EVENT, { detail: value }),
+    new CustomEvent<boolean>(PULSE_AGENTS_ENABLED_CHANGE_EVENT, {
+      detail: value,
+    }),
   );
 }
 
@@ -1031,13 +1098,17 @@ export function subscribePulseAgentsEnabled(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(PULSE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
   return () =>
-    window.removeEventListener(PULSE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(
+      PULSE_AGENTS_ENABLED_CHANGE_EVENT,
+      onStoreChange,
+    );
 }
 
 const PULSE_AGENT_MENU_BAR_KEY = "pulsecode.pulseAgentMenuBarIcon";
 
 /** Fired on `window` when the menu bar icon is shown or hidden. */
-export const PULSE_AGENT_MENU_BAR_CHANGE_EVENT = "pulsecode:pulse-agent-menu-bar-change";
+export const PULSE_AGENT_MENU_BAR_CHANGE_EVENT =
+  "pulsecode:pulse-agent-menu-bar-change";
 
 export function loadPulseAgentMenuBarIcon(): boolean {
   return readFlag(PULSE_AGENT_MENU_BAR_KEY) ?? true;
@@ -1053,7 +1124,10 @@ export function subscribePulseAgentMenuBarIcon(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(PULSE_AGENT_MENU_BAR_CHANGE_EVENT, onStoreChange);
   return () =>
-    window.removeEventListener(PULSE_AGENT_MENU_BAR_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(
+      PULSE_AGENT_MENU_BAR_CHANGE_EVENT,
+      onStoreChange,
+    );
 }
 
 const QUICK_COMPOSER_ENABLED_KEY = "pulsecode.quickComposerEnabled";
@@ -1220,6 +1294,49 @@ export function saveFormatOnSave(value: boolean) {
   writeFlag(FORMAT_ON_SAVE_KEY, value);
 }
 
+const LSP_AUTO_FIX_KEY = "pulsecode.lspAutoFix";
+
+export const LSP_AUTO_FIX_DEFAULT = true;
+
+export function loadLspAutoFix(): boolean {
+  return readFlag(LSP_AUTO_FIX_KEY) ?? LSP_AUTO_FIX_DEFAULT;
+}
+
+export function saveLspAutoFix(value: boolean) {
+  writeFlag(LSP_AUTO_FIX_KEY, value);
+}
+
+const TAB_NEXT_EDIT_KEY = "pulsecode.tabNextEdit";
+const TAB_NEXT_EDIT_CHANGE_EVENT = "pulsecode:tab-next-edit-change";
+
+export const TAB_NEXT_EDIT_DEFAULT = true;
+
+export function loadTabNextEdit(): boolean {
+  return readFlag(TAB_NEXT_EDIT_KEY) ?? TAB_NEXT_EDIT_DEFAULT;
+}
+
+export function saveTabNextEdit(value: boolean): boolean {
+  writeFlag(TAB_NEXT_EDIT_KEY, value);
+  const saved = loadTabNextEdit();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(TAB_NEXT_EDIT_CHANGE_EVENT));
+  }
+  return saved;
+}
+
+export function subscribeTabNextEdit(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === TAB_NEXT_EDIT_KEY) onStoreChange();
+  };
+  window.addEventListener(TAB_NEXT_EDIT_CHANGE_EVENT, onStoreChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(TAB_NEXT_EDIT_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 const AUTOSAVE_KEY = "pulsecode.autosave";
 const AUTOSAVE_CHANGE_EVENT = "pulsecode:autosave-change";
 
@@ -1330,7 +1447,11 @@ export const KEYBINDINGS: KeybindingRow[] = [
     when: "Always",
   },
   { command: "App: Switch Model", keys: `${MOD}.`, when: "Always" },
-  { command: "App: Toggle Pulse", keys: `${MOD}I`, when: "Project with a pulse" },
+  {
+    command: "App: Toggle Pulse",
+    keys: `${MOD}I`,
+    when: "Project with a pulse",
+  },
   {
     command: "Composer: Toggle Workspace",
     keys: `${MOD}${SHIFT}G`,

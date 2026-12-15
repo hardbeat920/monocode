@@ -1018,6 +1018,29 @@ pub async fn git_discard_file(cwd: String, relative: String) -> Result<(), Strin
     .map_err(|e| e.to_string())?
 }
 
+/// Write `contents` cleanly to a repository-confined worktree file while leaving staged index hunks intact.
+#[tauri::command]
+pub async fn git_write_worktree_file(
+    cwd: String,
+    relative: String,
+    contents: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = expand_home(&cwd);
+        let relative = resolve_repo_path(&root, &relative)?;
+        if contents.len() as u64 > MAX_TEXT_FILE_BYTES {
+            return Err("File too large".into());
+        }
+        let target = root.join(&relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&target, contents.as_bytes()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Discard every unstaged change (restore tracked files; delete untracked).
 #[tauri::command]
 pub async fn git_discard_all(cwd: String) -> Result<(), String> {
@@ -1193,13 +1216,15 @@ struct GitPrCreateInput {
 /// Create a GitHub pull request with `gh` and return its URL.
 #[tauri::command]
 pub async fn git_pr_create(
+    app: tauri::AppHandle,
     cwd: String,
     title: String,
     body: String,
     base: String,
     head: String,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let pr_cwd = cwd.clone();
+    let url = tauri::async_runtime::spawn_blocking(move || {
         git_pr_create_for(
             &expand_home(&cwd),
             &GitPrCreateInput {
@@ -1211,7 +1236,17 @@ pub async fn git_pr_create(
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if let Some(state) = app.try_state::<crate::webhooks::WebhookState>() {
+        crate::webhooks::dispatch(
+            &state,
+            crate::webhooks::WebhookEvent::new(
+                "pr.created",
+                serde_json::json!({ "url": url.clone(), "cwd": pr_cwd }),
+            ),
+        );
+    }
+    Ok(url)
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -4527,7 +4562,7 @@ fn git_cmd_for_args_with_path(args: &[&str], gui_path: impl FnOnce() -> String) 
     cmd
 }
 
-fn git_cmd_for_args(args: &[&str]) -> Command {
+pub(crate) fn git_cmd_for_args(args: &[&str]) -> Command {
     git_cmd_for_args_with_path(args, crate::harness::gui_search_path)
 }
 
@@ -4558,7 +4593,7 @@ pub(crate) fn git_checked(root: &Path, args: &[&str]) -> Result<(), String> {
     Err(format!("git {} failed", args.join(" ")))
 }
 
-fn git_blob(root: &Path, spec: &str) -> Option<Vec<u8>> {
+pub(crate) fn git_blob(root: &Path, spec: &str) -> Option<Vec<u8>> {
     git_output(root, &["cat-file", "-p", spec])
 }
 
@@ -4714,7 +4749,7 @@ fn git_head_branch(root: &Path) -> Option<String> {
     git_stdout(root, &["symbolic-ref", "--short", "HEAD"]).filter(|branch| branch != "HEAD")
 }
 
-fn git_is_work_tree(root: &Path) -> bool {
+pub(crate) fn git_is_work_tree(root: &Path) -> bool {
     git_stdout(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")
 }
 
@@ -5975,6 +6010,9 @@ fn write_text_file_sync(path: &str, content: &str) -> Result<(), String> {
     let parent = destination
         .parent()
         .ok_or_else(|| "File has no parent directory.".to_string())?;
+    if !parent.exists() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
     let name = destination
         .file_name()
         .and_then(|value| value.to_str())

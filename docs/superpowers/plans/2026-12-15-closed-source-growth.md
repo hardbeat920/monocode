@@ -421,8 +421,8 @@ git commit -m "docs: add enterprise deployment guide"
 
 ## Phase 2 — Open Protocol Around a Closed Core (Weeks 3–7)
 
-**Status (2026-12-15):** Task 2.1 (public CLI) and Task 2.2 (MCP server) are
-implemented. Task 2.3 (webhooks) and Task 2.4 (plugin API) are still pending.
+**Status (2026-12-15):** Task 2.1 (public CLI), Task 2.2 (MCP server) and Task
+2.3 (outbound webhooks) are implemented. Task 2.4 (plugin API) is still pending.
 The CLI ships as `pulsecode-cli.exe`; the portable ZIP also contains
 `bin/pulsecode.cmd`. NSIS PATH integration is pending.
 
@@ -543,37 +543,44 @@ git commit -m "feat: expose PulseCode over MCP"
 
 ### Task 2.3: Outbound webhooks
 
-**Files:**
-- Create: `crates/pulsecode-daemon/src/webhooks.rs`
-- Create: `crates/pulsecode-daemon/tests/webhooks.rs`
-- Modify: `crates/pulsecode-daemon/src/lib.rs`
-- Modify: `src/features/settings/model/settings.ts`
-- Create: `src/features/settings/ui/WebhooksSettings.tsx`
-- Modify: `src/features/settings/ui/SettingsView.tsx`
+**Files (actual):**
+- Create: `src-tauri/src/webhooks.rs`
+- Modify: `src-tauri/src/lib.rs`, `src-tauri/src/fs.rs`, `src-tauri/Cargo.toml`
+- Create: `src/features/webhooks/model/webhooks.ts`
+- Modify: `src/features/settings/model/settings.ts`,
+  `src/features/settings/ui/SettingsView.tsx`,
+  `src/features/settings/ui/WebhooksSettings.tsx`,
+  `src/app/shell/SettingsRail.tsx`
+- Modify: `src/features/notifications/model/notifications.ts`,
+  `src/features/inbox/model/githubPrChecks.ts`
+- Docs: `docs/integrations/webhooks.md`
+
+**Why not the daemon:** the approval, session and PR events are produced in the
+desktop process, and the dispatcher needs the app data directory for its secret.
+The daemon cannot see normal harness turns, so a daemon-only dispatcher would
+miss most events.
 
 **Interfaces:**
-- Produces: signed webhooks for `session.finished`, `approval.requested`, `approval.resolved`, `pr.created`, `ci.failed`; HMAC-SHA256 header `X-PulseCode-Signature`.
+- Produces: signed webhooks for `session.finished`, `approval.requested`,
+  `approval.resolved`, `pr.created`, `ci.failed`; HMAC-SHA256 header
+  `X-PulseCode-Signature: sha256=<hex>`.
 
-- [ ] **Step 1: Write the failing signature test** — a known body and secret produce a stable HMAC; a tampered body fails.
-- [ ] **Step 2: Run it and confirm it fails**
-- [ ] **Step 3: Implement the webhook dispatcher** with a 10s timeout, 3 retries, and a delivery log.
-- [ ] **Step 4: Add settings UI** for URL, secret, event checkboxes, and “Send test”.
-- [ ] **Step 5: Verify**
-
-```bash
-cargo test -p pulsecode-daemon --test webhooks
-npm run check:web
-cargo check --workspace
-```
-
-Expected: all pass.
-
-- [ ] **Step 6: Commit**
+- [x] **Step 1: Signature test** — known HMAC vector and tampered-body test.
+- [x] **Step 2: Dispatcher** with a 10s timeout, 3 retries, and a 50-entry
+  in-memory delivery log.
+- [x] **Step 3: Settings UI** for URL, secret generation, event checkboxes,
+  enable, save, and “Send test”.
+- [x] **Step 4: Event wiring** for session finish, approval request/resolve,
+  PR creation and failed CI checks.
+- [x] **Step 5: Verify**
 
 ```bash
-git add crates/pulsecode-daemon/src/webhooks.rs crates/pulsecode-daemon/tests/webhooks.rs crates/pulsecode-daemon/src/lib.rs src/features/settings
-git commit -m "feat: add signed outbound webhooks"
+cargo test -p pulsecode --lib webhooks
+npx tsc --noEmit
+npx vitest run src/features/settings/ui/SettingsView.test.ts
 ```
+
+- [x] **Step 6: Commit**
 
 ### Task 2.4: Plugin API v1 (read-only commands and panels)
 

@@ -632,6 +632,10 @@ describe("settings navigation", () => {
       "inbox",
       "archive",
       "worktrees",
+      "webhooks",
+      "rules",
+      "analytics",
+      "sandbox",
     ]);
   });
 

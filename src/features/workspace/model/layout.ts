@@ -59,6 +59,7 @@ export type AppPreviewSource = {
   title?: string;
   worktreeCwd?: string;
   device?: AppPreviewDevice;
+  autoQa?: boolean;
 };
 
 export type SessionChangesSource = {
@@ -234,6 +235,7 @@ export function newAppPreviewTab(
     worktreeCwd?: string;
     projectCwd?: string;
     device?: AppPreviewDevice;
+    autoQa?: boolean;
   },
 ): FilePaneTab {
   const id = options?.id?.trim() || crypto.randomUUID();
@@ -248,6 +250,7 @@ export function newAppPreviewTab(
       ...(options?.title?.trim() ? { title: options.title.trim() } : {}),
       ...(options?.worktreeCwd ? { worktreeCwd: options.worktreeCwd } : {}),
       ...(options?.device ? { device: options.device } : {}),
+      ...(options?.autoQa === true ? { autoQa: true } : {}),
     },
   };
 }

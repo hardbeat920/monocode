@@ -333,6 +333,356 @@ pub fn session_tool_detail(
         .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenTotals {
+    pub session_count: u64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyTokenBucket {
+    pub day: String,
+    pub session_count: u64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelTokenBucket {
+    pub harness: String,
+    pub model: String,
+    pub session_count: u64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTokenSummary {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub harness: String,
+    pub model: String,
+    pub updated_at: i64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenAnalyticsReport {
+    pub totals: TokenTotals,
+    pub by_day: Vec<DailyTokenBucket>,
+    pub by_model: Vec<ModelTokenBucket>,
+    pub top_sessions: Vec<SessionTokenSummary>,
+}
+
+/// Aggregates persisted session token metrics, turns, and file-edit counts directly in SQLite.
+#[tauri::command(async)]
+pub fn session_token_analytics(
+    store: State<'_, SessionStore>,
+    since_ms: Option<i64>,
+    project_cwd: Option<String>,
+) -> Result<TokenAnalyticsReport, String> {
+    let read_conn = store
+        .read_conn
+        .lock()
+        .map_err(|_| "Session read store is locked")?;
+    if let Some(conn) = read_conn.as_ref() {
+        compute_token_analytics(conn, since_ms, project_cwd.as_deref()).map_err(|e| e.to_string())
+    } else {
+        let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+        compute_token_analytics(&conn, since_ms, project_cwd.as_deref()).map_err(|e| e.to_string())
+    }
+}
+
+fn normalize_analytics_cwd(raw: &str) -> String {
+    let trimmed = raw.trim().replace('\\', "/");
+    trimmed.trim_end_matches('/').to_lowercase()
+}
+
+fn is_edit_tool_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "edit"
+            | "edit_file"
+            | "write"
+            | "write_file"
+            | "create_file"
+            | "replace"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "multiedit"
+            | "patch"
+            | "apply_patch"
+            | "str_replace_editor"
+            | "str_replace_based_edit_tool"
+    ) || lower.contains("edit_file")
+        || lower.contains("write_file")
+        || lower.contains("apply_patch")
+}
+
+#[derive(Default)]
+struct ExtractedBlockUsage {
+    turn_count: u64,
+    edit_count: u64,
+    duration_ms: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+}
+
+fn extract_block_usage(blocks_json: &str) -> ExtractedBlockUsage {
+    let mut usage = ExtractedBlockUsage::default();
+    let Ok(Value::Array(blocks)) = serde_json::from_str::<Value>(blocks_json) else {
+        return usage;
+    };
+    for block in blocks {
+        let Some(obj) = block.as_object() else {
+            continue;
+        };
+        let mut counted_turn = false;
+        if let Some(duration) = obj.get("durationMs").and_then(|v| v.as_u64()) {
+            usage.duration_ms = usage.duration_ms.saturating_add(duration);
+            counted_turn = true;
+        }
+        if let Some(metrics) = obj.get("turnMetrics").and_then(|v| v.as_object()) {
+            counted_turn = true;
+            usage.input_tokens = usage.input_tokens.saturating_add(
+                metrics
+                    .get("inputTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+            usage.output_tokens = usage.output_tokens.saturating_add(
+                metrics
+                    .get("outputTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+            usage.cache_read_tokens = usage.cache_read_tokens.saturating_add(
+                metrics
+                    .get("cacheReadTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+            usage.cache_write_tokens = usage.cache_write_tokens.saturating_add(
+                metrics
+                    .get("cacheWriteTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+        }
+        if counted_turn {
+            usage.turn_count = usage.turn_count.saturating_add(1);
+        }
+        if obj.get("type").and_then(|v| v.as_str()) == Some("tool") {
+            let tool_name = obj
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .or_else(|| obj.get("name").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            if is_edit_tool_name(tool_name) {
+                usage.edit_count = usage.edit_count.saturating_add(1);
+            }
+        }
+    }
+    usage
+}
+
+fn compute_token_analytics(
+    conn: &Connection,
+    since_ms: Option<i64>,
+    project_cwd: Option<&str>,
+) -> rusqlite::Result<TokenAnalyticsReport> {
+    let since = since_ms.unwrap_or(0);
+    let target_cwd = project_cwd
+        .map(normalize_analytics_cwd)
+        .filter(|s| !s.is_empty());
+
+    let mut stmt = conn.prepare(
+        "SELECT id, cwd, harness, model, title, updated_at,
+                COALESCE(date(updated_at / 1000, 'unixepoch'), '1970-01-01') AS day_str,
+                blocks_json
+           FROM sessions
+          WHERE updated_at >= ?1
+          ORDER BY updated_at DESC",
+    )?;
+
+    let mut totals = TokenTotals::default();
+    let mut by_day_map: std::collections::BTreeMap<String, DailyTokenBucket> =
+        std::collections::BTreeMap::new();
+    let mut by_model_map: HashMap<(String, String), ModelTokenBucket> = HashMap::new();
+    let mut session_summaries: Vec<SessionTokenSummary> = Vec::new();
+
+    let rows = stmt.query_map([since], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+
+    for row in rows {
+        let (id, cwd, harness, model, title, updated_at, day, blocks_json) = row?;
+        if let Some(ref target) = target_cwd {
+            if normalize_analytics_cwd(&cwd) != *target {
+                continue;
+            }
+        }
+
+        let usage = extract_block_usage(&blocks_json);
+        let has_tokens = usage.input_tokens > 0
+            || usage.output_tokens > 0
+            || usage.cache_read_tokens > 0
+            || usage.cache_write_tokens > 0;
+        if !has_tokens && usage.turn_count == 0 {
+            continue;
+        }
+
+        totals.session_count = totals.session_count.saturating_add(1);
+        totals.turn_count = totals.turn_count.saturating_add(usage.turn_count);
+        totals.edit_count = totals.edit_count.saturating_add(usage.edit_count);
+        totals.duration_ms = totals.duration_ms.saturating_add(usage.duration_ms);
+        totals.input_tokens = totals.input_tokens.saturating_add(usage.input_tokens);
+        totals.output_tokens = totals.output_tokens.saturating_add(usage.output_tokens);
+        totals.cache_read_tokens = totals
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        totals.cache_write_tokens = totals
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+
+        let day_entry = by_day_map
+            .entry(day.clone())
+            .or_insert_with(|| DailyTokenBucket {
+                day,
+                session_count: 0,
+                turn_count: 0,
+                edit_count: 0,
+                duration_ms: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+            });
+        day_entry.session_count = day_entry.session_count.saturating_add(1);
+        day_entry.turn_count = day_entry.turn_count.saturating_add(usage.turn_count);
+        day_entry.edit_count = day_entry.edit_count.saturating_add(usage.edit_count);
+        day_entry.duration_ms = day_entry.duration_ms.saturating_add(usage.duration_ms);
+        day_entry.input_tokens = day_entry.input_tokens.saturating_add(usage.input_tokens);
+        day_entry.output_tokens = day_entry.output_tokens.saturating_add(usage.output_tokens);
+        day_entry.cache_read_tokens = day_entry
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        day_entry.cache_write_tokens = day_entry
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+
+        let model_key = (harness.clone(), model.clone());
+        let model_entry = by_model_map
+            .entry(model_key)
+            .or_insert_with(|| ModelTokenBucket {
+                harness: harness.clone(),
+                model: model.clone(),
+                session_count: 0,
+                turn_count: 0,
+                edit_count: 0,
+                duration_ms: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+            });
+        model_entry.session_count = model_entry.session_count.saturating_add(1);
+        model_entry.turn_count = model_entry.turn_count.saturating_add(usage.turn_count);
+        model_entry.edit_count = model_entry.edit_count.saturating_add(usage.edit_count);
+        model_entry.duration_ms = model_entry.duration_ms.saturating_add(usage.duration_ms);
+        model_entry.input_tokens = model_entry.input_tokens.saturating_add(usage.input_tokens);
+        model_entry.output_tokens = model_entry
+            .output_tokens
+            .saturating_add(usage.output_tokens);
+        model_entry.cache_read_tokens = model_entry
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        model_entry.cache_write_tokens = model_entry
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+
+        session_summaries.push(SessionTokenSummary {
+            id,
+            title,
+            cwd,
+            harness,
+            model,
+            updated_at,
+            turn_count: usage.turn_count,
+            edit_count: usage.edit_count,
+            duration_ms: usage.duration_ms,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+        });
+    }
+
+    let by_day: Vec<DailyTokenBucket> = by_day_map.into_values().collect();
+    let mut by_model: Vec<ModelTokenBucket> = by_model_map.into_values().collect();
+    by_model.sort_by(|a, b| {
+        let total_b = b.input_tokens + b.output_tokens + b.cache_read_tokens + b.cache_write_tokens;
+        let total_a = a.input_tokens + a.output_tokens + a.cache_read_tokens + a.cache_write_tokens;
+        total_b.cmp(&total_a)
+    });
+
+    session_summaries.sort_by(|a, b| {
+        let total_b = b.input_tokens + b.output_tokens + b.cache_read_tokens + b.cache_write_tokens;
+        let total_a = a.input_tokens + a.output_tokens + a.cache_read_tokens + a.cache_write_tokens;
+        total_b
+            .cmp(&total_a)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    session_summaries.truncate(25);
+
+    Ok(TokenAnalyticsReport {
+        totals,
+        by_day,
+        by_model,
+        top_sessions: session_summaries,
+    })
+}
+
 const MAX_SEARCH_SCAN: usize = 400;
 const MAX_CONVERSATION_HITS: usize = 40;
 const MAX_MESSAGE_HITS: usize = 40;
@@ -4415,5 +4765,103 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
         }
+    }
+
+    #[test]
+    fn token_analytics_aggregates_metrics_edits_and_filters() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        let blocks_one = serde_json::json!([
+            {
+                "id": "b1",
+                "type": "tool",
+                "tool": "edit_file"
+            },
+            {
+                "id": "b2",
+                "type": "text",
+                "durationMs": 1500,
+                "turnMetrics": {
+                    "inputTokens": 1000,
+                    "outputTokens": 250,
+                    "cacheReadTokens": 4000,
+                    "cacheWriteTokens": 500
+                }
+            }
+        ])
+        .to_string();
+
+        let blocks_two = serde_json::json!([
+            {
+                "id": "b3",
+                "type": "tool",
+                "name": "write_file"
+            },
+            {
+                "id": "b4",
+                "type": "text",
+                "durationMs": 2500,
+                "turnMetrics": {
+                    "inputTokens": 2000,
+                    "outputTokens": 500,
+                    "cacheReadTokens": 0,
+                    "cacheWriteTokens": 0
+                }
+            }
+        ])
+        .to_string();
+
+        conn.execute(
+            "INSERT INTO sessions (id, cwd, harness, model, runtime_mode, title, blocks_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'standard', ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                "s1",
+                "C:\\Repo\\Alpha",
+                "claude",
+                "claude-sonnet-4-6",
+                "Alpha fix",
+                blocks_one,
+                1_765_000_000_000_i64,
+                1_765_000_000_000_i64,
+            ],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO sessions (id, cwd, harness, model, runtime_mode, title, blocks_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'standard', ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                "s2",
+                "C:\\Repo\\Beta",
+                "codex",
+                "gpt-5.4",
+                "Beta task",
+                blocks_two,
+                1_764_000_000_000_i64,
+                1_764_000_000_000_i64,
+            ],
+        )
+        .unwrap();
+
+        let all = compute_token_analytics(&conn, None, None).unwrap();
+        assert_eq!(all.totals.session_count, 2);
+        assert_eq!(all.totals.turn_count, 2);
+        assert_eq!(all.totals.edit_count, 2);
+        assert_eq!(all.totals.duration_ms, 4000);
+        assert_eq!(all.totals.input_tokens, 3000);
+        assert_eq!(all.totals.output_tokens, 750);
+        assert_eq!(all.totals.cache_read_tokens, 4000);
+        assert_eq!(all.totals.cache_write_tokens, 500);
+        assert_eq!(all.by_model.len(), 2);
+        assert_eq!(all.top_sessions[0].id, "s1");
+
+        let filtered_time = compute_token_analytics(&conn, Some(1_764_500_000_000), None).unwrap();
+        assert_eq!(filtered_time.totals.session_count, 1);
+        assert_eq!(filtered_time.top_sessions[0].id, "s1");
+
+        let filtered_cwd = compute_token_analytics(&conn, None, Some("c:/repo/beta/")).unwrap();
+        assert_eq!(filtered_cwd.totals.session_count, 1);
+        assert_eq!(filtered_cwd.top_sessions[0].id, "s2");
     }
 }

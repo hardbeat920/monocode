@@ -330,6 +330,7 @@ pub async fn voice_dictation_transcribe_whisper(
     language: Option<String>,
     audio_base64: String,
     mime_type: Option<String>,
+    timeout_ms: Option<u64>,
 ) -> Result<String, String> {
     let audio_bytes = base64::engine::general_purpose::STANDARD
         .decode(audio_base64.trim())
@@ -341,6 +342,7 @@ pub async fn voice_dictation_transcribe_whisper(
     if !trimmed_endpoint.starts_with("http://") && !trimmed_endpoint.starts_with("https://") {
         return Err("Whisper endpoint must start with http:// or https://".into());
     }
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(3_000, 60_000));
 
     tauri::async_runtime::spawn_blocking(move || {
         let nanos = SystemTime::now()
@@ -358,12 +360,10 @@ pub async fn voice_dictation_transcribe_whisper(
             language.as_deref(),
         );
 
-        let mut req = ureq::post(&trimmed_endpoint)
-            .timeout(Duration::from_secs(30))
-            .set(
-                "Content-Type",
-                &format!("multipart/form-data; boundary={boundary}"),
-            );
+        let mut req = ureq::post(&trimmed_endpoint).timeout(timeout).set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        );
         if let Some(key) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             req = req.set("Authorization", &format!("Bearer {key}"));
         }

@@ -752,6 +752,7 @@ describe("worktree tab cleanup", () => {
       title: "Local App",
       worktreeCwd: "/repo/wt-a",
       device: "mobile",
+      autoQa: true,
     });
     const tab = newEditorWorkspaceTab(previewFile);
     const snapshot = collectWorkspaceSnapshot(
@@ -768,6 +769,7 @@ describe("worktree tab cleanup", () => {
       title: "Local App",
       worktreeCwd: "/repo/wt-a",
       device: "mobile",
+      autoQa: true,
     });
 
     const malformed = JSON.parse(JSON.stringify(snapshot));

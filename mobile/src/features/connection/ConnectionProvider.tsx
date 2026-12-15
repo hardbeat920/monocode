@@ -30,6 +30,7 @@ import {
   type Identity,
 } from "./nativeLink";
 import type { RelayConnectionState } from "./relayCore";
+import { publishWhisperBridge } from "@/features/sessions/whisperState";
 import {
   closeAllRelaySessions,
   subscribeTransport,
@@ -66,6 +67,10 @@ export type Catalog = {
   push?: boolean;
   /** The desktop reads and saves a Mono's soul and memory for the phone. */
   monoFiles?: boolean;
+  /** Desktop has a Whisper endpoint configured (API key or localhost). */
+  voiceWhisperConfigured?: boolean;
+  /** Desktop prefers Whisper over OS dictation engines. */
+  voiceWhisperPreferred?: boolean;
 };
 const EMPTY: Catalog = { projects: [], monos: [], sessions: [] };
 const PAIRING = "monocode.mobile.pairing";
@@ -263,11 +268,21 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         if (!invitation.relay) {
           throw new Error("Desktop LAN connection failed and no E2EE Relay was configured.");
         }
+        let relayDeviceId = `companion-${invitation.relay.room.slice(0, 12)}`;
+        if (Platform.OS !== "web") {
+          const ownFingerprint = await nativeCall<string>({
+            operation: "fingerprint",
+            identity,
+          }).catch(() => "");
+          if (ownFingerprint) {
+            relayDeviceId = `relay-${ownFingerprint.slice(0, 12)}`;
+          }
+        }
         desktop = {
           name: invitation.name || "PulseCode Desktop",
           fingerprint: invitation.fingerprint || `relay:${invitation.relay.room}`,
           addresses: invitation.addresses ?? [],
-          deviceId: `companion-${invitation.relay.room.slice(0, 12)}`,
+          deviceId: relayDeviceId,
           relay: invitation.relay,
         };
       }
@@ -392,6 +407,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       command,
     ],
   );
+  useEffect(() => {
+    publishWhisperBridge({
+      configured: Boolean(catalog.voiceWhisperConfigured),
+      preferred: Boolean(catalog.voiceWhisperPreferred),
+      command: connected ? command : null,
+    });
+  }, [catalog.voiceWhisperConfigured, catalog.voiceWhisperPreferred, connected, command]);
   return <Context value={value}>{children}</Context>;
 }
 /**
@@ -416,6 +438,10 @@ function sameItems<T extends { id: string }>(previous: T[], next: T[]): T[] {
     ? previous
     : merged;
 }
+export function useOptionalConnection() {
+  return use(Context);
+}
+
 export function useConnection() {
   const value = use(Context);
   if (!value) throw new Error("ConnectionProvider is missing");

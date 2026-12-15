@@ -4,6 +4,8 @@ import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 
+import { showAlert } from "@/ui/alert";
+
 import { useConnection } from "@/features/connection/ConnectionProvider";
 import {
   NOTIFICATION_CATEGORIES,
@@ -30,20 +32,53 @@ type Seen = Pick<SessionSummary, "busy" | "waiting">;
 type Data = { projectId: string; sessionId: string };
 /** Further and further apart, for a push token that didn't come. */
 const RETRY_MS = [5_000, 15_000, 45_000];
-/** Where a pushed notification opens: a session, or a Mono's chat. */
-type Target = Partial<Data> & { monoId?: string };
+/** Where a pushed notification opens: a session, or a Pulse chat. */
+type Target = Partial<Data> & {
+  monoId?: string;
+  conversationId?: string;
+  requestId?: string | number;
+  categoryId?: string;
+};
 const SESSION_CHANNEL = "sessions";
+const APPROVAL_CATEGORY = "approval";
+const ACTION_ALLOW = "ALLOW";
+const ACTION_DENY = "DENY";
+const ACTION_TTL_MS = 20_000;
+
+type PendingApprovalAction = {
+  notificationId: string;
+  conversationId: string;
+  requestId: string | number;
+  decision: "allow" | "deny";
+  target: Target;
+  expiresAt: number;
+};
+
+function navigateToTarget(data: Target | undefined) {
+  if (!data) return;
+  if (data.monoId && data.projectId && data.sessionId) {
+    router.push({
+      pathname: "/session",
+      params: { projectId: data.projectId, sessionId: data.sessionId },
+    });
+    return;
+  }
+  if (data.monoId) {
+    router.push({ pathname: "/mono/[monoId]", params: { monoId: data.monoId } });
+    return;
+  }
+  if (!data.projectId || !data.sessionId) return;
+  router.push({
+    pathname: "/project/[projectId]/session/[sessionId]",
+    params: { projectId: data.projectId, sessionId: data.sessionId },
+  });
+}
 
 /**
  * Notifications for the desktop's sessions. A desktop that can sends them
- * by push, so they arrive with the app closed: for sessions the phone
- * started, and whatever a Mono says. The phone registers its push token and
- * the categories it turned off each time it connects.
- *
- * With the older desktop app, they are local, after its own: an agent that
- * finishes, or stops for an approval or a question, from the session list
- * as the phone polls it, so only while the app runs and is out of view.
- * Tapping one opens its session or Mono.
+ * by push, so they arrive with the app closed or backgrounded. The phone
+ * registers its push token and disabled categories each time it connects,
+ * falling back cleanly to local polling alerts otherwise.
  */
 export function SessionNotifications() {
   const connection = useConnection();
@@ -59,8 +94,15 @@ export function SessionNotifications() {
   const anyOn = NOTIFICATION_CATEGORIES.some(({ id }) =>
     preferences.enabled(id),
   );
-  // Android has no push credentials yet (FCM), so it keeps local alerts.
-  const push = connection.catalog.push === true && Platform.OS === "ios";
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+  const hasNativePushCreds =
+    Platform.OS === "ios" ||
+    (Platform.OS === "android" &&
+      Boolean(Constants.expoConfig?.android?.googleServicesFile));
+  const push =
+    connection.catalog.push === true &&
+    hasNativePushCreds &&
+    Boolean(projectId);
   const disabled = NOTIFICATION_CATEGORIES.filter(
     ({ id }) => !preferences.enabled(id),
   )
@@ -76,6 +118,27 @@ export function SessionNotifications() {
   // Whether the desktop holds this phone's token; until it does, the phone
   // goes on posting its own alerts.
   const registered = useRef(false);
+  const pendingAction = useRef<PendingApprovalAction | null>(null);
+  const handledActionKeys = useRef<Set<string>>(new Set());
+
+  // Register interactive Allow/Deny category on native platforms.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    void Notifications.setNotificationCategoryAsync(APPROVAL_CATEGORY, [
+      {
+        identifier: ACTION_ALLOW,
+        buttonTitle: "Allow",
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: ACTION_DENY,
+        buttonTitle: "Deny",
+        options: { opensAppToForeground: true, isDestructive: true },
+      },
+    ]).catch((reason) =>
+      console.warn("Could not register approval notification actions", reason),
+    );
+  }, []);
 
   // Ask after pairing, only when alerts are enabled and the OS allows asking.
   useEffect(() => {
@@ -85,7 +148,7 @@ export function SessionNotifications() {
       if (Platform.OS === "android") {
         await Notifications.setNotificationChannelAsync(SESSION_CHANNEL, {
           name: "Session alerts",
-          importance: Notifications.AndroidImportance.DEFAULT,
+          importance: Notifications.AndroidImportance.HIGH,
         });
       }
       const settings = await Notifications.getPermissionsAsync();
@@ -114,14 +177,17 @@ export function SessionNotifications() {
 
   // Tell the desktop where to push, or that it no longer can.
   useEffect(() => {
-    if (!push || !connection.connected) return;
+    if (!push || !connection.connected || !projectId) {
+      registered.current = false;
+      return;
+    }
     let cancelled = false;
     const register = async () => {
       const settings = await Notifications.getPermissionsAsync();
       const token = settings.granted
         ? (
             await Notifications.getExpoPushTokenAsync({
-              projectId: Constants.expoConfig?.extra?.eas?.projectId,
+              projectId,
             })
           ).data
         : null;
@@ -148,7 +214,7 @@ export function SessionNotifications() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [push, connection.connected, disabled, permissionCheck]);
+  }, [push, projectId, connection.connected, disabled, permissionCheck]);
 
   useEffect(() => {
     if (!connection.connected) {
@@ -181,52 +247,110 @@ export function SessionNotifications() {
             : null;
       if (!category || !preferences.enabled(category)) continue;
       const project = projects.find((entry) => entry.id === session.projectId);
+      const isApproval = category === "agentInput" && session.waiting === "approval";
+      const approvalRequestId = isApproval ? session.approval?.requestId : undefined;
       void Notifications.scheduleNotificationAsync({
         content: {
           title: session.title || "Session",
           subtitle: project?.name,
+          categoryIdentifier:
+            isApproval && approvalRequestId !== undefined
+              ? APPROVAL_CATEGORY
+              : undefined,
           body:
             category === "agentFinished"
               ? "Finished"
-              : session.waiting === "approval"
+              : isApproval
                 ? "Needs your approval"
                 : "Has a question for you",
           data: {
             projectId: session.projectId,
             sessionId: session.id,
-          } satisfies Data,
+            ...(isApproval && approvalRequestId !== undefined
+              ? {
+                  conversationId: session.id,
+                  requestId: approvalRequestId,
+                  categoryId: APPROVAL_CATEGORY,
+                }
+              : {}),
+          } satisfies Target,
         },
         trigger: Platform.OS === "android" ? { channelId: SESSION_CHANNEL } : null,
       });
     }
   }, [connection.connected, connection.catalog, push]);
 
-  // A tap opens the session or Mono, the app's last one too if it launched it.
+  const flushPendingApproval = async () => {
+    const action = pendingAction.current;
+    if (!action || !connection.connected) return;
+    if (Date.now() > action.expiresAt) {
+      pendingAction.current = null;
+      showAlert(
+        "Approval expired",
+        "Could not deliver approval before timeout; review the session directly.",
+      );
+      navigateToTarget(action.target);
+      return;
+    }
+    pendingAction.current = null;
+    try {
+      await command.current("session.respondApproval", {
+        conversationId: action.conversationId,
+        requestId: action.requestId,
+        decision: action.decision,
+      });
+      await Notifications.dismissNotificationAsync(action.notificationId).catch(
+        () => {},
+      );
+    } catch (reason) {
+      showAlert(
+        "Approval failed",
+        reason instanceof Error ? reason.message : String(reason),
+      );
+    }
+    navigateToTarget(action.target);
+  };
+
+  useEffect(() => {
+    if (connection.connected && pendingAction.current) {
+      void flushPendingApproval();
+    }
+  });
+
+  // A tap opens the session or Pulse, or executes Allow/Deny directly.
   const response = Notifications.useLastNotificationResponse();
   useEffect(() => {
-    if (response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER)
-      return;
-    const data = response.notification.request.content.data as
-      Target | undefined;
+    if (!response) return;
+    const actionId = response.actionIdentifier;
+    const notificationId = response.notification.request.identifier;
+    const key = `${notificationId}:${actionId}`;
+    if (handledActionKeys.current.has(key)) return;
+    handledActionKeys.current.add(key);
+
+    const data = response.notification.request.content.data as Target | undefined;
     void Notifications.clearLastNotificationResponseAsync();
-    // A Mono's habit run names its session too: that opens as the sheet a
-    // Mono's sessions do, in whichever project, picked for the phone or not.
-    if (data?.monoId && data.projectId && data.sessionId) {
-      router.push({
-        pathname: "/session",
-        params: { projectId: data.projectId, sessionId: data.sessionId },
-      });
+
+    if (
+      (actionId === ACTION_ALLOW || actionId === ACTION_DENY) &&
+      data?.conversationId &&
+      data?.requestId !== undefined
+    ) {
+      pendingAction.current = {
+        notificationId,
+        conversationId: data.conversationId,
+        requestId: data.requestId,
+        decision: actionId === ACTION_ALLOW ? "allow" : "deny",
+        target: data,
+        expiresAt: Date.now() + ACTION_TTL_MS,
+      };
+      if (connection.connected) {
+        void flushPendingApproval();
+      }
       return;
     }
-    if (data?.monoId) {
-      router.push({ pathname: "/mono/[monoId]", params: { monoId: data.monoId } });
-      return;
-    }
-    if (!data?.projectId || !data.sessionId) return;
-    router.push({
-      pathname: "/project/[projectId]/session/[sessionId]",
-      params: { projectId: data.projectId, sessionId: data.sessionId },
-    });
+
+    if (actionId !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
+    navigateToTarget(data);
   }, [response]);
 
   return null;

@@ -7,6 +7,7 @@ mod azure_devops;
 mod background_work;
 mod chat_background;
 mod checkpoint;
+mod codebase_index;
 mod codex_pulse_store;
 mod control;
 pub mod control_cli;
@@ -26,6 +27,7 @@ mod jira;
 mod jsonc;
 mod linear;
 mod link_preview;
+mod lsp;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -48,11 +50,13 @@ mod pulse_agent_chat;
 mod pulse_agent_transcript;
 #[cfg(target_os = "macos")]
 mod quick_composer;
+mod race_merge;
 mod rate_limits;
 mod reminders;
 mod remote;
 mod remote_ssh;
 mod resources;
+mod sandbox;
 mod search;
 mod session_store;
 mod skills;
@@ -64,6 +68,7 @@ mod trackpad_zoom;
 mod tray;
 mod updater_manifest;
 mod voice_dictation;
+mod webhooks;
 mod window;
 mod window_transfer;
 #[cfg(windows)]
@@ -324,10 +329,13 @@ pub fn run() {
         .manage(window_transfer::WindowTransferState::new())
         .manage(voice_dictation::VoiceDictationState::default())
         .manage(preview::PreviewHost::default())
+        .manage(lsp::LspHost::default())
+        .manage(webhooks::WebhookState::default())
         .setup(|app| {
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
             daemon::init(app.handle())?;
+            webhooks::init(app.handle())?;
             control::init(app.handle())?;
             mobile_access::init(app.handle())?;
             reminders::init(app.handle());
@@ -371,6 +379,7 @@ pub fn run() {
             mobile_access::mobile_publish,
             mobile_access::mobile_reply,
             mobile_access::mobile_push,
+            mobile_access::mobile_notify,
             remote::remote_machines,
             remote::remote_connect,
             remote::remote_disconnect,
@@ -398,6 +407,12 @@ pub fn run() {
             notifications::request_notification_permission,
             notifications::show_notification,
             notifications::open_notification_settings,
+            webhooks::webhooks_get,
+            webhooks::webhooks_save,
+            webhooks::webhooks_generate_secret,
+            webhooks::webhooks_log,
+            webhooks::webhooks_test,
+            webhooks::webhooks_dispatch,
             reminders::reminder_list,
             reminders::reminder_set,
             reminders::reminder_clear,
@@ -494,6 +509,7 @@ pub fn run() {
             voice_dictation::voice_dictation_start,
             voice_dictation::voice_dictation_stop,
             voice_dictation::voice_dictation_transcribe_whisper,
+            fs::git_write_worktree_file,
             fs::git_branches,
             fs::git_checkout,
             fs::git_create_branch,
@@ -506,6 +522,13 @@ pub fn run() {
             worktrees::git_worktree_remove,
             worktrees::git_orchestration_worktree_remove,
             worktrees::git_orchestration_branch_remove,
+            race_merge::git_race_candidate_summary,
+            race_merge::git_race_candidate_file_diff,
+            race_merge::git_race_preview_merge,
+            race_merge::git_race_apply_merge,
+            race_merge::git_race_rollback,
+            race_merge::git_race_forget_rollback,
+            race_merge::git_race_run_check,
             worktree_hooks::worktree_hooks_inspect,
             worktree_hooks::worktree_hooks_trust,
             worktree_hooks::worktree_hooks_revoke,
@@ -548,6 +571,15 @@ pub fn run() {
             skills::list_skills,
             search::search_project,
             search::cancel_project_search,
+            codebase_index::index_codebase,
+            codebase_index::search_codebase,
+            codebase_index::codebase_index_status,
+            codebase_index::clear_codebase_index,
+            lsp::lsp_sync_document,
+            lsp::lsp_get_diagnostics,
+            lsp::lsp_server_statuses,
+            lsp::lsp_run_workspace_check,
+            lsp::lsp_stop_workspace,
             cursor_store::cursor_tool_calls,
             cursor_store::cursor_subagent_runs,
             harness::harness_resolve_cursor,
@@ -607,6 +639,10 @@ pub fn run() {
             session_store::cancel_session_search,
             session_store::session_get,
             session_store::session_tool_detail,
+            session_store::session_token_analytics,
+            sandbox::sandbox_status,
+            sandbox::sandbox_test_image,
+            sandbox::sandbox_kill_container,
             pulse_agent_transcript::pulse_agent_session_get,
             pulse_agent_transcript::pulse_agent_session_page,
             pulse_agent_transcript::pulse_agent_session_upsert,
@@ -809,6 +845,9 @@ fn reap_harness_children(handle: &tauri::AppHandle) {
     }
     if let Some(host) = handle.try_state::<worktree_hooks::WorktreeHookHost>() {
         host.kill_all();
+    }
+    if let Some(host) = handle.try_state::<lsp::LspHost>() {
+        host.stop_all();
     }
     daemon::shutdown(handle);
 }

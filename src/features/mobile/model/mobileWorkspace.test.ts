@@ -126,3 +126,25 @@ describe("mobile question replies", () => {
     expect(mobileQuestionReply(null, prompt)).toBeUndefined();
   });
 });
+
+describe("mobile hunk stage and revert", () => {
+  it("stages and reverts single hunks identically using LINE_DIFF_CONFIG", async () => {
+    const { buildUnifiedFile } = await import("../../source-control/model/unifiedDiff");
+    const { LINE_DIFF_CONFIG } = await import("../../source-control/model/lineDiff");
+    const { stageChunkText, revertChunkText } = await import("../../files/editor/editorGit");
+    const original = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
+    const current = "one\ntwo-edited\nthree\nfour\nfive\nsix\nseven\neight\nnine-edited\nten\n";
+    const unified = buildUnifiedFile(original, current);
+    const secondPos = unified.lines.find((l) => l.kind === "add" && l.text.includes("nine-edited"))?.pos;
+    expect(typeof secondPos).toBe("number");
+
+    const stagedSecondOnly = stageChunkText(original, current, secondPos!, null, LINE_DIFF_CONFIG);
+    expect(stagedSecondOnly).toContain("nine-edited");
+    expect(stagedSecondOnly).not.toContain("two-edited");
+
+    const revertedSecondOnly = revertChunkText(original, current, secondPos!, null, LINE_DIFF_CONFIG);
+    expect(revertedSecondOnly).toContain("two-edited");
+    expect(revertedSecondOnly).toContain("\nnine\n");
+    expect(revertedSecondOnly).not.toContain("nine-edited");
+  });
+});

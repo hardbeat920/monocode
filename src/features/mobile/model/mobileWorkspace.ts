@@ -4,18 +4,31 @@ import {
   gitCommit,
   gitDiffFiles,
   gitDiffIndex,
+  gitDiscardFile,
   gitFileDiff,
   gitPrCreate,
   gitPrStatus,
   gitPush,
   gitStageAll,
+  gitStageContents,
   gitStageFile,
   gitSync,
   gitUnstageAll,
   gitUnstageFile,
+  gitWriteWorktreeFile,
   notifyGitChanged,
   type FsEntry,
 } from "../../../platform/tauri/fs";
+import { revertChunkText, stageChunkText } from "../../files/editor/editorGit";
+import { LINE_DIFF_CONFIG } from "../../source-control/model/lineDiff";
+import { canUseWhisperFallback } from "../../sessions/model/useVoiceDictation";
+import {
+  loadVoiceEngine,
+  loadVoiceLanguage,
+  loadVoiceWhisperApiKey,
+  loadVoiceWhisperEndpoint,
+  loadVoiceWhisperModel,
+} from "../../settings/model/settings";
 import { generateCommitMessage, generatePrContent } from "../../../integrations/harness";
 import { remotePrContent } from "../../source-control/ui/GitChangesPanel";
 import {
@@ -202,6 +215,9 @@ export async function mobileCatalog(
       };
     }),
   );
+  const voiceWhisperConfigured = canUseWhisperFallback();
+  const voiceWhisperPreferred =
+    loadVoiceEngine() === "whisper" && voiceWhisperConfigured;
   return {
     projects,
     // Only the wire keys cross the relay: `pulses` for this release and
@@ -209,6 +225,8 @@ export async function mobileCatalog(
     pulses: pulseAgents,
     monos: pulseAgents,
     sessions: [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt),
+    voiceWhisperConfigured,
+    voiceWhisperPreferred,
   };
 }
 /** What a live session waits on the user for, with the approval it can answer. */
@@ -639,28 +657,49 @@ export async function mobileProjectChanges(projectId: string, worktreePath?: str
       runs?: [string, number][];
     })[] = [];
     let palette: string[] | undefined;
-    if (budget > 0 && files.length < 30) {
-      const diff = await gitFileDiff(
-        path,
-        file.relative,
-        file.unstaged ? "unstaged" : "staged",
-      ).catch(() => null);
+    let stagedLines:
+      | (ReturnType<typeof buildUnifiedFile>["lines"][number] & {
+          runs?: [string, number][];
+        })[]
+      | undefined;
+    let stagedPalette: string[] | undefined;
+
+    const readSide = async (side: "unstaged" | "staged") => {
+      if (budget <= 0) return null;
+      const diff = await gitFileDiff(path, file.relative, side).catch(() => null);
       if (
-        diff &&
-        !diff.binary &&
-        !diff.tooLarge &&
-        diff.original.length + diff.current.length <= budget
+        !diff ||
+        diff.binary ||
+        diff.tooLarge ||
+        diff.original.length + diff.current.length > budget
       ) {
-        budget -= diff.original.length + diff.current.length;
-        lines = buildUnifiedFile(diff.original, diff.current).lines;
-        // Its syntax colours too; the diff is still worth sending without them.
-        const highlighted = await highlightDiffForMobile(
-          file.relative,
-          diff.original,
-          diff.current,
-          lines,
-        );
-        if (highlighted) ({ lines, palette } = highlighted);
+        return null;
+      }
+      budget -= diff.original.length + diff.current.length;
+      let built = buildUnifiedFile(diff.original, diff.current).lines;
+      let colors: string[] | undefined;
+      // Its syntax colours too; the diff is still worth sending without them.
+      const highlighted = await highlightDiffForMobile(
+        file.relative,
+        diff.original,
+        diff.current,
+        built,
+      );
+      if (highlighted) ({ lines: built, palette: colors } = highlighted);
+      return { lines: built, palette: colors };
+    };
+
+    if (budget > 0 && files.length < 30) {
+      if (file.unstaged) {
+        const unstaged = await readSide("unstaged");
+        if (unstaged) ({ lines, palette } = unstaged);
+        if (file.staged) {
+          const staged = await readSide("staged");
+          if (staged) ({ lines: stagedLines, palette: stagedPalette } = staged);
+        }
+      } else if (file.staged) {
+        const staged = await readSide("staged");
+        if (staged) ({ lines, palette } = staged);
       }
     }
     files.push({
@@ -674,6 +713,8 @@ export async function mobileProjectChanges(projectId: string, worktreePath?: str
       unstaged: file.unstaged,
       lines,
       ...(palette ? { palette } : {}),
+      ...(stagedLines ? { stagedLines } : {}),
+      ...(stagedPalette ? { stagedPalette } : {}),
     });
   }
   // Echoes the worktree, so the phone can tell these changes are the ones it asked for.
@@ -737,6 +778,81 @@ export async function mobileProjectGitAction(
       case "unstageAll":
         await gitUnstageAll(cwd);
         return {};
+      case "stageHunk":
+      case "unstageHunk":
+      case "discardHunk": {
+        const relative =
+          typeof params.relative === "string" ? params.relative : "";
+        const pos = Number(params.pos);
+        if (!relative || !Number.isFinite(pos) || pos < 0) {
+          throw new Error("Missing hunk reference");
+        }
+        const side = params.action === "unstageHunk" ? "staged" : "unstaged";
+        const [index, diff] = await Promise.all([
+          gitDiffFiles(cwd),
+          gitFileDiff(cwd, relative, side),
+        ]);
+        const entry = index.files.find((file) => file.relative === relative);
+        if (diff.binary || diff.tooLarge) {
+          throw new Error("Cannot apply hunk action to binary or oversized file");
+        }
+        const staleError =
+          "Diff changed on desktop; refresh Changes and try again.";
+        if (params.action === "stageHunk") {
+          const nextIndex = stageChunkText(
+            diff.original,
+            diff.current,
+            pos,
+            null,
+            LINE_DIFF_CONFIG,
+          );
+          if (nextIndex == null) throw new Error(staleError);
+          if (entry?.status === "deleted" && nextIndex === "") {
+            await gitStageFile(cwd, relative);
+          } else {
+            await gitStageContents(cwd, relative, nextIndex);
+          }
+          return {};
+        }
+        if (params.action === "unstageHunk") {
+          const nextIndex = revertChunkText(
+            diff.original,
+            diff.current,
+            pos,
+            null,
+            LINE_DIFF_CONFIG,
+          );
+          if (nextIndex == null) throw new Error(staleError);
+          if (
+            diff.status === "added" &&
+            diff.original === "" &&
+            nextIndex === ""
+          ) {
+            await gitUnstageFile(cwd, relative);
+          } else {
+            await gitStageContents(cwd, relative, nextIndex);
+          }
+          return {};
+        }
+        const nextWorktree = revertChunkText(
+          diff.original,
+          diff.current,
+          pos,
+          null,
+          LINE_DIFF_CONFIG,
+        );
+        if (nextWorktree == null) throw new Error(staleError);
+        if (
+          entry?.status === "untracked" &&
+          diff.original === "" &&
+          nextWorktree === ""
+        ) {
+          await gitDiscardFile(cwd, relative);
+        } else {
+          await gitWriteWorktreeFile(cwd, relative, nextWorktree);
+        }
+        return {};
+      }
       case "generate": {
         if (isRemoteProjectPath(cwd))
           throw new Error("Commit messages can't be generated for remote projects");
@@ -785,4 +901,39 @@ async function createMobilePr(cwd: string, harness?: HarnessId) {
 
 function recordPrActivity(cwd: string, number: number) {
   recordInboxSelfActivity({ provider: "github", kind: "pr", number, projectPath: cwd });
+}
+
+export async function mobileTranscribeVoice(
+  params: Record<string, unknown>,
+): Promise<{ text: string }> {
+  if (!canUseWhisperFallback()) {
+    throw new Error(
+      "Configure a Whisper API key or local Whisper server in Desktop Settings -> Voice Dictation.",
+    );
+  }
+  const audioBase64 =
+    typeof params.audioBase64 === "string" ? params.audioBase64.trim() : "";
+  if (!audioBase64) return { text: "" };
+  const endpoint = loadVoiceWhisperEndpoint();
+  const apiKey = loadVoiceWhisperApiKey();
+  const model = loadVoiceWhisperModel();
+  const configuredLanguage = loadVoiceLanguage();
+  const requestedLanguage =
+    typeof params.language === "string" && params.language.trim()
+      ? params.language.trim()
+      : configuredLanguage;
+  const text = await invoke<string>("voice_dictation_transcribe_whisper", {
+    endpoint,
+    apiKey: apiKey || null,
+    model: model || null,
+    language:
+      requestedLanguage === "auto" ? null : requestedLanguage || null,
+    audioBase64,
+    mimeType:
+      typeof params.mimeType === "string" && params.mimeType.trim()
+        ? params.mimeType.trim()
+        : "audio/mp4",
+    timeoutMs: 18_000,
+  });
+  return { text };
 }

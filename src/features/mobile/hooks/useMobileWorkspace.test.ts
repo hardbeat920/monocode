@@ -10,10 +10,15 @@ const desktop = vi.hoisted(() => ({
   listen: vi.fn(),
   catalog: vi.fn(),
   usage: vi.fn(),
+  transcribe: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: desktop.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: desktop.listen }));
-vi.mock("../model/mobileWorkspace", () => ({ mobileCatalog: desktop.catalog }));
+vi.mock("../model/mobileWorkspace", () => ({
+  mobileCatalog: desktop.catalog,
+  mobileProjectId: (path: string) => encodeURIComponent(path),
+  mobileTranscribeVoice: desktop.transcribe,
+}));
 vi.mock("../model/mobileAccountUsage", () => ({
   mobileAccountUsage: desktop.usage,
 }));
@@ -171,5 +176,71 @@ describe("new mobile session publication", () => {
       id: "retry",
       response: { ok: true, result: { sessionId: "new" } },
     });
+  });
+
+  it("routes voice.transcribe RPCs and pushes approval notifications on transitions", async () => {
+    desktop.transcribe.mockResolvedValue({ text: "fix the build" });
+    desktop.invoke.mockImplementation(async (method: string) =>
+      method === "mobile_status" ? { enabled: true } : undefined,
+    );
+
+    const { newSession } = await import("../../sessions/model/session");
+    const { setWindowFocused } = await import("../../notifications/model/notifications");
+    setWindowFocused(false);
+
+    const initial = { ...newSession("/code/app"), id: "s-push", title: "Build API", busy: true };
+    function NotifyProbe({ sessions }: { sessions: (typeof initial)[] }) {
+      useMobileWorkspace({ sessions, activeSessionId: "s-push", command });
+      return null;
+    }
+
+    act(() => root.render(createElement(NotifyProbe, { sessions: [initial] })));
+    await flush();
+
+    request({
+      payload: {
+        id: "v1",
+        commandId: "v1",
+        method: "voice.transcribe",
+        params: { audioBase64: "YQ==", mimeType: "audio/mp4" },
+      },
+    });
+    await flush();
+    expect(desktop.transcribe).toHaveBeenCalledWith({
+      audioBase64: "YQ==",
+      mimeType: "audio/mp4",
+    });
+    expect(desktop.invoke).toHaveBeenCalledWith("mobile_reply", {
+      id: "v1",
+      response: { ok: true, result: { text: "fix the build" } },
+    });
+
+    const waiting = {
+      ...initial,
+      blocks: [
+        {
+          id: "tool-1",
+          role: "tool" as const,
+          text: "Run tests",
+          tool: { title: "Run tests", kind: "execute" as const },
+          approval: { requestId: 42 },
+        },
+      ],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [waiting] })));
+    await flush();
+    expect(desktop.invoke).toHaveBeenCalledWith(
+      "mobile_notify",
+      expect.objectContaining({
+        category: "agentInput",
+        data: expect.objectContaining({
+          sessionId: "s-push",
+          conversationId: "s-push",
+          requestId: 42,
+          categoryId: "approval",
+        }),
+      }),
+    );
+    setWindowFocused(true);
   });
 });

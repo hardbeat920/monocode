@@ -57,7 +57,7 @@ export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) 
         aria-modal="true"
         aria-label={`Delete ${name}`}
         onMouseDown={(event) => event.stopPropagation()}
-        className="modal-surface absolute z-[1] left-1/2 top-[22%] flex w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col gap-3 rounded-lg border border-content/10 bg-background-base dark:bg-content/5 p-4 shadow-xl backdrop-blur-xl"
+        className="modal-surface absolute z-[1] left-1/2 top-1/2 -translate-y-1/2 flex max-h-[calc(100dvh-32px)] w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col gap-3 overflow-y-auto rounded-lg border border-content/10 bg-background-base dark:bg-content/5 p-4 shadow-xl backdrop-blur-xl"
       >
         <div className="flex flex-col gap-1">
           <h2 className="text-[13px] font-medium leading-tight text-content">

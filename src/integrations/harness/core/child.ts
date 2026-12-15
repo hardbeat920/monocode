@@ -4,6 +4,7 @@ import {
   runtimeProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths";
+import { resolveSandboxForSpawn } from "../../../features/sandbox/model/sandbox";
 
 /** Process I/O is supplied by the desktop or a headless host. Provider
  * protocols never need to know which process owns their children. */
@@ -368,6 +369,7 @@ export async function spawnChild(
       : binaryProvider && binaryProvider !== "custom"
         ? runtimeProviderBinaryPath(binaryProvider)
         : undefined;
+  const sandbox = resolveSandboxForSpawn(sessionId);
   const pid = await invoke<number>("harness_spawn", {
     sessionId,
     command,
@@ -378,6 +380,7 @@ export async function spawnChild(
     binaryPath,
     ...(codexStore ? { codexStore } : {}),
     ...(devinAskEdits ? { devinAskEdits } : {}),
+    ...(sandbox ? { sandbox } : {}),
   });
   if (typeof pid !== "number" || pid <= 0) return;
   livePid.set(sessionId, pid);

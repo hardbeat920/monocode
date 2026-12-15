@@ -838,6 +838,7 @@ async fn dispatch_rpc_text_async_conn(
         | "mono.create"
         | "mono.file"
         | "mono.saveFile"
+        | "voice.transcribe"
         | "preview.snapshot" => {
             companion_router::dispatch_companion_rpc(state, &req.method, req.params).await
         }

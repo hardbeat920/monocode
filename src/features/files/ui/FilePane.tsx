@@ -90,6 +90,7 @@ type Props = {
   onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void;
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void;
   onUpdateAppPreviewUrl?: (previewId: string, url: string) => void;
+  onUpdateAppPreviewAutoQa?: (previewId: string, enabled: boolean) => void;
 };
 
 function FilePaneComponent({
@@ -116,6 +117,7 @@ function FilePaneComponent({
   onPaneDragStart,
   onTerminalMetaChange,
   onUpdateAppPreviewUrl,
+  onUpdateAppPreviewAutoQa,
 }: Props) {
   const diffViewer = useSyncExternalStore(
     subscribeDiffViewer,
@@ -240,6 +242,12 @@ function FilePaneComponent({
                       ? (url) => onUpdateAppPreviewUrl(file.appPreview.id, url)
                       : undefined
                   }
+                  onUpdateAutoQa={
+                    onUpdateAppPreviewAutoQa
+                      ? (enabled) =>
+                          onUpdateAppPreviewAutoQa(file.appPreview.id, enabled)
+                      : undefined
+                  }
                 />
               ) : isTerminalTab(file) ? (
                 <TerminalView
@@ -312,7 +320,8 @@ export const FilePane = memo(FilePaneComponent, (previous, next) => {
     previous.editorNavigation !== next.editorNavigation ||
     Boolean(previous.onPaneDragStart) !== Boolean(next.onPaneDragStart) ||
     previous.onTerminalMetaChange !== next.onTerminalMetaChange ||
-    previous.onUpdateAppPreviewUrl !== next.onUpdateAppPreviewUrl
+    previous.onUpdateAppPreviewUrl !== next.onUpdateAppPreviewUrl ||
+    previous.onUpdateAppPreviewAutoQa !== next.onUpdateAppPreviewAutoQa
   ) {
     return false;
   }

@@ -347,9 +347,17 @@ impl DaemonRelayHost {
                                             } else {
                                                 let rpc_state = Arc::clone(&state);
                                                 let rpc_tx = rpc_out_tx.clone();
+                                                let sender_id = envelope.sender_id.clone();
+                                                let room_id = task_room_id.clone();
                                                 let reply_k = if reply_with_session_key { None } else { peer_key };
                                                 tokio::spawn(async move {
-                                                    let response = dispatch_relay_rpc(&rpc_state, &plain_text).await;
+                                                    let response = dispatch_relay_rpc(
+                                                        &rpc_state,
+                                                        &sender_id,
+                                                        &room_id,
+                                                        &plain_text,
+                                                    )
+                                                    .await;
                                                     let _ = rpc_tx.send((reply_k, response));
                                                 });
                                             }
@@ -474,7 +482,12 @@ fn url_encode_component(input: &str) -> String {
     out
 }
 
-async fn dispatch_relay_rpc(state: &Arc<DaemonState>, raw: &str) -> serde_json::Value {
+async fn dispatch_relay_rpc(
+    state: &Arc<DaemonState>,
+    sender_id: &str,
+    room_id: &str,
+    raw: &str,
+) -> serde_json::Value {
     let req: crate::JsonRpcRequest = match serde_json::from_str(raw) {
         Ok(req) => req,
         Err(err) => {
@@ -499,8 +512,9 @@ async fn dispatch_relay_rpc(state: &Arc<DaemonState>, raw: &str) -> serde_json::
             let info = state.companion.web_info();
             serde_json::to_value(info).map_err(|e| (-32000, e.to_string()))
         }
-        "device.push" => Ok(json!({ "ok": true })),
-        "workspace.list"
+        "device.push"
+        | "voice.transcribe"
+        | "workspace.list"
         | "sessions.list"
         | "conversation.read"
         | "conversation.older"
@@ -541,7 +555,14 @@ async fn dispatch_relay_rpc(state: &Arc<DaemonState>, raw: &str) -> serde_json::
         | "pulses.steer"
         | "pulses.stop"
         | "preview.snapshot" => {
-            companion_router::dispatch_companion_rpc(state, &req.method, req.params).await
+            companion_router::dispatch_relay_companion_rpc(
+                state,
+                sender_id,
+                room_id,
+                &req.method,
+                req.params,
+            )
+            .await
         }
         _ => Err((
             -32601,

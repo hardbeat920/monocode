@@ -65,10 +65,12 @@ it("keeps camera access for pairing after the image-picker plugin runs", () => {
   });
 });
 
-it("removes unused Android microphone, storage and audio foreground-service permissions", () => {
+it("keeps Android microphone permission and disables unused storage and audio foreground services", () => {
   const permissions = android.manifest.manifest["uses-permission"];
+  expect(permissions).toContainEqual({
+    $: { "android:name": "android.permission.RECORD_AUDIO" },
+  });
   for (const name of [
-    "RECORD_AUDIO",
     "READ_EXTERNAL_STORAGE",
     "WRITE_EXTERNAL_STORAGE",
     "FOREGROUND_SERVICE",

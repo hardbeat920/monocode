@@ -65,6 +65,8 @@ export type DiffLine = {
   text: string;
   oldNumber: number | null;
   newNumber: number | null;
+  /** Document offset used by desktop `stageChunkText`/`revertChunkText` for per-hunk git actions. */
+  pos?: number;
   /** Its syntax colours as runs of [text, index into the file's palette]. */
   runs?: [string, number][];
 };
@@ -78,10 +80,13 @@ export type ChangedFile = {
   /** Whether some or all of it is staged, and whether some is not; absent from an older desktop. */
   staged?: boolean;
   unstaged?: boolean;
-  /** Unified diff, hunk headers included. */
+  /** Primary unified diff (`unstaged` when both staged & unstaged exist, else `staged`). */
   lines: DiffLine[];
   /** The colours its lines' runs index, when the desktop could highlight it. */
   palette?: string[];
+  /** Staged diff when a file has both staged and unstaged changes. */
+  stagedLines?: DiffLine[];
+  stagedPalette?: string[];
 };
 
 /** An entry in one of a project's folders, as the Files page lists it. */

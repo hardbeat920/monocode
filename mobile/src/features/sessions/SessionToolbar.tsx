@@ -134,6 +134,7 @@ export function SessionToolbar({
       pathname: "/changes",
       params: {
         projectId,
+        sessionId,
         ...(worktreePath ? { worktreePath } : {}),
         ...(harness ? { harness } : {}),
       },

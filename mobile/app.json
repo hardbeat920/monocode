@@ -2,7 +2,7 @@
   "expo": {
     "name": "PulseCode",
     "slug": "monocode-mobile",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
@@ -21,7 +21,7 @@
     },
     "android": {
       "package": "com.pulsecode.mobile",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "backgroundColor": "#111827",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -30,7 +30,6 @@
       },
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -56,6 +55,7 @@
       ],
       "./plugins/with-scene-lifecycle",
       "./plugins/with-release-signing",
+      "./plugins/with-android-speech",
       "expo-router",
       [
         "expo-splash-screen",
@@ -92,7 +92,7 @@
         "expo-audio",
         {
           "microphonePermission": "Dictate messages to your PulseCode sessions.",
-          "recordAudioAndroid": false,
+          "recordAudioAndroid": true,
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
         }

@@ -959,6 +959,7 @@ pub fn harness_spawn(
     binary_path: Option<String>,
     codex_store: Option<String>,
     devin_ask_edits: Option<bool>,
+    sandbox: Option<crate::sandbox::SandboxConfig>,
 ) -> Result<u32, String> {
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
@@ -986,49 +987,71 @@ pub fn harness_spawn(
         terminate(prev.pid);
     }
 
-    let mut cmd = pulsecode_core::process::command_for_binary(Path::new(&command));
-    cmd.args(&devin_config)
-        .args(&args)
-        .current_dir(&workdir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    prepare_child(&mut cmd, &command);
-    apply_provider_account(&app, &mut cmd, account.as_ref())?;
-    let codex_store = match codex_store.as_deref() {
-        None => None,
-        Some("mono")
-            if binary_provider.as_deref() == Some("codex")
-                && account.as_ref().is_some_and(|a| a.provider == "codex")
-                && args.first().is_some_and(|a| a == "app-server") =>
-        {
-            let store =
-                crate::codex_pulse_store::prepare(&app, account.as_ref().map(|a| a.id.as_str()))?;
-            let private_path = serde_json::to_string(&store.home).map_err(|e| e.to_string())?;
-            // Explicit config takes precedence over CODEX_SQLITE_HOME. Override
-            // both so a user's sqlite_home cannot index Pulses in the Codex app.
-            cmd.env("CODEX_HOME", &store.home)
-                .env("CODEX_SQLITE_HOME", &store.home)
-                .args(["-c", &format!("sqlite_home={private_path}")]);
-            Some(Arc::new(store))
-        }
-        Some(_) => {
-            return Err("Private Pulse storage is only supported for Codex app-server".into())
-        }
-    };
-
-    crate::control::configure_child(&app, &session_id, &mut cmd);
+    let mut lease_env: Vec<(String, String)> = Vec::new();
     if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
         if let Ok(conn) = store.lock_conn() {
             if let Ok(Some(lease)) =
                 pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
             {
-                for (key, value) in lease.env {
-                    cmd.env(key, value);
-                }
+                lease_env = lease.env.into_iter().collect();
             }
         }
     }
+
+    let (mut cmd, codex_store) = if let Some(sandbox_cfg) = sandbox.filter(|cfg| cfg.enabled) {
+        crate::sandbox::validate_sandbox_config(&sandbox_cfg)?;
+        crate::sandbox::check_docker_daemon()?;
+        let mut inner_args = devin_config;
+        inner_args.extend(args);
+        let cmd = crate::sandbox::build_docker_command(
+            &sandbox_cfg,
+            &session_id,
+            &workdir,
+            &command,
+            &inner_args,
+            &lease_env,
+        )?;
+        (cmd, None)
+    } else {
+        let mut cmd = pulsecode_core::process::command_for_binary(Path::new(&command));
+        cmd.args(&devin_config)
+            .args(&args)
+            .current_dir(&workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        prepare_child(&mut cmd, &command);
+        apply_provider_account(&app, &mut cmd, account.as_ref())?;
+        let codex_store = match codex_store.as_deref() {
+            None => None,
+            Some("mono")
+                if binary_provider.as_deref() == Some("codex")
+                    && account.as_ref().is_some_and(|a| a.provider == "codex")
+                    && args.first().is_some_and(|a| a == "app-server") =>
+            {
+                let store = crate::codex_pulse_store::prepare(
+                    &app,
+                    account.as_ref().map(|a| a.id.as_str()),
+                )?;
+                let private_path = serde_json::to_string(&store.home).map_err(|e| e.to_string())?;
+                // Explicit config takes precedence over CODEX_SQLITE_HOME. Override
+                // both so a user's sqlite_home cannot index Pulses in the Codex app.
+                cmd.env("CODEX_HOME", &store.home)
+                    .env("CODEX_SQLITE_HOME", &store.home)
+                    .args(["-c", &format!("sqlite_home={private_path}")]);
+                Some(Arc::new(store))
+            }
+            Some(_) => {
+                return Err("Private Pulse storage is only supported for Codex app-server".into())
+            }
+        };
+
+        crate::control::configure_child(&app, &session_id, &mut cmd);
+        for (key, value) in lease_env {
+            cmd.env(key, value);
+        }
+        (cmd, codex_store)
+    };
 
     let mut child =
         spawn_managed(&mut cmd).map_err(|e| format!("Failed to start {command}: {e}"))?;

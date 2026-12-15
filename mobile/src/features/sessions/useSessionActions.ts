@@ -85,13 +85,7 @@ export function useSessionActions(
     );
   };
   const remove = (session: SessionSummary) => {
-    if (Platform.OS === "web" && typeof window !== "undefined" && typeof window.confirm === "function") {
-      if (window.confirm(`Delete "${session.title}"? This can't be undone.`)) {
-        setRemoving(session);
-      }
-      return;
-    }
-    Alert.alert(`Delete “${session.title}”?`, "This can’t be undone.", [
+    showAlert(`Delete “${session.title}”?`, "This can’t be undone.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",

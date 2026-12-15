@@ -1,6 +1,7 @@
 //! A paired phone controls the workspace through its owning app window.
 //! No arbitrary Tauri commands or direct session database writes are exposed.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use pulsecode_core::mobile::{notify, PushRegistration};
 use pulsecode_mobile_link::{now, Address, Gate, Identity, PORT, VERSION};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +21,8 @@ struct Device {
     id: String,
     name: String,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<PushRegistration>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +37,10 @@ struct Config {
     #[serde(default)]
     relay_url: String,
     #[serde(default)]
+    relay_room_id: String,
+    #[serde(default)]
+    relay_push: HashMap<String, PushRegistration>,
+    #[serde(default)]
     web_companion_enabled: bool,
     #[serde(default)]
     devices: Vec<Device>,
@@ -46,6 +53,8 @@ impl Default for Config {
             remote_address: String::new(),
             relay_enabled: false,
             relay_url: String::new(),
+            relay_room_id: String::new(),
+            relay_push: HashMap::new(),
             web_companion_enabled: false,
             devices: Vec::new(),
         }
@@ -315,6 +324,7 @@ const ALLOWED_MOBILE_APP_METHODS: &[&str] = &[
     "pulses.answer",
     "pulses.steer",
     "pulses.stop",
+    "voice.transcribe",
     "preview.snapshot",
     "mono.document",
     "mono.profile",
@@ -335,6 +345,7 @@ fn resolve_mobile_request_owner(
     let _catalog = merged_catalog(app, inner);
     if method.starts_with("pulses.")
         || method == "preview.snapshot"
+        || method == "voice.transcribe"
         || method == "mono.create"
         || method == "mono.document"
     {
@@ -518,8 +529,22 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
     }
 
     if relay_enabled && !relay_url.trim().is_empty() {
+        let (saved_room, saved_secret) = {
+            let inner = lock_unpoisoned(&host.inner);
+            let room = inner.config.relay_room_id.trim().to_string();
+            let secret = if room.is_empty() {
+                None
+            } else {
+                load_saved_relay_secret(host)
+            };
+            (room, secret)
+        };
         let connect_req_id = uuid::Uuid::new_v4().to_string();
-        let connect_params = json!({ "relayUrl": relay_url });
+        let mut connect_params = json!({ "relayUrl": relay_url });
+        if let (false, Some(secret)) = (saved_room.is_empty(), saved_secret.as_ref()) {
+            connect_params["roomId"] = json!(saved_room);
+            connect_params["pairingSecretBase64"] = json!(secret);
+        }
         let res = pulsecode_daemon::ctl::call_async(
             &endpoint,
             "relay.connect",
@@ -535,19 +560,247 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
                 .to_string());
         }
         let result = &res["result"];
+        let room_id = result["roomId"].as_str().map(str::to_string);
+        let secret = result["pairingSecretBase64"].as_str().map(str::to_string);
+        let pairing_uri = result["pairingUri"].as_str().map(str::to_string);
         let mut inner = host
             .inner
             .lock()
             .map_err(|_| "Mobile service unavailable")?;
-        inner.relay_room_id = result["roomId"].as_str().map(str::to_string);
-        inner.relay_secret = result["pairingSecretBase64"].as_str().map(str::to_string);
-        inner.relay_pairing_uri = result["pairingUri"].as_str().map(str::to_string);
+        if let Some(ref room) = room_id {
+            if inner.config.relay_room_id != *room {
+                let mut next_config = inner.config.clone();
+                next_config.relay_room_id = room.clone();
+                save(host, &next_config)?;
+                inner.config = next_config;
+            }
+        }
+        if let Some(ref sec) = secret {
+            if saved_secret.as_deref() != Some(sec.as_str()) {
+                save_relay_secret(host, sec);
+            }
+        }
+        inner.relay_room_id = room_id;
+        inner.relay_secret = secret;
+        inner.relay_pairing_uri = pairing_uri;
     } else if let Ok(mut inner) = host.inner.lock() {
         inner.relay_pairing_uri = None;
         inner.relay_secret = None;
     }
 
     Ok(())
+}
+
+fn relay_secret_entry(host: &MobileHost) -> Result<keyring::Entry, String> {
+    let account = format!("relay:{}", host.path.display());
+    keyring::Entry::new("com.pulsecode.mobile", &account).map_err(|e| e.to_string())
+}
+
+fn load_saved_relay_secret(host: &MobileHost) -> Option<String> {
+    relay_secret_entry(host)
+        .ok()
+        .and_then(|entry| entry.get_password().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn save_relay_secret(host: &MobileHost, secret: &str) {
+    if let Ok(entry) = relay_secret_entry(host) {
+        let _ = entry.set_password(secret);
+    }
+}
+
+fn clear_relay_secret(host: &MobileHost) {
+    if let Ok(entry) = relay_secret_entry(host) {
+        let _ = entry.delete_credential();
+    }
+}
+
+fn parse_push_registration(params: &Value) -> Result<Option<PushRegistration>, String> {
+    let raw_token = &params["token"];
+    if raw_token.is_null() {
+        return Ok(None);
+    }
+    let token = raw_token
+        .as_str()
+        .map(str::trim)
+        .ok_or("Invalid push token")?;
+    if token.is_empty() {
+        return Ok(None);
+    }
+    if token.len() > 256
+        || (!token.starts_with("ExponentPushToken[") && !token.starts_with("ExpoPushToken["))
+    {
+        return Err("Unsupported push token format".into());
+    }
+    let mut disabled = Vec::new();
+    if let Some(items) = params["disabled"].as_array() {
+        for item in items.iter().take(16) {
+            if let Some(category) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !disabled.iter().any(|existing| existing == category) {
+                    disabled.push(category.to_string());
+                }
+            }
+        }
+    }
+    Ok(Some(PushRegistration {
+        token: token.to_string(),
+        disabled,
+    }))
+}
+
+fn apply_device_push(
+    host: &MobileHost,
+    inner: &mut Inner,
+    device_id: &str,
+    params: &Value,
+) -> Result<(), String> {
+    let push = parse_push_registration(params)?;
+    let mut config = inner.config.clone();
+    if let Some(entry) = config.devices.iter_mut().find(|v| v.id == device_id) {
+        entry.push = push;
+    }
+    save(host, &config)?;
+    inner.config = config;
+    Ok(())
+}
+
+fn apply_relay_push(host: &MobileHost, inner: &mut Inner, params: &Value) -> Result<(), String> {
+    let active_room = inner
+        .relay_room_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            if inner.config.relay_room_id.is_empty() {
+                None
+            } else {
+                Some(inner.config.relay_room_id.as_str())
+            }
+        });
+    let room_id = params["_relayRoomId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("Push registration requires an authenticated mobile or relay channel")?;
+    if !inner.config.relay_enabled || active_room != Some(room_id) {
+        return Err("Relay room mismatch for push registration".into());
+    }
+    let sender_id = params["_relaySenderId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .ok_or("Missing verified relay sender identity")?;
+    let push = parse_push_registration(params)?;
+    let mut config = inner.config.clone();
+    if let Some(reg) = push {
+        config.relay_push.insert(sender_id.to_string(), reg);
+    } else {
+        config.relay_push.remove(sender_id);
+    }
+    save(host, &config)?;
+    inner.config = config;
+    Ok(())
+}
+
+fn push_allows_category(push: &PushRegistration, category: &str) -> bool {
+    !push
+        .disabled
+        .iter()
+        .any(|off| off == category || (category == "pulseMessages" && off == "monoMessages"))
+}
+
+fn collect_push_tokens(config: &Config, category: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut push_unique = |token: &str| {
+        if !tokens.iter().any(|existing: &String| existing == token) {
+            tokens.push(token.to_string());
+        }
+    };
+    if config.enabled {
+        for device in &config.devices {
+            if let Some(push) = device.push.as_ref() {
+                if push_allows_category(push, category) {
+                    push_unique(&push.token);
+                }
+            }
+        }
+    }
+    if config.relay_enabled {
+        for push in config.relay_push.values() {
+            if push_allows_category(push, category) {
+                push_unique(&push.token);
+            }
+        }
+    }
+    tokens
+}
+
+fn forget_push_tokens(host: &MobileHost, gone: &[String]) -> Result<(), String> {
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let mut inner = host
+        .inner
+        .lock()
+        .map_err(|_| "Mobile service unavailable")?;
+    let mut config = inner.config.clone();
+    let mut changed = false;
+    for device in &mut config.devices {
+        if device
+            .push
+            .as_ref()
+            .is_some_and(|push| gone.contains(&push.token))
+        {
+            device.push = None;
+            changed = true;
+        }
+    }
+    let before_relay = config.relay_push.len();
+    config
+        .relay_push
+        .retain(|_, push| !gone.contains(&push.token));
+    if config.relay_push.len() != before_relay {
+        changed = true;
+    }
+    if changed {
+        save(host, &config)?;
+        inner.config = config;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mobile_notify(
+    host: State<'_, MobileHost>,
+    category: String,
+    title: String,
+    subtitle: Option<String>,
+    body: String,
+    data: Value,
+) -> Result<(), String> {
+    let tokens = {
+        let inner = lock_unpoisoned(&host.inner);
+        collect_push_tokens(&inner.config, &category)
+    };
+    if tokens.is_empty() {
+        return Ok(());
+    }
+    let host_clone = host.inner().clone();
+    let notice = notify::Notice {
+        title,
+        subtitle,
+        body,
+        data,
+    };
+    tauri::async_runtime::spawn_blocking(move || match notify::send(&tokens, &notice) {
+        Ok(gone) if !gone.is_empty() => {
+            let _ = forget_push_tokens(&host_clone, &gone);
+        }
+        Ok(_) => {}
+        Err(error) => eprintln!("Mobile push not sent: {error}"),
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 async fn start(app: &AppHandle, host: &MobileHost) -> Result<(), String> {
     let identity = identity(host)?;
@@ -612,20 +865,39 @@ pub async fn mobile_configure(
             .inner
             .lock()
             .map_err(|_| "Mobile service unavailable")?;
+        let next_relay_enabled = relay_enabled.unwrap_or(inner.config.relay_enabled);
+        let next_relay_url = relay_url
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| inner.config.relay_url.clone());
+        let reset_relay = !next_relay_enabled || next_relay_url != inner.config.relay_url;
         let config = Config {
             enabled,
             open_router,
             remote_address: remote_address.trim().into(),
-            relay_enabled: relay_enabled.unwrap_or(inner.config.relay_enabled),
-            relay_url: relay_url
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| inner.config.relay_url.clone()),
+            relay_enabled: next_relay_enabled,
+            relay_url: next_relay_url,
+            relay_room_id: if reset_relay {
+                String::new()
+            } else {
+                inner.config.relay_room_id.clone()
+            },
+            relay_push: if reset_relay {
+                HashMap::new()
+            } else {
+                inner.config.relay_push.clone()
+            },
             web_companion_enabled: web_companion_enabled
                 .unwrap_or(inner.config.web_companion_enabled),
             devices: inner.config.devices.clone(),
         };
         save(&host, &config)?;
         inner.config = config;
+        if reset_relay {
+            inner.relay_room_id = None;
+            inner.relay_secret = None;
+            inner.relay_pairing_uri = None;
+            clear_relay_secret(&host);
+        }
         if !enabled {
             if let Some(endpoint) = inner.endpoint.take() {
                 endpoint.close(1_u32.into(), b"Mobile access disabled");
@@ -949,6 +1221,15 @@ fn merged_catalog(app: &AppHandle, inner: &mut Inner) -> Value {
     // One release of compatibility: phones and desktops that still read the
     // old key see the same roster.
     result["monos"] = result["pulses"].clone();
+    result["push"] = json!(true);
+    result["voiceWhisperConfigured"] = json!(inner
+        .catalogs
+        .values()
+        .any(|catalog| catalog["voiceWhisperConfigured"] == true));
+    result["voiceWhisperPreferred"] = json!(inner
+        .catalogs
+        .values()
+        .any(|catalog| catalog["voiceWhisperPreferred"] == true));
     result
 }
 /// How many of a project's sessions the workspace poll carries; the sessions
@@ -1089,6 +1370,7 @@ fn enroll(
         id: id.clone(),
         name,
         fingerprint: fingerprint.clone(),
+        push: None,
     });
     save(host, &config)?;
     inner.config = config;
@@ -1151,6 +1433,7 @@ async fn handle(
             return Ok(session_page(&catalog["sessions"], &params));
         }
         if method == "device.push" {
+            apply_device_push(host, &mut inner, &device.id, &params)?;
             return Ok(json!({ "ok": true }));
         }
         if !ALLOWED_MOBILE_APP_METHODS.contains(&method) {
@@ -1234,6 +1517,7 @@ async fn handle_forwarded(
             return Ok(session_page(&catalog["sessions"], &params));
         }
         if method == "device.push" {
+            apply_relay_push(host, &mut inner, &params)?;
             return Ok(json!({ "ok": true }));
         }
         if !ALLOWED_MOBILE_APP_METHODS.contains(&method) {
@@ -1495,5 +1779,65 @@ mod tests {
         let params = json!({"certificate":phone.certificate,"proof":phone.proof(&key).unwrap()});
         assert!(enroll(&host, &mut inner, &key, &params).is_err());
         assert!(inner.config.devices.is_empty() && !host.path.exists());
+    }
+    #[test]
+    fn push_tokens_store_separately_for_quic_and_relay_and_prune_unregistered() {
+        let (host, join, phone) = fixture();
+        let key = join.fingerprint().unwrap();
+        let mut inner = host.inner.lock().unwrap();
+        inner.config.enabled = true;
+        inner.config.relay_enabled = true;
+        inner.config.relay_room_id = "mc-room-1".into();
+        inner.relay_room_id = Some("mc-room-1".into());
+        let params = json!({"certificate":phone.certificate,"proof":phone.proof(&key).unwrap(),"name":"Phone"});
+        let enrolled = enroll(&host, &mut inner, &key, &params).unwrap();
+        let device_id = enrolled["deviceId"].as_str().unwrap().to_string();
+
+        apply_device_push(
+            &host,
+            &mut inner,
+            &device_id,
+            &json!({"token":"ExponentPushToken[quic-1]","disabled":["agentFinished"]}),
+        )
+        .unwrap();
+        assert!(apply_relay_push(
+            &host,
+            &mut inner,
+            &json!({"token":"ExponentPushToken[bad]"}),
+        )
+        .is_err());
+        apply_relay_push(
+            &host,
+            &mut inner,
+            &json!({
+                "token":"ExponentPushToken[relay-1]",
+                "disabled":["monoMessages"],
+                "_relaySenderId":"relay-abc",
+                "_relayRoomId":"mc-room-1"
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(
+            collect_push_tokens(&inner.config, "agentInput"),
+            vec!["ExponentPushToken[quic-1]", "ExponentPushToken[relay-1]"]
+        );
+        assert_eq!(
+            collect_push_tokens(&inner.config, "agentFinished"),
+            vec!["ExponentPushToken[relay-1]"]
+        );
+        assert_eq!(
+            collect_push_tokens(&inner.config, "pulseMessages"),
+            vec!["ExponentPushToken[quic-1]"]
+        );
+        drop(inner);
+
+        forget_push_tokens(&host, &["ExponentPushToken[relay-1]".into()]).unwrap();
+        let inner = host.inner.lock().unwrap();
+        assert_eq!(
+            collect_push_tokens(&inner.config, "agentInput"),
+            vec!["ExponentPushToken[quic-1]"]
+        );
+        let _ = std::fs::remove_dir_all(host.path.parent().unwrap());
     }
 }

@@ -19,10 +19,11 @@ import { useColors } from "@/ui/theme";
 // A session's working copy, staged and committed from a native modal over it,
 // as the desktop's Changes panel (see the root layout).
 export default function ChangesRoute() {
-  const { projectId, worktreePath, harness } = useLocalSearchParams<{
+  const { projectId, worktreePath, harness, sessionId } = useLocalSearchParams<{
     projectId: string;
     worktreePath?: string;
     harness?: string;
+    sessionId?: string;
   }>();
   // The route decodes the project's ID back to its path; the desktop wants the ID.
   const project = projectForRoute(useWorkspace().projects, projectId);
@@ -32,6 +33,7 @@ export default function ChangesRoute() {
       project={project}
       worktreePath={worktreePath || undefined}
       harness={harness || undefined}
+      sessionId={sessionId || undefined}
     />
   );
 }
@@ -40,10 +42,12 @@ function ProjectChanges({
   project,
   worktreePath,
   harness,
+  sessionId,
 }: {
   project: Project;
   worktreePath?: string;
   harness?: string;
+  sessionId?: string;
 }) {
   const changes = useProjectChanges(project.id, true, worktreePath);
   const headerHeight = useHeaderHeight();
@@ -67,6 +71,7 @@ function ProjectChanges({
         <ChangesView
           projectId={project.id}
           worktreePath={worktreePath}
+          sessionId={sessionId}
           active
           files={changes.result?.files ?? []}
           loading={!changes.result && !changes.error}

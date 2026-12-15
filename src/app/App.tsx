@@ -208,16 +208,30 @@ import {
   setReminders,
 } from "../features/sessions/model/sessionReminders";
 import {
+  buildRaceConflictPrompt,
   deriveRaceEntryStatus,
   planWinnerSelection,
   pruneRaceLosers,
   raceBranchName,
+  raceCandidateLabel,
+  raceSummaryToDiffStats,
   type RaceCandidateTarget,
   type RaceEntry,
   type RaceGroup,
 } from "../features/sessions/model/abRace";
 import { RaceCompareBar } from "../features/sessions/ui/RaceCompareBar";
-import { gitDiffStats } from "../platform/tauri/fs";
+import {
+  RaceMergeModal,
+  type RaceMergeSubmitParams,
+} from "../features/sessions/ui/RaceMergeModal";
+import {
+  gitDiffStats,
+  gitRaceApplyMerge,
+  gitRaceCandidateSummary,
+  gitRaceForgetRollback,
+  gitRaceRollback,
+  gitRaceRunCheck,
+} from "../platform/tauri/fs";
 import { WorktreeHookStatusBanner } from "../features/source-control/ui/WorktreeHookStatusBanner";
 import { WorktreeHookTrustDialog } from "../features/source-control/ui/WorktreeHookTrustDialog";
 import { UsageFooter } from "./shell/UsageFooter";
@@ -416,6 +430,7 @@ import {
   type HarnessEvent,
   type UserQuestionReply,
 } from "../integrations/harness";
+import { setPreferredInlineHarness } from "../features/files/editor/editorAi";
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import {
   appendPreparingHandoff,
@@ -550,6 +565,30 @@ import {
   normalizePreviewUrl,
   previewCapture,
 } from "../features/preview/model/preview";
+import {
+  abortAutoQaChecksForSession,
+  buildAutoQaFixPrompt,
+  findMatchingAutoQaPreview,
+  MAX_AUTO_QA_RETRIES,
+  nextAutoQaDecision,
+  publishAutoQaRunStatus,
+  requestAbortAutoQaSession,
+  requestAutoQaCheck,
+  shouldTriggerAutoQaTurn,
+  subscribeAutoQaSessionAbort,
+} from "../features/preview/model/autoQa";
+import {
+  buildLspFixPrompt,
+  MAX_LSP_AUTO_FIX_RETRIES,
+  nextLspAutoFixDecision,
+  shouldTriggerLspAutoFixTurn,
+} from "../features/diagnostics/model/lspAutoFix";
+import {
+  normalizeDiagnosticPath,
+  runWorkspaceLspCheck,
+  setAutoFixStatus,
+  useWorkspaceErrorCounts,
+} from "../features/diagnostics/model/lspDiagnosticsStore";
 import { createSessionRemover } from "../features/sessions/model/sessionRemoval";
 import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTitle";
 import {
@@ -657,6 +696,7 @@ import {
   setWindowFocused,
 } from "../features/notifications/model/notifications";
 import { useInputNotifications } from "../features/notifications/hooks/useInputNotifications";
+import { dispatchWebhook } from "../features/webhooks/model/webhooks";
 import {
   attentionTabsById,
   buildAttentionQueue,
@@ -867,6 +907,7 @@ import {
   loadFollowUpBehavior,
   loadIdleAgentLimit,
   loadKeybindingOverrides,
+  loadLspAutoFix,
   loadSettingsSection,
   keybindingPressed,
   matchCustomKeybinding,
@@ -997,6 +1038,12 @@ type SubmitOptions = ComposerTurnOptions & {
   refreshTitle?: boolean;
   /** Internal guard for the retry after resolving a renamed project. */
   projectLocationReady?: boolean;
+  /** Automatic post-turn preview verification round (1..MAX_AUTO_QA_RETRIES). */
+  autoQaAttempt?: number;
+  /** Automatic post-turn LSP/compiler fix round (1..MAX_LSP_AUTO_FIX_RETRIES). */
+  lspAutoFixAttempt?: number;
+  /** Preserves editedFiles flag across intermediate LSP fix turns before Auto-QA. */
+  lspCarriedEditedFiles?: boolean;
 };
 
 type Submit = (
@@ -1960,6 +2007,12 @@ function Workspace({
     new Map<string, ReturnType<typeof synchronizeProjectLocation>>(),
   );
   const submitAfterProjectSyncRef = useRef<Submit>(() => false);
+  const autoQaControllersRef = useRef(
+    new Map<string, { aborted: boolean; previewId?: string }>(),
+  );
+  const lspAutoFixControllersRef = useRef(
+    new Map<string, { aborted: boolean }>(),
+  );
 
   useEffect(() => {
     for (const project of recents) {
@@ -1988,6 +2041,9 @@ function Workspace({
 
   const stopSessionForRemoval = useCallback(
     async (sessionId: string): Promise<Session | undefined> => {
+      const lspCtrl = lspAutoFixControllersRef.current.get(sessionId);
+      if (lspCtrl) lspCtrl.aborted = true;
+      setAutoFixStatus(sessionId, null);
       await orchestrator.stopForSession(sessionId);
       const open = sessionsRef.current.find(
         (session) => session.id === sessionId,
@@ -2133,6 +2189,9 @@ function Workspace({
     sessions.find(
       (session) => activeTab && leafIds(activeTab.layout).includes(session.id),
     );
+  useEffect(() => {
+    setPreferredInlineHarness(active?.harness);
+  }, [active?.harness]);
   const pulseAgentViewSession = pulseAgentViewId
     ? sessions.find((session) => session.id === pulseAgentViewId)
     : undefined;
@@ -3731,6 +3790,41 @@ function Workspace({
           return changed ? { ...tab, editorPanes } : tab;
         }),
       );
+    },
+    [],
+  );
+
+  const onUpdateAppPreviewAutoQa = useCallback(
+    (previewId: string, enabled: boolean) => {
+      setTabs((prev) =>
+        prev.map((tab) => {
+          let changed = false;
+          const editorPanes = tab.editorPanes.map((pane) => {
+            let paneChanged = false;
+            const files = pane.files.map((file) => {
+              if (!file.appPreview || file.appPreview.id !== previewId) {
+                return file;
+              }
+              if (Boolean(file.appPreview.autoQa) === enabled) return file;
+              paneChanged = true;
+              const nextPreview = { ...file.appPreview };
+              if (enabled) nextPreview.autoQa = true;
+              else delete nextPreview.autoQa;
+              return {
+                ...file,
+                appPreview: nextPreview,
+              };
+            });
+            if (!paneChanged) return pane;
+            changed = true;
+            return { ...pane, files };
+          });
+          return changed ? { ...tab, editorPanes } : tab;
+        }),
+      );
+      if (!enabled) {
+        publishAutoQaRunStatus(previewId, null);
+      }
     },
     [],
   );
@@ -7628,6 +7722,302 @@ function Workspace({
     [invalidateLoadedSession],
   );
 
+  const runPostTurnLspAutoFix = useCallback(
+    async ({
+      sessionId,
+      gen,
+      workCwd,
+      attempt,
+      outcomeStatus,
+      editedFiles,
+      editedPaths,
+      isHabit,
+      isChildWorker,
+    }: {
+      sessionId: string;
+      gen: number;
+      workCwd: string;
+      attempt: number;
+      outcomeStatus: string;
+      editedFiles: boolean;
+      editedPaths: string[];
+      isHabit: boolean;
+      isChildWorker: boolean;
+    }): Promise<boolean> => {
+      if (
+        !shouldTriggerLspAutoFixTurn({
+          enabled: loadLspAutoFix(),
+          isLocalWorkspace: isLocalProject(workCwd) && workCwd !== "~",
+          status: outcomeStatus,
+          editedFiles,
+          isHabit,
+          isChildWorker,
+          attempt,
+        })
+      ) {
+        setAutoFixStatus(sessionId, null);
+        return false;
+      }
+
+      const existingCtrl = lspAutoFixControllersRef.current.get(sessionId);
+      if (existingCtrl) existingCtrl.aborted = true;
+      const runCtrl = { aborted: false };
+      lspAutoFixControllersRef.current.set(sessionId, runCtrl);
+
+      setAutoFixStatus(sessionId, {
+        phase: "checking",
+        attempt: attempt + 1,
+        maxRetries: MAX_LSP_AUTO_FIX_RETRIES,
+      });
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        if (runCtrl.aborted || turnGen.current.get(sessionId) !== gen) {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        const result = await runWorkspaceLspCheck(
+          workCwd,
+          editedPaths.length > 0 ? editedPaths : undefined,
+        );
+        if (runCtrl.aborted || turnGen.current.get(sessionId) !== gen || !result) {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        const errors = result.diagnostics.filter((d) => d.severity === "error");
+        const decision = nextLspAutoFixDecision({
+          errorCount: errors.length,
+          attempt,
+        });
+        if (decision.action !== "fix") {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        setAutoFixStatus(sessionId, {
+          phase: "fixing",
+          attempt: decision.nextAttempt,
+          maxRetries: MAX_LSP_AUTO_FIX_RETRIES,
+          errorCount: errors.length,
+        });
+        const fixPrompt = buildLspFixPrompt(
+          workCwd,
+          errors,
+          decision.nextAttempt,
+        );
+        const submitted = submitSessionRef.current(sessionId, fixPrompt, [], {
+          lspAutoFixAttempt: decision.nextAttempt,
+          lspCarriedEditedFiles: true,
+        });
+        if (!submitted) {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        return true;
+      } catch {
+        setAutoFixStatus(sessionId, null);
+        return false;
+      } finally {
+        if (lspAutoFixControllersRef.current.get(sessionId) === runCtrl) {
+          lspAutoFixControllersRef.current.delete(sessionId);
+        }
+      }
+    },
+    [],
+  );
+
+  const runPostTurnAutoQa = useCallback(
+    async (params: {
+      sessionId: string;
+      gen: number;
+      workCwd: string;
+      attempt: number;
+      outcomeStatus: "completed" | "failed" | "cancelled";
+      editedFiles: boolean;
+      isHabit: boolean;
+      isChildWorker: boolean;
+    }) => {
+      const {
+        sessionId,
+        gen,
+        workCwd,
+        attempt,
+        outcomeStatus,
+        editedFiles,
+        isHabit,
+        isChildWorker,
+      } = params;
+      const existingCtrl = autoQaControllersRef.current.get(sessionId);
+      if (existingCtrl?.aborted) return;
+
+      if (
+        !shouldTriggerAutoQaTurn({
+          status: outcomeStatus,
+          editedFiles,
+          isHabit,
+          isChildWorker,
+        })
+      ) {
+        if (attempt > 0 && existingCtrl?.previewId) {
+          publishAutoQaRunStatus(existingCtrl.previewId, {
+            active: false,
+            previewId: existingCtrl.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            message:
+              outcomeStatus !== "completed"
+                ? "Auto-QA stopped"
+                : "No edits in fix turn",
+          });
+        }
+        return;
+      }
+
+      const targetPreview = findMatchingAutoQaPreview(
+        tabsRef.current,
+        activeTabIdRef.current,
+        workCwd,
+      );
+      if (!targetPreview) return;
+
+      const runCtrl = { aborted: false, previewId: targetPreview.previewId };
+      autoQaControllersRef.current.set(sessionId, runCtrl);
+      const unsubAbort = subscribeAutoQaSessionAbort(sessionId, () => {
+        runCtrl.aborted = true;
+        publishAutoQaRunStatus(targetPreview.previewId, {
+          active: false,
+          previewId: targetPreview.previewId,
+          sessionId,
+          phase: "stopped",
+          attempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+          message: "Auto-QA stopped",
+        });
+      });
+
+      publishAutoQaRunStatus(targetPreview.previewId, {
+        active: true,
+        previewId: targetPreview.previewId,
+        sessionId,
+        phase: "checking",
+        attempt,
+        maxRetries: MAX_AUTO_QA_RETRIES,
+      });
+
+      try {
+        const result = await requestAutoQaCheck({
+          requestId: crypto.randomUUID(),
+          previewId: targetPreview.previewId,
+          sessionId,
+          attempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+        });
+
+        if (runCtrl.aborted || turnGen.current.get(sessionId) !== gen) {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            message: "Auto-QA stopped",
+          });
+          return;
+        }
+
+        const decision = nextAutoQaDecision({
+          checkStatus: result.status,
+          errorCount: result.errors.length,
+          attempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+        });
+
+        if (decision.action === "done_clean") {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "clean",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            lastErrorCount: 0,
+            message:
+              attempt > 0
+                ? `Verified Clean (${attempt}/${MAX_AUTO_QA_RETRIES})`
+                : "Verified Clean",
+          });
+          return;
+        }
+
+        if (decision.action === "stop") {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            message: result.errorMessage || "Auto-QA stopped",
+          });
+          return;
+        }
+
+        if (decision.action === "done_exhausted") {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "exhausted",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            lastErrorCount: result.errors.length,
+            message: `${result.errors.length} errors left (${MAX_AUTO_QA_RETRIES}/${MAX_AUTO_QA_RETRIES})`,
+          });
+          return;
+        }
+
+        publishAutoQaRunStatus(targetPreview.previewId, {
+          active: true,
+          previewId: targetPreview.previewId,
+          sessionId,
+          phase: "fixing",
+          attempt: decision.nextAttempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+          lastErrorCount: result.errors.length,
+        });
+
+        const fixPrompt = buildAutoQaFixPrompt(
+          result.url || targetPreview.url,
+          result.errors,
+          decision.nextAttempt,
+          MAX_AUTO_QA_RETRIES,
+        );
+        const accepted = await Promise.resolve(
+          submitSessionRef.current(sessionId, fixPrompt, [], {
+            autoQaAttempt: decision.nextAttempt,
+          }),
+        );
+        if (!accepted) {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt: decision.nextAttempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            lastErrorCount: result.errors.length,
+            message: "Could not start Auto-QA fix turn",
+          });
+        }
+      } finally {
+        unsubAbort();
+      }
+    },
+    [],
+  );
+
   const submitSession = useCallback(
     (
       sessionId: string,
@@ -7645,6 +8035,14 @@ function Workspace({
           options,
         );
       if (editedResends.isActive(sessionId)) return false;
+      if (options?.autoQaAttempt === undefined) {
+        autoQaControllersRef.current.delete(sessionId);
+        abortAutoQaChecksForSession(sessionId);
+      }
+      if (options?.lspAutoFixAttempt === undefined) {
+        lspAutoFixControllersRef.current.delete(sessionId);
+        setAutoFixStatus(sessionId, null);
+      }
       // Output already received belongs before the submitted user message.
       // Flush before reading the session too, since pending errors can settle it.
       flushHarnessEvents();
@@ -8461,6 +8859,9 @@ function Workspace({
       let proposalText = "";
       let nativeProposalText = "";
       let completedProposal: OrchestrationProposal | undefined;
+      let resolvedWorkCwd = initialWorkCwd;
+      let turnEditedAnyFile = false;
+      const turnEditedPaths = new Set<string>();
       void (async () => {
         let workCwd = initialWorkCwd;
         if (createDraftWorktree) {
@@ -8471,6 +8872,7 @@ function Workspace({
             false,
           );
           workCwd = tree.path;
+          resolvedWorkCwd = workCwd;
           workspacePins.current.set(sessionId, currentWorkspace(current.cwd));
           if (proposalDraft)
             proposalDraft = { ...proposalDraft, checkoutCwd: tree.path };
@@ -8624,6 +9026,19 @@ function Workspace({
             revealHandoff(wrap.text);
           }
           nudgeOpenEditors(event, workCwd);
+          if (
+            event.type === "tool.updated" &&
+            (event.status === "completed" || event.status === "success") &&
+            isEditTool(event.kind, event.title, event.preview)
+          ) {
+            turnEditedAnyFile = true;
+            for (const p of event.paths ?? []) {
+              if (p.trim()) turnEditedPaths.add(p.trim());
+            }
+            if (event.preview?.path?.trim()) {
+              turnEditedPaths.add(event.preview.path.trim());
+            }
+          }
           if (!orchestrator.forSession(sessionId))
             trackSessionEdits(sessionId, workCwd, event);
           const routed = routePlanEvent(event);
@@ -9089,11 +9504,42 @@ function Workspace({
         .finally(() => {
           editedResend?.reject();
           if (editedResend) editedResends.finish(sessionId);
-          options?.onSettled?.(
+          const settledOutcome: ControlOutcome =
             turnGen.current.get(sessionId) !== gen
               ? { status: "cancelled", text: controlText }
-              : controlOutcome,
-          );
+              : controlOutcome;
+          options?.onSettled?.(settledOutcome);
+          void (async () => {
+            const effectiveEditedFiles =
+              turnEditedAnyFile || Boolean(options?.lspCarriedEditedFiles);
+            const lspFixed = await runPostTurnLspAutoFix({
+              sessionId,
+              gen,
+              workCwd: resolvedWorkCwd,
+              attempt: options?.lspAutoFixAttempt ?? 0,
+              outcomeStatus: settledOutcome.status,
+              editedFiles: effectiveEditedFiles,
+              editedPaths: Array.from(turnEditedPaths),
+              isHabit: isHabitRun(sessionId),
+              isChildWorker: Boolean(current.orchestrationLeadId),
+            });
+            if (lspFixed) return;
+            if (
+              settledOutcome.status === "completed" ||
+              (options?.autoQaAttempt ?? 0) > 0
+            ) {
+              await runPostTurnAutoQa({
+                sessionId,
+                gen,
+                workCwd: resolvedWorkCwd,
+                attempt: options?.autoQaAttempt ?? 0,
+                outcomeStatus: settledOutcome.status,
+                editedFiles: effectiveEditedFiles,
+                isHabit: isHabitRun(sessionId),
+                isChildWorker: Boolean(current.orchestrationLeadId),
+              });
+            }
+          })();
         });
       return true;
     },
@@ -9102,6 +9548,7 @@ function Workspace({
       dismissNoticesForContinuedSession,
       enqueueHarnessEvent,
       flushHarnessEvents,
+      runPostTurnAutoQa,
     ],
   );
   submitAfterProjectSyncRef.current = submitSession;
@@ -9542,6 +9989,7 @@ function Workspace({
 
   useMobileWorkspace({
     sessions,
+    activeSessionId,
     defaultRuntimeMode: sessionDefaults?.runtimeMode,
     command: async (method, params, commandId) => {
       if (method === "preview.snapshot") {
@@ -10503,6 +10951,10 @@ function Workspace({
   );
 
   const [raceGroups, setRaceGroups] = useState<RaceGroup[]>([]);
+  const [raceMergeDialog, setRaceMergeDialog] = useState<{
+    raceId: string;
+    candidateSessionId?: string;
+  } | null>(null);
 
   const raceGroupsWithStatus = useMemo(
     () =>
@@ -10521,18 +10973,32 @@ function Workspace({
 
   useEffect(() => {
     const activeEntries = raceGroupsWithStatus.flatMap((group) =>
-      group.winnerSessionId ? [] : group.entries,
+      group.winnerSessionId
+        ? []
+        : group.entries.map((entry) => ({ group, entry })),
     );
     if (activeEntries.length === 0) return;
 
     let cancelled = false;
     const refreshStats = async () => {
       const updates = await Promise.all(
-        activeEntries.map(async (entry) => {
+        activeEntries.map(async ({ group, entry }) => {
           if (!entry.worktreeCwd) return null;
           try {
+            if (group.baseSha && entry.worktreeCwd !== group.baseCwd) {
+              const summary = await gitRaceCandidateSummary(
+                group.baseCwd,
+                entry.worktreeCwd,
+                group.baseSha,
+              );
+              return {
+                sessionId: entry.sessionId,
+                stats: raceSummaryToDiffStats(summary),
+                changedFiles: summary.files,
+              };
+            }
             const stats = await gitDiffStats(entry.worktreeCwd);
-            return { sessionId: entry.sessionId, stats };
+            return { sessionId: entry.sessionId, stats, changedFiles: undefined };
           } catch {
             return null;
           }
@@ -10544,14 +11010,22 @@ function Workspace({
           ...group,
           entries: group.entries.map((entry) => {
             const hit = updates.find((u) => u?.sessionId === entry.sessionId);
-            return hit ? { ...entry, diffStats: hit.stats } : entry;
+            return hit
+              ? {
+                  ...entry,
+                  diffStats: hit.stats,
+                  ...(hit.changedFiles !== undefined
+                    ? { changedFiles: hit.changedFiles }
+                    : {}),
+                }
+              : entry;
           }),
         })),
       );
     };
 
     void refreshStats();
-    const anyRunning = activeEntries.some((e) => e.status === "running");
+    const anyRunning = activeEntries.some(({ entry }) => entry.status === "running");
     if (!anyRunning) return;
     const timer = window.setInterval(() => void refreshStats(), 3000);
     return () => {
@@ -10577,11 +11051,13 @@ function Workspace({
           const branch = raceBranchName(raceId, target.harness, index);
           let worktreeCwd = baseCwd;
           let actualBranch = branch;
+          let baseSha: string | undefined;
           let errorMessage: string | undefined;
           try {
             const tree = await createWorktree(baseCwd, branch, "HEAD", false);
             worktreeCwd = tree.path;
             actualBranch = tree.branch ?? branch;
+            baseSha = tree.head || undefined;
           } catch (error) {
             errorMessage =
               error instanceof Error ? error.message : String(error);
@@ -10613,7 +11089,7 @@ function Workspace({
             status: errorMessage && worktreeCwd === baseCwd ? "error" : "running",
             errorMessage,
           };
-          return { session, entry };
+          return { session, entry, baseSha };
         }),
       );
 
@@ -10649,12 +11125,14 @@ function Workspace({
       }
 
       if (targetTabId) {
+        const baseSha = prepared.find((p) => p.baseSha)?.baseSha;
         setRaceGroups((prev) => [
           ...prev,
           {
             raceId,
             tabId: targetTabId,
             baseCwd,
+            baseSha,
             prompt,
             createdAt: Date.now(),
             entries: prepared.map((p) => p.entry),
@@ -10686,19 +11164,13 @@ function Workspace({
     );
   }, []);
 
-  const onPickRaceWinner = useCallback(
-    async (
-      raceId: string,
-      winnerSessionId: string,
-      options: { forceDirty: boolean },
-    ) => {
-      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
-      if (!group) return;
+  const cleanupLoserWorktrees = useCallback(
+    async (group: RaceGroup, winnerSessionId: string, forceDirty: boolean) => {
       const plan = planWinnerSelection(group, winnerSessionId);
-      if (!plan) return;
+      if (!plan) return new Set<string>();
 
       const dirtyByWorktree: Record<string, boolean> = {};
-      if (!options.forceDirty) {
+      if (!forceDirty) {
         await Promise.all(
           plan.losers.map(async (loser) => {
             if (!loser.worktreeCwd || loser.worktreeCwd === group.baseCwd) {
@@ -10719,15 +11191,33 @@ function Workspace({
         winnerSessionId,
         entries: group.entries,
         dirtyByWorktree,
-        forceDirty: options.forceDirty,
+        forceDirty,
         removeWorktreeFn: removeWorktree,
       });
 
-      const removedLoserIds = new Set(
+      return new Set(
         outcomes
           .filter((o) => o.outcome === "removed")
           .map((o) => o.sessionId),
       );
+    },
+    [],
+  );
+
+  const onPickRaceWinner = useCallback(
+    async (
+      raceId: string,
+      winnerSessionId: string,
+      options: { forceDirty: boolean },
+    ) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (!group) return;
+      const removedLoserIds = await cleanupLoserWorktrees(
+        group,
+        winnerSessionId,
+        options.forceDirty,
+      );
+
       setTabs((prev) =>
         prev.map((t) => {
           if (t.id !== group.tabId) return t;
@@ -10748,12 +11238,270 @@ function Workspace({
         ),
       );
     },
+    [raceGroupsWithStatus, cleanupLoserWorktrees],
+  );
+
+  const onOpenRaceMerge = useCallback(
+    (raceId: string, candidateSessionId?: string) => {
+      setRaceMergeDialog({ raceId, candidateSessionId });
+    },
+    [],
+  );
+
+  const onRunRaceCheck = useCallback(
+    async (raceId: string, sessionId: string, command: string) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      const entry = group?.entries.find((e) => e.sessionId === sessionId);
+      if (!group || !entry?.worktreeCwd) return;
+
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId !== raceId
+            ? g
+            : {
+                ...g,
+                verifyCommand: command,
+                entries: g.entries.map((e) =>
+                  e.sessionId === sessionId
+                    ? { ...e, verifyResult: { status: "running" } }
+                    : e,
+                ),
+              },
+        ),
+      );
+
+      try {
+        const res = await gitRaceRunCheck(entry.worktreeCwd, command);
+        setRaceGroups((prev) =>
+          prev.map((g) =>
+            g.raceId !== raceId
+              ? g
+              : {
+                  ...g,
+                  entries: g.entries.map((e) =>
+                    e.sessionId === sessionId
+                      ? {
+                          ...e,
+                          verifyResult: {
+                            status: res.passed ? "passed" : "failed",
+                            exitCode: res.exitCode,
+                            durationMs: res.durationMs,
+                            output: res.output,
+                          },
+                        }
+                      : e,
+                  ),
+                },
+          ),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setRaceGroups((prev) =>
+          prev.map((g) =>
+            g.raceId !== raceId
+              ? g
+              : {
+                  ...g,
+                  entries: g.entries.map((e) =>
+                    e.sessionId === sessionId
+                      ? {
+                          ...e,
+                          verifyResult: {
+                            status: "failed",
+                            exitCode: 1,
+                            output: message,
+                          },
+                        }
+                      : e,
+                  ),
+                },
+          ),
+        );
+      }
+    },
     [raceGroupsWithStatus],
   );
 
-  const onDismissRace = useCallback((raceId: string) => {
-    setRaceGroups((prev) => prev.filter((g) => g.raceId !== raceId));
-  }, []);
+  const onMergeRaceWinner = useCallback(
+    async (raceId: string, params: RaceMergeSubmitParams) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (!group) return;
+      const plan = planWinnerSelection(group, params.winnerSessionId);
+      if (!plan) return;
+      const { winner } = plan;
+
+      const result = await gitRaceApplyMerge({
+        raceId: group.raceId,
+        baseCwd: group.baseCwd,
+        baseSha: group.baseSha ?? "",
+        winnerWorktreeCwd: winner.worktreeCwd,
+        winnerLabel: raceCandidateLabel(winner),
+        overrides: params.overrides,
+        mode: params.mode,
+        commitMessage: params.commitMessage,
+      });
+
+      const removedLoserIds = params.pruneLosers
+        ? await cleanupLoserWorktrees(
+            group,
+            winner.sessionId,
+            params.forceDirty,
+          )
+        : new Set<string>();
+
+      let winnerRemoved = false;
+      if (
+        params.pruneWinner &&
+        result.conflictedFiles.length === 0 &&
+        winner.worktreeCwd &&
+        winner.worktreeCwd !== group.baseCwd
+      ) {
+        try {
+          await removeWorktree(
+            group.baseCwd,
+            winner.worktreeCwd,
+            params.forceDirty,
+            false,
+          );
+          winnerRemoved = true;
+        } catch {
+          // Keep winner worktree open if removal has local blockers.
+        }
+      }
+
+      let resolverSessionId: string | undefined;
+      if (result.conflictedFiles.length > 0) {
+        const sourceSession = sessionsRef.current.find(
+          (s) => s.id === winner.sessionId,
+        );
+        const resolver = {
+          ...newSession(
+            winner.harness,
+            group.baseCwd,
+            winner.model,
+            sourceSession?.runtimeMode ?? "auto",
+          ),
+          modelSettings: sourceSession?.modelSettings ?? {},
+          title: formatSessionTitle(
+            winner.harness,
+            `Merge · ${(group.prompt || "Race conflicts").slice(0, 32)}`,
+          ),
+        };
+        const nextSessions = [...sessionsRef.current, resolver];
+        sessionsRef.current = nextSessions;
+        setSessions(nextSessions);
+        resolverSessionId = resolver.id;
+
+        const resolverPrompt = buildRaceConflictPrompt({
+          racePrompt: group.prompt,
+          winnerLabel: raceCandidateLabel(winner),
+          winnerBranch: winner.branch,
+          overrides: params.overrides,
+          appliedFiles: result.appliedFiles,
+          conflicts: result.conflictedFiles,
+          verifyCommand: group.verifyCommand,
+        });
+
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== group.tabId) return t;
+            let updated: typeof t | null = t;
+            for (const loserId of removedLoserIds) {
+              if (!updated) break;
+              updated = closeLeaf(updated, loserId) ?? updated;
+            }
+            if (!updated) return t;
+            const anchorId = leafIds(updated.layout).includes(winner.sessionId)
+              ? winner.sessionId
+              : updated.focusedId;
+            return {
+              ...updated,
+              layout: splitPane(updated.layout, anchorId, "right", resolver.id),
+              focusedId: resolver.id,
+              diffFocused: false,
+            };
+          }),
+        );
+
+        onSubmit(resolver.id, resolverPrompt, []);
+      } else {
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== group.tabId) return t;
+            let updated: typeof t | null = t;
+            for (const loserId of removedLoserIds) {
+              if (!updated) break;
+              updated = closeLeaf(updated, loserId) ?? updated;
+            }
+            if (winnerRemoved && updated) {
+              updated = closeLeaf(updated, winner.sessionId) ?? updated;
+            }
+            if (!updated) return t;
+            const focusTarget =
+              !winnerRemoved && leafIds(updated.layout).includes(winner.sessionId)
+                ? winner.sessionId
+                : (leafIds(updated.layout)[0] ?? updated.focusedId);
+            return { ...updated, focusedId: focusTarget, diffFocused: false };
+          }),
+        );
+      }
+
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId === raceId
+            ? {
+                ...g,
+                winnerSessionId: winner.sessionId,
+                mergeState: {
+                  winnerSessionId: winner.sessionId,
+                  mode: result.conflictedFiles.length > 0 ? "working_tree" : params.mode,
+                  appliedFiles: result.appliedFiles,
+                  conflictedFiles: result.conflictedFiles.map((c) => c.relative),
+                  rollbackRef: result.rollbackRef,
+                  resolverSessionId,
+                  rolledBack: false,
+                },
+              }
+            : g,
+        ),
+      );
+    },
+    [raceGroupsWithStatus, cleanupLoserWorktrees, onSubmit],
+  );
+
+  const onUndoRaceMerge = useCallback(
+    async (raceId: string) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (!group) return;
+      await gitRaceRollback(group.baseCwd, raceId);
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId === raceId
+            ? {
+                ...g,
+                winnerSessionId: undefined,
+                mergeState: g.mergeState
+                  ? { ...g.mergeState, rolledBack: true, rollbackRef: undefined }
+                  : undefined,
+              }
+            : g,
+        ),
+      );
+    },
+    [raceGroupsWithStatus],
+  );
+
+  const onDismissRace = useCallback(
+    (raceId: string) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (group?.mergeState?.rollbackRef) {
+        void gitRaceForgetRollback(group.baseCwd, raceId).catch(() => {});
+      }
+      setRaceGroups((prev) => prev.filter((g) => g.raceId !== raceId));
+      setRaceMergeDialog((prev) => (prev?.raceId === raceId ? null : prev));
+    },
+    [raceGroupsWithStatus],
+  );
   const updateBtwThread = useCallback(
     (
       sessionId: string,
@@ -11518,6 +12266,12 @@ function Workspace({
         }
       }
       const session = sessionsRef.current.find((s) => s.id === sessionId);
+      const qaCtrl = autoQaControllersRef.current.get(sessionId);
+      if (qaCtrl) qaCtrl.aborted = true;
+      const lspCtrl = lspAutoFixControllersRef.current.get(sessionId);
+      if (lspCtrl) lspCtrl.aborted = true;
+      setAutoFixStatus(sessionId, null);
+      requestAbortAutoQaSession(sessionId);
       turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
       flushHarnessEvents();
       const cancelling = Promise.all(
@@ -11615,6 +12369,13 @@ function Workspace({
     (sessionId: string, requestId: number, decision: ApprovalDecision) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
+      dispatchWebhook("approval.resolved", {
+        sessionId,
+        requestId,
+        decision,
+        harness: session.harness,
+        cwd: session.cwd,
+      });
       // An approval a habit's hidden run asked for, put to the user in the
       // Mono's chat: answer the run, and settle the question in the chat.
       if (isPulseAgentSession(sessionId)) {
@@ -15105,6 +15866,28 @@ function Workspace({
     />
   );
 
+  const lspWorkspaceRoot =
+    isLocalProject(projectCwd) && projectCwd !== "~" ? projectCwd : "";
+  const lspErrorCountsByPath = useWorkspaceErrorCounts(lspWorkspaceRoot);
+  const mergedFileErrorCounts = useMemo(() => {
+    if (lspErrorCountsByPath.size === 0) return fileErrorCounts;
+    const merged = new Map(fileErrorCounts);
+    for (const tab of tabs) {
+      for (const pane of tab.editorPanes) {
+        for (const file of pane.files) {
+          if (!("path" in file) || typeof file.path !== "string") continue;
+          const lspCount = lspErrorCountsByPath.get(
+            normalizeDiagnosticPath(file.path),
+          );
+          if (lspCount !== undefined && lspCount > (merged.get(file.id) ?? 0)) {
+            merged.set(file.id, lspCount);
+          }
+        }
+      }
+    }
+    return merged;
+  }, [fileErrorCounts, lspErrorCountsByPath, tabs]);
+
   const usageFooter =
     (chromeSurfaceOpen && !(insetLayout && activeAppView)) ||
     (pulseAgentCovers && !insetLayout) ? null : (
@@ -15113,6 +15896,15 @@ function Workspace({
         providers={usageProviders}
         session={usageSession}
         project={usageSource?.cwd ?? projectCwd}
+        problemsWorkspaceRoot={lspWorkspaceRoot || undefined}
+        onOpenFile={(filePath, navigation) => {
+          onOpenFile(filePath, navigation);
+        }}
+        onAskAgentToFix={(diags) => {
+          if (!active?.id || !lspWorkspaceRoot || diags.length === 0) return;
+          const prompt = buildLspFixPrompt(lspWorkspaceRoot, diags, 1, 1);
+          submitSessionRef.current(active.id, prompt, []);
+        }}
         onSelectAccount={onSelectProviderAccount}
         onManageAccounts={() => openSettings("providers", "provider-accounts")}
         // A Mono in full view has no terminal of its own.
@@ -15290,6 +16082,8 @@ function Workspace({
                                             focusedSessionId={tab.focusedId}
                                             onFocusSession={onFocusRaceSession}
                                             onPickWinner={onPickRaceWinner}
+                                            onOpenMerge={onOpenRaceMerge}
+                                            onUndoMerge={onUndoRaceMerge}
                                             onDismiss={onDismissRace}
                                           />
                                         ) : null;
@@ -15308,7 +16102,7 @@ function Workspace({
                                           ...(tab.terminalPanes ?? []),
                                         ]}
                                         dirtyFileIds={dirtyFiles}
-                                        fileErrorCounts={fileErrorCounts}
+                                        fileErrorCounts={mergedFileErrorCounts}
                                         focusedId={
                                           tab.id === activeTabId &&
                                           !pulseAgentViewId &&
@@ -15351,6 +16145,9 @@ function Workspace({
                                         }
                                         onUpdateAppPreviewUrl={
                                           onUpdateAppPreviewUrl
+                                        }
+                                        onUpdateAppPreviewAutoQa={
+                                          onUpdateAppPreviewAutoQa
                                         }
                                       />
                                     </div>
@@ -15769,6 +16566,29 @@ function Workspace({
             />
           ) : null}
           <WorktreeHookTrustDialog />
+          {(() => {
+            if (!raceMergeDialog) return null;
+            const activeRace = raceGroupsWithStatus.find(
+              (g) => g.raceId === raceMergeDialog.raceId,
+            );
+            if (!activeRace) return null;
+            return (
+              <RaceMergeModal
+                group={activeRace}
+                initialWinnerSessionId={raceMergeDialog.candidateSessionId}
+                onClose={() => setRaceMergeDialog(null)}
+                onApplyMerge={(params) =>
+                  onMergeRaceWinner(activeRace.raceId, params)
+                }
+                onPickWithoutMerge={(winnerSessionId, options) =>
+                  onPickRaceWinner(activeRace.raceId, winnerSessionId, options)
+                }
+                onRunCheck={(sessionId, command) =>
+                  onRunRaceCheck(activeRace.raceId, sessionId, command)
+                }
+              />
+            );
+          })()}
           {remoteProjectDialogOpen ? (
             <AddRemoteProjectDialog
               onCancel={() => setRemoteProjectDialogOpen(false)}

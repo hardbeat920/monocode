@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { dispatchWebhook } from "../../webhooks/model/webhooks";
 
 export type GithubPrCheckState =
   "pass" | "fail" | "pending" | "skipping" | "cancel" | "unknown";
@@ -112,6 +113,13 @@ export function recordPrChecksSnapshot(
     headOid: result.headOid,
     failedChecks,
     updatedAt: Date.now(),
+  });
+  dispatchWebhook("ci.failed", {
+    repo,
+    number,
+    headOid: result.headOid,
+    failedChecks,
+    cwd,
   });
   emitFailedPrChecks();
 }

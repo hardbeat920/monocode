@@ -41,6 +41,9 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("expo-notifications", () => ({
   setNotificationHandler: vi.fn(),
+  setNotificationCategoryAsync: vi.fn().mockResolvedValue(null),
+  dismissNotificationAsync: vi.fn().mockResolvedValue(undefined),
+  clearLastNotificationResponseAsync: vi.fn().mockResolvedValue(undefined),
   getPermissionsAsync: state.getPermissions,
   requestPermissionsAsync: state.requestPermissions,
   setNotificationChannelAsync: state.setChannel,
@@ -48,7 +51,7 @@ vi.mock("expo-notifications", () => ({
   getExpoPushTokenAsync: state.pushToken,
   useLastNotificationResponse: () => null,
   DEFAULT_ACTION_IDENTIFIER: "default",
-  AndroidImportance: { DEFAULT: 3 },
+  AndroidImportance: { DEFAULT: 3, HIGH: 4 },
   IosAuthorizationStatus: { NOT_DETERMINED: 0 },
 }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
@@ -99,7 +102,7 @@ it("creates the Android channel before requesting notification permission", asyn
   state.settings.status = "denied";
   await render();
   expect(state.setChannel).toHaveBeenCalledWith("sessions", {
-    name: "Session alerts", importance: 3,
+    name: "Session alerts", importance: 4,
   });
   expect(state.requestPermissions).toHaveBeenCalledOnce();
   expect(state.setChannel.mock.invocationCallOrder[0]).toBeLessThan(

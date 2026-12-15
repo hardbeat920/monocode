@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   availableRaceHarnesses,
+  buildRaceConflictPrompt,
   deriveRaceEntryStatus,
   planWinnerSelection,
   pruneRaceLosers,
   raceBranchName,
+  raceSummaryToDiffStats,
+  suggestRaceVerifyCommand,
   type RaceEntry,
   type RaceGroup,
 } from "./abRace";
@@ -126,5 +129,66 @@ describe("abRace", () => {
       probed: true,
     });
     expect(list).toEqual(["claude", "codex"]);
+  });
+
+  it("maps candidate summaries, suggests checks, and builds conflict prompts", () => {
+    expect(
+      raceSummaryToDiffStats({
+        baseSha: "abc",
+        files: [
+          { relative: "a.ts", status: "modified", additions: 10, deletions: 2, binary: false },
+          { relative: "b.ts", status: "added", additions: 5, deletions: 0, binary: false },
+        ],
+        totalAdditions: 15,
+        totalDeletions: 2,
+      }),
+    ).toEqual({ files: 2, additions: 15, deletions: 2 });
+
+    expect(
+      suggestRaceVerifyCommand({
+        packageScripts: { test: "vitest run", typecheck: "tsc --noEmit" },
+      }),
+    ).toBe("npm run typecheck");
+
+    expect(suggestRaceVerifyCommand({ hasCargoToml: true })).toBe(
+      "cargo check --workspace",
+    );
+
+    const prompt = buildRaceConflictPrompt({
+      racePrompt: "Add rate limiter",
+      winnerLabel: "Claude · claude-sonnet",
+      winnerBranch: "race/abc-1-claude",
+      overrides: [
+        { relative: "tests/rate.test.ts", worktreeCwd: "/wt-b", label: "Codex" },
+      ],
+      appliedFiles: ["src/config.ts"],
+      conflicts: [
+        {
+          relative: "src/server.ts",
+          kind: "content",
+          sourceLabel: "Claude · claude-sonnet",
+          conflictCount: 2,
+          oursPreview: "ours",
+          basePreview: "base",
+          theirsPreview: "theirs",
+        },
+        {
+          relative: "src/legacy.ts",
+          kind: "delete_modify",
+          sourceLabel: "Claude · claude-sonnet",
+          conflictCount: 1,
+          oursPreview: "kept locally",
+          basePreview: "old",
+          theirsPreview: "",
+        },
+      ],
+      verifyCommand: "npm test",
+    });
+
+    expect(prompt).toContain("Add rate limiter");
+    expect(prompt).toContain("tests/rate.test.ts (from Codex)");
+    expect(prompt).toContain("src/server.ts [content, 2 conflict(s)");
+    expect(prompt).toContain("kept locally");
+    expect(prompt).toContain("Run `npm test`");
   });
 });

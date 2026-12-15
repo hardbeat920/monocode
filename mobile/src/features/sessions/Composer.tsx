@@ -2,7 +2,7 @@ import { ChoiceMenu } from "@/ui/ChoiceMenu";
 import { Button, Host, HStack, Menu, Spacer } from "@expo/ui/swift-ui";
 import { useNavigation } from "expo-router";
 import { accessibilityLabel, contentShape, frame, shapes } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useCallback, type ReactNode } from "react";
 import { Platform, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { showAlert } from "@/ui/alert";
 import Animated, {
@@ -16,6 +16,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { PulsingDot, useOffline } from "@/features/connection/ConnectionNotice";
+import { useWhisperBridge } from "@/features/sessions/whisperState";
+import { useQueuedDiffPrompt } from "@/features/changes/pendingDiffPrompt";
 import type { Harness } from "@/features/workspace/types";
 import { FileTypeIcon } from "@/features/files/FileTypeIcon";
 import { Icon, type IconName } from "@/ui/Icon";
@@ -86,6 +88,7 @@ export function Composer({
   model,
   effort,
   harness,
+  draftKey,
   onSend,
   busy = false,
   onStop,
@@ -106,6 +109,8 @@ export function Composer({
   /** The model's effort, shown dimmer after its name as on desktop. */
   effort?: string;
   harness?: Harness;
+  /** Optional target key used when DiffScreen queues an Ask-agent snippet. */
+  draftKey?: string;
   onSend: (text: string, attachments: Attachment[]) => void | Promise<void>;
   busy?: boolean;
   onStop?: () => Promise<void>;
@@ -129,6 +134,9 @@ export function Composer({
   const colors = useColors();
   const styles = useStyles();
   const offline = useOffline();
+  const whisper = useWhisperBridge();
+  const whisperConfigured = whisper.configured;
+  const whisperPreferred = whisper.preferred;
   // Losing the desktop holds back only what needs it, Send and Stop; the
   // person can keep writing. An error waits until it's back.
   const blocked = !offline && !!notice;
@@ -169,6 +177,14 @@ export function Composer({
   const focused = useSharedValue(false);
   const progress = useSharedValue(0);
   const morph = (expand: boolean) => progress.set(withTiming(expand ? 1 : 0, MORPH));
+  const appendDiffPrompt = useCallback((snippet: string) => {
+    setText((current) =>
+      current ? `${current.trimEnd()}\n\n${snippet}` : snippet,
+    );
+    progress.set(withTiming(1, MORPH));
+    setTimeout(() => input.current?.focus(), 80);
+  }, [progress]);
+  useQueuedDiffPrompt(draftKey, appendDiffPrompt);
   useEffect(() => {
     if (opens) progress.set(withTiming(1, MORPH));
     else if (compact || !focused.get()) progress.set(withTiming(0, MORPH));
@@ -257,13 +273,13 @@ export function Composer({
   }));
 
   const dictate = () => {
-    if (!canDictate()) {
+    if (!canDictate({ whisperConfigured })) {
       const message =
         Platform.OS === "ios"
-          ? "Dictation needs iOS 26 or later."
+          ? "Dictation needs iOS 26+ or Desktop Whisper."
           : Platform.OS === "web"
             ? "Speech recognition is not supported in this browser."
-            : "Dictation is not available on this device.";
+            : "Dictation needs an Android speech service or Desktop Whisper.";
       showAlert("Dictation unavailable", message);
       return;
     }
@@ -538,7 +554,11 @@ export function Composer({
           exiting={FadeOut.duration(DICTATION_FADE.duration)}
           style={styles.dictation}
         >
-          <DictationBar onClose={endDictation} />
+          <DictationBar
+            onClose={endDictation}
+            whisperConfigured={whisperConfigured}
+            whisperPreferred={whisperPreferred}
+          />
         </Animated.View>
       ) : null}
     </Animated.View>

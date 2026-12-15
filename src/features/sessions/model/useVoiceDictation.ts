@@ -95,13 +95,13 @@ function joinSegments(
   };
 }
 
-function isLocalWhisperEndpoint(endpoint: string): boolean {
+export function isLocalWhisperEndpoint(endpoint: string): boolean {
   return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(
     endpoint.trim(),
   );
 }
 
-function canUseWhisperFallback(): boolean {
+export function canUseWhisperFallback(): boolean {
   const endpoint = loadVoiceWhisperEndpoint();
   const apiKey = loadVoiceWhisperApiKey();
   return Boolean(apiKey || isLocalWhisperEndpoint(endpoint));

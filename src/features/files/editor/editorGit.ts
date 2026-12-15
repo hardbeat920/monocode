@@ -364,10 +364,11 @@ export function revertChunkText(
   current: string,
   pos: number,
   selection?: GitTextRange | null,
+  diffConfig: DiffConfig = DIFF_CONFIG,
 ): string | null {
   const orig = textFromString(original);
   const doc = textFromString(current);
-  const changes = revertChunkChanges(orig, doc, pos, selection, "\n");
+  const changes = revertChunkChanges(orig, doc, pos, selection, "\n", diffConfig);
   if (!changes) return null;
   return doc.replace(changes.from, changes.to, changes.insert).toString();
 }
@@ -460,8 +461,9 @@ function revertChunkChanges(
   pos: number,
   selection: GitTextRange | null | undefined,
   lineBreak: string,
+  diffConfig?: DiffConfig,
 ): { from: number; to: number; insert: Text } | null {
-  const range = actionChunkRange(original, doc, pos, selection);
+  const range = actionChunkRange(original, doc, pos, selection, diffConfig);
   if (!range) return null;
   return applySide(
     original,

@@ -736,6 +736,7 @@ function sanitizeAppPreview(raw: unknown): AppPreviewSource | undefined {
       ? { worktreeCwd: value.worktreeCwd.trim() }
       : {}),
     ...(isPreviewDevice(value.device) ? { device: value.device } : {}),
+    ...(value.autoQa === true ? { autoQa: true } : {}),
   };
 }
 

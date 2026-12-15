@@ -1,8 +1,19 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { diagnosticCount, linter, type Diagnostic } from "@codemirror/lint";
-import type { EditorState, Extension } from "@codemirror/state";
+import {
+  diagnosticCount,
+  forceLinting,
+  linter,
+  type Diagnostic,
+} from "@codemirror/lint";
+import {
+  StateEffect,
+  StateField,
+  type EditorState,
+  type Extension,
+} from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { basename } from "../../../platform/tauri/fs";
+import type { LspDiagnostic } from "../../diagnostics/model/lspDiagnosticsStore";
 
 /**
  * Syntax diagnostics straight off the Lezer parse tree.
@@ -56,22 +67,139 @@ const LINTABLE_EXTENSIONS = new Set([
   ".py",
 ]);
 
+const LSP_LANGUAGE_IDS: Record<string, string> = {
+  ".ts": "typescript",
+  ".tsx": "typescriptreact",
+  ".js": "javascript",
+  ".jsx": "javascriptreact",
+  ".mjs": "javascript",
+  ".cjs": "javascript",
+  ".rs": "rust",
+  ".py": "python",
+};
+
+export function lspLanguageIdForPath(path: string): string | null {
+  const name = basename(path).toLowerCase();
+  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
+  return LSP_LANGUAGE_IDS[ext] ?? null;
+}
+
+export const setLspDiagnosticsEffect =
+  StateEffect.define<readonly LspDiagnostic[]>();
+
+export const lspDiagnosticsField = StateField.define<readonly LspDiagnostic[]>({
+  create: () => [],
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setLspDiagnosticsEffect)) {
+        return effect.value;
+      }
+    }
+    return value;
+  },
+});
+
+export function setLspDiagnostics(
+  view: EditorView,
+  diagnostics: readonly LspDiagnostic[],
+) {
+  view.dispatch({
+    effects: setLspDiagnosticsEffect.of(diagnostics),
+  });
+  forceLinting(view);
+}
+
+export function toCodeMirrorDiagnostics(
+  state: EditorState,
+  lspDiagnostics: readonly LspDiagnostic[],
+): Diagnostic[] {
+  if (state.doc.lines === 0 || lspDiagnostics.length === 0) return [];
+  const out: Diagnostic[] = [];
+  for (const diag of lspDiagnostics) {
+    const startLineNum = Math.min(
+      Math.max(1, diag.startLine + 1),
+      state.doc.lines,
+    );
+    const endLineNum = Math.min(
+      Math.max(startLineNum, diag.endLine + 1),
+      state.doc.lines,
+    );
+    const startLine = state.doc.line(startLineNum);
+    const endLine = state.doc.line(endLineNum);
+
+    let from = Math.min(
+      startLine.from + Math.max(0, diag.startCol),
+      startLine.to,
+    );
+    let to = Math.min(endLine.from + Math.max(0, diag.endCol), endLine.to);
+    if (to < from) to = from;
+    if (from === to) {
+      if (to < endLine.to) to += 1;
+      else if (from > startLine.from) from -= 1;
+    }
+
+    const sourceTag = diag.source ? `[${diag.source}] ` : "";
+    const codeTag = diag.code ? ` (${diag.code})` : "";
+    out.push({
+      from,
+      to,
+      severity: diag.severity,
+      message: `${sourceTag}${diag.message}${codeTag}`,
+    });
+  }
+  return out;
+}
+
+export function mergeDiagnostics(
+  syntaxDiags: readonly Diagnostic[],
+  lspDiags: readonly Diagnostic[],
+): Diagnostic[] {
+  if (lspDiags.length === 0) return [...syntaxDiags];
+  if (syntaxDiags.length === 0) return [...lspDiags];
+  // When LSP diagnostics exist for the file, keep both without duplicating identical positions/messages
+  const merged = [...lspDiags];
+  const seen = new Set(
+    lspDiags.map((d) => `${d.from}:${d.to}:${d.severity}:${d.message}`),
+  );
+  for (const d of syntaxDiags) {
+    const key = `${d.from}:${d.to}:${d.severity}:${d.message}`;
+    if (!seen.has(key)) {
+      merged.push(d);
+    }
+  }
+  return merged;
+}
+
 export function editorLint(
   path: string,
   onErrorCount?: (count: number) => void,
 ): Extension {
-  if (!isLintable(path)) return [];
+  const lintable = isLintable(path);
+  const lspSupported = Boolean(lspLanguageIdForPath(path));
+  if (!lintable && !lspSupported) return [];
   return [
-    linter((view) => syntaxDiagnostics(view.state), {
-      delay: LINT_DELAY_MS,
-      /**
-       * The language arrives in a compartment after an async import, and large
-       * files parse in chunks. Neither is a document change, so without this a
-       * file opened with an error in it stays clean until the first keystroke.
-       */
-      needsRefresh: (update) =>
-        syntaxTree(update.state) !== syntaxTree(update.startState),
-    }),
+    lspDiagnosticsField,
+    linter(
+      (view) => {
+        const syntax = lintable ? syntaxDiagnostics(view.state) : [];
+        const lspRaw = view.state.field(lspDiagnosticsField, false) ?? [];
+        const lsp = toCodeMirrorDiagnostics(view.state, lspRaw);
+        return mergeDiagnostics(syntax, lsp);
+      },
+      {
+        delay: LINT_DELAY_MS,
+        /**
+         * The language arrives in a compartment after an async import, and large
+         * files parse in chunks. Neither is a document change, so without this a
+         * file opened with an error in it stays clean until the first keystroke.
+         */
+        needsRefresh: (update) =>
+          syntaxTree(update.state) !== syntaxTree(update.startState) ||
+          update.transactions.some((tr) =>
+            tr.effects.some((e) => e.is(setLspDiagnosticsEffect)),
+          ),
+      },
+    ),
     onErrorCount ? errorCountReporter(onErrorCount) : [],
     lintTheme,
   ];
@@ -223,6 +351,24 @@ const lintTheme = EditorView.theme({
     textDecorationSkipInk: "none",
     textUnderlineOffset: "3px",
   },
+  ".cm-lintRange-warning": {
+    backgroundImage: "none",
+    textDecoration: "underline wavy #fbbf24",
+    textDecorationSkipInk: "none",
+    textUnderlineOffset: "3px",
+  },
+  ".cm-lintRange-info": {
+    backgroundImage: "none",
+    textDecoration: "underline wavy #60a5fa",
+    textDecorationSkipInk: "none",
+    textUnderlineOffset: "3px",
+  },
+  ".cm-lintRange-hint": {
+    backgroundImage: "none",
+    textDecoration: "underline dotted #94a3b8",
+    textDecorationSkipInk: "none",
+    textUnderlineOffset: "3px",
+  },
   ".cm-lintPoint:after": {
     borderBottomColor: "#f87171",
   },
@@ -234,5 +380,14 @@ const lintTheme = EditorView.theme({
   },
   ".cm-tooltip-lint .cm-diagnostic-error": {
     borderLeft: "2px solid #f87171",
+  },
+  ".cm-tooltip-lint .cm-diagnostic-warning": {
+    borderLeft: "2px solid #fbbf24",
+  },
+  ".cm-tooltip-lint .cm-diagnostic-info": {
+    borderLeft: "2px solid #60a5fa",
+  },
+  ".cm-tooltip-lint .cm-diagnostic-hint": {
+    borderLeft: "2px solid #94a3b8",
   },
 });

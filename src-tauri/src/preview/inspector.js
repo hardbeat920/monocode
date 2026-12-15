@@ -319,23 +319,200 @@
     });
   };
 
-  let lastErrorAt = 0;
-  const reportError = (message, source, line) => {
-    const now = Date.now();
-    if (now - lastErrorAt < 250) return;
-    lastErrorAt = now;
-    const text = String(message || "Runtime error").replace(/\s+/g, " ").trim().slice(0, 512);
-    if (!text) return;
-    post("consoleError", {
-      message: text,
-      source: source ? String(source).slice(0, 256) : undefined,
-      line: typeof line === "number" && Number.isFinite(line) ? line : undefined,
-    });
+  const recentSignatures = new Map();
+  let burstWindowStart = 0;
+  let burstCount = 0;
+  let inConsoleReport = false;
+  const SENSITIVE_QUERY_KEYS = new Set([
+    "token",
+    "key",
+    "secret",
+    "password",
+    "auth",
+    "sig",
+    "code",
+  ]);
+  const RESOURCE_TAGS = new Set(["img", "script", "link", "video", "audio"]);
+
+  const sanitizeRequestUrl = (rawUrl) => {
+    if (typeof rawUrl !== "string") return undefined;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return undefined;
+    if (/^data:/i.test(trimmed)) return "data:...";
+    if (/^blob:/i.test(trimmed)) return "blob:...";
+    try {
+      const parsed = new URL(trimmed, window.location.href);
+      if (parsed.protocol === "data:") return "data:...";
+      if (parsed.protocol === "blob:") return "blob:...";
+      parsed.username = "";
+      parsed.password = "";
+      parsed.hash = "";
+      const queryParts = [];
+      for (const [k, v] of parsed.searchParams.entries()) {
+        const encodedKey = encodeURIComponent(k);
+        if (SENSITIVE_QUERY_KEYS.has(k.toLowerCase())) {
+          queryParts.push(`${encodedKey}=[redacted]`);
+        } else {
+          queryParts.push(`${encodedKey}=${encodeURIComponent(v)}`);
+        }
+      }
+      const query = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
+      const base =
+        parsed.origin && parsed.origin !== "null"
+          ? `${parsed.origin}${parsed.pathname}`
+          : `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+      return `${base}${query}`.slice(0, 256);
+    } catch {
+      return trimmed.slice(0, 256);
+    }
   };
 
-  window.addEventListener("error", (event) => {
-    reportError(event.message || (event.error && event.error.message), event.filename, event.lineno);
-  });
+  const extractStackLocation = (stack) => {
+    if (typeof stack !== "string" || !stack) return {};
+    const match = stack.match(/(https?:\/\/[^\s)]+?):(\d+):\d+/);
+    if (!match) return {};
+    const line = Number(match[2]);
+    return {
+      source: sanitizeRequestUrl(match[1]) || match[1].slice(0, 256),
+      line: Number.isFinite(line) && line > 0 ? Math.trunc(line) : undefined,
+    };
+  };
+
+  const formatConsoleArgs = (args) => {
+    const parts = [];
+    let source;
+    let line;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (arg instanceof Error) {
+        const msg = arg.message || arg.name || "Error";
+        parts.push(msg);
+        if (!source && arg.stack) {
+          const loc = extractStackLocation(arg.stack);
+          source = loc.source;
+          line = loc.line;
+        }
+      } else if (
+        arg === null ||
+        arg === undefined ||
+        typeof arg === "string" ||
+        typeof arg === "number" ||
+        typeof arg === "boolean" ||
+        typeof arg === "bigint" ||
+        typeof arg === "symbol"
+      ) {
+        parts.push(String(arg));
+      } else {
+        try {
+          const serialized = JSON.stringify(arg);
+          parts.push(serialized === undefined ? String(arg) : serialized);
+        } catch {
+          parts.push("[Object]");
+        }
+      }
+    }
+    return {
+      text: parts.join(" "),
+      source,
+      line,
+    };
+  };
+
+  const reportError = (entry) => {
+    try {
+      const kind = entry && typeof entry.kind === "string" ? entry.kind : "runtime";
+      const text = String((entry && entry.message) || "Runtime error")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 512);
+      if (!text) return;
+
+      const requestUrl =
+        entry && entry.requestUrl ? sanitizeRequestUrl(String(entry.requestUrl)) : undefined;
+      const now = Date.now();
+      const signature = `${kind}|${text}|${requestUrl || ""}`;
+      const lastSeen = recentSignatures.get(signature);
+      if (typeof lastSeen === "number" && now - lastSeen < 1000) return;
+
+      if (now - burstWindowStart > 2000) {
+        burstWindowStart = now;
+        burstCount = 0;
+      }
+      if (burstCount >= 30) return;
+      burstCount += 1;
+
+      if (recentSignatures.size >= 100) {
+        const oldest = recentSignatures.keys().next().value;
+        if (oldest !== undefined) recentSignatures.delete(oldest);
+      }
+      recentSignatures.set(signature, now);
+
+      const payload = {
+        kind,
+        message: text,
+        source: entry && entry.source ? String(entry.source).slice(0, 256) : undefined,
+        line:
+          entry && typeof entry.line === "number" && Number.isFinite(entry.line)
+            ? Math.max(0, Math.trunc(entry.line))
+            : undefined,
+        method:
+          entry && entry.method
+            ? String(entry.method).trim().toUpperCase().slice(0, 16)
+            : undefined,
+        status:
+          entry && typeof entry.status === "number" && Number.isFinite(entry.status)
+            ? Math.max(0, Math.trunc(entry.status))
+            : undefined,
+        durationMs:
+          entry && typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs)
+            ? Math.max(0, Math.round(entry.durationMs))
+            : undefined,
+        requestUrl,
+      };
+      post("consoleError", payload);
+    } catch {
+      // Never allow telemetry failure to disrupt inspected page behavior.
+    }
+  };
+
+  window.addEventListener(
+    "error",
+    (event) => {
+      if (event && event.target instanceof Element && event.target !== window) return;
+      const loc =
+        !event.filename && event.error && event.error.stack
+          ? extractStackLocation(event.error.stack)
+          : {};
+      reportError({
+        kind: "runtime",
+        message: event.message || (event.error && event.error.message),
+        source: event.filename || loc.source,
+        line: event.lineno || loc.line,
+      });
+    },
+    false,
+  );
+
+  window.addEventListener(
+    "error",
+    (event) => {
+      const target = event && event.target;
+      if (!target || target === window || !(target instanceof Element)) return;
+      const tag = (target.tagName || "").toLowerCase();
+      if (!RESOURCE_TAGS.has(tag)) return;
+      const rawUrl =
+        target.currentSrc ||
+        target.getAttribute("src") ||
+        target.getAttribute("href") ||
+        "";
+      reportError({
+        kind: "resource",
+        message: `Failed to load <${tag}>`,
+        requestUrl: rawUrl,
+      });
+    },
+    true,
+  );
 
   window.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason;
@@ -343,6 +520,198 @@
       reason && typeof reason === "object" && "message" in reason
         ? reason.message
         : String(reason || "Unhandled promise rejection");
-    reportError(msg);
+    const loc =
+      reason && typeof reason === "object" && "stack" in reason
+        ? extractStackLocation(reason.stack)
+        : {};
+    reportError({
+      kind: "runtime",
+      message: msg,
+      source: loc.source,
+      line: loc.line,
+    });
   });
+
+  if (typeof console !== "undefined" && typeof console.error === "function") {
+    const origConsoleError = console.error.bind(console);
+    console.error = (...args) => {
+      if (!inConsoleReport) {
+        inConsoleReport = true;
+        try {
+          const formatted = formatConsoleArgs(args);
+          reportError({
+            kind: "console",
+            message: formatted.text || "console.error",
+            source: formatted.source,
+            line: formatted.line,
+          });
+        } finally {
+          inConsoleReport = false;
+        }
+      }
+      return origConsoleError(...args);
+    };
+  }
+
+  if (typeof window.fetch === "function") {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (...args) => {
+      const input = args[0];
+      const init = args[1];
+      let rawUrl = "";
+      let method = "GET";
+      try {
+        if (typeof Request !== "undefined" && input instanceof Request) {
+          rawUrl = input.url || "";
+          method = input.method || "GET";
+        } else {
+          rawUrl = input !== undefined && input !== null ? String(input) : "";
+        }
+        if (init && typeof init === "object" && init.method) {
+          method = String(init.method);
+        }
+        method = method.trim().toUpperCase() || "GET";
+      } catch {
+        // Ignore argument introspection failures.
+      }
+      const startAt =
+        typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now()
+          : Date.now();
+      const elapsed = () =>
+        typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now() - startAt
+          : Date.now() - startAt;
+
+      return origFetch(...args).then(
+        (response) => {
+          try {
+            if (response && !response.ok && response.status >= 400) {
+              const statusText = response.statusText ? ` ${response.statusText}` : "";
+              reportError({
+                kind: "network",
+                method,
+                status: response.status,
+                durationMs: elapsed(),
+                requestUrl: rawUrl,
+                message: `${method} ${response.status}${statusText}`.trim(),
+              });
+            }
+          } catch {
+            // Never alter fetch response delivery.
+          }
+          return response;
+        },
+        (err) => {
+          try {
+            if (!(err && err.name === "AbortError")) {
+              const errMsg =
+                err && typeof err === "object" && "message" in err
+                  ? err.message
+                  : String(err || "Network error");
+              reportError({
+                kind: "network",
+                method,
+                durationMs: elapsed(),
+                requestUrl: rawUrl,
+                message: `Network request failed: ${errMsg}`,
+              });
+            }
+          } catch {
+            // Preserve original error propagation.
+          }
+          throw err;
+        },
+      );
+    };
+  }
+
+  if (typeof XMLHttpRequest !== "undefined" && XMLHttpRequest.prototype) {
+    const xhrProto = XMLHttpRequest.prototype;
+    const xhrMeta = new WeakMap();
+    const xhrListened = new WeakSet();
+    const origOpen = xhrProto.open;
+    const origAbort = xhrProto.abort;
+    const origSend = xhrProto.send;
+
+    xhrProto.open = function open(method, url) {
+      try {
+        xhrMeta.set(this, {
+          method: method ? String(method).trim().toUpperCase() : "GET",
+          requestUrl: url !== undefined && url !== null ? String(url) : "",
+          aborted: false,
+          startAt: undefined,
+        });
+      } catch {
+        // Ignore tracking failure.
+      }
+      return origOpen.apply(this, arguments);
+    };
+
+    xhrProto.abort = function abort() {
+      try {
+        const meta = xhrMeta.get(this);
+        if (meta) meta.aborted = true;
+      } catch {
+        // Ignore tracking failure.
+      }
+      return origAbort.apply(this, arguments);
+    };
+
+    xhrProto.send = function send() {
+      try {
+        let meta = xhrMeta.get(this);
+        if (!meta) {
+          meta = { method: "GET", requestUrl: "", aborted: false, startAt: undefined };
+          xhrMeta.set(this, meta);
+        }
+        meta.aborted = false;
+        meta.startAt =
+          typeof performance !== "undefined" && typeof performance.now === "function"
+            ? performance.now()
+            : Date.now();
+
+        if (!xhrListened.has(this)) {
+          xhrListened.add(this);
+          this.addEventListener("loadend", () => {
+            try {
+              const currentMeta = xhrMeta.get(this);
+              if (!currentMeta || currentMeta.aborted) return;
+              const durationMs =
+                typeof currentMeta.startAt === "number"
+                  ? (typeof performance !== "undefined" && typeof performance.now === "function"
+                      ? performance.now()
+                      : Date.now()) - currentMeta.startAt
+                  : undefined;
+              const status = Number(this.status);
+              if (status >= 400) {
+                const statusText = this.statusText ? ` ${this.statusText}` : "";
+                reportError({
+                  kind: "network",
+                  method: currentMeta.method || "GET",
+                  status,
+                  durationMs,
+                  requestUrl: this.responseURL || currentMeta.requestUrl,
+                  message: `${currentMeta.method || "GET"} ${status}${statusText}`.trim(),
+                });
+              } else if (status === 0) {
+                reportError({
+                  kind: "network",
+                  method: currentMeta.method || "GET",
+                  durationMs,
+                  requestUrl: currentMeta.requestUrl,
+                  message: `Network request failed: ${currentMeta.method || "GET"}`,
+                });
+              }
+            } catch {
+              // Ignore listener errors.
+            }
+          });
+        }
+      } catch {
+        // Ignore send hook errors.
+      }
+      return origSend.apply(this, arguments);
+    };
+  }
 })();

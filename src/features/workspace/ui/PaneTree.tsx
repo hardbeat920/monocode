@@ -199,6 +199,7 @@ type Shared = {
   onNewTerminal: (sessionId: string) => void;
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void;
   onUpdateAppPreviewUrl?: (previewId: string, url: string) => void;
+  onUpdateAppPreviewAutoQa?: (previewId: string, enabled: boolean) => void;
   transcriptPool?: TranscriptPool;
 };
 
@@ -288,6 +289,7 @@ function PaneTreeComponent({
   onNewTerminal,
   onTerminalMetaChange,
   onUpdateAppPreviewUrl,
+  onUpdateAppPreviewAutoQa,
   transcriptPool,
 }: Props) {
   const treeRef = useRef<HTMLDivElement>(null);
@@ -785,6 +787,7 @@ function PaneTreeComponent({
                   onPaneDragStart={onPaneDragStart}
                   onTerminalMetaChange={onTerminalMetaChange}
                   onUpdateAppPreviewUrl={onUpdateAppPreviewUrl}
+                  onUpdateAppPreviewAutoQa={onUpdateAppPreviewAutoQa}
                 />
               ) : session ? (
                 <SessionPane

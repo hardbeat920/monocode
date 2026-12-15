@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
+import {
+  HARNESS_TITLE,
+  sessionDisplayTitle,
+  type Session,
+} from "../../sessions/model/session";
 import { loadSoundsEnabled, playCue } from "../../settings/model/sounds";
 import {
   allowsProjectNotification,
@@ -7,6 +11,7 @@ import {
 } from "./notificationPreferences";
 import { pulseAgentReplyText } from "../../pulses/model/monoReaction";
 import { knownNotificationProject } from "./notificationProjects";
+import { dispatchWebhook } from "../../webhooks/model/webhooks";
 
 const KEY = "pulsecode.notifications";
 
@@ -86,6 +91,10 @@ let windowFocused =
 
 export function setWindowFocused(focused: boolean) {
   windowFocused = focused;
+}
+
+export function isNotificationWindowFocused(): boolean {
+  return windowFocused;
 }
 
 /**
@@ -204,7 +213,9 @@ export function notificationText(
   return {
     title,
     subtitle,
-    body: clip((reply && pulseAgentReplyText(reply.text)) || `${harness} finished`),
+    body: clip(
+      (reply && pulseAgentReplyText(reply.text)) || `${harness} finished`,
+    ),
   };
 }
 
@@ -245,6 +256,12 @@ export function announceSessionFinished(
   session: Session,
   sessionVisible: boolean,
 ): Promise<void> {
+  dispatchWebhook("session.finished", {
+    sessionId: session.id,
+    title: sessionDisplayTitle(session.title, session.harness),
+    harness: session.harness,
+    cwd: session.cwd,
+  });
   return announceSession(session, "finished", sessionVisible);
 }
 
@@ -253,6 +270,15 @@ export function announceSessionInput(
   event: InputNotificationEvent,
   sessionVisible: boolean,
 ): Promise<void> {
+  if (event.kind === "approval") {
+    dispatchWebhook("approval.requested", {
+      sessionId: session.id,
+      requestId: event.requestId,
+      title: sessionDisplayTitle(session.title, session.harness),
+      harness: session.harness,
+      cwd: session.cwd,
+    });
+  }
   return announceSession(session, event, sessionVisible);
 }
 

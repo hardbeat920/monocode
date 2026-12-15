@@ -12,11 +12,14 @@ import {
   AppWindow,
   ArrowLeft,
   Camera,
+  CheckCircle,
   ChevronRight,
   CircleAlert,
   Crosshair,
   ExternalLink,
   RefreshCw,
+  RotateCcw,
+  Shield,
   SmartPhone,
   Sparkles,
   Tablet,
@@ -47,16 +50,64 @@ import {
   type PreviewBounds,
   type PreviewConsoleErrorPayload,
 } from "../model/preview";
+import {
+  appendPreviewError,
+  countPreviewErrors,
+  filterPreviewErrors,
+  formatPreviewErrorCountsSummary,
+  formatPreviewErrorsPrompt,
+  type PreviewErrorEntry,
+  type PreviewErrorFilter,
+  type PreviewErrorKind,
+  type PreviewRecheckPhase,
+} from "../model/errorCapture";
+import {
+  abortAutoQaChecksForPreview,
+  completeAutoQaRequest,
+  getAutoQaRunStatus,
+  publishAutoQaRunStatus,
+  requestAbortAutoQaSession,
+  subscribeAutoQaRequests,
+  subscribeAutoQaRunStatus,
+  type AutoQaRequest,
+  type AutoQaRunStatus,
+} from "../model/autoQa";
 
 type Props = {
   source: AppPreviewSource;
   visible: boolean;
   onUpdateUrl?: (nextUrl: string) => void;
+  onUpdateAutoQa?: (enabled: boolean) => void;
 };
 
-type ConsoleEntry = PreviewConsoleErrorPayload & {
-  id: string;
-  at: number;
+const ERROR_KIND_META: Record<
+  PreviewErrorKind,
+  { label: string; shortLabel: string; badgeClass: string; rowClass: string }
+> = {
+  runtime: {
+    label: "Runtime",
+    shortLabel: "RUNTIME",
+    badgeClass: "bg-red-500/20 text-red-300",
+    rowClass: "border-red-500/20 bg-red-500/8 text-red-200",
+  },
+  console: {
+    label: "Console",
+    shortLabel: "CONSOLE",
+    badgeClass: "bg-amber-500/20 text-amber-300",
+    rowClass: "border-amber-500/20 bg-amber-500/8 text-amber-100",
+  },
+  network: {
+    label: "Network",
+    shortLabel: "NET",
+    badgeClass: "bg-rose-500/25 text-rose-200",
+    rowClass: "border-rose-500/25 bg-rose-500/10 text-rose-100",
+  },
+  resource: {
+    label: "Assets",
+    shortLabel: "ASSET",
+    badgeClass: "bg-orange-500/20 text-orange-300",
+    rowClass: "border-orange-500/20 bg-orange-500/8 text-orange-100",
+  },
 };
 
 const DEVICE_MAX_WIDTH: Record<AppPreviewDevice, number | null> = {
@@ -86,9 +137,15 @@ function computeDeviceBounds(
   };
 }
 
-export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
+export function PreviewPane({
+  source,
+  visible,
+  onUpdateUrl,
+  onUpdateAutoQa,
+}: Props) {
   const nativeMode = isTauri();
   const occluded = useNativeOverlayOccluded();
+  const shouldShowNative = nativeMode && visible && !occluded;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const errorsButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -100,18 +157,221 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
   const [inspecting, setInspecting] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [frozenImageUrl, setFrozenImageUrl] = useState<string | null>(null);
-  const [consoleErrors, setConsoleErrors] = useState<ConsoleEntry[]>([]);
+  const [consoleErrors, setConsoleErrors] = useState<PreviewErrorEntry[]>([]);
+  const [errorFilter, setErrorFilter] = useState<PreviewErrorFilter>("all");
+  const [recheckPhase, setRecheckPhase] = useState<PreviewRecheckPhase>("idle");
   const [errorsOpen, setErrorsOpen] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
+  const [autoQaStatus, setAutoQaStatus] = useState<AutoQaRunStatus | null>(() =>
+    getAutoQaRunStatus(source.id),
+  );
   const previewReadyRef = useRef(false);
   const lastFrozenAtRef = useRef(0);
+  const currentUrlRef = useRef(source.url);
+  currentUrlRef.current = currentUrl;
+  const recheckTokenRef = useRef(0);
+  const recheckPhaseRef = useRef<PreviewRecheckPhase>("idle");
+  const consoleErrorsRef = useRef<PreviewErrorEntry[]>([]);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeAutoQaRequestRef = useRef<AutoQaRequest | null>(null);
+
+  const clearRecheckTimers = useCallback(() => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    if (reloadTimeoutRef.current) {
+      clearTimeout(reloadTimeoutRef.current);
+      reloadTimeoutRef.current = null;
+    }
+  }, []);
+
+  const updateRecheckPhase = useCallback((next: PreviewRecheckPhase) => {
+    recheckPhaseRef.current = next;
+    setRecheckPhase(next);
+  }, []);
+
+  const finalizeRecheck = useCallback(
+    (token: number) => {
+      if (recheckTokenRef.current !== token) return;
+      clearRecheckTimers();
+      const errs = consoleErrorsRef.current;
+      updateRecheckPhase(errs.length === 0 ? "clean" : "issues");
+      const pendingReq = activeAutoQaRequestRef.current;
+      if (pendingReq) {
+        activeAutoQaRequestRef.current = null;
+        completeAutoQaRequest({
+          requestId: pendingReq.requestId,
+          previewId: source.id,
+          url: currentUrlRef.current,
+          status: errs.length === 0 ? "clean" : "issues",
+          errors: [...errs],
+        });
+      }
+    },
+    [clearRecheckTimers, source.id, updateRecheckPhase],
+  );
+
+  const handlePageLoadSettling = useCallback(() => {
+    if (recheckPhaseRef.current === "reloading") {
+      const token = recheckTokenRef.current;
+      if (reloadTimeoutRef.current) {
+        clearTimeout(reloadTimeoutRef.current);
+        reloadTimeoutRef.current = null;
+      }
+      updateRecheckPhase("settling");
+      settleTimerRef.current = setTimeout(() => {
+        finalizeRecheck(token);
+      }, 1200);
+    } else if (recheckPhaseRef.current === "clean") {
+      updateRecheckPhase("idle");
+    }
+  }, [finalizeRecheck, updateRecheckPhase]);
+
+  const pushErrorPayload = useCallback(
+    (payload: PreviewConsoleErrorPayload) => {
+      setConsoleErrors((prev) => {
+        const next = appendPreviewError(prev, payload);
+        consoleErrorsRef.current = next;
+        return next;
+      });
+      if (recheckPhaseRef.current === "clean") {
+        updateRecheckPhase("issues");
+      }
+    },
+    [updateRecheckPhase],
+  );
+
+  const clearAllErrors = useCallback(() => {
+    consoleErrorsRef.current = [];
+    setConsoleErrors([]);
+    setErrorFilter("all");
+    setErrorsOpen(false);
+    if (recheckPhaseRef.current === "issues") {
+      updateRecheckPhase("idle");
+    }
+  }, [updateRecheckPhase]);
+
+  const handleRecheck = useCallback(
+    async (autoQaReq?: AutoQaRequest) => {
+      clearRecheckTimers();
+      const superseded = activeAutoQaRequestRef.current;
+      if (superseded) {
+        activeAutoQaRequestRef.current = null;
+        completeAutoQaRequest({
+          requestId: superseded.requestId,
+          previewId: source.id,
+          url: currentUrlRef.current,
+          status: "cancelled",
+          errors: [],
+          errorMessage: "Superseded by newer preview check.",
+        });
+      }
+      activeAutoQaRequestRef.current = autoQaReq ?? null;
+
+      const token = recheckTokenRef.current + 1;
+      recheckTokenRef.current = token;
+      consoleErrorsRef.current = [];
+      setConsoleErrors([]);
+      setErrorFilter("all");
+      setStatusError(null);
+      updateRecheckPhase("reloading");
+      reloadTimeoutRef.current = setTimeout(() => {
+        if (recheckTokenRef.current !== token) return;
+        updateRecheckPhase("settling");
+        settleTimerRef.current = setTimeout(() => {
+          finalizeRecheck(token);
+        }, 1200);
+      }, 5000);
+      if (nativeMode) {
+        try {
+          if (!previewReadyRef.current) {
+            const rect = containerRef.current?.getBoundingClientRect();
+            const bounds =
+              rect && rect.width >= 4 && rect.height >= 4
+                ? computeDeviceBounds(rect, device)
+                : { x: 0, y: 0, width: 1024, height: 768 };
+            previewReadyRef.current = true;
+            await previewOpen(
+              source.id,
+              currentUrlRef.current,
+              bounds,
+              shouldShowNative,
+            );
+          } else {
+            await previewNavigate(source.id, "reload");
+          }
+        } catch (err) {
+          if (recheckTokenRef.current === token) {
+            clearRecheckTimers();
+            const message = err instanceof Error ? err.message : String(err);
+            setStatusError(message);
+            updateRecheckPhase("issues");
+            const failedReq = activeAutoQaRequestRef.current;
+            if (failedReq) {
+              activeAutoQaRequestRef.current = null;
+              completeAutoQaRequest({
+                requestId: failedReq.requestId,
+                previewId: source.id,
+                url: currentUrlRef.current,
+                status: "error",
+                errors: [],
+                errorMessage: message,
+              });
+            }
+          }
+        }
+      } else {
+        setIframeKey((k) => k + 1);
+      }
+    },
+    [
+      clearRecheckTimers,
+      device,
+      finalizeRecheck,
+      nativeMode,
+      shouldShowNative,
+      source.id,
+      updateRecheckPhase,
+    ],
+  );
+
+  const handleRecheckRef = useRef(handleRecheck);
+  handleRecheckRef.current = handleRecheck;
+
+  useEffect(() => {
+    setAutoQaStatus(getAutoQaRunStatus(source.id));
+    const unsubStatus = subscribeAutoQaRunStatus(source.id, setAutoQaStatus);
+    const unsubReq = subscribeAutoQaRequests(source.id, (req) => {
+      void handleRecheckRef.current(req);
+    });
+    return () => {
+      unsubStatus();
+      unsubReq();
+      activeAutoQaRequestRef.current = null;
+      abortAutoQaChecksForPreview(source.id);
+    };
+  }, [source.id]);
+
+  useEffect(() => {
+    consoleErrorsRef.current = [];
+    setConsoleErrors([]);
+    setErrorFilter("all");
+    updateRecheckPhase("idle");
+    return () => {
+      recheckTokenRef.current += 1;
+      clearRecheckTimers();
+      recheckPhaseRef.current = "idle";
+      consoleErrorsRef.current = [];
+      activeAutoQaRequestRef.current = null;
+    };
+  }, [clearRecheckTimers, source.id, updateRecheckPhase]);
 
   useEffect(() => {
     setCurrentUrl(source.url);
     setUrlInput(source.url);
   }, [source.url]);
-
-  const shouldShowNative = nativeMode && visible && !occluded;
 
   const syncLayout = useCallback(async () => {
     if (!nativeMode || !containerRef.current) return;
@@ -206,6 +466,7 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
       setCurrentUrl(payload.url);
       setUrlInput(payload.url);
       onUpdateUrl?.(payload.url);
+      handlePageLoadSettling();
     }).then((fn) => {
       if (active) unlisteners.push(fn);
       else fn();
@@ -213,10 +474,7 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
 
     void onPreviewConsoleError((payload) => {
       if (!active || payload.previewId !== source.id) return;
-      setConsoleErrors((prev) => [
-        ...prev.slice(-19),
-        { ...payload, id: crypto.randomUUID(), at: Date.now() },
-      ]);
+      pushErrorPayload(payload);
     }).then((fn) => {
       if (active) unlisteners.push(fn);
       else fn();
@@ -249,7 +507,7 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
       active = false;
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [nativeMode, onUpdateUrl, source.id]);
+  }, [handlePageLoadSettling, nativeMode, onUpdateUrl, pushErrorPayload, source.id]);
 
   useEffect(() => {
     if (nativeMode) return;
@@ -260,23 +518,38 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
         | undefined;
       if (!data || !data.__pulsePreview || !data.payload) return;
       if (data.type === "console-error") {
-        setConsoleErrors((prev) => [
-          ...prev.slice(-19),
-          {
-            previewId: source.id,
-            message: String(data.payload?.message ?? ""),
-            source:
-              typeof data.payload?.source === "string"
-                ? data.payload.source
-                : undefined,
-            line:
-              typeof data.payload?.line === "number"
-                ? data.payload.line
-                : undefined,
-            id: crypto.randomUUID(),
-            at: Date.now(),
-          },
-        ]);
+        pushErrorPayload({
+          previewId: source.id,
+          message: String(data.payload?.message ?? ""),
+          source:
+            typeof data.payload?.source === "string"
+              ? data.payload.source
+              : undefined,
+          line:
+            typeof data.payload?.line === "number"
+              ? data.payload.line
+              : undefined,
+          kind:
+            typeof data.payload?.kind === "string"
+              ? data.payload.kind
+              : undefined,
+          method:
+            typeof data.payload?.method === "string"
+              ? data.payload.method
+              : undefined,
+          status:
+            typeof data.payload?.status === "number"
+              ? data.payload.status
+              : undefined,
+          durationMs:
+            typeof data.payload?.durationMs === "number"
+              ? data.payload.durationMs
+              : undefined,
+          requestUrl:
+            typeof data.payload?.requestUrl === "string"
+              ? data.payload.requestUrl
+              : undefined,
+        });
       } else if (data.type === "pick") {
         setInspecting(false);
         requestAddElementToChat({
@@ -372,20 +645,29 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
     }
   };
 
+  const errorCounts = useMemo(
+    () => countPreviewErrors(consoleErrors),
+    [consoleErrors],
+  );
+  const activeErrorFilter: PreviewErrorFilter =
+    errorFilter !== "all" && errorCounts[errorFilter] === 0 ? "all" : errorFilter;
+  const visibleErrors = useMemo(
+    () => filterPreviewErrors(consoleErrors, activeErrorFilter),
+    [activeErrorFilter, consoleErrors],
+  );
+  const errorSummaryTooltip = useMemo(
+    () => formatPreviewErrorCountsSummary(errorCounts) || "Errors captured",
+    [errorCounts],
+  );
+  const isRechecking = recheckPhase === "reloading" || recheckPhase === "settling";
+
   const handleFixErrorsInChat = () => {
     setErrorsOpen(false);
-    if (consoleErrors.length === 0) return;
-    const summary = consoleErrors
-      .slice(-6)
-      .map((entry) => {
-        const loc = entry.source
-          ? ` (${entry.source}${entry.line != null ? `:${entry.line}` : ""})`
-          : "";
-        return `- ${entry.message}${loc}`;
-      })
-      .join("\n");
+    const targetErrors =
+      visibleErrors.length > 0 ? visibleErrors : consoleErrors;
+    if (targetErrors.length === 0) return;
     requestAddToChat(
-      `Fix these runtime errors observed in ${currentUrl}:\n${summary}`,
+      formatPreviewErrorsPrompt(currentUrl, targetErrors),
       "plain",
     );
   };
@@ -525,16 +807,111 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
           </>
         ) : null}
 
+        <button
+          type="button"
+          disabled={isRechecking}
+          title="Reload and verify no runtime or network errors"
+          aria-label="Re-check page for errors"
+          onClick={() => void handleRecheck()}
+          className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-stroke px-1.5 text-[11px] font-medium text-content/75 hover:bg-content/8 hover:text-content disabled:cursor-wait disabled:opacity-60"
+        >
+          <RotateCcw
+            className={`size-3 ${isRechecking ? "animate-spin" : ""}`}
+            strokeWidth={1.75}
+          />
+          <span>{isRechecking ? "Checking..." : "Re-check"}</span>
+        </button>
+
+        {onUpdateAutoQa ? (
+          <button
+            type="button"
+            aria-pressed={!!source.autoQa}
+            title="Automatically re-check preview and fix runtime or network errors after agent edits"
+            onClick={() => {
+              const next = !source.autoQa;
+              if (!next && autoQaStatus?.active) {
+                requestAbortAutoQaSession(autoQaStatus.sessionId);
+              }
+              onUpdateAutoQa(next);
+            }}
+            className={`flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors ${
+              source.autoQa
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/22"
+                : "border-stroke text-content/65 hover:bg-content/8 hover:text-content"
+            }`}
+          >
+            <Shield className="size-3" strokeWidth={1.75} />
+            <span>Auto-QA</span>
+          </button>
+        ) : null}
+
+        {autoQaStatus?.active ? (
+          <div className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-accent/40 bg-accent/15 pl-1.5 pr-1 text-[11px] font-medium text-accent">
+            <RotateCcw className="size-3 animate-spin" strokeWidth={1.75} />
+            <span>
+              {autoQaStatus.phase === "fixing"
+                ? `Fixing ${autoQaStatus.attempt}/${autoQaStatus.maxRetries}`
+                : autoQaStatus.attempt >= autoQaStatus.maxRetries
+                  ? "Verifying..."
+                  : `Checking...`}
+            </span>
+            <button
+              type="button"
+              onClick={() => requestAbortAutoQaSession(autoQaStatus.sessionId)}
+              className="rounded px-1 py-0.2 text-[10px] font-semibold hover:bg-accent/25"
+              title="Stop Auto-QA loop"
+            >
+              Stop
+            </button>
+          </div>
+        ) : autoQaStatus && autoQaStatus.message ? (
+          <div
+            className={`flex h-6 shrink-0 items-center gap-1 rounded-md border pl-1.5 pr-1 text-[11px] font-medium ${
+              autoQaStatus.phase === "clean"
+                ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
+                : "border-amber-500/35 bg-amber-500/12 text-amber-200"
+            }`}
+          >
+            <span className="max-w-36 truncate">{autoQaStatus.message}</span>
+            <button
+              type="button"
+              onClick={() => publishAutoQaRunStatus(source.id, null)}
+              className="rounded p-0.5 opacity-75 hover:bg-content/10 hover:opacity-100"
+              aria-label="Dismiss Auto-QA status"
+            >
+              <X className="size-2.5" strokeWidth={1.75} />
+            </button>
+          </div>
+        ) : null}
+
+        {recheckPhase === "clean" && consoleErrors.length === 0 ? (
+          <div
+            title="Verified Clean after reload"
+            className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 pl-1.5 pr-1 text-[11px] font-medium text-emerald-300"
+          >
+            <CheckCircle className="size-3" strokeWidth={1.75} />
+            <span>Clean</span>
+            <button
+              type="button"
+              onClick={() => updateRecheckPhase("idle")}
+              className="rounded p-0.5 text-emerald-300/75 hover:bg-emerald-500/20 hover:text-emerald-200"
+              aria-label="Dismiss clean status"
+            >
+              <X className="size-2.5" strokeWidth={1.75} />
+            </button>
+          </div>
+        ) : null}
+
         {consoleErrors.length > 0 ? (
           <button
             ref={errorsButtonRef}
             type="button"
-            title="Runtime errors captured"
+            title={errorSummaryTooltip}
             onClick={() => setErrorsOpen((open) => !open)}
             className="flex h-6 items-center gap-1 rounded-md border border-red-500/35 bg-red-500/12 px-1.5 text-[11px] font-medium text-red-400 hover:bg-red-500/20"
           >
             <CircleAlert className="size-3" strokeWidth={1.75} />
-            <span>{consoleErrors.length}</span>
+            <span>{errorCounts.total}</span>
           </button>
         ) : null}
 
@@ -584,6 +961,7 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
             src={currentUrl}
             title={source.title || currentUrl}
             sandbox="allow-scripts allow-forms allow-popups allow-modals"
+            onLoad={handlePageLoadSettling}
             style={
               iframeMaxWidth != null ? { width: iframeMaxWidth } : undefined
             }
@@ -596,13 +974,13 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
         <Popover
           anchor={errorsButtonRef}
           align="end"
-          width={360}
+          width={400}
           onDismiss={() => setErrorsOpen(false)}
           className="p-2"
         >
           <div className="flex items-center justify-between border-b border-stroke pb-1.5">
             <span className="text-[12px] font-semibold text-content">
-              Console Errors ({consoleErrors.length})
+              Errors ({errorCounts.total})
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -615,31 +993,99 @@ export function PreviewPane({ source, visible, onUpdateUrl }: Props) {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setConsoleErrors([]);
-                  setErrorsOpen(false);
-                }}
+                disabled={isRechecking}
+                onClick={() => void handleRecheck()}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-content/70 hover:bg-content/8 hover:text-content disabled:opacity-50"
+              >
+                <RotateCcw
+                  className={`size-3 ${isRechecking ? "animate-spin" : ""}`}
+                  strokeWidth={1.75}
+                />
+                <span>Re-check</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearAllErrors}
                 className="rounded px-1.5 py-0.5 text-[11px] text-content/55 hover:bg-content/8 hover:text-content"
               >
                 Clear
               </button>
             </div>
           </div>
-          <div className="mt-1.5 flex max-h-56 flex-col gap-1 overflow-y-auto font-mono text-[11px]">
-            {consoleErrors.map((err) => (
-              <div
-                key={err.id}
-                className="rounded border border-red-500/20 bg-red-500/8 px-2 py-1 text-red-200"
-              >
-                <div className="break-words">{err.message}</div>
-                {err.source ? (
-                  <div className="mt-0.5 truncate text-[10px] text-content/50">
-                    {err.source}
-                    {err.line != null ? `:${err.line}` : ""}
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 border-b border-stroke/60 pb-1.5">
+            <button
+              type="button"
+              onClick={() => setErrorFilter("all")}
+              className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                activeErrorFilter === "all"
+                  ? "bg-content/15 text-content"
+                  : "text-content/60 hover:bg-content/8 hover:text-content"
+              }`}
+            >
+              All ({errorCounts.total})
+            </button>
+            {(["runtime", "console", "network", "resource"] as PreviewErrorKind[]).map(
+              (kind) =>
+                errorCounts[kind] > 0 ? (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => setErrorFilter(kind)}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                      activeErrorFilter === kind
+                        ? "bg-content/15 text-content"
+                        : "text-content/60 hover:bg-content/8 hover:text-content"
+                    }`}
+                  >
+                    {ERROR_KIND_META[kind].label} ({errorCounts[kind]})
+                  </button>
+                ) : null,
+            )}
+          </div>
+
+          <div className="mt-1.5 flex max-h-60 flex-col gap-1 overflow-y-auto font-mono text-[11px]">
+            {visibleErrors.map((err) => {
+              const meta = ERROR_KIND_META[err.kind];
+              const subtitle = err.requestUrl
+                ? err.requestUrl
+                : err.source
+                  ? `${err.source}${err.line != null ? `:${err.line}` : ""}`
+                  : undefined;
+              return (
+                <div
+                  key={err.id}
+                  className={`rounded border px-2 py-1 ${meta.rowClass}`}
+                >
+                  <div className="mb-0.5 flex flex-wrap items-center gap-1 text-[10px]">
+                    <span
+                      className={`rounded px-1 py-0.2 font-semibold ${meta.badgeClass}`}
+                    >
+                      {meta.shortLabel}
+                    </span>
+                    {err.method || err.status !== undefined ? (
+                      <span className="rounded bg-content/10 px-1 py-0.2 text-content/85">
+                        {[err.method, err.status].filter((v) => v !== undefined).join(" ")}
+                      </span>
+                    ) : null}
+                    {err.durationMs !== undefined ? (
+                      <span className="text-content/55">{err.durationMs}ms</span>
+                    ) : null}
+                    {err.count > 1 ? (
+                      <span className="ml-auto rounded bg-content/12 px-1 py-0.2 font-semibold text-content/80">
+                        x{err.count}
+                      </span>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
-            ))}
+                  <div className="break-words">{err.message}</div>
+                  {subtitle ? (
+                    <div className="mt-0.5 truncate text-[10px] text-content/55">
+                      {subtitle}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         </Popover>
       ) : null}
