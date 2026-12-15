@@ -19,8 +19,28 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.2 — Settings Resilience & Webhook Retries",
+    version: "v0.2.3 — Portable Skill Packs",
     tag: "Latest",
+    date: "2026-12-16",
+    highlights: [
+      "Export selected agent skills as a ZIP and import them on another machine or teammate workspace.",
+      "Preview validates the pack, lists invalid skills, flags name collisions, and imports into Personal or Project scope with an explicit replace option.",
+      "Import and export stay local: archived skills are validated and staged before they replace anything, and secret files are excluded.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.3",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.3",
+      },
+    ],
+  },
+  {
+    version: "v0.2.2 — Settings Resilience & Webhook Retries",
+    tag: "Release",
     date: "2026-12-15",
     highlights: [
       "Guarded incomplete backend payloads across Connections, Webhooks, Analytics, and Docker Sandbox settings pages so opening Settings stays responsive.",
