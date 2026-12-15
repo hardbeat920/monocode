@@ -611,6 +611,12 @@ export function SkillsPage({
               </section>
             ) : null}
 
+            {!pack && packError ? (
+              <p role="alert" className="pb-3 text-[12px] text-red-400">
+                {packError}
+              </p>
+            ) : null}
+
             {packResult ? (
               <p role="status" className="pb-3 text-[12px] text-emerald-400">
                 {packResult}

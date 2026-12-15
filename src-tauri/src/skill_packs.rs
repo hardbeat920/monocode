@@ -672,6 +672,7 @@ fn collect_export_files(
 }
 
 fn is_secret_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
     name == ".env" || name.starts_with(".env.") || name.ends_with(".key") || name.ends_with(".pem")
 }
 
