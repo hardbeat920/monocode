@@ -6347,6 +6347,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tauri-winrt-notification 0.8.1",
+ "tempfile",
  "time",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
@@ -6358,6 +6359,7 @@ dependencies = [
  "windows 0.61.3",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "zip",
  "zstd 0.13.3",
 ]
 
@@ -11592,6 +11594,7 @@ checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
 dependencies = [
  "arbitrary",
  "crc32fast",
+ "flate2",
  "indexmap 2.14.0",
  "memchr",
 ]
