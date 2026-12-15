@@ -22,7 +22,7 @@ pub const EVENT_TYPES: [&str; 5] = [
     "ci.failed",
 ];
 const MAX_DELIVERIES: usize = 50;
-const MAX_ATTEMPTS: u32 = 3;
+const MAX_ATTEMPTS: u32 = 4;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const CONFIG_FILE: &str = "webhooks.json";
 
@@ -497,7 +497,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(delivery.status, "failed");
-        assert_eq!(delivery.attempts, 3);
+        assert_eq!(delivery.attempts, 4);
         assert_eq!(delivery.status_code, Some(500));
     }
 
