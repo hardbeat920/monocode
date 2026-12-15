@@ -35,7 +35,13 @@ export function SandboxPage() {
       const next = await fetchDockerStatus();
       setStatus(
         next && typeof next === "object"
-          ? next
+          ? {
+              available: Boolean(next.available),
+              daemonRunning: Boolean(next.daemonRunning),
+              version: next.version,
+              error: next.error,
+              containers: Array.isArray(next.containers) ? next.containers : [],
+            }
           : {
               available: false,
               daemonRunning: false,

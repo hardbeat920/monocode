@@ -44,9 +44,9 @@ export function WebhooksSettings() {
           return;
         }
         setConfig(next);
-        setUrl(next.url);
-        setEvents(next.events);
-        setEnabled(next.enabled);
+        setUrl(next.url ?? "");
+        setEvents(Array.isArray(next.events) ? next.events : EVENT_ORDER);
+        setEnabled(Boolean(next.enabled));
       })
       .catch((err: unknown) => {
         if (!cancelled)

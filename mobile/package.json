@@ -1,7 +1,7 @@
 {
   "name": "pulsecode-mobile",
   "main": "expo-router/entry",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "dependencies": {
     "@expo/ui": "~57.0.25",
     "@hugeicons/core-free-icons": "^4.3.5",

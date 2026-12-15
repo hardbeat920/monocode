@@ -29,6 +29,7 @@ tauri-plugin-opener = "2"
 open = "5.4.1"
 serde.workspace = true
 serde_json.workspace = true
+zip = { version = "4.6", default-features = false, features = ["deflate-flate2"] }
 toml = "0.9.12"
 sha2 = "0.10"
 hmac = "0.12"
@@ -44,6 +45,9 @@ time = { version = "0.3", features = ["parsing"] }
 tauri-plugin-process = "2"
 arboard = { version = "3.6", features = ["wayland-data-control"] }
 png = "0.18"
+
+[dev-dependencies]
+tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

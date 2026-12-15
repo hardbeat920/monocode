@@ -404,7 +404,22 @@ export function summarizeAnalytics(
   report: TokenAnalyticsReport,
   config: AnalyticsConfig = { monthlyBudgetUsd: null, customPricing: {} },
 ): AnalyticsSummary {
-  const byModel: EnrichedModelBucket[] = report.byModel.map((bucket) => {
+  const rawTotals = report.totals ?? {
+    sessionCount: 0,
+    turnCount: 0,
+    editCount: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  const rawByModel = Array.isArray(report.byModel) ? report.byModel : [];
+  const rawTopSessions = Array.isArray(report.topSessions)
+    ? report.topSessions
+    : [];
+  const rawByDay = Array.isArray(report.byDay) ? report.byDay : [];
+
+  const byModel: EnrichedModelBucket[] = rawByModel.map((bucket) => {
     const pricing = resolveModelPricing(
       bucket.harness,
       bucket.model,
@@ -429,7 +444,7 @@ export function summarizeAnalytics(
 
   byModel.sort((a, b) => b.cost.totalCostUsd - a.cost.totalCostUsd);
 
-  const topSessions: EnrichedSessionSummary[] = report.topSessions.map((session) => {
+  const topSessions: EnrichedSessionSummary[] = rawTopSessions.map((session) => {
     const pricing = resolveModelPricing(
       session.harness,
       session.model,
@@ -454,15 +469,15 @@ export function summarizeAnalytics(
     (acc, item) => addCostBreakdowns(acc, item.cost),
     zeroCostBreakdown(),
   );
-  const totalReportTokens = sumTokens(report.totals);
+  const totalReportTokens = sumTokens(rawTotals);
   const effectiveCostPerToken =
     totalReportTokens > 0 ? totalCostFromModels.totalCostUsd / totalReportTokens : 0;
   const effectiveSavingsPerCacheToken =
-    report.totals.cacheReadTokens > 0
-      ? totalCostFromModels.cacheSavingsUsd / report.totals.cacheReadTokens
+    rawTotals.cacheReadTokens > 0
+      ? totalCostFromModels.cacheSavingsUsd / rawTotals.cacheReadTokens
       : 0;
 
-  const byDay: EnrichedDailyBucket[] = report.byDay.map((day) => {
+  const byDay: EnrichedDailyBucket[] = rawByDay.map((day) => {
     const totalTokens = sumTokens(day);
     return {
       ...day,
@@ -473,14 +488,14 @@ export function summarizeAnalytics(
   });
 
   const cacheHitPercent = computeCacheHitPercent(
-    report.totals.inputTokens,
-    report.totals.cacheReadTokens,
+    rawTotals.inputTokens,
+    rawTotals.cacheReadTokens,
   );
   const tokensPerTurn =
-    report.totals.turnCount > 0 ? totalReportTokens / report.totals.turnCount : 0;
+    rawTotals.turnCount > 0 ? totalReportTokens / rawTotals.turnCount : 0;
   const costPerEditUsd =
-    report.totals.editCount > 0
-      ? totalCostFromModels.totalCostUsd / report.totals.editCount
+    rawTotals.editCount > 0
+      ? totalCostFromModels.totalCostUsd / rawTotals.editCount
       : null;
 
   const budget = config.monthlyBudgetUsd;
@@ -499,7 +514,7 @@ export function summarizeAnalytics(
 
   return {
     totals: {
-      ...report.totals,
+      ...rawTotals,
       totalTokens: totalReportTokens,
       cacheHitPercent,
       tokensPerTurn,

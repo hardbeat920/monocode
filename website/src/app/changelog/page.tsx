@@ -19,8 +19,28 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.1 — Worktree Races, Inline AI Editing, Diagnostics, Rules & Docker Sandbox",
+    version: "v0.2.2 — Settings Resilience & Webhook Retries",
     tag: "Latest",
+    date: "2026-12-15",
+    highlights: [
+      "Guarded incomplete backend payloads across Connections, Webhooks, Analytics, and Docker Sandbox settings pages so opening Settings stays responsive.",
+      "Added local error and suspense boundaries around Settings and individual sections with one-click Retry and Back to General recovery.",
+      "Retried failed outgoing webhook deliveries up to three times before reporting an error.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.2",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.2",
+      },
+    ],
+  },
+  {
+    version: "v0.2.1 — Worktree Races, Inline AI Editing, Diagnostics, Rules & Docker Sandbox",
+    tag: "Release",
     date: "2026-12-15",
     highlights: [
       "Run two agent approaches side by side in isolated worktrees, inspect comparative diffs, and merge the winning branch.",

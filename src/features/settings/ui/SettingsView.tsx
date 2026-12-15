@@ -22,6 +22,7 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import {
+  Component,
   createContext,
   useCallback,
   useContext,
@@ -31,6 +32,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ErrorInfo,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -515,6 +517,64 @@ type Props = {
   onCollapsedProjectRailModeChange?: (mode: CollapsedProjectRailMode) => void;
 };
 
+class SettingsSectionErrorBoundary extends Component<
+  {
+    section: SettingsSectionId;
+    onReset: () => void;
+    children: ReactNode;
+  },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Settings section failed to render:", error, info);
+  }
+
+  componentDidUpdate(prevProps: { section: SettingsSectionId }) {
+    if (prevProps.section !== this.props.section && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-5 text-sm text-content">
+        <div className="font-medium text-rose-300">
+          This settings section ran into an unexpected error.
+        </div>
+        <p className="mt-1 text-xs text-content/60">
+          {this.state.error.message || "Unknown error"}
+        </p>
+        <div className="mt-4 flex gap-2">
+          <SecondaryButton
+            onClick={() => {
+              this.setState({ error: null });
+            }}
+          >
+            Retry
+          </SecondaryButton>
+          {this.props.section !== "general" ? (
+            <SecondaryButton
+              onClick={() => {
+                this.setState({ error: null });
+                this.props.onReset();
+              }}
+            >
+              Back to General
+            </SecondaryButton>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+}
+
 export function SettingsView({
   section,
   anchor = null,
@@ -674,6 +734,10 @@ export function SettingsView({
                 title={settingsSectionLabel(section)}
                 description={settingsSectionDescription(section)}
               />
+              <SettingsSectionErrorBoundary
+                section={section}
+                onReset={() => onSelectSection?.("general")}
+              >
               {section === "general" ? (
                 <GeneralPage onOpenWhatsNew={onOpenWhatsNew} />
               ) : null}
@@ -730,6 +794,7 @@ export function SettingsView({
                   onDeleteProject={onDeleteProject}
                 />
               ) : null}
+              </SettingsSectionErrorBoundary>
             </div>
           </div>
         </RevealedSetting.Provider>

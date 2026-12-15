@@ -118,8 +118,8 @@ New Tauri commands in `src-tauri/src/skill_packs.rs`:
 
 | Command | Input | Output |
 | --- | --- | --- |
-| `skill_pack_preview` | `path` | pack metadata, skills, collisions, errors |
-| `skill_pack_import` | `path`, `scope`, `replace: string[]` | imported and skipped names |
+| `skill_pack_preview` | `path`, `cwd` | pack metadata, skills, invalid entries, user/project collisions |
+| `skill_pack_import` | `path`, `cwd`, `scope`, `replace: string[]` | imported, skipped, replaced names |
 | `skill_pack_export` | `paths: string[]`, `out`, `name?` | written path, skill count, excluded files |
 
 `scope` is `"user"` or `"project"`; project uses the open `cwd`.

@@ -454,7 +454,7 @@ fn utf8_prefix(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
-fn parse_frontmatter(text: &str, fallback: &str) -> (String, String) {
+pub(crate) fn parse_frontmatter(text: &str, fallback: &str) -> (String, String) {
     let trimmed = text.trim_start_matches('\u{feff}');
     let Some(rest) = trimmed.strip_prefix("---") else {
         return (fallback.to_string(), String::new());
@@ -536,7 +536,7 @@ fn unquote(value: &str) -> String {
     value.to_string()
 }
 
-fn is_valid_skill_name(name: &str) -> bool {
+pub(crate) fn is_valid_skill_name(name: &str) -> bool {
     if name.is_empty() || name.len() > 64 {
         return false;
     }

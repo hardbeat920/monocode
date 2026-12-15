@@ -69,12 +69,17 @@ export function MobileSettings() {
         const next = await invoke<Status>("mobile_status");
         if (!next) throw new Error("Desktop mobile service is unavailable");
         if (!disposed) {
+          const normalized: Status = {
+            ...next,
+            remoteAddress: next.remoteAddress ?? "",
+            devices: Array.isArray(next.devices) ? next.devices : [],
+          };
           if (initial) {
-            setRemote(next.remoteAddress);
-            setRelayUrl(next.relayUrl ?? "");
+            setRemote(normalized.remoteAddress);
+            setRelayUrl(normalized.relayUrl ?? "");
           }
           initial = false;
-          setStatus(next);
+          setStatus(normalized);
           setError("");
         }
       } catch (reason) {
@@ -477,7 +482,10 @@ export function MobileSettings() {
                 />
                 <button
                   className={`${button} shrink-0`}
-                  disabled={busy || remote.trim() === status.remoteAddress}
+                  disabled={
+                    busy ||
+                    (remote ?? "").trim() === (status.remoteAddress ?? "")
+                  }
                   onClick={() =>
                     void act(() => configure(status.enabled, status.openRouter))
                   }

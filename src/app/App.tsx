@@ -101,6 +101,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import {
+  Component,
   startTransition,
   Suspense,
   useCallback,
@@ -110,6 +111,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ErrorInfo,
+  type ReactNode,
 } from "react";
 import { useStableValue } from "../shared/hooks/useStableValue";
 import { useDragResize } from "../shared/hooks/useDragResize";
@@ -1238,6 +1241,45 @@ type AppProps = {
 /** The worktree a project's workspace currently shows. */
 function currentWorkspace(project: string): string {
   return worktreeFocus(project)?.path ?? project;
+}
+
+class SettingsErrorBoundary extends Component<
+  { onClose: () => void; children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("SettingsView failed to render:", error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-content">
+        <div className="text-sm font-medium text-rose-300">
+          Settings could not be loaded.
+        </div>
+        <div className="max-w-md text-xs text-content/60">
+          {this.state.error.message || "Unknown error"}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            this.setState({ error: null });
+            this.props.onClose();
+          }}
+          className="rounded-lg border border-stroke bg-content/5 px-3 py-1.5 text-xs text-content hover:bg-content/10"
+        >
+          Close Settings
+        </button>
+      </div>
+    );
+  }
 }
 
 export default function App(props: AppProps) {
@@ -16388,35 +16430,39 @@ function Workspace({
                     </AppViewSurface>
                   ) : null}
                   {settingsOpen ? (
-                    <SettingsView
-                      section={settingsSection}
-                      anchor={settingsAnchor}
-                      notificationProjectPath={notificationProjectPath}
-                      notificationSettingsRequest={notificationSettingsRequest}
-                      recents={recents}
-                      cwd={sidebarCwd}
-                      sessions={sidebarHistory}
-                      liveSessions={sessions}
-                      onRemoveWorktree={onRemoveWorktree}
-                      onCheckWorktreeRemoval={onCheckWorktreeRemoval}
-                      onDeleteWorktreeSessions={onDeleteWorktreeSessions}
-                      besideRail
-                      headerHost={insetLayout ? settingsHeaderHost : undefined}
-                      onClose={onCloseSettings}
-                      onSelectSection={onSelectSettingsSection}
-                      onOpenSession={onOpenArchivedSession}
-                      onArchiveSession={onArchiveHistorySession}
-                      onDeleteSession={onDeleteHistorySession}
-                      onRestoreProject={onRestoreProject}
-                      onDeleteProject={(path) =>
-                        onRemoveProject(path, { purgeData: true })
-                      }
-                      onOpenWhatsNew={onOpenWhatsNew}
-                      collapsedProjectRailMode={collapsedProjectRailMode}
-                      onCollapsedProjectRailModeChange={
-                        setCollapsedProjectRailMode
-                      }
-                    />
+                    <SettingsErrorBoundary onClose={onCloseSettings}>
+                      <Suspense fallback={null}>
+                        <SettingsView
+                          section={settingsSection}
+                          anchor={settingsAnchor}
+                          notificationProjectPath={notificationProjectPath}
+                          notificationSettingsRequest={notificationSettingsRequest}
+                          recents={recents}
+                          cwd={sidebarCwd}
+                          sessions={sidebarHistory}
+                          liveSessions={sessions}
+                          onRemoveWorktree={onRemoveWorktree}
+                          onCheckWorktreeRemoval={onCheckWorktreeRemoval}
+                          onDeleteWorktreeSessions={onDeleteWorktreeSessions}
+                          besideRail
+                          headerHost={insetLayout ? settingsHeaderHost : undefined}
+                          onClose={onCloseSettings}
+                          onSelectSection={onSelectSettingsSection}
+                          onOpenSession={onOpenArchivedSession}
+                          onArchiveSession={onArchiveHistorySession}
+                          onDeleteSession={onDeleteHistorySession}
+                          onRestoreProject={onRestoreProject}
+                          onDeleteProject={(path) =>
+                            onRemoveProject(path, { purgeData: true })
+                          }
+                          onOpenWhatsNew={onOpenWhatsNew}
+                          collapsedProjectRailMode={collapsedProjectRailMode}
+                          onCollapsedProjectRailModeChange={
+                            setCollapsedProjectRailMode
+                          }
+                        />
+                      </Suspense>
+                    </SettingsErrorBoundary>
                   ) : null}
                   {insetLayout ? null : usageFooter}
                 </div>

@@ -6306,7 +6306,7 @@ checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pulsecode"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -6363,7 +6363,7 @@ dependencies = [
 
 [[package]]
 name = "pulsecode-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "pulsecode-daemon",
  "serde_json",
@@ -6371,7 +6371,7 @@ dependencies = [
 
 [[package]]
 name = "pulsecode-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -6413,7 +6413,7 @@ dependencies = [
 
 [[package]]
 name = "pulsecode-daemon"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -6433,7 +6433,7 @@ dependencies = [
 
 [[package]]
 name = "pulsecode-gpui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
