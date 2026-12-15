@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI + MCP implemented · 2026-12-15 · Phases 3–6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented · 2026-12-16 · Phases 3–6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -421,10 +421,10 @@ git commit -m "docs: add enterprise deployment guide"
 
 ## Phase 2 — Open Protocol Around a Closed Core (Weeks 3–7)
 
-**Status (2026-12-15):** Task 2.1 (public CLI), Task 2.2 (MCP server) and Task
-2.3 (outbound webhooks) are implemented. Task 2.4 (plugin API) is still pending.
-The CLI ships as `pulsecode-cli.exe`; the portable ZIP also contains
-`bin/pulsecode.cmd`. NSIS PATH integration is pending.
+**Status (2026-12-16):** Task 2.1 (public CLI), Task 2.2 (MCP server), Task
+2.3 (outbound webhooks) and Task 2.4 (skill packs, replacing the full plugin
+API) are implemented. The CLI ships as `pulsecode-cli.exe`; the portable ZIP
+also contains `bin/pulsecode.cmd`. NSIS PATH integration is pending.
 
 ### Task 2.1: Public `pulsecode` CLI
 
@@ -582,7 +582,11 @@ npx vitest run src/features/settings/ui/SettingsView.test.ts
 
 - [x] **Step 6: Commit**
 
-### Task 2.4: Plugin API v1 (read-only commands and panels)
+### Task 2.4: Skill Pack Import/Export (replaces plugin API v1)
+
+**Implemented 2026-12-16:** see `docs/plugins/skill-packs.md` and
+`docs/superpowers/specs/2026-12-15-skill-pack-import-export-design.md`.
+The full plugin API remains deferred.
 
 **Files:**
 - Create: `docs/plugins/plugin-api.md`
