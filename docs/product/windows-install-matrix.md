@@ -61,7 +61,7 @@ on Windows ARM succeed.
 
 - `winget validate --manifest packaging/winget` -> success. Submission steps:
   `docs/product/winget-submission.md`.
-- Portable ZIP built from the 0.2.0 release inputs: 65 files, 35,625,265 bytes.
+- Portable ZIP built from the 0.2.0 release inputs: 65 files, 35,625,339 bytes.
 - The portable archive contains `PulseCode.exe`, `companion-dist/`, the daemon
   executable when present, `bin/pulsecode-cli.exe`, `bin/pulsecode.cmd`,
   `LICENSE`, `NOTICE`, and `README-portable.txt`.
