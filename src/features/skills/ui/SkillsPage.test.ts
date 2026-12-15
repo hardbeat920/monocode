@@ -569,7 +569,9 @@ describe("Skill pack import and export", () => {
       expect(container.textContent).toContain("team-review");
     });
     expect(container.textContent).toContain("Review a change.");
-    expect(button("Replace review")).toBeDefined();
+    expect(
+      container.querySelector('[aria-label="Replace review"]'),
+    ).not.toBeNull();
 
     await click("Import 2");
     await vi.waitFor(() => {
