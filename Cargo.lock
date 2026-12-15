@@ -6361,6 +6361,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulsecode-cli"
+version = "0.2.0"
+dependencies = [
+ "pulsecode-daemon",
+ "serde_json",
+]
+
+[[package]]
 name = "pulsecode-core"
 version = "0.2.0"
 dependencies = [
