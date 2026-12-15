@@ -18,5 +18,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "weekly",
       priority: 0.7,
     },
+    {
+      url: `${WEBSITE_URL}/security`,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
   ];
 }

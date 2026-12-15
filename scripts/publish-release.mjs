@@ -4,6 +4,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { writeChecksums } from "./generate-checksums.mjs";
+import { writeSbom } from "./generate-sbom.mjs";
 import { artifactPaths, releaseNotesFor, REPO, ROOT, verifyRelease } from "./push-gate.mjs";
 
 const version = process.argv[2];
@@ -31,14 +33,17 @@ function sanitizedReleaseNotes(v) {
 
 const notes = sanitizedReleaseNotes(version);
 
+const p = artifactPaths(version);
+writeSbom(p.dir, version, ROOT);
+writeChecksums(p.dir);
+
 const errors = verifyRelease(version, { requireClean: false });
 if (errors.length) {
   console.error("publish-release: BLOCKED\n" + errors.map((e) => `  - ${e}`).join("\n"));
   process.exit(1);
 }
 
-const p = artifactPaths(version);
-const files = [p.exe, p.sig, p.apk, p.latest];
+const files = [p.exe, p.sig, p.apk, p.latest, p.checksums, p.sbom];
 const hostPkgDir = join(ROOT, "build", "host-packages");
 if (existsSync(hostPkgDir)) {
   for (const name of readdirSync(hostPkgDir)) {
@@ -78,6 +83,8 @@ const expected = [
   [`PulseCode_${version}_x64-setup.exe.sig`, statSync(p.sig).size],
   [`PulseCode-${version}-android.apk`, statSync(p.apk).size],
   ["latest.json", statSync(p.latest).size],
+  ["SHA256SUMS", statSync(p.checksums).size],
+  [`pulsecode-${version}.cdx.json`, statSync(p.sbom).size],
 ];
 const problems = [];
 for (const [name, localSize] of expected) {

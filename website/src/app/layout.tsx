@@ -3,7 +3,7 @@ import { IBM_Plex_Sans, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { SiteBackground } from "@/components/SiteBackground";
 import { SiteLoader } from "@/components/SiteLoader";
-import { PROVIDER_LABELS, WEBSITE_URL } from "@/lib/site";
+import { PROVIDER_LABELS, SITE_TAGLINE, WEBSITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const ibmPlexSans = IBM_Plex_Sans({
@@ -27,9 +27,9 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
-const SITE_TITLE = "PulseCode — Your Agents. Your Machine. Your Relay.";
+const SITE_TITLE = "PulseCode — Windows-native, approval-first agent workspace";
 const SITE_DESCRIPTION =
-  `Your agents, your machine, your relay: ${PROVIDER_LABELS.length} agent CLIs in parallel Git worktrees, Pulse orchestration, phone control over a self-hosted E2EE relay. Your logins.`;
+  `${SITE_TAGLINE} Run ${PROVIDER_LABELS.length} agent CLIs in parallel Git worktrees, with phone approvals over a self-hosted E2EE relay. Your logins.`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(WEBSITE_URL),

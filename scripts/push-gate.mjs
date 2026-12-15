@@ -4,8 +4,9 @@
 //   node scripts/push-gate.mjs --verify-release X.Y.Z
 //   node scripts/push-gate.mjs --verify-apk PATH    (PATH is a .apk or an .aab)
 //   node scripts/push-gate.mjs --versions           (only manifest parity)
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -310,7 +311,67 @@ export function artifactPaths(version, root = ROOT) {
     sig: join(dir, `PulseCode_${version}_x64-setup.exe.sig`),
     apk: join(dir, `PulseCode-${version}-android.apk`),
     latest: join(dir, "latest.json"),
+    checksums: join(dir, "SHA256SUMS"),
+    sbom: join(dir, `pulsecode-${version}.cdx.json`),
   };
+}
+
+/** Parses a SHA256SUMS file into a name -> digest map. */
+export function parseChecksums(text) {
+  const entries = new Map();
+  const errors = [];
+  for (const raw of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (!raw.trim()) continue;
+    const match = /^([0-9a-f]{64}) [ *](.+)$/.exec(raw);
+    if (!match) {
+      errors.push(`SHA256SUMS: invalid line '${raw}'`);
+      continue;
+    }
+    const [, digest, name] = match;
+    if (name === "SHA256SUMS" || name.includes("/") || name.includes("\\")) {
+      errors.push(`SHA256SUMS: invalid file name '${name}'`);
+      continue;
+    }
+    if (entries.has(name)) errors.push(`SHA256SUMS: duplicate entry '${name}'`);
+    else entries.set(name, digest);
+  }
+  return { entries, errors };
+}
+
+/** Verifies the checksum manifest and SBOM next to a release artifact set. */
+export function checkChecksums(version, root = ROOT) {
+  const p = artifactPaths(version, root);
+  const errors = [];
+  if (!existsSync(p.checksums)) return [`missing ${p.checksums}`];
+
+  const parsed = parseChecksums(readFileSync(p.checksums, "utf8"));
+  errors.push(...parsed.errors);
+  const required = [basename(p.exe), basename(p.sig), basename(p.apk), basename(p.latest), basename(p.sbom)];
+  for (const name of required) {
+    if (!parsed.entries.has(name)) errors.push(`SHA256SUMS: missing ${name}`);
+  }
+  for (const [name, digest] of parsed.entries) {
+    const file = join(p.dir, name);
+    if (!existsSync(file)) {
+      errors.push(`SHA256SUMS: listed file is missing (${name})`);
+      continue;
+    }
+    const actual = createHash("sha256").update(readFileSync(file)).digest("hex");
+    if (actual !== digest) errors.push(`SHA256SUMS: digest mismatch for ${name}`);
+  }
+
+  if (!existsSync(p.sbom)) {
+    errors.push(`missing ${p.sbom}`);
+  } else {
+    try {
+      const sbom = JSON.parse(readFileSync(p.sbom, "utf8"));
+      if (sbom.bomFormat !== "CycloneDX") errors.push(`${p.sbom}: bomFormat must be CycloneDX`);
+      if (!Array.isArray(sbom.components)) errors.push(`${p.sbom}: components must be an array`);
+    } catch (error) {
+      errors.push(`${p.sbom}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+  return errors;
 }
 
 /** The AOSP debug keystore, which every Expo Android release fell back to. */
@@ -430,6 +491,7 @@ export function checkArtifacts(version, root = ROOT) {
   }
   if (!existsSync(p.latest)) errors.push(`missing ${p.latest}`);
   else errors.push(...checkLatestJson(readFileSync(p.latest), version, signature));
+  errors.push(...checkChecksums(version, root));
   return errors;
 }
 

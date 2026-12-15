@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import {
   apkSigningErrors,
   checkAndroidVersionCodes,
   checkApkSigning,
+  checkChecksums,
   checkChangelog,
   checkLatestJson,
   checkNativeBinaryAliases,
@@ -15,11 +16,13 @@ import {
   checkWebsiteCopy,
   findApksignerJar,
   parseApkCertDigests,
+  parseChecksums,
   parsePushRefs,
   releaseNotesFor,
   releaseVersionsFromRefs,
   ZERO_SHA,
 } from "./push-gate.mjs";
+import { writeChecksums } from "./generate-checksums.mjs";
 
 const sig = "SIG";
 const good = (v) => ({
@@ -59,6 +62,47 @@ test("changelog heading", () => {
     1,
   );
   assert.deepEqual(checkChangelog("## [0.1.5] - x\n- **Pulse Agents**: Sessions run as Pulse agents.", "0.1.5"), []);
+});
+
+function releaseFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "pulsecode-release-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "target", "release", "bundle", "nsis");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "PulseCode_0.1.5_x64-setup.exe"), "exe");
+  writeFileSync(join(dir, "PulseCode_0.1.5_x64-setup.exe.sig"), "sig");
+  writeFileSync(join(dir, "PulseCode-0.1.5-android.apk"), "apk");
+  writeFileSync(join(dir, "latest.json"), "{}");
+  writeFileSync(
+    join(dir, "pulsecode-0.1.5.cdx.json"),
+    JSON.stringify({ bomFormat: "CycloneDX", specVersion: "1.5", version: 1, components: [] }),
+  );
+  return { root, dir };
+}
+
+test("checksums verify every release file", (t) => {
+  const { root, dir } = releaseFixture(t);
+  writeChecksums(dir);
+  assert.deepEqual(checkChecksums("0.1.5", root), []);
+});
+
+test("checksums reject missing or tampered files", (t) => {
+  const { root, dir } = releaseFixture(t);
+  writeChecksums(dir);
+  const checksums = join(dir, "SHA256SUMS");
+  const original = readFileSync(checksums, "utf8");
+  writeFileSync(checksums, original.replace(/^[0-9a-f]{64}/m, "0".repeat(64)));
+  assert.ok(checkChecksums("0.1.5", root).some((error) => error.includes("digest mismatch")));
+
+  rmSync(join(dir, "pulsecode-0.1.5.cdx.json"));
+  writeChecksums(dir);
+  assert.ok(checkChecksums("0.1.5", root).some((error) => error.includes("missing")));
+});
+
+test("checksums parser rejects malformed lines", () => {
+  const parsed = parseChecksums("not-a-checksum  file.exe\n" + "a".repeat(64) + "  SHA256SUMS\n");
+  assert.ok(parsed.errors.some((error) => error.includes("invalid line")));
+  assert.ok(parsed.errors.some((error) => error.includes("invalid file name")));
 });
 
 test("latest.json accepts a valid manifest", () => {

@@ -60,14 +60,13 @@ export default async function HomePage() {
               </div>
 
               <h1 className="mt-6 font-[family-name:var(--font-space-grotesk)] text-4xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-6xl">
-                Your agents. Your machine. Your relay.
+                Your agents. Your machine. Your approval.
               </h1>
 
               <p className="mt-5 text-base leading-relaxed text-[var(--color-muted-foreground)] sm:text-lg">
-                Run {PROVIDER_LABELS.length} agent CLIs side by side, each in its own parallel Git worktree
-                with Pulse orchestration, and steer them from your phone over an
-                end-to-end encrypted relay you can self-host. You bring your own
-                logins — no token resale, no markup.
+                The Windows-native, approval-first workspace for running {PROVIDER_LABELS.length} agent CLIs
+                in parallel Git worktrees, with Pulse orchestration and phone approvals over a self-hosted
+                end-to-end encrypted relay. You bring your own logins — no token resale, no markup.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
@@ -224,7 +223,7 @@ export default async function HomePage() {
             </span>
             <span className="font-medium text-[var(--color-foreground)]">PulseCode</span>
             <span>·</span>
-            <span>A GUI for your coding agents.</span>
+            <span>The Windows-native agent workspace.</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-6">
@@ -233,6 +232,9 @@ export default async function HomePage() {
             </Link>
             <Link href="/changelog" className="transition-colors hover:text-[var(--color-foreground)]">
               Changelog
+            </Link>
+            <Link href="/security" className="transition-colors hover:text-[var(--color-foreground)]">
+              Security
             </Link>
             <a href={`mailto:${SUPPORT_EMAIL}`} className="transition-colors hover:text-[var(--color-foreground)]">
               Support

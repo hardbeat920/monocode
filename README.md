@@ -5,13 +5,13 @@
 # PulseCode
 
 **Tabs are sessions.**  
-*One workspace for all your coding agents.*
+*The Windows-native, approval-first workspace for all your coding agents.*
 
 [![Website](https://img.shields.io/badge/Website-pulsecode--one.vercel.app-22C55E?style=flat-square)](https://pulsecode-one.vercel.app)
 [![Desktop](https://img.shields.io/badge/Desktop-Windows%20x64-38BDF8?style=flat-square)](https://pulsecode-one.vercel.app/api/download?platform=windows)
 [![Android](https://img.shields.io/badge/Companion-Android%20APK-22C55E?style=flat-square)](https://pulsecode-one.vercel.app/api/download?platform=android)
 
-[Download Desktop & Android](https://pulsecode-one.vercel.app/#download) · [Documentation](https://pulsecode-one.vercel.app/docs) · [Changelog](https://pulsecode-one.vercel.app/changelog)
+[Download Desktop & Android](https://pulsecode-one.vercel.app/#download) · [Documentation](https://pulsecode-one.vercel.app/docs) · [Changelog](https://pulsecode-one.vercel.app/changelog) · [Security](https://pulsecode-one.vercel.app/security)
 
 <br />
 
@@ -32,6 +32,12 @@ PulseCode pairs the **Living Core Prism** mark with an obsidian-and-emerald arch
 ## What PulseCode Does
 
 PulseCode is a native desktop workspace (Tauri 2 + Rust daemon + React/TypeScript UI) and E2EE mobile companion for running coding agents side by side without losing track of what each session is doing.
+
+**Why teams pick it:**
+
+- **Windows-native deployment** — a native Tauri 2 app with signed updater artifacts and a Windows-first workflow.
+- **Approval-first remote operation** — answer pending tool prompts from Android over a self-hosted E2EE relay, with per-CLI access modes.
+- **One workspace, many agents** — 26+ providers, isolated Git worktrees, and an issue-to-PR flow without per-agent tool sprawl.
 
 ### Supported Agents (26+ & Custom ACP/CLI)
 

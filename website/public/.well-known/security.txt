@@ -1,0 +1,5 @@
+Contact: mailto:itisaddy7@gmail.com
+Expires: 2027-12-15T00:00:00.000Z
+Preferred-Languages: en, hi
+Canonical: https://pulsecode-one.vercel.app/.well-known/security.txt
+Policy: https://pulsecode-one.vercel.app/security

@@ -22,6 +22,7 @@
     "check:web": "vitest run && tsc --noEmit",
     "check:rust": "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test",
     "set-version": "node scripts/bump-version.mjs",
+    "release:assets": "node scripts/generate-sbom.mjs target/release/bundle/nsis && node scripts/generate-checksums.mjs target/release/bundle/nsis",
     "tauri": "tauri",
     "tauri:stable": "tauri dev --no-watch --config src-tauri/tauri.stable.conf.json",
     "setup:linux:deb": "bash scripts/install-linux-deps-debian.sh",

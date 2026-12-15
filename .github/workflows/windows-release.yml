@@ -316,7 +316,13 @@ jobs:
 
           $json = $manifest | ConvertTo-Json -Depth 5
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "release-artifacts") "latest.json"), $json, [System.Text.UTF8Encoding]::new($false))
-          gh release upload $tag "release-artifacts/latest.json" --repo $repo --clobber
+
+          node scripts/generate-sbom.mjs "release-artifacts" $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/generate-checksums.mjs "release-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh release upload $tag "release-artifacts/latest.json" "release-artifacts/SHA256SUMS" "release-artifacts/pulsecode-$version.cdx.json" --repo $repo --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           gh release edit $tag --repo $repo --draft=false --latest
