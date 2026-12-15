@@ -38,6 +38,7 @@ PulseCode is a native desktop workspace (Tauri 2 + Rust daemon + React/TypeScrip
 - **Windows-native deployment** — a native Tauri 2 app with signed updater artifacts and a Windows-first workflow.
 - **Approval-first remote operation** — answer pending tool prompts from Android over a self-hosted E2EE relay, with per-CLI access modes.
 - **One workspace, many agents** — 26+ providers, isolated Git worktrees, and an issue-to-PR flow without per-agent tool sprawl.
+- **Portable skill packs** — export `.agents/skills` as a ZIP, then import on another machine with preview, collision checks, and secret exclusion.
 
 ### Supported Agents (26+ & Custom ACP/CLI)
 
