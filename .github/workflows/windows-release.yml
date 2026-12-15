@@ -47,6 +47,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --bundles nsis --config src-tauri/tauri.companion.conf.json
 
+      - name: Build public CLI
+        env:
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+        run: cargo build -p pulsecode-cli --release
+
       - name: Ensure NSIS installer is signed
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -97,6 +102,9 @@ jobs:
           New-Item -ItemType Directory -Force "release-artifacts" | Out-Null
           Copy-Item $installer.FullName "release-artifacts/"
           Copy-Item $sigFile.FullName "release-artifacts/"
+          $cli = "target/release/pulsecode-cli.exe"
+          if (-not (Test-Path $cli)) { throw "Missing public CLI binary: $cli" }
+          Copy-Item $cli "release-artifacts/pulsecode-cli-${version}-x64.exe"
 
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -295,6 +303,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $portable = Get-ChildItem "release-artifacts" -Filter "*-portable.zip" | Select-Object -First 1
           if ($portable) { $uploadFiles += $portable.FullName }
+          $cli = Get-ChildItem "release-artifacts" -Filter "pulsecode-cli-*.exe" | Select-Object -First 1
+          if ($cli) { $uploadFiles += $cli.FullName }
           Get-ChildItem "release-artifacts" -Filter "PulseCode.PulseCode*.yaml" | ForEach-Object {
             $uploadFiles += $_.FullName
           }

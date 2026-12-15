@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Authenticode blocked on a paid certificate · 2026-12-15 · Phases 2–6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI + MCP implemented · 2026-12-15 · Phases 3–6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -420,6 +420,11 @@ git commit -m "docs: add enterprise deployment guide"
 ---
 
 ## Phase 2 — Open Protocol Around a Closed Core (Weeks 3–7)
+
+**Status (2026-12-15):** Task 2.1 (public CLI) and Task 2.2 (MCP server) are
+implemented. Task 2.3 (webhooks) and Task 2.4 (plugin API) are still pending.
+The CLI ships as `pulsecode-cli.exe`; the portable ZIP also contains
+`bin/pulsecode.cmd`. NSIS PATH integration is pending.
 
 ### Task 2.1: Public `pulsecode` CLI
 

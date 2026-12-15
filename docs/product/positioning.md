@@ -65,6 +65,8 @@ Never use these in public copy unless the claim is measured and approved:
 - The updater artifact is signed and verified by the app. The NSIS installer is
   not Authenticode-signed in the free release path, so SmartScreen may warn
   until a paid certificate is funded.
+- Public local control is `pulsecode-cli` for scripts and MCP clients. It talks
+  to the running daemon; it does not add a cloud endpoint.
 
 ## Surfaces
 

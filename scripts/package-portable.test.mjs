@@ -13,6 +13,7 @@ function fixture(t) {
   mkdirSync(join(release, "companion-dist"), { recursive: true });
   writeFileSync(join(release, "PulseCode.exe"), Buffer.from("MZ-app"));
   writeFileSync(join(release, "pulsecode-daemon.exe"), Buffer.from("MZ-daemon"));
+  writeFileSync(join(release, "pulsecode-cli.exe"), Buffer.from("MZ-cli"));
   writeFileSync(join(release, "companion-dist", "index.html"), "<h1>companion</h1>");
   writeFileSync(join(root, "LICENSE"), "license");
   return { root, release };
@@ -27,6 +28,8 @@ test("portable ZIP includes app, daemon, companion and readme", (t) => {
     "LICENSE",
     "PulseCode.exe",
     "README-portable.txt",
+    "bin/pulsecode-cli.exe",
+    "bin/pulsecode.cmd",
     "companion-dist/index.html",
     "pulsecode-daemon.exe",
   ]);
@@ -51,5 +54,7 @@ test("portable readme states data and signing behavior", () => {
   const text = portableReadme("1.2.3");
   assert.match(text, /%LOCALAPPDATA%\\com\.pulsecode\.desktop/);
   assert.match(text, /not updated in place/);
+  assert.match(text, /bin\\pulsecode-cli\.exe/);
+  assert.match(text, /bin\\pulsecode\.cmd/);
   assert.doesNotMatch(text, /github\.com|xenonesis/i);
 });

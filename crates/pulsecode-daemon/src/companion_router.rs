@@ -360,6 +360,7 @@ pub async fn dispatch_companion_rpc(
             | "pulses.answer"
             | "pulses.steer"
             | "pulses.stop"
+            | "preview.open"
             | "preview.snapshot"
     );
 

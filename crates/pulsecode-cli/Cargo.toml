@@ -1,0 +1,17 @@
+[package]
+name = "pulsecode-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "pulsecode_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pulsecode-cli"
+path = "src/main.rs"
+
+[dependencies]
+pulsecode-daemon = { path = "../pulsecode-daemon" }
+serde_json.workspace = true

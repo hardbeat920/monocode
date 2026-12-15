@@ -7,6 +7,7 @@ Status: 2026-12-15. Only what is built and verified here is marked supported.
 | NSIS installer | x64 | `/S` | Yes, Tauri updater + signed `latest.json` | Intune Win32 app, per-user | Supported |
 | Portable ZIP | x64 | None needed (unzip and run) | In-app update installs the NSIS build; the portable folder is not updated in place | Intune Win32 app or file copy | Supported, unsigned |
 | winget | x64 | `winget install --id PulseCode.PulseCode -e --silent` | NSIS updater after install | winget/Intune | Manifest ready; submission pending |
+| Public CLI (`pulsecode-cli.exe`) | x64 | None (standalone file) | Uses the running desktop daemon | Portable ZIP `bin/`, release asset | Supported; NSIS PATH integration pending |
 | MSIX / Microsoft Store | x64 | N/A | Store-managed | Intune Store app | Not planned in this phase |
 | ARM64 | arm64 | N/A | N/A | N/A | No-go in the current toolchain |
 
@@ -60,9 +61,13 @@ on Windows ARM succeed.
 
 - `winget validate --manifest packaging/winget` -> success. Submission steps:
   `docs/product/winget-submission.md`.
-- Portable ZIP built from the 0.2.0 release inputs: 63 files, 32,915,525 bytes.
+- Portable ZIP built from the 0.2.0 release inputs: 65 files, 35,625,265 bytes.
 - The portable archive contains `PulseCode.exe`, `companion-dist/`, the daemon
-  executable when present, `LICENSE`, `NOTICE`, and `README-portable.txt`.
+  executable when present, `bin/pulsecode-cli.exe`, `bin/pulsecode.cmd`,
+  `LICENSE`, `NOTICE`, and `README-portable.txt`.
+- `pulsecode-cli status` and `pulsecode-cli sessions list` returned live daemon
+  JSON; `worktrees list` returned the repository worktree from an isolated
+  daemon. MCP initialize/tools-list returned all eight tools.
 - The portable ZIP extracts with PowerShell `Expand-Archive`; launching it on
   this machine exits 0 because the installed 0.2.0 app owns the single-instance
   lock. A clean-VM launch and session smoke test is still required before

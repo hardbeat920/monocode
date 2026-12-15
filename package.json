@@ -26,6 +26,8 @@
     "portable:package": "node scripts/package-portable.mjs",
     "winget:manifest": "node scripts/generate-winget-manifest.mjs",
     "test:release-assets": "node --test scripts/generate-winget-manifest.test.mjs scripts/zip.test.mjs scripts/package-portable.test.mjs",
+    "test:cli": "cargo test -p pulsecode-cli",
+    "cli:build": "cargo build -p pulsecode-cli --release",
     "tauri": "tauri",
     "tauri:stable": "tauri dev --no-watch --config src-tauri/tauri.stable.conf.json",
     "setup:linux:deb": "bash scripts/install-linux-deps-debian.sh",

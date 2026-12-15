@@ -44,3 +44,9 @@ if (process.platform === "darwin") {
   console.log(`Executable: ${join(release, executable)}`);
   console.log(`Legacy alias: ${alias}`);
 }
+
+// The public CLI is a separate binary; the desktop app and `pulsecode-cli`
+// never share a filename because Windows paths are case-insensitive.
+run("cargo", ["build", "--locked", "-p", "pulsecode-cli", "--release"]);
+const cliName = process.platform === "win32" ? "pulsecode-cli.exe" : "pulsecode-cli";
+console.log(`CLI: ${join(target, "release", cliName)}`);

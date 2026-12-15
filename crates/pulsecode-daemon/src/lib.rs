@@ -109,6 +109,8 @@ const SUPPORTED_METHODS: &[&str] = &[
     "pulses.respond",
     "pulses.answer",
     "worktrees.leasePort",
+    "worktrees.list",
+    "worktrees.create",
     "preview.open",
     "preview.snapshot",
     "companion.registerGuiHost",
@@ -1688,6 +1690,53 @@ fn handle_rpc_method(
             )
             .map_err(|e| (-32000, e))?;
             serde_json::to_value(node).map_err(|e| (-32000, e.to_string()))
+        }
+        "worktrees.list" => {
+            #[derive(Deserialize)]
+            struct Params {
+                cwd: String,
+            }
+            let p: Params = serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let trees = pulsecode_core::git::worktrees(Path::new(&p.cwd))
+                .map_err(|e| (-32000, e))?;
+            let trees: Vec<Value> = trees
+                .into_iter()
+                .map(|tree| {
+                    json!({
+                        "path": tree.path,
+                        "branch": tree.branch,
+                        "head": tree.head,
+                        "isMain": tree.main,
+                        "missing": tree.missing,
+                    })
+                })
+                .collect();
+            Ok(json!({ "worktrees": trees }))
+        }
+        "worktrees.create" => {
+            #[derive(Deserialize)]
+            struct Params {
+                cwd: String,
+                branch: String,
+                base: Option<String>,
+                #[serde(default)]
+                existing: bool,
+            }
+            let p: Params = serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let tree = pulsecode_core::git::create_project_worktree(
+                Path::new(&p.cwd),
+                &p.branch,
+                p.base.as_deref(),
+                p.existing,
+            )
+            .map_err(|e| (-32000, e))?;
+            Ok(json!({
+                "path": tree.path,
+                "branch": tree.branch,
+                "head": tree.head,
+                "isMain": tree.main,
+                "missing": tree.missing,
+            }))
         }
         "worktrees.leasePort" => {
             #[derive(Deserialize)]

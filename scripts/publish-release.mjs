@@ -50,6 +50,7 @@ if (errors.length) {
 
 const files = [p.exe, p.sig, p.apk, p.latest, p.checksums, p.sbom, ...Object.values(wingetPaths)];
 if (existsSync(p.portable)) files.push(p.portable);
+if (existsSync(p.cli)) files.push(p.cli);
 const hostPkgDir = join(ROOT, "build", "host-packages");
 if (existsSync(hostPkgDir)) {
   for (const name of readdirSync(hostPkgDir)) {
@@ -93,6 +94,7 @@ const expected = [
   [`pulsecode-${version}.cdx.json`, statSync(p.sbom).size],
 ];
 if (existsSync(p.portable)) expected.push([basename(p.portable), statSync(p.portable).size]);
+if (existsSync(p.cli)) expected.push([basename(p.cli), statSync(p.cli).size]);
 for (const path of Object.values(wingetPaths)) expected.push([basename(path), statSync(path).size]);
 const problems = [];
 for (const [name, localSize] of expected) {

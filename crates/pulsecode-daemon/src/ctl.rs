@@ -123,7 +123,17 @@ pub fn call_blocking(
     request_id: &str,
     timeout: Duration,
 ) -> Result<Value, String> {
-    let endpoint = resolve_endpoint(None)?;
+    call_blocking_with_data_dir(method, params, request_id, timeout, None)
+}
+
+pub fn call_blocking_with_data_dir(
+    method: &str,
+    params: &Value,
+    request_id: &str,
+    timeout: Duration,
+    data_dir: Option<PathBuf>,
+) -> Result<Value, String> {
+    let endpoint = resolve_endpoint(data_dir)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

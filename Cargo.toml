@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/mobile-link", "crates/pulsecode-core", "crates/pulsecode-daemon", "crates/pulsecode-gpui"]
+members = ["src-tauri", "crates/mobile-link", "crates/pulsecode-core", "crates/pulsecode-daemon", "crates/pulsecode-cli", "crates/pulsecode-gpui"]
 exclude = ["vendor/portable-pty", "vendor/gpui-pre", "vendor/gpui-pre-apple", "vendor/gpui-pre-linux", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows"]
 
 [workspace.package]

@@ -24,6 +24,11 @@ Requirements
 - Microsoft Edge WebView2 Runtime. Current Windows builds include it; if the
   app does not start, install the Evergreen Runtime from Microsoft.
 
+Command line
+- The public CLI is included at bin\\pulsecode-cli.exe.
+  Add bin to PATH or call the shim: bin\\pulsecode.cmd status
+  Example: bin\\pulsecode.cmd sessions list
+
 Data and reset
 - Sessions, settings and the database live in:
   %APPDATA%\\com.pulsecode.desktop
@@ -71,6 +76,14 @@ export function portableEntries({ root = process.cwd(), appDir, version } = {}) 
   for (const daemon of ["pulsecode-daemon.exe", "monocode-daemon.exe"]) {
     const path = join(release, daemon);
     if (existsSync(path)) entries.push({ name: daemon, data: readFileSync(path) });
+  }
+  const cli = join(release, "pulsecode-cli.exe");
+  if (existsSync(cli)) {
+    entries.push({ name: "bin/pulsecode-cli.exe", data: readFileSync(cli) });
+    entries.push({
+      name: "bin/pulsecode.cmd",
+      data: '@echo off\r\n"%~dp0pulsecode-cli.exe" %*\r\n',
+    });
   }
   for (const file of collectFiles(companion, "companion-dist")) {
     entries.push({ name: file.name, data: readFileSync(file.path) });
