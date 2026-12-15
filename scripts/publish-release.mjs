@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Safe publish: verify locally -> draft release -> upload 4 assets -> verify remote -> publish.
+// Safe publish: verify locally -> draft release -> upload assets -> verify remote -> publish.
 //   node scripts/publish-release.mjs X.Y.Z
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { writeChecksums } from "./generate-checksums.mjs";
 import { writeSbom } from "./generate-sbom.mjs";
+import { sha256File, writeWingetManifests } from "./generate-winget-manifest.mjs";
 import { artifactPaths, releaseNotesFor, REPO, ROOT, verifyRelease } from "./push-gate.mjs";
 
 const version = process.argv[2];
@@ -35,6 +36,10 @@ const notes = sanitizedReleaseNotes(version);
 
 const p = artifactPaths(version);
 writeSbom(p.dir, version, ROOT);
+const wingetPaths = writeWingetManifests(p.dir, {
+  version,
+  sha256: sha256File(p.exe),
+});
 writeChecksums(p.dir);
 
 const errors = verifyRelease(version, { requireClean: false });
@@ -43,7 +48,8 @@ if (errors.length) {
   process.exit(1);
 }
 
-const files = [p.exe, p.sig, p.apk, p.latest, p.checksums, p.sbom];
+const files = [p.exe, p.sig, p.apk, p.latest, p.checksums, p.sbom, ...Object.values(wingetPaths)];
+if (existsSync(p.portable)) files.push(p.portable);
 const hostPkgDir = join(ROOT, "build", "host-packages");
 if (existsSync(hostPkgDir)) {
   for (const name of readdirSync(hostPkgDir)) {
@@ -86,6 +92,8 @@ const expected = [
   ["SHA256SUMS", statSync(p.checksums).size],
   [`pulsecode-${version}.cdx.json`, statSync(p.sbom).size],
 ];
+if (existsSync(p.portable)) expected.push([basename(p.portable), statSync(p.portable).size]);
+for (const path of Object.values(wingetPaths)) expected.push([basename(path), statSync(path).size]);
 const problems = [];
 for (const [name, localSize] of expected) {
   const remoteSize = remoteByName.get(name);

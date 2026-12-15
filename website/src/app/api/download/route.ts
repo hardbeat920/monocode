@@ -4,6 +4,7 @@ import {
   DOWNLOADS_FALLBACK_PATH,
   githubAssetHeaders,
   latestRelease,
+  portableAssetFor,
   resolvePublicAssetUrl,
   type Platform,
 } from "@/lib/release";
@@ -22,7 +23,11 @@ export async function GET(request: NextRequest) {
   const version =
     requestedVersion && /^\d+\.\d+\.\d+$/.test(requestedVersion) ? requestedVersion : undefined;
 
-  const asset = assetFor(await latestRelease(version ? { version } : undefined), platform);
+  const release = await latestRelease(version ? { version } : undefined);
+  const asset =
+    request.nextUrl.searchParams.get("format") === "portable"
+      ? portableAssetFor(release)
+      : assetFor(release, platform);
   if (asset) {
     // A private repository must never hand the browser a GitHub redirect: its
     // signed CDN path carries the internal repository ID. Stream it instead.

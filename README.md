@@ -58,6 +58,6 @@ PulseCode is a native desktop workspace (Tauri 2 + Rust daemon + React/TypeScrip
 
 ## Downloads & Support
 
-Grab the latest Windows installer (`PulseCode_<version>_x64-setup.exe`) and Android companion (`PulseCode-<version>-android.apk`) from [pulsecode-one.vercel.app](https://pulsecode-one.vercel.app/#download).
+Grab the latest Windows installer (`PulseCode_<version>_x64-setup.exe`), the installer-free portable ZIP (`PulseCode-<version>-portable.zip`), and Android companion (`PulseCode-<version>-android.apk`) from [pulsecode-one.vercel.app](https://pulsecode-one.vercel.app/#download).
 
 For support, bug reports, or enterprise builds, reach out to `itisaddy7@gmail.com`.

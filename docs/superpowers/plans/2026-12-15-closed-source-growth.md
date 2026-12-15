@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented · 2026-12-15 · Phases 1–6 pending  
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Authenticode blocked on a paid certificate · 2026-12-15 · Phases 2–6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -272,6 +272,12 @@ git commit -m "release: add checksums and SBOM"
 ---
 
 ## Phase 1 — Windows Trust and Distribution (Weeks 2–4)
+
+**Free-scope status (2026-12-15):** Task 1.1 (winget manifest + portable ZIP) and
+Task 1.4 (enterprise deployment docs) are implemented. Task 1.2 has the install
+matrix and an ARM64 no-go result. Task 1.3 (Authenticode) is blocked: free OSS
+signing programs exclude closed-source projects, so the installer stays unsigned
+until a paid Azure Trusted Signing / commercial certificate is funded.
 
 ### Task 1.1: winget manifest and portable ZIP
 
@@ -1096,6 +1102,7 @@ node --test scripts/push-gate.test.mjs scripts/bump-version.test.mjs scripts/and
 A release additionally requires:
 
 ```bash
+npm run portable:package
 npm run release:assets
 node scripts/push-gate.mjs --verify-release <version>
 node scripts/publish-release.mjs <version>

@@ -306,6 +306,14 @@ export function assetFor(release: LatestRelease | null, platform: Platform) {
   return match;
 }
 
+/** The installer-free Windows ZIP, when the release includes one. */
+export function portableAssetFor(release: LatestRelease | null) {
+  if (!release) return undefined;
+  return release.assets.find(
+    (asset) => !asset.name.endsWith(".sig") && /-portable\.zip$/i.test(asset.name),
+  );
+}
+
 /**
  * What the buttons say. Once a release is known they name its exact artifact;
  * before that they promise no version at all, as the site version and the

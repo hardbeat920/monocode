@@ -23,16 +23,16 @@ const DOC_SECTIONS = [
     title: "1. Install & Launch",
     Icon: Server,
     summary:
-      "PulseCode ships as a signed Windows installer and an Android companion APK. The desktop app starts, manages, and stops its local background service for you.",
-    code: `# Download signed Windows installer
+      "PulseCode ships as a Windows installer with a signed updater manifest and an Android companion APK. The desktop app starts, manages, and stops its local background service for you.",
+    code: `# Download Windows installer
 curl -L -o PulseCode-setup.exe "https://pulsecode-one.vercel.app/api/download?platform=windows"
 
-# Download signed Android companion APK
+# Download Android companion APK
 curl -L -o PulseCode-android.apk "https://pulsecode-one.vercel.app/api/download?platform=android"`,
     notes: [
       "Run the Windows installer, then open PulseCode. The background service starts with the app and shuts down when the app exits.",
       "On Android, allow installs from your browser when prompted, then open the companion and pair it from Desktop Settings → Connections → Your phones.",
-      "The desktop auto-updater checks for signed updates in the background. Android updates are offered in Settings → App updates.",
+      "The desktop auto-updater checks for updater-signed releases in the background. Android updates are offered in Settings → App updates.",
     ],
   },
   {
@@ -110,14 +110,17 @@ ssh -N -L 3774:127.0.0.1:3774 user@your-host
     title: "6. Downloads & Updates",
     Icon: Terminal,
     summary:
-      "PulseCode distributes signed desktop installers and Android companion APKs directly from pulsecode-one.vercel.app with silent in-app background updates.",
-    code: `# Download signed Windows installer
+      "PulseCode distributes desktop installers with signed updater manifests and Android companion APKs directly from pulsecode-one.vercel.app with silent in-app background updates.",
+    code: `# Download Windows installer
 curl -L -o PulseCode-setup.exe "https://pulsecode-one.vercel.app/api/download?platform=windows"
 
-# Download signed Android companion APK
+# Download installer-free portable ZIP
+curl -L -o PulseCode-portable.zip "https://pulsecode-one.vercel.app/api/download?platform=windows&format=portable"
+
+# Download Android companion APK
 curl -L -o PulseCode-android.apk "https://pulsecode-one.vercel.app/api/download?platform=android"`,
     notes: [
-      "Windows (x64): Signed NSIS installer with silent background auto-updater and post-update What's New comparison.",
+      "Windows (x64): NSIS installer with a signed updater manifest, silent background auto-updater and post-update What's New comparison. When a release includes a portable ZIP, it needs no installer; its in-app update installs the NSIS build.",
       "Android (APK): Signed companion build supporting direct LAN QUIC/mTLS pairing and zero-knowledge E2EE relay.",
       "macOS & Linux packages will appear automatically on the Downloads page as they become available. For enterprise builds or support, contact itisaddy7@gmail.com.",
     ],
@@ -162,6 +165,14 @@ export default function DocsPage() {
             ))}
           </div>
         </div>
+
+        <Link
+          href="/docs/enterprise"
+          className="mt-6 inline-flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 text-sm font-medium text-[var(--color-foreground)] transition-colors hover:border-[var(--color-accent)]"
+        >
+          <Server className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
+          Enterprise deployment guide: silent install, Intune, proxy, signing
+        </Link>
 
         <div className="mt-10 space-y-8">
           {DOC_SECTIONS.map(({ id, title, Icon, summary, code, notes }) => (

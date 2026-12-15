@@ -57,6 +57,15 @@ Never use these in public copy unless the claim is measured and approved:
 - **Emdash** — open-source desktop ADE with deep issue and CI integrations.
 - **Conductor** — polished, Mac-first, paid cloud workflow for parallel agents.
 
+## Distribution
+
+- Windows NSIS per-user installer, installer-free portable ZIP, and a winget
+  manifest. Public winget submission is pending; the version-pinned download
+  route keeps the backing repository out of the manifest.
+- The updater artifact is signed and verified by the app. The NSIS installer is
+  not Authenticode-signed in the free release path, so SmartScreen may warn
+  until a paid certificate is funded.
+
 ## Surfaces
 
 - README first screen: one-liner + three proof points.

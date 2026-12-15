@@ -27,7 +27,8 @@ const releasesFor = (labels: DownloadLabels): Record<PlatformKey, PlatformReleas
     secondaryLabel: "Android APK",
     secondaryUrl: "/api/download?platform=android",
     steps: "1. Run the downloaded installer\n2. Open PulseCode\n3. Settings → Connections → Your phones to pair",
-    notes: "Windows 10 / 11 x86_64 · Signed NSIS installer with in-app auto-updater",
+    notes:
+      "Windows 10 / 11 x86_64 · NSIS installer with signed updater metadata and in-app auto-updater · Portable ZIP in Docs",
   },
   android: {
     label: "Android (APK)",

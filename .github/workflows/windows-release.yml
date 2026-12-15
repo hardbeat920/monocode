@@ -103,6 +103,12 @@ jobs:
           "installer_name=$($installer.Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "signature=$signature" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          node scripts/package-portable.mjs --version "${{ steps.meta.outputs.version }}" --out-dir "release-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release-artifacts
@@ -284,6 +290,15 @@ jobs:
               $uploadFiles += $_.FullName
             }
           }
+
+          node scripts/generate-winget-manifest.mjs --version $version --installer "release-artifacts/$installerName" --out "release-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $portable = Get-ChildItem "release-artifacts" -Filter "*-portable.zip" | Select-Object -First 1
+          if ($portable) { $uploadFiles += $portable.FullName }
+          Get-ChildItem "release-artifacts" -Filter "PulseCode.PulseCode*.yaml" | ForEach-Object {
+            $uploadFiles += $_.FullName
+          }
+
           gh release upload $tag @uploadFiles --repo $repo --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

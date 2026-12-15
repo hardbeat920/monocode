@@ -313,6 +313,7 @@ export function artifactPaths(version, root = ROOT) {
     latest: join(dir, "latest.json"),
     checksums: join(dir, "SHA256SUMS"),
     sbom: join(dir, `pulsecode-${version}.cdx.json`),
+    portable: join(dir, `PulseCode-${version}-portable.zip`),
   };
 }
 
@@ -349,6 +350,14 @@ export function checkChecksums(version, root = ROOT) {
   const required = [basename(p.exe), basename(p.sig), basename(p.apk), basename(p.latest), basename(p.sbom)];
   for (const name of required) {
     if (!parsed.entries.has(name)) errors.push(`SHA256SUMS: missing ${name}`);
+  }
+  if (existsSync(p.portable) && !parsed.entries.has(basename(p.portable))) {
+    errors.push(`SHA256SUMS: missing ${basename(p.portable)}`);
+  }
+  for (const name of readdirSync(p.dir)) {
+    if (name.startsWith("PulseCode.PulseCode") && name.endsWith(".yaml") && !parsed.entries.has(name)) {
+      errors.push(`SHA256SUMS: missing ${name}`);
+    }
   }
   for (const [name, digest] of parsed.entries) {
     const file = join(p.dir, name);

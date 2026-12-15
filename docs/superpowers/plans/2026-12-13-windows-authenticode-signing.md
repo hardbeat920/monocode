@@ -4,6 +4,12 @@ Status: **deferred** (2026-12-13). Current releases ship a Tauri/minisign-signed
 updater artifact only; the NSIS installer has no Authenticode signature, so
 Windows SmartScreen warns on first run.
 
+2026-12-15: Phase 1 ships the free distribution path (NSIS, portable ZIP,
+winget manifest, enterprise docs) and stays unsigned. Free OSS signing programs
+do not apply to this closed-source product; a paid Azure Trusted Signing or
+commercial cloud certificate is still required before the installer can pass
+SmartScreen as a verified publisher. Do not add an unsigned release bypass.
+
 Product is closed source, which rules out the free OSS signing programs.
 
 ## Why no free option

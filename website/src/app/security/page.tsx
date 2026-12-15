@@ -168,6 +168,14 @@ export default function SecurityPage() {
           </div>
         </section>
 
+        <p className="mt-6 text-sm text-[var(--color-muted-foreground)]">
+          Deploying to a managed Windows fleet? Read the{" "}
+          <Link href="/docs/enterprise" className="text-[var(--color-accent)] hover:underline">
+            enterprise deployment guide
+          </Link>
+          .
+        </p>
+
         <section aria-labelledby="report" className="mt-12 rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-6">
           <div className="flex items-start gap-3">
             <Mail className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
