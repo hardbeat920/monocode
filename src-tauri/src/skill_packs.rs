@@ -682,3 +682,241 @@ fn unique_stamp() -> String {
         .as_nanos();
     format!("{}-{nanos}", std::process::id())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::tempdir;
+
+    fn skill_md(name: &str) -> Vec<u8> {
+        format!("---\nname: {name}\ndescription: Test skill for {name}.\n---\n\n# {name}\n")
+            .into_bytes()
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, Vec<u8>)]) {
+        let file = fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn valid_pack(path: &Path) {
+        write_zip(
+            path,
+            &[
+                (
+                    "pack.json",
+                    br#"{"schema":1,"name":"team-review","version":"1.0.0","description":"Review commands."}"#.to_vec(),
+                ),
+                ("skills/review/SKILL.md", skill_md("review")),
+                ("skills/review/checklist.md", b"# Checklist\n".to_vec()),
+                ("skills/changelog/SKILL.md", skill_md("changelog")),
+                ("README.md", b"# Team review\n".to_vec()),
+            ],
+        );
+    }
+
+    #[test]
+    fn reads_valid_pack_in_name_order() {
+        let dir = tempdir().unwrap();
+        let pack = dir.path().join("pack.zip");
+        valid_pack(&pack);
+        let parsed = read_pack(&pack).unwrap();
+        assert_eq!(parsed.manifest.name, "team-review");
+        assert_eq!(parsed.manifest.version, "1.0.0");
+        assert_eq!(parsed.skills.len(), 2);
+        assert_eq!(parsed.skills[0].info.name, "changelog");
+        assert_eq!(parsed.skills[1].info.name, "review");
+        assert!(parsed.invalid.is_empty());
+    }
+
+    #[test]
+    fn rejects_missing_and_bad_manifests() {
+        let dir = tempdir().unwrap();
+        let missing = dir.path().join("missing.zip");
+        write_zip(&missing, &[("skills/review/SKILL.md", skill_md("review"))]);
+        assert!(read_pack(&missing).unwrap_err().contains("pack.json"));
+
+        let bad_schema = dir.path().join("schema.zip");
+        write_zip(
+            &bad_schema,
+            &[
+                (
+                    "pack.json",
+                    br#"{"schema":2,"name":"team-review","version":"1.0.0"}"#.to_vec(),
+                ),
+                ("skills/review/SKILL.md", skill_md("review")),
+            ],
+        );
+        assert!(read_pack(&bad_schema).unwrap_err().contains("schema"));
+
+        let bad_name = dir.path().join("name.zip");
+        write_zip(
+            &bad_name,
+            &[
+                (
+                    "pack.json",
+                    br#"{"schema":1,"name":"Team Review","version":"1.0.0"}"#.to_vec(),
+                ),
+                ("skills/review/SKILL.md", skill_md("review")),
+            ],
+        );
+        assert!(read_pack(&bad_name).unwrap_err().contains("pack name"));
+    }
+
+    #[test]
+    fn lists_invalid_skills_but_keeps_valid_ones() {
+        let dir = tempdir().unwrap();
+        let pack = dir.path().join("mixed.zip");
+        write_zip(
+            &pack,
+            &[
+                (
+                    "pack.json",
+                    br#"{"schema":1,"name":"team-review","version":"1.0.0"}"#.to_vec(),
+                ),
+                ("skills/review/SKILL.md", skill_md("review")),
+                ("skills/broken/SKILL.md", skill_md("different")),
+                ("skills/empty/SKILL.md", b"---\nname: wrong\n---\n".to_vec()),
+                ("skills/no-skill/notes.md", b"# Notes\n".to_vec()),
+            ],
+        );
+        let parsed = read_pack(&pack).unwrap();
+        assert_eq!(parsed.skills.len(), 1);
+        assert_eq!(parsed.skills[0].info.name, "review");
+        assert_eq!(parsed.invalid.len(), 3);
+    }
+
+    #[test]
+    fn rejects_traversal_and_duplicate_entries() {
+        let dir = tempdir().unwrap();
+        let traversal = dir.path().join("traversal.zip");
+        write_zip(
+            &traversal,
+            &[
+                (
+                    "pack.json",
+                    br#"{"schema":1,"name":"team-review","version":"1.0.0"}"#.to_vec(),
+                ),
+                ("../evil.md", b"no".to_vec()),
+            ],
+        );
+        assert!(read_pack(&traversal).unwrap_err().contains("unsafe"));
+
+        let duplicate = dir.path().join("duplicate.zip");
+        write_zip(
+            &duplicate,
+            &[
+                (
+                    "pack.json",
+                    br#"{"schema":1,"name":"team-review","version":"1.0.0"}"#.to_vec(),
+                ),
+                ("skills/review/SKILL.md", skill_md("review")),
+                ("skills/review/skill.md", b"# lower\n".to_vec()),
+            ],
+        );
+        assert!(read_pack(&duplicate).unwrap_err().contains("duplicate"));
+    }
+
+    #[test]
+    fn preview_reports_both_scope_collisions() {
+        let dir = tempdir().unwrap();
+        let pack_path = dir.path().join("pack.zip");
+        valid_pack(&pack_path);
+        let home = dir.path().join("home");
+        let project = dir.path().join("project");
+        fs::create_dir_all(home.join(".agents/skills/review")).unwrap();
+        fs::create_dir_all(project.join(".agents/skills/changelog")).unwrap();
+        let pack = read_pack(&pack_path).unwrap();
+        let preview = preview_from(
+            pack,
+            Some(&home.join(".agents/skills")),
+            Some(&project.join(".agents/skills")),
+        );
+        assert_eq!(preview.user_collisions, vec!["review"]);
+        assert_eq!(preview.project_collisions, vec!["changelog"]);
+    }
+
+    #[test]
+    fn import_skips_then_replaces() {
+        let dir = tempdir().unwrap();
+        let pack_path = dir.path().join("pack.zip");
+        valid_pack(&pack_path);
+        let project = dir.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+
+        let first = import_pack(&pack_path, &project, None, "project", &[]).unwrap();
+        assert_eq!(first.imported, vec!["changelog", "review"]);
+        assert!(project.join(".agents/skills/review/SKILL.md").is_file());
+
+        let second = import_pack(&pack_path, &project, None, "project", &[]).unwrap();
+        assert_eq!(second.imported.len(), 0);
+        assert_eq!(second.skipped, vec!["changelog", "review"]);
+
+        fs::write(
+            project.join(".agents/skills/review/SKILL.md"),
+            "# old content\n",
+        )
+        .unwrap();
+        let third = import_pack(&pack_path, &project, None, "project", &["review".into()]).unwrap();
+        assert_eq!(third.replaced, vec!["review"]);
+        let content = fs::read_to_string(project.join(".agents/skills/review/SKILL.md")).unwrap();
+        assert!(content.contains("Test skill for review"));
+        assert!(!project
+            .join(".agents/skills")
+            .read_dir()
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains(".pulsecode-")));
+    }
+
+    #[test]
+    fn export_rejects_paths_outside_agents_skills() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().join("project");
+        let outside = project.join("src/SKILL.md");
+        fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        fs::write(&outside, skill_md("review")).unwrap();
+        let out = dir.path().join("pack.zip");
+        assert!(export_pack(&[outside], &out, None, &project, None)
+            .unwrap_err()
+            .contains("outside .agents/skills"));
+    }
+
+    #[test]
+    fn export_round_trips_and_excludes_secrets() {
+        let dir = tempdir().unwrap();
+        let project = dir.path().join("project");
+        let skill = project.join(".agents/skills/review");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), skill_md("review")).unwrap();
+        fs::write(skill.join("checklist.md"), "# Checklist\n").unwrap();
+        fs::write(skill.join(".env"), "TOKEN=secret\n").unwrap();
+        fs::write(skill.join("private.key"), "secret\n").unwrap();
+
+        let out = dir.path().join("pulse-skills.zip");
+        let result = export_pack(
+            &[skill.join("SKILL.md")],
+            &out,
+            Some("team-review"),
+            &project,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.skills, 1);
+        assert_eq!(result.excluded.len(), 2);
+
+        let parsed = read_pack(&out).unwrap();
+        assert_eq!(parsed.manifest.name, "team-review");
+        assert_eq!(parsed.skills.len(), 1);
+        assert!(parsed.skills[0].files.contains_key("checklist.md"));
+        assert!(!parsed.skills[0].files.contains_key(".env"));
+        assert!(!parsed.skills[0].files.contains_key("private.key"));
+    }
+}
