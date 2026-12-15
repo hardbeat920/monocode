@@ -59,6 +59,7 @@ mod resources;
 mod sandbox;
 mod search;
 mod session_store;
+mod skill_packs;
 mod skills;
 pub mod ssh_askpass;
 mod tool_detail;
@@ -569,6 +570,9 @@ pub fn run() {
             fs::claude_shell_commands,
             fs::write_text_file,
             skills::list_skills,
+            skill_packs::skill_pack_preview,
+            skill_packs::skill_pack_import,
+            skill_packs::skill_pack_export,
             search::search_project,
             search::cancel_project_search,
             codebase_index::index_codebase,
