@@ -9,7 +9,7 @@ import { SESSION_FOLDER_COMMAND } from "../../sessions/model/sessionFolderComman
 import type { Skill } from "../model/skills";
 
 describe("native command picker", () => {
-  it("renders native commands and argument hints alongside MonoCode shortcuts", () => {
+  it("renders native commands and argument hints alongside PulseCode shortcuts", () => {
     const native: Skill[] = ompCommandsFromRpcData({
       commands: [
         { name: "plan", source: "builtin", description: "OMP planning" },
@@ -56,6 +56,8 @@ describe("native command picker", () => {
     expect(html).toContain("/compact");
     expect(html).toContain("/add-to-folder");
     expect(html).toContain("/workflow");
+    expect(html).toContain(">pulsecode<");
+    expect(html).not.toContain(">monocode<");
     expect(html).toContain("Choose planners and reviewers");
     expect(html).toContain("&lt;reviewer&gt; [path]");
     expect(html).toContain("omp · custom");

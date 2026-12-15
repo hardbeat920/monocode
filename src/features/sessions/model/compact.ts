@@ -6,7 +6,7 @@ export const COMPACT_COMMAND: BuiltinSkill = {
   invocation: "compact",
   description: "Summarize older conversation context to free space.",
   scope: "builtin",
-  source: "monocode",
+  source: "pulsecode",
 };
 
 /** Match the standalone composer command without consuming ordinary prompt text. */

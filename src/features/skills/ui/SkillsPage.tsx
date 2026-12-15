@@ -338,7 +338,7 @@ export function SkillsPage({
                                 : "Project"}
                           </span>
                           <span className="w-20 shrink-0 truncate text-right font-sans text-[11px] text-content/40">
-                            {skill.source}
+                            {skill.scope === "builtin" ? "PulseCode" : skill.source}
                           </span>
                           <button
                             type="button"

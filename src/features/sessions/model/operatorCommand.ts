@@ -8,7 +8,7 @@ export const OPERATOR_COMMAND: BuiltinSkill = {
   description:
     "Give this thread access to PulseCode sessions, folders, and notes.",
   scope: "builtin",
-  source: "monocode",
+  source: "pulsecode",
 };
 
 /** Activate app access with a leading composer command. */

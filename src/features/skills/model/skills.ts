@@ -75,7 +75,8 @@ export type SkillSource =
   | "hermes"
   | "antigravity"
   | "devin"
-  | "monocode";
+  | "monocode"
+  | "pulsecode";
 
 type SkillCommon = {
   name: string;
@@ -93,7 +94,7 @@ export type FileSkill = SkillCommon & {
 export type BuiltinSkill = SkillCommon & {
   kind: "builtin";
   scope: "builtin";
-  source: "monocode";
+  source: "pulsecode";
 };
 
 export type NativeSkill = NativeCommand & {
@@ -108,7 +109,7 @@ export const BUILTIN_CREATE_SKILL: BuiltinSkill = {
   description: CREATE_SKILL_DESCRIPTION,
   invocation: CREATE_SKILL_NAME,
   scope: "builtin",
-  source: "monocode",
+  source: "pulsecode",
 };
 
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
