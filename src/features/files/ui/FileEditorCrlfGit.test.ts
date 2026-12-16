@@ -53,8 +53,12 @@ describe("CRLF editor Git boundaries", () => {
   }
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "monocode-crlf-git-"));
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (key.startsWith("GIT_")) delete env[key];
+    }
     gitEnvironment = {
-      ...process.env,
+      ...env,
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: join(directory, "empty-config"),
     };
