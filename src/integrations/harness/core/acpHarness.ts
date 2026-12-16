@@ -781,6 +781,11 @@ export function createAcpHarnessAdapter(
     canSteer: false,
     sendTurn: async (input: SendTurnInput) => {
       if (config.mode === "generic") {
+        if (loadAgentPolicy(config.id) !== "full") {
+          throw new Error(
+            `${title} runs as a single non-interactive process and cannot ask for per-action approval. Set its permission policy to Full before running it.`,
+          );
+        }
         const resolved = await resolveSimpleProviderBinary(config.id);
         const promptText = appendGenericAttachmentsToPrompt(
           input.text,
@@ -883,6 +888,11 @@ export function createCustomCliHarnessAdapter(): HarnessAdapter {
     sendTurn: async (input: SendTurnInput) => {
       const { cli, modelName } = resolveCustomCliFromModel(input.model);
       if (cli.protocol === "generic") {
+        if (loadAgentPolicy("custom") !== "full") {
+          throw new Error(
+            `${cli.name} runs as a single non-interactive process and cannot ask for per-action approval. Set the Custom CLIs permission policy to Full before running it.`,
+          );
+        }
         const resolved = await resolveCustomCliBinary(cli.command);
         const promptText = appendGenericAttachmentsToPrompt(
           input.text,

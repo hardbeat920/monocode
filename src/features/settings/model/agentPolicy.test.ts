@@ -58,6 +58,11 @@ describe("agent permission policy", () => {
     expect(policyActionForTool("fetch", "Fetch docs")).toBe("network");
     expect(policyActionForTool("read", "Read package.json")).toBe("read");
     expect(policyActionForTool(undefined, "Search files")).toBe("read");
+    // OpenCode's external-directory request is not a normal read, even when
+    // its display title mentions reading a path.
+    expect(
+      policyActionForTool("external_directory", "Read /home/user/.gitconfig"),
+    ).toBe("other");
   });
 
   it("safe requires approval for writes and shell", () => {

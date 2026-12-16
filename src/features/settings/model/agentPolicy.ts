@@ -147,6 +147,7 @@ const KIND_ACTIONS: Record<string, AgentPolicyAction> = {
   webfetch: "network",
   http: "network",
   browser: "network",
+  external_directory: "other",
 };
 
 /** Classify a provider tool request into the action a policy evaluates. */
@@ -217,6 +218,23 @@ export function evaluateAgentPolicy(
  * Session runtime modes can still be stricter; clamping happens in the
  * harness registry before a turn starts.
  */
+/**
+ * Provider-side policy check for a permission request.
+ *
+ * `sendHarnessTurn` already clamps the runtime mode to the provider policy
+ * ceiling before the adapter starts, so `full-access` reaching an adapter
+ * means the Full policy admitted it. Non-full modes are evaluated against the
+ * current policy so auto-approval lists can never widen it.
+ */
+export function evaluateAgentPolicyForRuntime(
+  harness: string,
+  runtimeMode: RuntimeMode,
+  request: AgentPolicyRequest,
+): AgentPolicyDecision {
+  if (runtimeMode === "full-access") return "allow";
+  return evaluateAgentPolicy(loadAgentPolicy(harness), request);
+}
+
 export function agentPolicyRuntimeCap(
   profile: AgentPolicyProfile,
 ): RuntimeMode {

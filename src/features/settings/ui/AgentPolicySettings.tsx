@@ -33,7 +33,9 @@ export function AgentPolicySettings() {
           </h2>
           <p className="mt-1 text-[12px] leading-relaxed text-content/45">
             Set the access ceiling for each agent CLI. A session can still
-            choose a stricter mode, but it cannot exceed the policy here.
+            choose a stricter mode, but it cannot exceed the policy here. Aider
+            and generic custom CLIs run as a single process without per-action
+            approval, so they run only with Full.
           </p>
         </div>
       </div>

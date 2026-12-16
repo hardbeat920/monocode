@@ -123,6 +123,9 @@ describe("grok protocol", () => {
       "allow-once",
     );
     expect(pickAutoOption("auto-accept-edits", "execute", options)).toBeNull();
+    expect(pickAutoOption("auto-accept-edits", "fetch", options)).toBeNull();
+    expect(pickAutoOption("auto-accept-edits", "network", options)).toBeNull();
+    expect(pickAutoOption("auto-accept-edits", "unknown", options)).toBeNull();
     expect(pickAutoOption("full-access", "execute", options)).toBe(
       "allow-once",
     );

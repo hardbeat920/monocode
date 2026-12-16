@@ -1,6 +1,9 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
-import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import {
@@ -835,12 +838,25 @@ async function handlePermission(live: Live, id: number, params: unknown) {
       request.optionKinds,
     );
   } else {
-    optionId = autoPermissionOption(
+    const policyDecision = evaluateAgentPolicyForRuntime(
+      "antigravity",
       live.runtimeMode,
-      request.kind,
-      request.optionIds,
-      request.optionKinds,
+      {
+        kind: request.kind,
+        title: request.title,
+        path: request.preview?.path,
+        cwd: live.cwd,
+      },
     );
+    optionId =
+      policyDecision === "allow"
+        ? autoPermissionOption(
+            live.runtimeMode,
+            request.kind,
+            request.optionIds,
+            request.optionKinds,
+          )
+        : null;
     if (optionId) {
       auditPermissionDecision({
         harness: "antigravity",

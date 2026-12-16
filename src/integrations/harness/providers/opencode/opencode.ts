@@ -7,7 +7,11 @@ import type {
   RuntimeMode,
   TurnMetrics,
 } from "../../../../features/sessions/model/session";
-import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+  policyActionForTool,
+} from "../../../../features/settings/model/agentPolicy";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import {
   closeHarnessSse,
@@ -975,7 +979,20 @@ async function handleEvent(
         );
         break;
       }
-      if (live.runtimeMode === "full-access") {
+      const policyDecision = evaluateAgentPolicyForRuntime(
+        "opencode",
+        live.runtimeMode,
+        { kind, title, path: preview?.path, cwd: live.cwd },
+      );
+      const action = policyActionForTool(kind ?? permission, title);
+      const autoAllow =
+        policyDecision === "allow" &&
+        (action === "read" ||
+          live.runtimeMode === "full-access" ||
+          ((live.runtimeMode === "auto-accept-edits" ||
+            live.runtimeMode === "auto") &&
+            action === "write"));
+      if (autoAllow) {
         auditPermissionDecision({
           harness: "opencode",
           runtimeMode: live.runtimeMode,

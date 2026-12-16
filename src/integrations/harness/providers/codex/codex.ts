@@ -1560,7 +1560,10 @@ async function handleServerRequest(
       });
       return;
     }
-    if (live.runtimeMode === "supervised") {
+    if (
+      live.runtimeMode === "supervised" ||
+      live.runtimeMode === "auto-accept-edits"
+    ) {
       const pending = waitApproval(live, uiId, id, mapped.kind, threadId);
       live.onEvent(mapped.event);
       const decision = await pending;
@@ -1581,7 +1584,7 @@ async function handleServerRequest(
       }
       return;
     }
-    // auto / auto-accept: grant requested permissions for the turn.
+    // auto (Full policy) grants requested permissions for the turn.
     auditPermissionDecision({
       harness: "codex",
       runtimeMode: live.runtimeMode,

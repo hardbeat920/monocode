@@ -1,7 +1,10 @@
 import { TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
-import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { promptBlocks } from "../../../../features/sessions/model/attachments";
 import {
@@ -743,7 +746,20 @@ async function handlePermission(live: Live, id: number, params: unknown) {
     return;
   }
 
-  const auto = pickAutoOption(live.runtimeMode, kind, optionIds);
+  const policyDecision = evaluateAgentPolicyForRuntime(
+    "cursor",
+    live.runtimeMode,
+    {
+      kind,
+      title,
+      path: preview?.path,
+      cwd: live.cwd,
+    },
+  );
+  const auto =
+    policyDecision === "allow"
+      ? pickAutoOption(live.runtimeMode, kind, optionIds)
+      : null;
   if (auto) {
     auditPermissionDecision({
       harness: "cursor",
@@ -1251,18 +1267,24 @@ function toolEnrichmentDelay(live: Live): number {
   return 1_000;
 }
 
+const AUTO_ACCEPT_KINDS: Record<string, true> = {
+  edit: true,
+  write: true,
+  read: true,
+  readfile: true,
+  search: true,
+  list: true,
+};
+
 function pickAutoOption(
   runtimeMode: RuntimeMode,
   kind: string | undefined,
   optionIds: string[],
 ): string | null {
   if (optionIds.length === 0) return null;
-  const tool = (kind ?? "").toLowerCase();
+  const tool = (kind ?? "").trim().toLowerCase();
   if (runtimeMode === "supervised") return null;
-  if (
-    runtimeMode === "auto-accept-edits" &&
-    (tool === "execute" || tool === "other")
-  ) {
+  if (runtimeMode === "auto-accept-edits" && !AUTO_ACCEPT_KINDS[tool]) {
     return null;
   }
   if (runtimeMode === "full-access") {

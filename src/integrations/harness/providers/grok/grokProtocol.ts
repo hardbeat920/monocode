@@ -1,11 +1,28 @@
-import { promptBlocks, type PromptContentBlock } from "../../../../features/sessions/model/attachments";
-import type { AgentModel, ModelSetting, ModelSettingChoice } from "../../../../features/sessions/model/models";
-import type { Attachment, RuntimeMode, ToolPreview } from "../../../../features/sessions/model/session";
+import {
+  promptBlocks,
+  type PromptContentBlock,
+} from "../../../../features/sessions/model/attachments";
+import type {
+  AgentModel,
+  ModelSetting,
+  ModelSettingChoice,
+} from "../../../../features/sessions/model/models";
+import type {
+  Attachment,
+  RuntimeMode,
+  ToolPreview,
+} from "../../../../features/sessions/model/session";
 import { normalizeTaskListStatus } from "../../../../features/sessions/model/taskList";
 import { acpAgentInfo } from "../../core/acpSubagents";
 import type { ApprovalDecision, HarnessEvent } from "../../core/types";
-import type { UserQuestion, UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
-import { questionsFromUnknown, selectedAnswerLabels } from "../../../../features/sessions/model/userQuestion";
+import type {
+  UserQuestion,
+  UserQuestionReply,
+} from "../../../../features/sessions/model/userQuestion";
+import {
+  questionsFromUnknown,
+  selectedAnswerLabels,
+} from "../../../../features/sessions/model/userQuestion";
 import {
   composeToolTitle,
   extractSearchQuery,
@@ -177,18 +194,25 @@ export function grokAuthError(error: unknown): Error {
   return new Error(`Grok Build did not start. ${detail}`);
 }
 
+const AUTO_ACCEPT_KINDS: Record<string, true> = {
+  edit: true,
+  write: true,
+  read: true,
+  readfile: true,
+  search: true,
+  list: true,
+  listdir: true,
+};
+
 export function pickAutoOption(
   runtimeMode: RuntimeMode,
   kind: string | undefined,
   optionIds: string[],
 ): string | null {
   if (optionIds.length === 0) return null;
-  const tool = (kind ?? "").toLowerCase();
+  const tool = (kind ?? "").trim().toLowerCase();
   if (runtimeMode === "supervised") return null;
-  if (
-    runtimeMode === "auto-accept-edits" &&
-    (tool === "execute" || tool === "other" || tool === "fetch")
-  ) {
+  if (runtimeMode === "auto-accept-edits" && !AUTO_ACCEPT_KINDS[tool]) {
     return null;
   }
   if (runtimeMode === "full-access") {

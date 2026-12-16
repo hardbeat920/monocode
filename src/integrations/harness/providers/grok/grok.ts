@@ -1,6 +1,9 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
-import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import {
@@ -592,11 +595,20 @@ async function handlePermission(live: Live, id: number, params: unknown) {
     return;
   }
 
-  const auto = pickAutoOption(
+  const policyDecision = evaluateAgentPolicyForRuntime(
+    "grok",
     live.runtimeMode,
-    request.kind,
-    request.optionIds,
+    {
+      kind: request.kind,
+      title: request.title,
+      path: request.preview?.path,
+      cwd: live.cwd,
+    },
   );
+  const auto =
+    policyDecision === "allow"
+      ? pickAutoOption(live.runtimeMode, request.kind, request.optionIds)
+      : null;
   if (auto) {
     auditPermissionDecision({
       harness: "grok",

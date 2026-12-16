@@ -14,27 +14,48 @@ import {
 import { modelsFor } from "../../../features/sessions/model/models";
 import { startHarnessBridge } from "./child";
 import { isHarnessAvailable } from "./availability";
+import { saveAgentPolicy } from "../../../features/settings/model/agentPolicy";
 
 const { eventHandlers } = vi.hoisted(() => ({
   eventHandlers: new Map<string, (event: { payload: unknown }) => void>(),
 }));
+
+const policyStorage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => policyStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    policyStorage.set(key, String(value));
+  },
+  removeItem: (key: string) => {
+    policyStorage.delete(key);
+  },
+  clear: () => policyStorage.clear(),
+  key: (index: number) => [...policyStorage.keys()][index] ?? null,
+  get length() {
+    return policyStorage.size;
+  },
+});
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async (event: string, cb: (payload: { payload: unknown }) => void) => {
-    eventHandlers.set(event, cb);
-    return () => {
-      eventHandlers.delete(event);
-    };
-  }),
+  listen: vi.fn(
+    async (event: string, cb: (payload: { payload: unknown }) => void) => {
+      eventHandlers.set(event, cb);
+      return () => {
+        eventHandlers.delete(event);
+      };
+    },
+  ),
 }));
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   saveCustomClis([]);
+  saveAgentPolicy("aider", "full");
+  saveAgentPolicy("custom", "full");
 });
 
 describe("customClis", () => {
@@ -71,6 +92,27 @@ describe("customClis", () => {
     ]);
   });
 
+  it("requires Full policy for a generic CLI that cannot request approvals", async () => {
+    saveAgentPolicy("aider", "standard");
+    const adapter = createAcpHarnessAdapter({
+      id: "aider",
+      command: "aider",
+      acpArgs: ["--yes-always"],
+      mode: "generic",
+      genericArgsTemplate: "--yes-always --message {prompt}",
+    });
+    await expect(
+      adapter.sendTurn({
+        sessionId: "s-policy",
+        cwd: "/repo",
+        model: "aider:default",
+        text: "fix bug",
+        runtimeMode: "auto",
+        onEvent: () => undefined,
+      }),
+    ).rejects.toThrow(/permission policy to Full/);
+  });
+
   it("substitutes template tokens in custom args", () => {
     expect(
       substituteArgsTemplate('-p "{prompt}" --model {model} --dir "{cwd}"', {
@@ -78,11 +120,20 @@ describe("customClis", () => {
         model: "fast",
         cwd: "/my repo/path",
       }),
-    ).toEqual(["-p", "hello world", "--model", "fast", "--dir", "/my repo/path"]);
+    ).toEqual([
+      "-p",
+      "hello world",
+      "--model",
+      "fast",
+      "--dir",
+      "/my repo/path",
+    ]);
   });
 
   it("tests custom CLI binaries via harness_resolve_provider", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ path: "/usr/local/bin/my-agent" });
+    vi.mocked(invoke).mockResolvedValueOnce({
+      path: "/usr/local/bin/my-agent",
+    });
     const ok = await testCustomCliBinary("my-agent");
     expect(invoke).toHaveBeenCalledWith("harness_resolve_provider", {
       provider: "custom",
@@ -169,7 +220,8 @@ describe("acpHarness", () => {
 
     vi.mocked(invoke).mockImplementation(async (cmd, args) => {
       invoked.push(cmd);
-      if (cmd === "harness_resolve_provider") return { path: "/usr/bin/my-generic" };
+      if (cmd === "harness_resolve_provider")
+        return { path: "/usr/bin/my-generic" };
       if (cmd === "harness_spawn") {
         capturedArgs = (args as { args: unknown[] }).args;
         return 77;
@@ -188,7 +240,9 @@ describe("acpHarness", () => {
       cwd: "/repo",
       model: `custom:${added.id}:default`,
       text: "check file",
-      attachments: [{ name: "a.ts", path: "/repo/a.ts", mediaType: "text/plain" }],
+      attachments: [
+        { name: "a.ts", path: "/repo/a.ts", mediaType: "text/plain" },
+      ],
       runtimeMode: "auto",
       onEvent: () => undefined,
       onAccepted: () => {
@@ -198,7 +252,10 @@ describe("acpHarness", () => {
 
     await turn;
     expect(invoked).toContain("harness_kill");
-    expect(capturedArgs).toEqual(["-p", "check file\n\n[Attached files: /repo/a.ts]"]);
+    expect(capturedArgs).toEqual([
+      "-p",
+      "check file\n\n[Attached files: /repo/a.ts]",
+    ]);
     release();
   });
 });

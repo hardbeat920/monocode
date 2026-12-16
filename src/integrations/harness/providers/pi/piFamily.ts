@@ -2,7 +2,10 @@ import { TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import { normalizeProjectPath } from "../../../../features/projects/model/recents";
-import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import type { UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
 import type {
@@ -896,7 +899,10 @@ function handleFrame(
   if (status) live.onEvent({ type: "status", text: status });
 
   const message = asRecord(rec.message);
-  if (type === "message_start" && stringField(message, "role") === "assistant") {
+  if (
+    type === "message_start" &&
+    stringField(message, "role") === "assistant"
+  ) {
     live.turnError = null;
   }
   const turnError = turnErrorFromEvent(rec);
@@ -1052,6 +1058,25 @@ async function settleTurn(live: Live): Promise<void> {
   if (live.settleToken === token) live.settling = false;
 }
 
+function piPolicyRequest(request: PiExtensionUiRequest) {
+  const title = extensionUiTitle(request);
+  if (request.method === "select") {
+    const tool = /^allow tool:\s*([^\n]+)/i.exec(title)?.[1]?.trim();
+    if (tool) return { kind: tool, title };
+  }
+  const kind = /\b(edit|write|patch|create|delete|move|rename)\b/i.test(title)
+    ? "edit"
+    : /\b(run|exec|shell|bash|command|terminal)\b/i.test(title)
+      ? "execute"
+      : /\b(fetch|web|http|browse)\b/i.test(title)
+        ? "fetch"
+        : "other";
+  const path = title.match(
+    /(?:[A-Za-z]:[\\/]|\/)?[\w.-]+(?:[\\/][\w.-]+)+/,
+  )?.[0];
+  return { kind, title, path };
+}
+
 async function handleExtensionUi(
   flavor: PiFlavor,
   sessionId: string,
@@ -1074,7 +1099,15 @@ async function handleExtensionUi(
     return;
   }
 
-  const autoDecision = autoApproveExtensionUiRequest(live.runtimeMode, request);
+  const policyDecision = evaluateAgentPolicyForRuntime(
+    flavor.id,
+    live.runtimeMode,
+    piPolicyRequest(request),
+  );
+  const autoDecision =
+    policyDecision === "allow"
+      ? autoApproveExtensionUiRequest(live.runtimeMode, request)
+      : null;
   if (autoDecision) {
     auditPermissionDecision({
       harness: flavor.id,
