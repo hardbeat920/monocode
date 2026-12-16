@@ -849,24 +849,31 @@ git commit -m "feat: add offline entitlements and license keys"
 
 ### Task 4.1: Mobile push approvals and diff review
 
+**Status (2026-12-17):** implemented and verified by automated tests; physical Android device check pending (no device attached). See `docs/product/mobile-test.md`.
+
 **Files:**
-- Modify: `mobile/src/features/connection/ConnectScreen.tsx`
+- Modify: `mobile/src/features/notifications/SessionNotifications.tsx` (push registration, payload, approval routing)
 - Create: `mobile/src/features/approvals/ApprovalsScreen.tsx`
+- Create: `mobile/src/features/approvals/biometrics.ts`
 - Create: `mobile/src/features/sessions/SessionReviewScreen.tsx`
-- Create: `mobile/src/features/notifications/push.ts`
-- Modify: `mobile/app.json` (notification permission)
-- Modify: `src-tauri/src/mobile_access.rs` (approval payload)
-- Modify: `crates/pulsecode-daemon/src/companion_router.rs`
+- Create: `mobile/src/app/approval.tsx`
+- Create: `mobile/src/app/review.tsx`
+- Modify: `mobile/src/features/sessions/SessionToolbar.tsx`
+- Modify: `mobile/src/features/workspace/ProjectScreen.tsx`
+- Modify: `mobile/src/features/workspace/types.ts`
+- Modify: `mobile/app.json` (Face ID permission)
+- Modify: `src-tauri/src/mobile_access.rs` (approval payload validation)
+- Modify: `crates/pulsecode-daemon/src/companion_router.rs` (approval response validation)
 
 **Interfaces:**
 - Produces: push notification on `approval.requested`; tapping opens the approval; allow/deny uses the existing E2EE relay; diff review shows changed files and comments, no terminal.
 
-- [ ] **Step 1: Write the failing payload test** — an approval event includes session id, task id, request id, command, and expiry.
-- [ ] **Step 2: Implement the payload and push registration.**
-- [ ] **Step 3: Build the approvals screen** with biometric confirmation before allow.
-- [ ] **Step 4: Build the diff review screen** with file list and unified diff.
-- [ ] **Step 5: Test on a physical Android device** through the relay; record results in `docs/product/mobile-test.md`.
-- [ ] **Step 6: Commit**
+- [x] **Step 1: Write the failing payload test** — an approval event includes session id, task id, request id, command, and expiry.
+- [x] **Step 2: Implement the payload and push registration.**
+- [x] **Step 3: Build the approvals screen** with biometric confirmation before allow.
+- [x] **Step 4: Build the diff review screen** with file list and unified diff.
+- [ ] **Step 5: Test on a physical Android device** through the relay; record results in `docs/product/mobile-test.md`. **(blocked: no Android device attached; see the checklist in `docs/product/mobile-test.md`)**
+- [x] **Step 6: Commit**
 
 ```bash
 git add mobile src-tauri/src/mobile_access.rs crates/pulsecode-daemon/src/companion_router.rs docs/product/mobile-test.md

@@ -38,6 +38,11 @@ vi.mock("@/features/sessions/UsageLimitCard", () => ({
 }));
 vi.mock("@/features/mascots/PixelMascot", () => ({ PixelMascot: () => null }));
 vi.mock("expo-haptics", () => ({}));
+vi.mock("expo-local-authentication", () => ({
+  hasHardwareAsync: vi.fn().mockResolvedValue(true),
+  isEnrolledAsync: vi.fn().mockResolvedValue(true),
+  authenticateAsync: vi.fn().mockResolvedValue({ success: true }),
+}));
 vi.mock("@/ui/useNativeHeaderHeight", () => ({ useNativeHeaderHeight: () => 0 }));
 vi.mock("@/features/settings/monoOnly", () => ({ useMonoOnlyLayout: () => [false] }));
 vi.mock("@/features/connection/ConnectionProvider", () => ({

@@ -218,6 +218,8 @@ function LinkedWorkspace() {
                 <Stack.Screen name="mono-profile/[monoId]" options={screens.sheet} />
                 <Stack.Screen name="models" options={screens.modal} />
                 <Stack.Screen name="changes" options={screens.changes} />
+                <Stack.Screen name="approval" options={screens.page} />
+                <Stack.Screen name="review" options={screens.page} />
               </Stack>
             </SessionFrame>
           </Timed>

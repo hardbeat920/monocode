@@ -31,6 +31,7 @@ import {
 import { useModelCatalog } from "@/features/models/useModelCatalog";
 import { useOpenSessionAfterStarting } from "@/features/settings/newSessions";
 import type { Attachment } from "@/features/sessions/attachments";
+import { confirmAllowWithBiometrics } from "@/features/approvals/biometrics";
 import { ApprovalCard } from "@/features/sessions/ApprovalCard";
 import { Composer } from "@/features/sessions/Composer";
 import { QuestionCard } from "@/features/sessions/QuestionCard";
@@ -134,6 +135,13 @@ export function ProjectScreen({
     if (!sessionId || !approval || approvalBusy) return;
     setApprovalBusy(true);
     try {
+      if (decision === "allow" && !(await confirmAllowWithBiometrics())) {
+        showAlert(
+          "Approval not allowed",
+          "Confirm with Face ID or fingerprint to allow this tool call.",
+        );
+        return;
+      }
       await respondApproval(sessionId, approval.requestId, decision);
       setAnsweredApproval(`${sessionId}:${approval.requestId}`);
     } catch (reason) {

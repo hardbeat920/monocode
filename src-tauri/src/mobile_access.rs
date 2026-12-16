@@ -769,6 +769,35 @@ fn forget_push_tokens(host: &MobileHost, gone: &[String]) -> Result<(), String> 
     Ok(())
 }
 
+/// Approval pushes must carry what the phone needs to show and answer them.
+fn validate_approval_notification(data: &Value) -> Result<(), String> {
+    if data.get("categoryId").and_then(Value::as_str) != Some("approval") {
+        return Ok(());
+    }
+    for field in ["sessionId", "conversationId", "taskId", "command"] {
+        let present = data
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty());
+        if !present {
+            return Err(format!(
+                "Approval notification requires a non-empty {field}"
+            ));
+        }
+    }
+    if !data
+        .get("expiresAt")
+        .and_then(Value::as_i64)
+        .is_some_and(|value| value > 0)
+    {
+        return Err("Approval notification requires a positive integer expiresAt".into());
+    }
+    if data.get("requestId").and_then(Value::as_i64).is_none() {
+        return Err("Approval notification requires an integer requestId".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn mobile_notify(
     host: State<'_, MobileHost>,
@@ -778,6 +807,7 @@ pub async fn mobile_notify(
     body: String,
     data: Value,
 ) -> Result<(), String> {
+    validate_approval_notification(&data)?;
     let tokens = {
         let inner = lock_unpoisoned(&host.inner);
         collect_push_tokens(&inner.config, &category)
@@ -1634,6 +1664,45 @@ mod tests {
     fn approval_responses_are_allowed_from_the_phone() {
         assert!(ALLOWED_MOBILE_APP_METHODS.contains(&"session.respondApproval"));
         assert!(ALLOWED_MOBILE_APP_METHODS.contains(&"session.answerQuestion"));
+    }
+    #[test]
+    fn approval_notifications_require_a_complete_payload() {
+        let valid = json!({
+            "categoryId": "approval",
+            "sessionId": "s-1",
+            "conversationId": "s-1",
+            "requestId": 7,
+            "taskId": "tool-1",
+            "command": "npm test",
+            "expiresAt": 1_700_000_000_000_i64,
+        });
+        assert!(validate_approval_notification(&valid).is_ok());
+        assert!(validate_approval_notification(&json!({"monoId": "m"})).is_ok());
+        assert!(validate_approval_notification(&json!({"categoryId": "agentInput"})).is_ok());
+        for field in ["sessionId", "conversationId", "taskId", "command"] {
+            let mut missing = valid.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                validate_approval_notification(&missing).is_err(),
+                "missing {field} should fail"
+            );
+            let mut empty = valid.clone();
+            empty[field] = json!("   ");
+            assert!(
+                validate_approval_notification(&empty).is_err(),
+                "empty {field} should fail"
+            );
+        }
+        let mut bad_expiry = valid.clone();
+        bad_expiry["expiresAt"] = json!(0);
+        assert!(validate_approval_notification(&bad_expiry).is_err());
+        bad_expiry["expiresAt"] = json!("tomorrow");
+        assert!(validate_approval_notification(&bad_expiry).is_err());
+        let mut bad_request = valid.clone();
+        bad_request["requestId"] = json!("7");
+        assert!(validate_approval_notification(&bad_request).is_err());
+        bad_request["requestId"] = json!(7.5);
+        assert!(validate_approval_notification(&bad_request).is_err());
     }
     #[test]
     fn commands_prefer_the_live_busy_owner_and_choose_stably_between_idle_windows() {

@@ -15,6 +15,7 @@ const desktop = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: desktop.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: desktop.listen }));
 vi.mock("../model/mobileWorkspace", () => ({
+  APPROVAL_NOTIFICATION_TTL_MS: 5 * 60 * 1000,
   mobileCatalog: desktop.catalog,
   mobileProjectId: (path: string) => encodeURIComponent(path),
   mobileTranscribeVoice: desktop.transcribe,
@@ -238,8 +239,18 @@ describe("new mobile session publication", () => {
           conversationId: "s-push",
           requestId: 42,
           categoryId: "approval",
+          taskId: "tool-1",
+          command: "Run tests",
+          expiresAt: expect.any(Number),
         }),
       }),
+    );
+    const approvalNotice = desktop.invoke.mock.calls.find(
+      ([method]) => method === "mobile_notify",
+    );
+    expect(approvalNotice?.[1].data.expiresAt).toBeGreaterThanOrEqual(Date.now());
+    expect(approvalNotice?.[1].data.expiresAt).toBeLessThanOrEqual(
+      Date.now() + 5 * 60 * 1000,
     );
     setWindowFocused(true);
   });

@@ -229,14 +229,36 @@ export async function mobileCatalog(
     voiceWhisperPreferred,
   };
 }
+/** How long a phone's approval push stays actionable before it is stale. */
+export const APPROVAL_NOTIFICATION_TTL_MS = 5 * 60 * 1000;
+const APPROVAL_COMMAND_MAX_CHARS = 300;
+
 /** What a live session waits on the user for, with the approval it can answer. */
 export function mobileSessionWaiting(session: Session) {
   const pending = pendingApprovalForSession(session);
-  if (pending?.kind === "approval")
+  if (pending?.kind === "approval") {
+    const block = pending.block;
+    const taskId = block?.tool?.callId || block?.id || String(pending.requestId);
+    const command = (
+      block?.tool?.detail ||
+      block?.tool?.title ||
+      block?.text ||
+      pending.label ||
+      "Approval request"
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, APPROVAL_COMMAND_MAX_CHARS);
     return {
       waiting: "approval" as const,
-      approval: { requestId: pending.requestId, title: pending.label },
+      approval: {
+        requestId: pending.requestId,
+        title: pending.label,
+        taskId,
+        command: command || "Approval request",
+      },
     };
+  }
   if (pending?.kind === "question") return { waiting: "question" as const };
   return {};
 }

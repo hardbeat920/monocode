@@ -97,7 +97,13 @@
           "enableBackgroundPlayback": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Confirm tool approvals from PulseCode."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

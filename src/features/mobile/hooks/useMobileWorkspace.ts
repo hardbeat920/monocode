@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import {
+  APPROVAL_NOTIFICATION_TTL_MS,
   mobileCatalog,
   mobileConversation,
   mobileModels,
@@ -22,7 +23,12 @@ import {
   watchWindow,
   type WatchBaseline,
 } from "../model/mobileWatch";
-import { sessionDisplayTitle, type RuntimeMode, type Session } from "../../sessions/model/session";
+import {
+  sessionDisplayTitle,
+  type Block,
+  type RuntimeMode,
+  type Session,
+} from "../../sessions/model/session";
 import { mobileAccountUsage } from "../model/mobileAccountUsage";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import { isNotificationWindowFocused } from "../../notifications/model/notifications";
@@ -80,6 +86,29 @@ function clipPushBody(text: string, fallback: string): string {
   const compact = text.replace(/\s+/g, " ").trim();
   if (!compact) return fallback;
   return compact.length > 180 ? `${compact.slice(0, 177)}...` : compact;
+}
+
+function approvalPayloadFields(
+  block: Block | undefined,
+  label: string,
+  requestId: number,
+) {
+  const taskId = block?.tool?.callId || block?.id || String(requestId);
+  const command = (
+    block?.tool?.detail ||
+    block?.tool?.title ||
+    block?.text ||
+    label ||
+    "Approval request"
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+  return {
+    taskId,
+    command: command || "Approval request",
+    expiresAt: Date.now() + APPROVAL_NOTIFICATION_TTL_MS,
+  };
 }
 
 function lastAssistantReply(session: Session): { id: string; text: string } | null {
@@ -546,12 +575,19 @@ export function useMobileWorkspace(options: Options) {
       ) {
         category = "agentInput";
         body = pending?.label ? `Needs approval: ${pending.label}` : "Needs your approval";
+        const approval = approvalPayloadFields(
+          pending?.kind === "approval" ? pending.block : undefined,
+          pending?.label ?? "",
+          approvalRequestId,
+        );
         data = pulseAgent
           ? {
               monoId: pulseAgent.id,
+              sessionId: session.id,
               conversationId: `mono:${pulseAgent.id}`,
               requestId: approvalRequestId,
               categoryId: "approval",
+              ...approval,
             }
           : {
               projectId: routeProjectId,
@@ -559,6 +595,7 @@ export function useMobileWorkspace(options: Options) {
               conversationId: session.id,
               requestId: approvalRequestId,
               categoryId: "approval",
+              ...approval,
               ...(habitMonoId ? { monoId: habitMonoId } : {}),
             };
       } else if (waitingKind === "question" && prev.waitingKind !== "question") {

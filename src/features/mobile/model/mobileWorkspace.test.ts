@@ -46,7 +46,12 @@ describe("mobile session waiting", () => {
     session.blocks = [{ ...toolApproval, approval: { requestId: 7 } }];
     expect(mobileSessionWaiting(session)).toEqual({
       waiting: "approval",
-      approval: { requestId: 7, title: "Shell" },
+      approval: {
+        requestId: 7,
+        title: "Shell",
+        taskId: "tool",
+        command: "Run command",
+      },
     });
   });
 

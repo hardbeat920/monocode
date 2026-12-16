@@ -230,6 +230,7 @@ it("opens the ellipsis menu and retains copy and settings", async () => {
   render();
   await click("Session actions");
   for (const label of [
+    "Review changes",
     "Rename",
     "Copy Session ID",
     "Settings",
@@ -242,6 +243,17 @@ it("opens the ellipsis menu and retains copy and settings", async () => {
   await click("Session actions");
   await click("Settings");
   expect(settings).toHaveBeenCalledOnce();
+  await click("Session actions");
+  await click("Review changes");
+  expect(app.push).toHaveBeenCalledWith({
+    pathname: "/review",
+    params: {
+      projectId: "project",
+      sessionId: "session",
+      worktreePath: "/repo/worktree",
+      harness: "codex",
+    },
+  });
 });
 it("renames on Android without the iOS-only Alert.prompt", async () => {
   render();

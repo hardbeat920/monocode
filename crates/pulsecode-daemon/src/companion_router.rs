@@ -383,11 +383,31 @@ fn record_companion_approval(state: &Arc<DaemonState>, method: &str, params: &Va
     );
 }
 
+fn validate_approval_response(params: &Value) -> Result<(), (i64, String)> {
+    let has_conversation = params
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty());
+    if !has_conversation {
+        return Err((-32602, "Missing conversationId".to_string()));
+    }
+    if params.get("requestId").and_then(Value::as_i64).is_none() {
+        return Err((-32602, "requestId must be an integer".to_string()));
+    }
+    match params.get("decision").and_then(Value::as_str) {
+        Some("allow") | Some("deny") => Ok(()),
+        _ => Err((-32602, "decision must be allow or deny".to_string())),
+    }
+}
+
 async fn dispatch_companion_inner(
     state: &Arc<DaemonState>,
     method: &str,
     params: Value,
 ) -> Result<Value, (i64, String)> {
+    if method == "session.respondApproval" {
+        validate_approval_response(&params)?;
+    }
     // 1. Try attached Tauri GUI first when available for live workspace methods.
     let supports_gui_forward = matches!(
         method,
@@ -1043,6 +1063,34 @@ mod tests {
     use crate::DaemonConfig;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    #[test]
+    fn approval_responses_require_a_conversation_request_and_allow_or_deny() {
+        assert!(validate_approval_response(&json!({
+            "conversationId": "s-1",
+            "requestId": 4,
+            "decision": "allow"
+        }))
+        .is_ok());
+        assert!(validate_approval_response(&json!({
+            "conversationId": "mono:m1",
+            "requestId": 0,
+            "decision": "deny"
+        }))
+        .is_ok());
+        for bad in [
+            json!({"conversationId": "", "requestId": 4, "decision": "allow"}),
+            json!({"requestId": 4, "decision": "allow"}),
+            json!({"conversationId": "s-1", "requestId": "4", "decision": "allow"}),
+            json!({"conversationId": "s-1", "decision": "allow"}),
+            json!({"conversationId": "s-1", "requestId": 4, "decision": "always"}),
+            json!({"conversationId": "s-1", "requestId": 4}),
+            json!("not an object"),
+        ] {
+            let (code, _) = validate_approval_response(&bad).unwrap_err();
+            assert_eq!(code, -32602, "should reject {bad}");
+        }
+    }
+
     #[tokio::test]
     async fn headless_workspace_and_files_work_and_block_traversal() {
         let dir = tempfile::tempdir().unwrap();
@@ -1057,6 +1105,15 @@ mod tests {
             )
             .unwrap();
         }
+
+        let bad_approval = dispatch_companion_rpc(
+            &state,
+            "session.respondApproval",
+            json!({"conversationId": "s-1", "requestId": 1, "decision": "maybe"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad_approval.0, -32602);
 
         let ws = dispatch_companion_rpc(&state, "workspace.list", json!({}))
             .await

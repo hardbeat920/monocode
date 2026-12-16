@@ -13,7 +13,20 @@ const state = vi.hoisted(() => ({
   paired: true,
   enabled: true,
   push: false,
-  sessions: [] as { id: string; projectId: string; busy: boolean; waiting: string | null }[],
+  sessions: [] as {
+    id: string;
+    projectId: string;
+    busy: boolean;
+    waiting: string | null;
+    monoId?: string;
+    approval?: {
+      requestId: number;
+      title?: string;
+      taskId?: string;
+      command?: string;
+      expiresAt?: number;
+    };
+  }[],
   settings: { status: "undetermined", canAskAgain: true } as {
     status: string;
     canAskAgain: boolean;
@@ -21,15 +34,18 @@ const state = vi.hoisted(() => ({
     ios?: { status: number };
   },
   onAppState: undefined as ((next: string) => void) | undefined,
+  response: null as unknown,
   getPermissions: vi.fn(),
   requestPermissions: vi.fn(),
   setChannel: vi.fn(),
   schedule: vi.fn(),
   pushToken: vi.fn(),
   command: vi.fn(),
+  pushRoute: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
   Platform: { get OS() { return state.os; } },
   AppState: {
     get currentState() { return state.appState; },
@@ -49,12 +65,12 @@ vi.mock("expo-notifications", () => ({
   setNotificationChannelAsync: state.setChannel,
   scheduleNotificationAsync: state.schedule,
   getExpoPushTokenAsync: state.pushToken,
-  useLastNotificationResponse: () => null,
+  useLastNotificationResponse: () => state.response,
   DEFAULT_ACTION_IDENTIFIER: "default",
   AndroidImportance: { DEFAULT: 3, HIGH: 4 },
   IosAuthorizationStatus: { NOT_DETERMINED: 0 },
 }));
-vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+vi.mock("expo-router", () => ({ router: { push: state.pushRoute } }));
 vi.mock("expo-constants", () => ({
   default: { expoConfig: { extra: { eas: { projectId: "project-id" } } } },
 }));
@@ -78,6 +94,20 @@ vi.mock("@/features/settings/notifications", () => ({
 let root: ReturnType<typeof createRoot>;
 const render = () => act(async () => root.render(<SessionNotifications />));
 
+const approvalResponse = (
+  actionIdentifier: string,
+  data: Record<string, unknown>,
+  notificationId = "notification-1",
+) => ({
+  actionIdentifier,
+  notification: {
+    request: {
+      identifier: notificationId,
+      content: { data },
+    },
+  },
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   state.os = "android";
@@ -86,6 +116,7 @@ beforeEach(() => {
   state.enabled = true;
   state.push = false;
   state.sessions = [];
+  state.response = null;
   state.settings = { status: "undetermined", canAskAgain: true };
   state.getPermissions.mockImplementation(async () => state.settings);
   state.requestPermissions.mockResolvedValue({ status: "granted" });
@@ -208,6 +239,154 @@ it("keeps local alerts on Android, which has no push credentials yet", async () 
   await render();
   expect(state.command).not.toHaveBeenCalled();
   expect(state.schedule).toHaveBeenCalledOnce();
+});
+
+it("routes an approval tap to the approval screen with the payload fields", async () => {
+  const data = {
+    categoryId: "approval",
+    projectId: "project",
+    sessionId: "session-1",
+    monoId: "mono-1",
+    conversationId: "mono:mono-1",
+    requestId: 7,
+    taskId: "task-7",
+    command: "rm -rf build",
+    expiresAt: 1_700_000_000_000,
+  };
+  state.response = approvalResponse("default", data);
+  await render();
+  expect(state.pushRoute).toHaveBeenCalledWith({
+    pathname: "/approval",
+    params: {
+      projectId: "project",
+      sessionId: "session-1",
+      monoId: "mono-1",
+      conversationId: "mono:mono-1",
+      requestId: 7,
+      taskId: "task-7",
+      command: "rm -rf build",
+      expiresAt: 1_700_000_000_000,
+    },
+  });
+});
+
+it("routes an approval Allow action to the approval screen without answering directly", async () => {
+  const data = {
+    categoryId: "approval",
+    projectId: "project",
+    sessionId: "session-1",
+    conversationId: "session-1",
+    requestId: 9,
+    taskId: "task-9",
+    command: "npm publish",
+    expiresAt: 1_700_000_000_000,
+  };
+  state.response = approvalResponse("ALLOW", data);
+  await render();
+  expect(state.command).not.toHaveBeenCalledWith(
+    "session.respondApproval",
+    expect.anything(),
+  );
+  expect(state.pushRoute).toHaveBeenCalledWith({
+    pathname: "/approval",
+    params: {
+      projectId: "project",
+      sessionId: "session-1",
+      conversationId: "session-1",
+      requestId: 9,
+      taskId: "task-9",
+      command: "npm publish",
+      expiresAt: 1_700_000_000_000,
+      intent: "allow",
+    },
+  });
+});
+
+it("denies directly from a notification action while the approval is unexpired", async () => {
+  const data = {
+    categoryId: "approval",
+    projectId: "project",
+    sessionId: "session-1",
+    conversationId: "session-1",
+    requestId: 11,
+    taskId: "task-11",
+    command: "npm test",
+    expiresAt: Date.now() + 60_000,
+  };
+  state.response = approvalResponse("DENY", data);
+  await render();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(state.command).toHaveBeenCalledWith("session.respondApproval", {
+    conversationId: "session-1",
+    requestId: 11,
+    decision: "deny",
+  });
+});
+
+it("does not send a deny action after the payload expiry", async () => {
+  const data = {
+    categoryId: "approval",
+    projectId: "project",
+    sessionId: "session-1",
+    conversationId: "session-1",
+    requestId: 12,
+    taskId: "task-12",
+    command: "npm test",
+    expiresAt: Date.now() - 1_000,
+  };
+  state.response = approvalResponse("DENY", data);
+  await render();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(state.command).not.toHaveBeenCalledWith(
+    "session.respondApproval",
+    expect.anything(),
+  );
+  expect(state.pushRoute).toHaveBeenCalledWith(
+    expect.objectContaining({ pathname: "/approval" }),
+  );
+});
+
+it("includes task, command and expiry in a scheduled approval alert", async () => {
+  const expiresAt = Date.now() + 5 * 60_000;
+  state.sessions = [
+    { id: "session-1", projectId: "project", busy: false, waiting: null },
+  ];
+  await render();
+  state.appState = "background";
+  state.sessions = [
+    {
+      id: "session-1",
+      projectId: "project",
+      busy: false,
+      waiting: "approval",
+      approval: {
+        requestId: 5,
+        title: "Run tests",
+        taskId: "task-5",
+        command: "npm test",
+        expiresAt,
+      },
+    },
+  ];
+  await render();
+  expect(state.schedule).toHaveBeenCalledWith(
+    expect.objectContaining({
+      content: expect.objectContaining({
+        data: expect.objectContaining({
+          categoryId: "approval",
+          conversationId: "session-1",
+          requestId: 5,
+          taskId: "task-5",
+          command: "npm test",
+          expiresAt,
+        }),
+      }),
+    }),
+  );
 });
 
 it("retries a push token that failed to come, and posts its own alerts meanwhile", async () => {
