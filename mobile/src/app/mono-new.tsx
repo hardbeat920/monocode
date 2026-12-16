@@ -23,8 +23,6 @@ import { HeaderBlur, HeaderButton } from "@/features/files/codeScreen";
 import { GradualBlur } from "@/ui/GradualBlur";
 import { radii, themedStyles, useColors, useScheme } from "@/ui/theme";
 
-const COLUMNS = 5;
-const TILE_GAP = 8;
 const BUTTON_HEIGHT = 54;
 /** How far the blur under the Create button keeps fading above it. */
 const FOOT_FADE = 24;
@@ -44,12 +42,9 @@ export default function NewMonoScreen() {
   const scheme = useScheme();
   const [name, setName] = useState("");
   // A fresh look each time, for the user to keep or change.
-  const [mascot, setMascot] = useState(() => pick(PIXEL_MASCOT_NAMES));
+  const [mascot] = useState(() => pick(PIXEL_MASCOT_NAMES));
   const [color, setColor] = useState(() => pick(SWATCHES));
   const [creating, setCreating] = useState(false);
-  // Five square tiles to a row, sized to the grid's width.
-  const [gridWidth, setGridWidth] = useState(0);
-  const tile = gridWidth > 0 ? Math.floor((gridWidth - TILE_GAP * (COLUMNS - 1)) / COLUMNS) : 0;
   const ready = name.trim().length > 0 && !creating;
 
   const create = async () => {
@@ -105,36 +100,6 @@ export default function NewMonoScreen() {
           editable={!creating}
           style={styles.input}
         />
-
-        <View
-          style={styles.grid}
-          onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}
-        >
-          {tile > 0 &&
-            PIXEL_MASCOT_NAMES.map((option) => {
-              const selected = option === mascot;
-              return (
-                <Pressable
-                  key={option}
-                  accessibilityRole="radio"
-                  accessibilityLabel={option}
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    if (selected) return;
-                    void Haptics.selectionAsync();
-                    setMascot(option);
-                  }}
-                  style={[
-                    styles.tile,
-                    { width: tile, height: tile },
-                    selected && { borderColor: colors.muted },
-                  ]}
-                >
-                  <PixelMascot name={option} color={color} size={Math.round(tile * 0.6)} centered />
-                </Pressable>
-              );
-            })}
-        </View>
 
         <View style={styles.swatches}>
           {SWATCHES.map((swatch) => {
@@ -228,19 +193,6 @@ const useStyles = themedStyles((colors) => ({
     fontSize: 20,
     textAlign: "center",
     paddingHorizontal: 16,
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: TILE_GAP,
-  },
-  tile: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 16,
-    borderCurve: "continuous",
-    borderWidth: 2,
-    borderColor: "transparent",
   },
   swatches: {
     flexDirection: "row",

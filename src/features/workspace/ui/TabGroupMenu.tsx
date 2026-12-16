@@ -20,12 +20,10 @@ import {
 import { normalizeHex } from "../../../shared/lib/colorUtils";
 import { projectKey } from "../../../shared/lib/paths";
 import { clearProjectLogo, pickAndSetProjectLogo } from "../../projects/model/projectLogos";
-import { PROJECT_MASCOTS, projectMascot } from "../../projects/model/projectMascots";
 import { TAB_GROUP_COLORS } from "../model/tabGroups";
 import { ColorPickerPopover, ColorSwatchRow } from "../../../shared/ui/ColorPickerPopover";
 import { Popover } from "../../../shared/ui/Popover";
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { MOD } from "../../../platform/tauri/platform";
 import { ExplorerMenu, type ExplorerMenuItem } from "../../files/ui/ExplorerMenu";
 
@@ -131,12 +129,12 @@ export function TabGroupMenu({
   currentColor,
   logoPath,
   logoProject,
-  mascotName,
-  mascotProject,
+  mascotName: _mascotName,
+  mascotProject: _mascotProject,
   onRename,
   onColorChange,
   onCustomColorChange,
-  onMascotChange,
+  onMascotChange: _onMascotChange,
   onLogoChange,
   onPick,
   onClose,
@@ -178,8 +176,6 @@ export function TabGroupMenu({
     input.current?.focus();
     input.current?.select();
   }, []);
-
-  const shownMascot = projectMascot(mascotProject, mascotName).name;
 
   const commitName = () => {
     onRename(groupId, name.trim());
@@ -308,26 +304,6 @@ export function TabGroupMenu({
           />
         ) : null}
 
-        <div className="mb-2 px-0.5">
-          <p className="mb-1 text-[11px] text-content/50">Mascot</p>
-          <div className="flex items-center justify-between gap-1">
-            {PROJECT_MASCOTS.map((mascot) => (
-              <MascotSwatch
-                key={mascot.name}
-                title={mascot.name}
-                selected={shownMascot === mascot.name}
-                onPick={() => onMascotChange(groupId, mascot.name)}
-              >
-                <ProjectMascot
-                  project={groupId}
-                  name={mascot.name}
-                  className="size-3 text-content/75"
-                />
-              </MascotSwatch>
-            ))}
-          </div>
-        </div>
-
         {showActions ? (
           <>
             <div className="my-1 h-px bg-content/10" />
@@ -404,36 +380,6 @@ export function TabGroupMenu({
         />
       ) : null}
     </>
-  );
-}
-
-function MascotSwatch({
-  title,
-  selected,
-  onPick,
-  children,
-}: {
-  title: string;
-  selected: boolean;
-  onPick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={`Mascot ${title}`}
-      aria-pressed={selected}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onPick}
-      className={`grid size-5 shrink-0 place-items-center rounded-md ${
-        selected
-          ? "bg-selection-hover ring-1 ring-content/50"
-          : "hover:bg-content/8"
-      }`}
-    >
-      {children}
-    </button>
   );
 }
 

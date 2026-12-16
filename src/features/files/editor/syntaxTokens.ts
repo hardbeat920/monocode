@@ -1,6 +1,7 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { highlightCode } from "@lezer/highlight";
+import type { ToolPreviewLine } from "../../sessions/model/session";
 import type {
   UnifiedBlock,
   UnifiedLine,
@@ -12,6 +13,11 @@ type DiffFile = {
   binary?: boolean;
   tooLarge?: boolean;
   blocks: readonly UnifiedBlock[];
+};
+
+type TokenizableLine = {
+  kind: string;
+  text: string;
 };
 
 export type SyntaxToken = {
@@ -62,21 +68,14 @@ export async function highlightDiffFile(
   const map = new Map<UnifiedLine, SyntaxToken[]>();
   if (file.binary || file.tooLarge) return map;
 
-  const original: UnifiedLine[] = [];
-  const current: UnifiedLine[] = [];
+  const lines: UnifiedLine[] = [];
   let originalChars = 0;
   let currentChars = 0;
   for (const block of file.blocks) {
     for (const line of block.lines) {
       if (line.kind === "hunk") continue;
-      if (line.kind !== "add") {
-        original.push(line);
-        originalChars += line.text.length + 1;
-      }
-      if (line.kind !== "del") {
-        current.push(line);
-        currentChars += line.text.length + 1;
-      }
+      if (line.kind !== "add") originalChars += line.text.length + 1;
+      if (line.kind !== "del") currentChars += line.text.length + 1;
       // Rendering remains complete; only decorative parsing is skipped.
       if (
         originalChars > MAX_DIFF_HIGHLIGHT_CHARS ||
@@ -84,34 +83,85 @@ export async function highlightDiffFile(
       ) {
         return map;
       }
+      lines.push(line);
     }
   }
 
   const language = await languageForPath(file.path);
+  return highlightSplitLines(lines, language);
+}
 
-  const originalTokens = highlightSource(
-    original.map((line) => line.text).join("\n"),
-    language,
-  );
-  const currentTokens = highlightSource(
-    current.map((line) => line.text).join("\n"),
-    language,
-  );
-  assignLineTokens(
-    map,
-    original,
-    originalTokens,
-    (line) => line.kind === "del",
-  );
-  assignLineTokens(map, current, currentTokens, (line) => line.kind !== "del");
+/** Highlights tool preview lines using an already-loaded CodeMirror language. */
+export function highlightPreviewLinesWithLanguage(
+  language: Extension | null,
+  lines: readonly ToolPreviewLine[],
+): Map<ToolPreviewLine, SyntaxToken[]> {
+  if (!language || !lines.length) return new Map();
+  let chars = 0;
+  for (const line of lines) {
+    chars += line.text.length + 1;
+    if (chars > MAX_DIFF_HIGHLIGHT_CHARS) return new Map();
+  }
+  return highlightSplitLines(lines, language);
+}
+
+/** Highlights tool preview lines for any language supported by the editor. */
+export async function highlightPreviewLines(
+  path: string,
+  lines: readonly ToolPreviewLine[],
+): Promise<Map<ToolPreviewLine, SyntaxToken[]>> {
+  if (!path || !lines.length) return new Map();
+  const language = await languageForPath(path);
+  return highlightPreviewLinesWithLanguage(language, lines);
+}
+
+function highlightSplitLines<T extends TokenizableLine>(
+  lines: readonly T[],
+  language: Extension | null,
+): Map<T, SyntaxToken[]> {
+  const map = new Map<T, SyntaxToken[]>();
+  const original: T[] = [];
+  const current: T[] = [];
+  let hasDel = false;
+  let hasCurrent = false;
+  for (const line of lines) {
+    if (line.kind !== "add") {
+      original.push(line);
+      if (line.kind === "del") hasDel = true;
+    }
+    if (line.kind !== "del") {
+      current.push(line);
+      hasCurrent = true;
+    }
+  }
+
+  if (hasDel) {
+    const originalTokens = highlightSource(
+      original.map((line) => line.text).join("\n"),
+      language,
+    );
+    assignLineTokens(
+      map,
+      original,
+      originalTokens,
+      (line) => line.kind === "del",
+    );
+  }
+  if (hasCurrent) {
+    const currentTokens = highlightSource(
+      current.map((line) => line.text).join("\n"),
+      language,
+    );
+    assignLineTokens(map, current, currentTokens, (line) => line.kind !== "del");
+  }
   return map;
 }
 
-function assignLineTokens(
-  map: Map<UnifiedLine, SyntaxToken[]>,
-  lines: readonly UnifiedLine[],
+function assignLineTokens<T extends TokenizableLine>(
+  map: Map<T, SyntaxToken[]>,
+  lines: readonly T[],
   tokens: readonly SyntaxToken[][],
-  take: (line: UnifiedLine) => boolean,
+  take: (line: T) => boolean,
 ) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];

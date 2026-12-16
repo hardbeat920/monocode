@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { PixelMascot } from "@/features/mascots/PixelMascot";
-import { PIXEL_MASCOT_NAMES } from "@/features/mascots/pixelMascots";
 import { useMonoModel } from "@/features/models/useMonoModel";
 import { useMonoSubsessions } from "@/features/models/useMonoSubsessions";
 import { ProviderLogo } from "@/features/sessions/ProviderLogo";
@@ -18,11 +17,9 @@ import { SWATCHES } from "@/features/workspace/monoLook";
 import { setMonoAccent, useMonoAccent, type MonoAccent } from "@/features/workspace/monoAccent";
 import { ACCENTS, paletteFor, radii, themedStyles, useColors, useScheme } from "@/ui/theme";
 
-const TILE_GAP = 10;
-
-// A Mono's look: its name, then which mascot it is and in what colour, as the
-// desktop's look editor. Each change shows everywhere at once and saves on the
-// desktop behind it; without the desktop there it can't be changed.
+// A Mono's look: its name and colour, matching the desktop look editor.
+// Each change shows everywhere at once and saves on the desktop behind it;
+// without the desktop there it can't be changed.
 export default function EditMonoScreen() {
   const { monoId } = useLocalSearchParams<{ monoId: string }>();
   const { monos, editMono } = useWorkspace();
@@ -36,10 +33,6 @@ export default function EditMonoScreen() {
   const colors = useColors();
   const scheme = useScheme();
   const [name, setName] = useState(mono?.name ?? "");
-  // The mascot grid's inner width: five square tiles to a row, sized exactly
-  // so each figure sits in the middle of a true square.
-  const [gridWidth, setGridWidth] = useState(0);
-  const tile = gridWidth > 0 ? Math.floor((gridWidth - TILE_GAP * 4) / 5) : 0;
   const saved = useRef(mono?.name ?? "");
   const mascot = mono?.mascot ?? "ghost";
   const color = mono?.color ?? SWATCHES[0];
@@ -141,30 +134,6 @@ export default function EditMonoScreen() {
           </View>
         </>
       ) : null}
-
-      <Text style={styles.heading}>Mascot</Text>
-      <View
-        style={[styles.card, styles.grid, offline && styles.off]}
-        pointerEvents={offline ? "none" : "auto"}
-        onLayout={(event) => setGridWidth(event.nativeEvent.layout.width - 24)}
-      >
-        {tile > 0 && PIXEL_MASCOT_NAMES.map((name) => (
-          <Pressable
-            key={name}
-            accessibilityRole="radio"
-            accessibilityLabel={name}
-            accessibilityState={{ selected: name === mascot }}
-            onPress={() => {
-              if (name === mascot) return;
-              void Haptics.selectionAsync();
-              save({ mascot: name });
-            }}
-            style={[styles.mascot, { width: tile, height: tile }, name === mascot && { borderColor: color }]}
-          >
-            <PixelMascot name={name} color={color} size={Math.round(tile * 0.62)} centered />
-          </Pressable>
-        ))}
-      </View>
 
       <Text style={styles.heading}>Color</Text>
       <View style={[styles.card, styles.swatches, offline && styles.off]} pointerEvents={offline ? "none" : "auto"}>
@@ -293,22 +262,6 @@ const useStyles = themedStyles((colors) => ({
     fontSize: 17,
     paddingHorizontal: 8,
     paddingVertical: 12,
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: TILE_GAP,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-  },
-  mascot: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 16,
-    borderCurve: "continuous",
-    borderWidth: 2,
-    borderColor: "transparent",
-    backgroundColor: colors.background,
   },
   swatches: {
     flexDirection: "row",

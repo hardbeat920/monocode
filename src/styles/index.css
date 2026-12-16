@@ -2756,10 +2756,13 @@ html:not(.theme-light) .markdown-code-token {
   animation: mascot-talk 320ms infinite;
 }
 
-/* Freeze the hop while the runner is seeing stars after a chevron bonk. */
+/* Freeze the hop and Pulse starburst while the runner is seeing stars after a chevron bonk. */
 .mascot-stunned .mascot-active,
 .mascot-stunned .mascot-rest,
-.mascot-stunned .mascot-talk {
+.mascot-stunned .mascot-talk,
+.mascot-stunned .pulsecode-spark-spin,
+.mascot-stunned .pulsecode-spark-blade,
+.mascot-stunned .pulsecode-spark-core {
   animation: none;
 }
 

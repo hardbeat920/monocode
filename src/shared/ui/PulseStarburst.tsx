@@ -36,6 +36,7 @@ export function PulseStarburst({
       className={`pulsecode-logo pulsecode-logo--${variant} ${
         status === "needs-you" && !still ? "motion-safe:animate-pulse" : ""
       } ${className}`}
+      style={color && color !== "currentColor" ? { color } : undefined}
     >
       <defs>
         <radialGradient id={auraId} cx="50%" cy="50%" r="50%">

@@ -214,8 +214,8 @@ it("creates, styles, assigns, and deletes a group from the rail", async () => {
   expect(button("Side projects, 1 project")).toBeDefined();
 
   act(() => button("Side projects group options").click());
-  act(() => button("Mascot ghost").click());
-  expect(loadProjectGroups()[0].mascot).toBe("ghost");
+  act(() => button("Color 3").click());
+  expect(loadProjectGroups()[0].colorIndex).toBe(2);
   act(() => button("Delete group").click());
   expect(loadProjectGroups()).toEqual([]);
   expect(loadProjectGroupAssignments()).toEqual({});

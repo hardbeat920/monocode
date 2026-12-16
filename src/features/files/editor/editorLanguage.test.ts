@@ -1,7 +1,7 @@
 import { language } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { languageForPath } from "./editorLanguage";
+import { cachedLanguageForPath, languageForPath } from "./editorLanguage";
 
 function languageName(extension: Extension): string | null {
   return (
@@ -64,8 +64,25 @@ describe("languageForPath", () => {
     "Dockerfile",
     "settings.jsonc",
     "Counter.svelte",
+    "config.ini",
+    "CMakeLists.txt",
+    "changes.patch",
+    "build.gradle",
+    "core.clj",
+    "Main.hs",
+    "server.erl",
+    "Program.fs",
+    "script.jl",
+    "nginx.conf",
   ])("loads highlighting for additional mainstream file %s", async (path) => {
-    await expect(languageForPath(path)).resolves.not.toBeNull();
+    const ext = await languageForPath(path);
+    expect(ext).not.toBeNull();
+    expect(cachedLanguageForPath(path)).toBe(ext);
+  });
+
+  it("caches unknown extensions as null after first lookup", async () => {
+    await expect(languageForPath("notes.unknown_cache_test")).resolves.toBeNull();
+    expect(cachedLanguageForPath("other.unknown_cache_test")).toBeNull();
   });
 
   it.each([".env", ".env.local", "/repo/.env.example"])(

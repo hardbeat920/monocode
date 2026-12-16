@@ -151,7 +151,7 @@ function Falling({
 const Sprite = memo(function Sprite({ name, color, size }: Mascot) {
   return (
     <View shouldRasterizeIOS renderToHardwareTextureAndroid>
-      <PixelMascot name={name} color={color} size={size} />
+      <PixelMascot name={name} color={color} size={size} still />
     </View>
   );
 });
