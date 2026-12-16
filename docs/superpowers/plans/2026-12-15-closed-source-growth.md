@@ -882,21 +882,25 @@ git commit -m "feat: add mobile push approvals and diff review"
 
 ### Task 4.2: Performance benchmark and published numbers
 
+**Status (2026-12-17):** implemented; PulseCode-only Windows x64 snapshot published. Cold start, 8-session memory, idle CPU, and installer size were measured three runs each; no competitor comparison was run.
+
 **Files:**
 - Modify: `scripts/bench-memory.mjs`
 - Create: `scripts/bench-startup.mjs`
 - Create: `docs/benchmarks/2026-12-windows.md`
 - Create: `docs/benchmarks/README.md`
+- Modify: `src/main.tsx` (one-shot `pulsecode:composer-ready` mark)
+- Modify: `src-tauri/src/session_store.rs` (`PULSECODE_DATA_DIR` benchmark profile override)
 
 **Interfaces:**
 - Produces: reproducible cold start, RAM with 8 sessions, CPU idle, and installer size numbers for Windows x64; JSON output plus a human-readable table.
 
-- [ ] **Step 1: Extend the memory benchmark** to launch the app, open 8 sessions, wait for idle, sample RSS and working set over 60 seconds, and write JSON.
-- [ ] **Step 2: Add a startup benchmark** that measures process start to first window and to first usable composer.
-- [ ] **Step 3: Run on the reference Windows machine** three times; record median and p95.
-- [ ] **Step 4: Publish `docs/benchmarks/2026-12-windows.md`** with methodology, hardware, and raw JSON.
-- [ ] **Step 5: If comparing to Orca/Paseo/Emdash**, run the same methodology on the same machine and include versions; otherwise publish PulseCode-only numbers and say so.
-- [ ] **Step 6: Commit**
+- [x] **Step 1: Extend the memory benchmark** to launch the app, open 8 sessions, wait for idle, sample RSS and working set over 60 seconds, and write JSON.
+- [x] **Step 2: Add a startup benchmark** that measures process start to first window and to first usable composer.
+- [x] **Step 3: Run on the reference Windows machine** three times; record median and p95.
+- [x] **Step 4: Publish `docs/benchmarks/2026-12-windows.md`** with methodology, hardware, and raw JSON.
+- [x] **Step 5: If comparing to Orca/Paseo/Emdash**, run the same methodology on the same machine and include versions; otherwise publish PulseCode-only numbers and say so. **(PulseCode-only published; no competitor run on this machine.)**
+- [x] **Step 6: Commit**
 
 ```bash
 git add scripts/bench-memory.mjs scripts/bench-startup.mjs docs/benchmarks

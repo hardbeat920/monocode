@@ -89,6 +89,31 @@ function BootGate({ children }: { children: React.ReactNode }) {
   return children;
 }
 
+function markComposerReady() {
+  if (performance.getEntriesByName("pulsecode:composer-ready").length > 0) {
+    return;
+  }
+  let observer: MutationObserver | null = null;
+  const check = () => {
+    const splash = document.getElementById("boot-splash");
+    if (splash && splash.dataset.dismissed !== "1") return;
+    const composer = document.querySelector<HTMLTextAreaElement>(
+      "[data-composer] textarea:not([disabled])",
+    );
+    if (!composer || composer.getClientRects().length === 0) return;
+    performance.mark("pulsecode:composer-ready");
+    observer?.disconnect();
+  };
+  observer = new MutationObserver(check);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["disabled", "data-dismissed", "class", "style"],
+  });
+  check();
+}
+
 void listen<number>("quit_poll", (event) => {
   void reportQuitPoll(event.payload);
 });
@@ -141,5 +166,6 @@ void Promise.all([
         </BootGate>
       </React.StrictMode>,
     );
+    markComposerReady();
   },
 );

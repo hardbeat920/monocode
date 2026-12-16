@@ -75,7 +75,15 @@ impl SessionStore {
 
 pub fn init(app: &AppHandle) -> Result<(), String> {
     init_with(
-        || app.path().app_data_dir().map_err(|e| e.to_string()),
+        || {
+            if let Some(dir) = std::env::var_os("PULSECODE_DATA_DIR") {
+                let dir = PathBuf::from(dir);
+                if !dir.as_os_str().is_empty() {
+                    return Ok(dir);
+                }
+            }
+            app.path().app_data_dir().map_err(|e| e.to_string())
+        },
         SessionStore::open,
         |store| {
             app.manage(store);
