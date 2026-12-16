@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-16
+
+### Added
+
+- **Offline License & Founder Pro**: Activate signed offline license keys from Settings with plan, seats, expiry, and a 14-day grace period. Eligible early installs can claim 12 months of Pro once without an account; existing Free features remain free.
+
+### Fixed
+
+- **Antigravity and Devin Modes**: Runtime modes now follow the modes each CLI advertises, so Plan, Auto-accept edits, and Full access pick a supported mode across CLI versions.
+
 ## [0.2.4] - 2026-12-16
 
 ### Added
