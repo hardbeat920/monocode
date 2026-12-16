@@ -461,6 +461,7 @@ import {
 } from "../../../app/model/updater";
 
 import { SkillsPage } from "../../skills/ui/SkillsPage";
+import { AgentPolicySettings } from "./AgentPolicySettings";
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings";
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage";
 import {
@@ -4067,6 +4068,8 @@ function ProvidersPage({
           );
         })}
       </Group>
+
+      <AgentPolicySettings />
 
       <Group title="Advanced">
         <Row

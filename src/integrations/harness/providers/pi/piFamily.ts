@@ -2,6 +2,7 @@ import { TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import { normalizeProjectPath } from "../../../../features/projects/model/recents";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import type { UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
 import type {
@@ -1061,6 +1062,14 @@ async function handleExtensionUi(
 
   const autoDecision = autoApproveExtensionUiRequest(live.runtimeMode, request);
   if (autoDecision) {
+    auditPermissionDecision({
+      harness: flavor.id,
+      runtimeMode: live.runtimeMode,
+      decision: autoDecision === "allow" ? "allow" : "deny",
+      source: "auto",
+      kind: "other",
+      title: extensionUiTitle(request),
+    });
     await writeChild(
       sessionId,
       JSON.stringify(extensionUiResponse(request, autoDecision)),

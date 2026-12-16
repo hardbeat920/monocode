@@ -6,6 +6,7 @@ import type {
   TaskListItem,
   TaskListMeta,
 } from "../../../../features/sessions/model/session";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import { loadClaudeHooks } from "../../../../features/settings/model/settings";
 import {
   killChild,
@@ -1084,6 +1085,15 @@ async function handleControlRequest(
   if (live.planning) {
     const kind = toolKindFromName(toolName);
     const decision = kind === "read" || kind === "search" ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "claude",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind,
+      title: toolTitle(toolName, input),
+      callId: control.toolUseId,
+    });
     await writeJson(
       sessionId,
       buildControlResponse(
@@ -1095,6 +1105,15 @@ async function handleControlRequest(
   }
 
   if (live.runtimeMode === "full-access") {
+    auditPermissionDecision({
+      harness: "claude",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: toolKindFromName(toolName),
+      title: toolTitle(toolName, input),
+      callId: control.toolUseId,
+    });
     await writeJson(
       sessionId,
       buildControlResponse(

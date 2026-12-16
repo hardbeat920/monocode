@@ -1,5 +1,6 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import {
@@ -37,7 +38,10 @@ import type {
   SendTurnInput,
   SteerTurnInput,
 } from "../../core/types";
-import { questionPromptTitle, type UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
+import {
+  questionPromptTitle,
+  type UserQuestionReply,
+} from "../../../../features/sessions/model/userQuestion";
 
 type Live = {
   subagents: AcpSubagents;
@@ -496,7 +500,10 @@ function handleNotification(live: Live, method: string, params: unknown) {
         ? unwrapSessionNotification(params)
         : null;
   if (!updateParams) return;
-  for (const event of live.subagents.route(updateParams, eventsFromAcpUpdate(updateParams))) {
+  for (const event of live.subagents.route(
+    updateParams,
+    eventsFromAcpUpdate(updateParams),
+  )) {
     if (
       event.type === "context" &&
       event.window == null &&
@@ -566,10 +573,17 @@ async function handlePermission(live: Live, id: number, params: unknown) {
 
   if (live.planning) {
     const readOnly = request.kind === "read" || request.kind === "search";
-    const optionId = permissionOptionId(
-      readOnly ? "allow" : "deny",
-      request.optionIds,
-    );
+    const decision = readOnly ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "grok",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
+    const optionId = permissionOptionId(decision, request.optionIds);
     await live.acp
       .respond(id, {
         outcome: { outcome: "selected", optionId },
@@ -584,6 +598,15 @@ async function handlePermission(live: Live, id: number, params: unknown) {
     request.optionIds,
   );
   if (auto) {
+    auditPermissionDecision({
+      harness: "grok",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
     await live.acp
       .respond(id, {
         outcome: { outcome: "selected", optionId: auto },

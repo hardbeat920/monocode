@@ -533,6 +533,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "codex opencode cursor grok pi omp fx hermes antigravity devin binary path",
   },
   {
+    id: "agent-policy",
+    section: "providers",
+    label: "Permission policies",
+    keywords:
+      "permission policy policies safe standard full access approval cli provider ceiling",
+  },
+  {
     id: "provider-accounts",
     section: "providers",
     label: "Provider accounts",

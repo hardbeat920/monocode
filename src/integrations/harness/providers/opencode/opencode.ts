@@ -7,6 +7,7 @@ import type {
   RuntimeMode,
   TurnMetrics,
 } from "../../../../features/sessions/model/session";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import {
   closeHarnessSse,
@@ -737,8 +738,7 @@ function gateAwaitedInbox(
     (type === "session.status" &&
       stringField(asRecord(properties.status), "type") === "idle");
   const compactionEnd =
-    type === "session.compaction.ended" ||
-    type === "session.compaction.failed";
+    type === "session.compaction.ended" || type === "session.compaction.failed";
   if (!terminal && !compactionEnd) return false;
   if (!awaited.id) {
     if (awaited.uncorrelated) {
@@ -772,7 +772,8 @@ function inboxFallbackOutcome(
       : undefined;
   }
   const execution = stringField(properties, "execution");
-  if (execution === "failed") return { kind: "failed", error: properties.error };
+  if (execution === "failed")
+    return { kind: "failed", error: properties.error };
   return { kind: execution === "interrupted" ? "interrupted" : "succeeded" };
 }
 
@@ -781,8 +782,7 @@ function finishAwaitedInbox(
   fallback?: OpenCodeV2InboxOutcome,
 ): void {
   const awaited = live.awaitedInbox;
-  const outcome =
-    (awaited?.id && live.inbox.outcome(awaited.id)) || fallback;
+  const outcome = (awaited?.id && live.inbox.outcome(awaited.id)) || fallback;
   if (!awaited || !outcome) return;
   live.awaitedInbox = null;
   if (awaited.kind === "compaction") {
@@ -960,6 +960,15 @@ async function handleEvent(
       if (live.planning) {
         const decision =
           kind === "read" || kind === "search" ? "allow" : "deny";
+        auditPermissionDecision({
+          harness: "opencode",
+          runtimeMode: live.runtimeMode,
+          decision,
+          source: "plan",
+          kind,
+          title,
+          callId,
+        });
         await live.client.replyPermission(
           id,
           toOpenCodePermissionReply(decision),
@@ -967,6 +976,15 @@ async function handleEvent(
         break;
       }
       if (live.runtimeMode === "full-access") {
+        auditPermissionDecision({
+          harness: "opencode",
+          runtimeMode: live.runtimeMode,
+          decision: "allow",
+          source: "auto",
+          kind,
+          title,
+          callId,
+        });
         await live.client.replyPermission(id, "once");
         break;
       }

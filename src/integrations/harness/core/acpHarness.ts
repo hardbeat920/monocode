@@ -14,6 +14,11 @@ import {
   type HarnessId,
   type RuntimeMode,
 } from "../../../features/sessions/model/session";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicy,
+  loadAgentPolicy,
+} from "../../../features/settings/model/agentPolicy";
 import { AcpClient, type AcpHandlers } from "./acp";
 import { AcpSubagents } from "./acpSubagents";
 import {
@@ -111,7 +116,10 @@ const CLIENT_CAPABILITIES = {
   terminal: false,
 };
 
-function stringField(rec: Record<string, unknown>, key: string): string | undefined {
+function stringField(
+  rec: Record<string, unknown>,
+  key: string,
+): string | undefined {
   const val = rec[key];
   return typeof val === "string" && val.trim() ? val.trim() : undefined;
 }
@@ -130,7 +138,11 @@ function authMethodFromInit(init: unknown): string | null {
   return ids[0] ?? null;
 }
 
-function advertiseAcpModels(harness: HarnessId, setup: unknown, init?: unknown): void {
+function advertiseAcpModels(
+  harness: HarnessId,
+  setup: unknown,
+  init?: unknown,
+): void {
   // Custom CLIs configure explicit model IDs (`custom:<cliId>:<model>`), so
   // global ACP model advertising must not clobber them.
   if (harness === "custom") return;
@@ -149,7 +161,8 @@ function advertiseAcpModels(harness: HarnessId, setup: unknown, init?: unknown):
       stringField(item, "model_id") ??
       stringField(item, "id");
     if (!native) continue;
-    const name = stringField(item, "name") ?? stringField(item, "displayName") ?? native;
+    const name =
+      stringField(item, "name") ?? stringField(item, "displayName") ?? native;
     list.push({
       id: `${harness}:${native}`,
       harness,
@@ -162,7 +175,9 @@ function advertiseAcpModels(harness: HarnessId, setup: unknown, init?: unknown):
   }
 }
 
-export function extractAcpTextUpdate(params: Record<string, unknown>): string | undefined {
+export function extractAcpTextUpdate(
+  params: Record<string, unknown>,
+): string | undefined {
   const update = params.update as Record<string, unknown> | undefined;
   if (!update) return undefined;
   if (update.sessionUpdate === "agent_message_chunk") {
@@ -287,7 +302,11 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
     await killChild(sessionId).catch(() => undefined);
   };
 
-  const handlePermission = async (live: LiveAcp, id: number, params: unknown) => {
+  const handlePermission = async (
+    live: LiveAcp,
+    id: number,
+    params: unknown,
+  ) => {
     const request = permissionRequestFromAcp(params);
     if (request.callId) {
       live.onEvent({
@@ -301,15 +320,60 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
 
     if (live.planning) {
       const readOnly = request.kind === "read" || request.kind === "search";
-      const optionId = permissionOptionId(readOnly ? "allow" : "deny", request.optionIds);
+      const decision = readOnly ? "allow" : "deny";
+      auditPermissionDecision({
+        harness: harnessId,
+        runtimeMode: live.runtimeMode,
+        decision,
+        source: "plan",
+        kind: request.kind,
+        title: request.title,
+        callId: request.callId,
+      });
+      const optionId = permissionOptionId(decision, request.optionIds);
       await live.acp
         .respond(id, { outcome: { outcome: "selected", optionId } })
         .catch(() => undefined);
       return;
     }
 
-    const auto = pickAutoOption(live.runtimeMode, request.kind, request.optionIds);
+    const policyDecision = evaluateAgentPolicy(loadAgentPolicy(harnessId), {
+      kind: request.kind,
+      title: request.title,
+      path: request.preview?.path,
+      cwd: live.cwd,
+    });
+    if (policyDecision === "deny") {
+      auditPermissionDecision({
+        harness: harnessId,
+        runtimeMode: live.runtimeMode,
+        decision: "deny",
+        source: "policy",
+        kind: request.kind,
+        title: request.title,
+        callId: request.callId,
+      });
+      const optionId = permissionOptionId("deny", request.optionIds);
+      await live.acp
+        .respond(id, { outcome: { outcome: "selected", optionId } })
+        .catch(() => undefined);
+      return;
+    }
+
+    const auto =
+      policyDecision === "requires_approval"
+        ? null
+        : pickAutoOption(live.runtimeMode, request.kind, request.optionIds);
     if (auto) {
+      auditPermissionDecision({
+        harness: harnessId,
+        runtimeMode: live.runtimeMode,
+        decision: "allow",
+        source: "auto",
+        kind: request.kind,
+        title: request.title,
+        callId: request.callId,
+      });
       await live.acp
         .respond(id, { outcome: { outcome: "selected", optionId: auto } })
         .catch(() => undefined);
@@ -386,8 +450,15 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
       if (muteGate.current) return;
       const live = liveRef.current;
       if (!live || live.muteUpdates || method !== "session/update") return;
-      for (const event of live.subagents.route(params, eventsFromAcpUpdate(params))) {
-        if (event.type === "context" && event.window == null && live.contextWindow) {
+      for (const event of live.subagents.route(
+        params,
+        eventsFromAcpUpdate(params),
+      )) {
+        if (
+          event.type === "context" &&
+          event.window == null &&
+          live.contextWindow
+        ) {
           live.onEvent({ ...event, window: live.contextWindow });
         } else {
           live.onEvent(event);
@@ -399,7 +470,10 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
       const live = liveRef.current;
       if (!live) {
         void acp
-          .respondError(id, { code: -32601, message: `Method not found: ${method}` })
+          .respondError(id, {
+            code: -32601,
+            message: `Method not found: ${method}`,
+          })
           .catch(() => undefined);
         return;
       }
@@ -408,7 +482,10 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
         return;
       }
       void acp
-        .respondError(id, { code: -32601, message: `Method not found: ${method}` })
+        .respondError(id, {
+          code: -32601,
+          message: `Method not found: ${method}`,
+        })
         .catch(() => undefined);
     };
 
@@ -426,7 +503,9 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
           resolveApprovals(live);
         }
         const tail = stderrLines.slice(-4).join("\n").trim();
-        acp.close(new Error(tail || `${launch.title} exited (${code ?? "unknown"})`));
+        acp.close(
+          new Error(tail || `${launch.title} exited (${code ?? "unknown"})`),
+        );
         liveByThread.delete(input.sessionId);
         emit({ type: "session.ended", code });
       },
@@ -462,7 +541,11 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
       const methodId = authMethodFromInit(init);
       if (methodId) {
         await acp
-          .request("authenticate", { methodId, _meta: { headless: true } }, AUTH_TIMEOUT_MS)
+          .request(
+            "authenticate",
+            { methodId, _meta: { headless: true } },
+            AUTH_TIMEOUT_MS,
+          )
           .catch((error: unknown) => {
             console.debug(`[monocode] ${launch.title} authenticate`, error);
           });
@@ -513,7 +596,8 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
         cwd: input.cwd,
         modelId: currentModelId(setup) ?? nativeModelId(input.model),
         launchKey: launch.launchKey,
-        contextWindow: contextWindowFromSetup(setup) ?? contextWindowFromSetup(init),
+        contextWindow:
+          contextWindowFromSetup(setup) ?? contextWindowFromSetup(init),
         muteUpdates: didLoad,
         cancelled: false,
         runtimeMode: input.runtimeMode,
@@ -525,7 +609,10 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
       liveRef.current = live;
       liveByThread.set(input.sessionId, live);
       resumeByThread.set(input.sessionId, { acpSessionId, cwd: input.cwd });
-      live.onEvent({ type: "session.providerBound", providerSessionId: acpSessionId });
+      live.onEvent({
+        type: "session.providerBound",
+        providerSessionId: acpSessionId,
+      });
       live.onEvent({ type: "session.started" });
       return live;
     } catch (error) {
@@ -632,18 +719,28 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
     await stopSession(sessionId);
   };
 
-  const bindSession = (threadId: string, providerSessionId: string, cwd: string): void => {
+  const bindSession = (
+    threadId: string,
+    providerSessionId: string,
+    cwd: string,
+  ): void => {
     const trimmed = providerSessionId.trim();
     if (!threadId || !trimmed || !cwd.trim()) return;
     resumeByThread.set(threadId, { acpSessionId: trimmed, cwd });
   };
 
-  const respondApproval = (sessionId: string, requestId: number, decision: ApprovalDecision) => {
+  const respondApproval = (
+    sessionId: string,
+    requestId: number,
+    decision: ApprovalDecision,
+  ) => {
     liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
   };
 
   const steerTurn = async (_input: SteerTurnInput): Promise<void> => {
-    throw new TurnNotReadyError("This CLI does not support steering an in-flight turn");
+    throw new TurnNotReadyError(
+      "This CLI does not support steering an in-flight turn",
+    );
   };
 
   return {
@@ -672,7 +769,9 @@ function appendGenericAttachmentsToPrompt(
 }
 
 /** Create a HarnessAdapter backed by ACP stdio JSON-RPC (or generic CLI streaming). */
-export function createAcpHarnessAdapter(config: AcpHarnessConfig): HarnessAdapter {
+export function createAcpHarnessAdapter(
+  config: AcpHarnessConfig,
+): HarnessAdapter {
   const runtime = createAcpTransportRuntime(config.id);
   const title = HARNESS_TITLE[config.id] ?? config.command;
 
@@ -683,7 +782,10 @@ export function createAcpHarnessAdapter(config: AcpHarnessConfig): HarnessAdapte
     sendTurn: async (input: SendTurnInput) => {
       if (config.mode === "generic") {
         const resolved = await resolveSimpleProviderBinary(config.id);
-        const promptText = appendGenericAttachmentsToPrompt(input.text, input.attachments);
+        const promptText = appendGenericAttachmentsToPrompt(
+          input.text,
+          input.attachments,
+        );
         const args = config.genericArgsTemplate
           ? substituteArgsTemplate(config.genericArgsTemplate, {
               prompt: promptText,
@@ -740,7 +842,10 @@ export function createAcpHarnessAdapter(config: AcpHarnessConfig): HarnessAdapte
   };
 }
 
-function resolveCustomCliFromModel(modelId?: string): { cli: CustomCliConfig; modelName: string } {
+function resolveCustomCliFromModel(modelId?: string): {
+  cli: CustomCliConfig;
+  modelName: string;
+} {
   const enabled = getCustomClis().filter((item) => item.enabled);
   const raw = modelId ?? "";
   if (raw.startsWith("custom:")) {
@@ -752,13 +857,16 @@ function resolveCustomCliFromModel(modelId?: string): { cli: CustomCliConfig; mo
     if (matched) {
       return {
         cli: matched,
-        modelName: modelName === "default" ? matched.models[0] ?? "" : modelName,
+        modelName:
+          modelName === "default" ? (matched.models[0] ?? "") : modelName,
       };
     }
   }
   const first = enabled[0];
   if (!first) {
-    throw new Error("No enabled Custom CLI configured. Add one in Settings → Providers.");
+    throw new Error(
+      "No enabled Custom CLI configured. Add one in Settings → Providers.",
+    );
   }
   return { cli: first, modelName: first.models[0] ?? "" };
 }
@@ -776,7 +884,10 @@ export function createCustomCliHarnessAdapter(): HarnessAdapter {
       const { cli, modelName } = resolveCustomCliFromModel(input.model);
       if (cli.protocol === "generic") {
         const resolved = await resolveCustomCliBinary(cli.command);
-        const promptText = appendGenericAttachmentsToPrompt(input.text, input.attachments);
+        const promptText = appendGenericAttachmentsToPrompt(
+          input.text,
+          input.attachments,
+        );
         const hasPromptVar = cli.argsTemplate.includes("{prompt}");
         const args = substituteArgsTemplate(cli.argsTemplate, {
           prompt: promptText,

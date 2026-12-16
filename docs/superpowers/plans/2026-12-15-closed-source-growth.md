@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented · 2026-12-16 · Phases 3–6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -626,6 +626,8 @@ git commit -m "feat: add read-only plugin API v1"
 
 ## Phase 3 — Governance (Weeks 6–10)
 
+**Status (2026-12-16):** Task 3.1 implemented. Tasks 3.2–3.6 pending.
+
 ### Task 3.1: Per-CLI permission policies
 
 **Files:**
@@ -640,10 +642,10 @@ git commit -m "feat: add read-only plugin API v1"
 - Produces: three profiles — `safe`, `standard`, `full` — per provider; `safe` denies writes and shell unless approved; `standard` allows project writes and asks for shell/network; `full` allows all with audit.
 - Consumes: existing per-CLI permission handling.
 
-- [ ] **Step 1: Write failing policy tests** — default is `standard`; `safe` maps a write request to `requires_approval`; `full` maps it to `allow`.
-- [ ] **Step 2: Implement the policy model and UI.**
-- [ ] **Step 3: Apply the policy in the harness** before a tool call; emit an audit event on every decision.
-- [ ] **Step 4: Verify**
+- [x] **Step 1: Write failing policy tests** — default is `standard`; `safe` maps a write request to `requires_approval`; `full` maps it to `allow`.
+- [x] **Step 2: Implement the policy model and UI.**
+- [x] **Step 3: Apply the policy in the harness** before a tool call; emit an audit event on every decision. The permission boundary is the TypeScript harness layer (`registry.ts`, `acpHarness.ts`, and provider permission handlers); permission requests do not reach the Rust process manager.
+- [x] **Step 4: Verify**
 
 ```bash
 npx vitest run src/features/settings/model/agentPolicy.test.ts
@@ -653,7 +655,7 @@ npm run check:web
 
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/features/settings src/integrations/harness src-tauri/src/harness.rs

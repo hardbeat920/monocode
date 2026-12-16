@@ -5,6 +5,7 @@ import {
   exhaustedWindowResetAt,
   parseCodexRateLimits,
 } from "../../../../features/providers/model/rateLimits";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import {
   questionPromptTitle,
@@ -1462,6 +1463,14 @@ async function handleServerRequest(
       return;
     }
     if (!live.planning && live.runtimeMode === "full-access") {
+      auditPermissionDecision({
+        harness: "codex",
+        runtimeMode: live.runtimeMode,
+        decision: "allow",
+        source: "auto",
+        kind: "other",
+        title: confirmation.title,
+      });
       await live.rpc.respond(id, {
         action: "accept",
         content: confirmation.content,
@@ -1508,6 +1517,17 @@ async function handleServerRequest(
     // Plan turns run in a non-escalating read-only sandbox. If an older
     // app-server still asks for broader access, deny it silently instead of
     // leaking a Supervised approval prompt into the user's selected mode.
+    if (live.planning) {
+      auditPermissionDecision({
+        harness: "codex",
+        runtimeMode: live.runtimeMode,
+        decision: "deny",
+        source: "plan",
+        kind: mapped.kind,
+        title: mapped.event.title,
+        callId: mapped.event.callId,
+      });
+    }
     if (method === "item/permissions/requestApproval") {
       await live.rpc.respond(id, { permissions: {} }).catch(() => undefined);
     } else {
@@ -1523,6 +1543,15 @@ async function handleServerRequest(
   if (method === "item/permissions/requestApproval") {
     // Auto-deny extra permission grants in supervised; allow in full-access.
     if (live.runtimeMode === "full-access") {
+      auditPermissionDecision({
+        harness: "codex",
+        runtimeMode: live.runtimeMode,
+        decision: "allow",
+        source: "auto",
+        kind: mapped.kind,
+        title: mapped.event.title,
+        callId: mapped.event.callId,
+      });
       const rec = asRecord(params);
       const permissions = rec?.permissions ?? {};
       await live.rpc.respond(id, {
@@ -1553,6 +1582,15 @@ async function handleServerRequest(
       return;
     }
     // auto / auto-accept: grant requested permissions for the turn.
+    auditPermissionDecision({
+      harness: "codex",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: mapped.kind,
+      title: mapped.event.title,
+      callId: mapped.event.callId,
+    });
     const rec = asRecord(params);
     await live.rpc.respond(id, {
       scope: "turn",
@@ -1563,6 +1601,15 @@ async function handleServerRequest(
 
   const auto = autoApproval(live.runtimeMode, mapped.kind);
   if (auto) {
+    auditPermissionDecision({
+      harness: "codex",
+      runtimeMode: live.runtimeMode,
+      decision: auto === "allow" ? "allow" : "deny",
+      source: "auto",
+      kind: mapped.kind,
+      title: mapped.event.title,
+      callId: mapped.event.callId,
+    });
     await live.rpc.respond(id, {
       decision: toCodexApprovalDecision(auto, mapped.kind),
     });

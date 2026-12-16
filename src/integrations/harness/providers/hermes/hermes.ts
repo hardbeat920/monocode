@@ -1,5 +1,6 @@
 import { TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import { AcpSubagents } from "../../core/acpSubagents";
@@ -577,10 +578,20 @@ async function handlePermission(
 
   if (live.planning) {
     const readOnly = request.kind === "read" || request.kind === "search";
+    const decision = readOnly ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "hermes",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
     await respondPermission(
       live,
       id,
-      permissionOptionId(readOnly ? "allow" : "deny", request.optionIds),
+      permissionOptionId(decision, request.optionIds),
     );
     return;
   }
@@ -591,6 +602,15 @@ async function handlePermission(
     request.optionIds,
   );
   if (automatic) {
+    auditPermissionDecision({
+      harness: "hermes",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
     await respondPermission(live, id, automatic);
     return;
   }

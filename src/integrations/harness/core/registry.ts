@@ -1,9 +1,14 @@
-import type {
-  Block,
-  HarnessId,
-  TaskListMeta,
-  TurnIntent,
+import {
+  effectiveRuntimeMode,
+  type Block,
+  type HarnessId,
+  type TaskListMeta,
+  type TurnIntent,
 } from "../../../features/sessions/model/session";
+import {
+  auditPermissionDecision,
+  effectiveRuntimeModeForAgentPolicy,
+} from "../../../features/settings/model/agentPolicy";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { transferProviderSession } from "./child";
 import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle";
@@ -277,6 +282,43 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
       throw new Error(`${input.harness} is not connected yet`);
     }
     cancelIdlePark(input.sessionId);
+    const runtimeMode = effectiveRuntimeModeForAgentPolicy(
+      input.harness,
+      effectiveRuntimeMode(input.harness, input.runtimeMode),
+    );
+    const pendingApprovals = new Map<
+      number,
+      { kind?: string; title?: string }
+    >();
+    const onEvent = (event: HarnessEvent) => {
+      if (event.type === "approval.requested") {
+        pendingApprovals.set(event.requestId, {
+          kind: event.kind,
+          title: event.title,
+        });
+        auditPermissionDecision({
+          harness: input.harness,
+          runtimeMode,
+          decision: "requires_approval",
+          source: "policy",
+          kind: event.kind,
+          title: event.title,
+          callId: event.callId,
+        });
+      } else if (event.type === "approval.resolved") {
+        const request = pendingApprovals.get(event.requestId);
+        pendingApprovals.delete(event.requestId);
+        auditPermissionDecision({
+          harness: input.harness,
+          runtimeMode,
+          decision: event.decision === "allow" ? "allow" : "deny",
+          source: "user",
+          kind: request?.kind,
+          title: request?.title,
+        });
+      }
+      input.onEvent(event);
+    };
     const controlled = typeof isTauri === "function" && isTauri();
     if (controlled)
       await invoke("control_authorize_turn", {
@@ -288,8 +330,10 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
     try {
       await adapter.sendTurn({
         ...input,
+        runtimeMode,
+        onEvent,
         onAccepted: () => {
-          input.onEvent({ type: "turn.ready" });
+          onEvent({ type: "turn.ready" });
           input.onAccepted?.();
         },
       });

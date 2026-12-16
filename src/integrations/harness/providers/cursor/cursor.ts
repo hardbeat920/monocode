@@ -1,6 +1,7 @@
 import { TurnNotReadyError } from "../../core/types";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { promptBlocks } from "../../../../features/sessions/model/attachments";
 import {
@@ -724,6 +725,15 @@ async function handlePermission(live: Live, id: number, params: unknown) {
     const optionId = readOnly
       ? pickOption(optionIds, ["allow-once", "allow_once", "allow"])
       : pickOption(optionIds, ["reject-once", "reject_once", "reject-always"]);
+    auditPermissionDecision({
+      harness: "cursor",
+      runtimeMode: live.runtimeMode,
+      decision: readOnly ? "allow" : "deny",
+      source: "plan",
+      kind,
+      title,
+      callId,
+    });
     await live.acp.respond(id, {
       outcome: {
         outcome: "selected",
@@ -735,6 +745,15 @@ async function handlePermission(live: Live, id: number, params: unknown) {
 
   const auto = pickAutoOption(live.runtimeMode, kind, optionIds);
   if (auto) {
+    auditPermissionDecision({
+      harness: "cursor",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind,
+      title,
+      callId,
+    });
     await live.acp.respond(id, {
       outcome: { outcome: "selected", optionId: auto },
     });
