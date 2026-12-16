@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { appendAuditEvent } from "../../settings/model/audit";
+
+function packFileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? "skill-pack.zip";
+}
 
 export type SkillPackScope = "user" | "project";
 
@@ -62,30 +67,52 @@ export function previewSkillPack(
   return invoke<SkillPackPreview>("skill_pack_preview", { path, cwd });
 }
 
-export function importSkillPack(
+export async function importSkillPack(
   path: string,
   cwd: string,
   scope: SkillPackScope,
   replace: string[],
 ): Promise<SkillPackImportResult> {
-  return invoke<SkillPackImportResult>("skill_pack_import", {
+  const result = await invoke<SkillPackImportResult>("skill_pack_import", {
     path,
     cwd,
     scope,
     replace,
   });
+  void appendAuditEvent({
+    actor: "user",
+    event: "plugin.installed",
+    payload: {
+      pack: packFileName(path),
+      scope,
+      imported: result.imported?.length ?? 0,
+      skipped: result.skipped?.length ?? 0,
+      replaced: result.replaced?.length ?? 0,
+    },
+  });
+  return result;
 }
 
-export function exportSkillPack(
+export async function exportSkillPack(
   paths: string[],
   out: string,
   name: string | undefined,
   cwd: string,
 ): Promise<SkillPackExportResult> {
-  return invoke<SkillPackExportResult>("skill_pack_export", {
+  const result = await invoke<SkillPackExportResult>("skill_pack_export", {
     paths,
     out,
     name,
     cwd,
   });
+  void appendAuditEvent({
+    actor: "user",
+    event: "plugin.exported",
+    payload: {
+      pack: packFileName(out),
+      skills: result.skills ?? 0,
+      excluded: result.excluded?.length ?? 0,
+    },
+  });
+  return result;
 }

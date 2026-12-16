@@ -2,6 +2,7 @@ use tauri::Manager;
 
 mod account_identity;
 mod artifacts;
+mod audit;
 mod automations;
 mod azure_devops;
 mod background_work;
@@ -573,6 +574,10 @@ pub fn run() {
             skill_packs::skill_pack_preview,
             skill_packs::skill_pack_import,
             skill_packs::skill_pack_export,
+            audit::audit_append,
+            audit::audit_list,
+            audit::audit_verify,
+            audit::audit_export,
             search::search_project,
             search::cancel_project_search,
             codebase_index::index_codebase,

@@ -9,6 +9,7 @@ import {
   auditPermissionDecision,
   effectiveRuntimeModeForAgentPolicy,
 } from "../../../features/settings/model/agentPolicy";
+import { appendAuditEvent } from "../../../features/settings/model/audit";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { transferProviderSession } from "./child";
 import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle";
@@ -298,6 +299,7 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
         });
         auditPermissionDecision({
           harness: input.harness,
+          sessionId: input.sessionId,
           runtimeMode,
           decision: "requires_approval",
           source: "policy",
@@ -310,6 +312,7 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
         pendingApprovals.delete(event.requestId);
         auditPermissionDecision({
           harness: input.harness,
+          sessionId: input.sessionId,
           runtimeMode,
           decision: event.decision === "allow" ? "allow" : "deny",
           source: "user",
@@ -327,6 +330,17 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
         appAccess: input.appAccess === true,
       });
     activeTurnSessions.add(input.sessionId);
+    let failed = false;
+    void appendAuditEvent({
+      actor: "user",
+      sessionId: input.sessionId,
+      event: "turn.started",
+      payload: {
+        harness: input.harness,
+        runtimeMode,
+        cwd: input.cwd,
+      },
+    });
     try {
       await adapter.sendTurn({
         ...input,
@@ -337,8 +351,22 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
           input.onAccepted?.();
         },
       });
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       activeTurnSessions.delete(input.sessionId);
+      void appendAuditEvent({
+        actor: "user",
+        sessionId: input.sessionId,
+        event: "turn.finished",
+        payload: {
+          harness: input.harness,
+          runtimeMode,
+          cwd: input.cwd,
+          status: failed ? "error" : "ok",
+        },
+      });
       if (controlled)
         await invoke("control_turn_finished", { sessionId: input.sessionId });
       scheduleIdlePark(input.harness, input.sessionId);

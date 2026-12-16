@@ -356,6 +356,33 @@ pub async fn dispatch_relay_companion_rpc(
     dispatch_companion_inner(state, method, params).await
 }
 
+fn record_companion_approval(state: &Arc<DaemonState>, method: &str, params: &Value) {
+    let Ok(conn) = state.conn.lock() else {
+        return;
+    };
+    let session_id = params
+        .get("sessionId")
+        .or_else(|| params.get("pulseId"))
+        .and_then(Value::as_str);
+    let decision = params
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let request_id = params.get("requestId").and_then(Value::as_str);
+    crate::audit_event(
+        &conn,
+        "user",
+        session_id,
+        "approval.resolved",
+        json!({
+            "via": "companion",
+            "method": method,
+            "decision": decision,
+            "requestId": request_id,
+        }),
+    );
+}
+
 async fn dispatch_companion_inner(
     state: &Arc<DaemonState>,
     method: &str,
@@ -412,6 +439,9 @@ async fn dispatch_companion_inner(
 
     if supports_gui_forward {
         if let Ok(gui_result) = state.companion.forward_to_gui(method, &params).await {
+            if matches!(method, "session.respondApproval" | "pulses.respond") {
+                record_companion_approval(state, method, &params);
+            }
             return Ok(gui_result);
         }
     }

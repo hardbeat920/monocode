@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies and Phase 3.2 audit log implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -664,27 +664,29 @@ git commit -m "feat: add per-CLI permission policies"
 
 ### Task 3.2: Append-only audit log
 
+**Implemented 2026-12-16.**
+
 **Files:**
-- Create: `crates/pulsecode-core/src/audit.rs`
-- Create: `crates/pulsecode-core/tests/audit.rs`
-- Modify: `crates/pulsecode-core/src/lib.rs`
-- Modify: `crates/pulsecode-daemon/src/orchestrator.rs` (run events)
-- Modify: `crates/pulsecode-daemon/src/pulse_supervisor.rs` (approval events)
-- Modify: `crates/pulsecode-daemon/src/companion_router.rs` (mobile approvals)
-- Create: `src/features/settings/ui/AuditLog.tsx`
-- Modify: `src/features/settings/ui/SettingsView.tsx`
-- Modify: `crates/pulsecode-core/src/store.rs` (migration runner)
-- Modify: `crates/pulsecode-core/src/store/shared_schema.sql` (audit table)
+- Added: `crates/pulsecode-core/src/audit.rs` (hash chain, verify, JSONL export)
+- Added: `crates/pulsecode-core/tests/audit.rs`
+- Modified: `crates/pulsecode-core/src/lib.rs`, `store.rs`, `store/shared_schema.sql`
+- Modified: `src-tauri/src/session_store.rs` (migration v21; the desktop migration runner lives here, not in the core store)
+- Added: `src-tauri/src/audit.rs` and Tauri command registration in `src-tauri/src/lib.rs`
+- Modified: `src-tauri/src/webhooks.rs`, `src-tauri/src/session_store.rs` event hooks
+- Modified: `crates/pulsecode-daemon/src/lib.rs`, `orchestrator.rs`, `pulse_supervisor.rs`, `companion_router.rs`
+- Added: `src/features/settings/model/audit.ts`, `audit.test.ts`, `ui/AuditLog.tsx`, `ui/AuditLog.test.ts`
+- Modified: `src/features/settings/ui/SettingsView.tsx`, `model/settings.ts`, `model/agentPolicy.ts`
+- Modified: `src/features/skills/model/skillPacks.ts`, `src/app/model/updater.ts`, `src/integrations/harness/core/registry.ts`
 
 **Interfaces:**
-- Produces: `audit_events` table with `id`, `ts`, `actor`, `session_id`, `event`, `payload_json`, `prev_hash`, `hash`; export as JSONL.
-- Events: session start/stop, tool approval/denial, permission change, update, plugin install, webhook delivery.
+- Produces: `audit_events` table with `id`, `ts`, `actor`, `session_id`, `event`, `payload_json`, `prev_hash`, `hash`; append-only SQLite triggers; verified JSONL export.
+- Events: `session.created`, `session.deleted`, `turn.started`, `turn.finished`, `approval.requested`, `approval.resolved`, `permission.changed`, `update.installed`, `plugin.installed`, `plugin.exported`, `webhook.delivered`, `webhook.failed`, `run.queued`, `run.started`, `run.finished`, `pulse.approval_requested`, `pulse.approval_resolved`.
 
-- [ ] **Step 1: Write the failing hash-chain test** — three events chain; mutating the middle event breaks verification.
-- [ ] **Step 2: Implement append + verify** with SHA-256 over the canonical JSON of the event plus `prev_hash`.
-- [ ] **Step 3: Add export** to a user-selected path; include the verification result.
-- [ ] **Step 4: Add the UI table** with filters and “Export JSONL”.
-- [ ] **Step 5: Verify**
+- [x] **Step 1: Write the failing hash-chain test** — three events chain; mutating the middle event breaks verification.
+- [x] **Step 2: Implement append + verify** with SHA-256 over the canonical JSON of the event plus `prev_hash`.
+- [x] **Step 3: Add export** to a user-selected path; include the verification result.
+- [x] **Step 4: Add the UI table** with filters and “Export JSONL”.
+- [x] **Step 5: Verify**
 
 ```bash
 cargo test -p pulsecode-core --test audit
@@ -694,7 +696,7 @@ cargo check --workspace
 
 Expected: all pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/pulsecode-core crates/pulsecode-core/src/store.rs crates/pulsecode-core/src/store/shared_schema.sql src/features/settings/ui/AuditLog.tsx src/features/settings/ui/SettingsView.tsx

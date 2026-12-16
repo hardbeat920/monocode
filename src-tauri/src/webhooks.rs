@@ -107,6 +107,7 @@ struct Inner {
     config: WebhookConfig,
     log: VecDeque<Delivery>,
     file: Option<PathBuf>,
+    audit_path: Option<PathBuf>,
 }
 
 pub struct WebhookState {
@@ -120,6 +121,7 @@ impl Default for WebhookState {
                 config: WebhookConfig::default(),
                 log: VecDeque::new(),
                 file: None,
+                audit_path: None,
             })),
         }
     }
@@ -153,6 +155,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     let mut inner = state.lock();
     inner.config = config;
     inner.file = Some(file);
+    inner.audit_path = Some(dir.join("pulsecode.db"));
     Ok(())
 }
 
@@ -333,10 +336,49 @@ fn deliver(config: &WebhookConfig, event: &WebhookEvent) -> Option<Delivery> {
     deliver_with(config, event, &post_with_ureq)
 }
 
+fn audit_delivery(path: Option<&PathBuf>, delivery: &Delivery) {
+    let Some(path) = path else {
+        return;
+    };
+    let Ok(conn) = rusqlite::Connection::open(path) else {
+        return;
+    };
+    let _ = conn.busy_timeout(Duration::from_secs(5));
+    if let Err(error) = pulsecode_core::audit::ensure_schema(&conn) {
+        eprintln!("[audit] cannot prepare webhook audit: {error}");
+        return;
+    }
+    let event = if delivery.status == "delivered" {
+        "webhook.delivered"
+    } else {
+        "webhook.failed"
+    };
+    crate::audit::record(
+        &conn,
+        "system",
+        None,
+        event,
+        json!({
+            "event": delivery.event,
+            "deliveryId": delivery.id,
+            "status": delivery.status,
+            "attempts": delivery.attempts,
+            "statusCode": delivery.status_code,
+            "error": delivery.error,
+            "url": delivery.url,
+            "at": delivery.at,
+        }),
+    );
+}
+
 pub fn dispatch(state: &WebhookState, event: WebhookEvent) {
-    let (enabled, config) = {
+    let (enabled, config, audit_path) = {
         let inner = state.lock();
-        (inner.config.enabled, inner.config.clone())
+        (
+            inner.config.enabled,
+            inner.config.clone(),
+            inner.audit_path.clone(),
+        )
     };
     if !enabled {
         return;
@@ -344,6 +386,7 @@ pub fn dispatch(state: &WebhookState, event: WebhookEvent) {
     let inner = Arc::clone(&state.inner);
     std::thread::spawn(move || {
         if let Some(delivery) = deliver(&config, &event) {
+            audit_delivery(audit_path.as_ref(), &delivery);
             let mut guard = inner
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -412,15 +455,18 @@ pub fn webhooks_test(state: State<'_, WebhookState>) -> Result<Delivery, String>
     if config.secret.is_empty() {
         return Err("Generate a webhook secret first".into());
     }
-    deliver(
+    let delivery = deliver(
         &config,
         &WebhookEvent::new(
             "webhook.test",
             json!({ "message": "PulseCode webhook test" }),
         ),
     )
-    .ok_or_else(|| "Webhook is not configured".into())
-    .inspect(|delivery| state.record(delivery.clone()))
+    .ok_or_else(|| "Webhook is not configured".to_string())?;
+    let audit_path = state.lock().audit_path.clone();
+    audit_delivery(audit_path.as_ref(), &delivery);
+    state.record(delivery.clone());
+    Ok(delivery)
 }
 
 #[tauri::command]

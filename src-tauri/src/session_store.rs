@@ -246,7 +246,23 @@ pub fn session_upsert(
     }
 
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    let existed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
+            [&session.id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     let summary = upsert_session(&conn, &session).map_err(|e| e.to_string())?;
+    if !existed {
+        crate::audit::record(
+            &conn,
+            "user",
+            Some(&session.id),
+            "session.created",
+            json!({ "harness": session.harness, "cwd": session.cwd }),
+        );
+    }
     Ok(summary)
 }
 
@@ -886,6 +902,13 @@ pub fn session_delete(
             .map_err(|e| e.to_string())?,
     );
     delete_session(&conn, &session_id).map_err(|e| e.to_string())?;
+    crate::audit::record(
+        &conn,
+        "user",
+        Some(&session_id),
+        "session.deleted",
+        json!({}),
+    );
     drop(conn);
     if !image_paths.is_empty() {
         if let Err(error) = crate::fs::delete_generated_images_sync(&app, &image_paths) {
@@ -1334,6 +1357,21 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         )?;
         tx.commit()?;
     }
+
+    if current < 21 {
+        let tx = conn.unchecked_transaction()?;
+        pulsecode_core::audit::ensure_schema(&tx).map_err(|error| {
+            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                error,
+            )))
+        })?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (21, ?1)",
+            params![now_millis()],
+        )?;
+        tx.commit()?;
+    }
     // Create even when a version row already exists (another build may have
     // used the same numbers, or a previous run recorded the version without
     // the table). Restore writes into these; missing tables look like a
@@ -1384,6 +1422,12 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     ensure_orchestration_history(conn)?;
     crate::pulse_agent_transcript::ensure_tables(conn)?;
     pulsecode_daemon::pulse_store::ensure_pulse_tables(conn)?;
+    pulsecode_core::audit::ensure_schema(conn).map_err(|error| {
+        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            error,
+        )))
+    })?;
     Ok(())
 }
 
@@ -2864,6 +2908,34 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
+    fn session_store_migrates_audit_log_schema() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.lock_conn().unwrap();
+        let table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let trigger: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'audit_events_append_only_update'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(table, 1);
+        assert_eq!(trigger, 1);
+        assert_eq!(version, 21);
+    }
+
+    #[test]
     fn search_keeps_older_pulse_agent_messages_available_after_conversion() {
         let store = SessionStore::open_in_memory().unwrap();
         let conn = store.lock_conn().unwrap();
@@ -3102,7 +3174,7 @@ mod tests {
                        ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
                                     model, runtime_mode, title, provider_session_id,
                                     created_at, branch, archived, pinned, linked_work_item_json);
-                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19, 20);",
+                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19, 20, 21);",
                 )
                 .unwrap();
                 migrate(&conn).unwrap();
@@ -3322,7 +3394,7 @@ mod tests {
         conn.execute_batch(
             "DROP INDEX sessions_cwd_cover_idx;
              ALTER TABLE sessions DROP COLUMN sidebar_hidden;
-             DELETE FROM schema_migrations WHERE version IN (19, 20);",
+             DELETE FROM schema_migrations WHERE version IN (19, 20, 21);",
         )
         .unwrap();
         migrate(&conn).unwrap();
@@ -4668,7 +4740,7 @@ mod tests {
                  ALTER TABLE pulse_agent_turns RENAME TO mono_turns;
                  ALTER TABLE pulse_agent_transcripts RENAME TO mono_transcripts;
                  CREATE INDEX mono_blocks_user ON mono_blocks(session_id, is_user, is_draft);
-                 DELETE FROM schema_migrations WHERE version = 20;",
+                 DELETE FROM schema_migrations WHERE version IN (20, 21);",
             )
             .unwrap();
         }
@@ -4720,7 +4792,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 20);
+        assert_eq!(version, 21);
         drop(conn);
         drop(store);
 

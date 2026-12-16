@@ -387,6 +387,7 @@ impl PulseSupervisor {
                 .ok_or_else(|| "requestId is required".to_string())?;
             (tx, req)
         };
+        let request_for_audit = tx.1.clone();
         tx.0.send(Control { id: tx.1, decision })
             .map_err(|_| "Failed sending approval decision to pulse worker".to_string())?;
 
@@ -395,7 +396,7 @@ impl PulseSupervisor {
                 .conn
                 .lock()
                 .map_err(|_| "Daemon store is locked".to_string())?;
-            update_pulse_node(
+            let updated = update_pulse_node(
                 &conn,
                 pulse_id,
                 PulseNodeUpdate {
@@ -403,7 +404,15 @@ impl PulseSupervisor {
                     blocked_reason: Some(None),
                     ..Default::default()
                 },
-            )?
+            )?;
+            crate::audit_event(
+                &conn,
+                "user",
+                Some(pulse_id),
+                "pulse.approval_resolved",
+                json!({ "requestId": request_for_audit, "decision": decision_str }),
+            );
+            updated
         };
         Self::emit_status(&state.events, &updated);
         Ok(updated)
@@ -1133,7 +1142,16 @@ async fn run_pulse_loop(
                                         handle.pending_request_id = Some(approval.id.clone());
                                     }
                                 }
+                                let request_id = approval.id.clone();
+                                let tool = approval.title.clone();
                                 if let Ok(conn) = turn_state.conn.lock() {
+                                    crate::audit_event(
+                                        &conn,
+                                        "daemon",
+                                        Some(&turn_pulse_id),
+                                        "pulse.approval_requested",
+                                        json!({ "requestId": request_id, "tool": tool }),
+                                    );
                                     if let Ok(updated) = update_pulse_node(
                                         &conn,
                                         &turn_pulse_id,

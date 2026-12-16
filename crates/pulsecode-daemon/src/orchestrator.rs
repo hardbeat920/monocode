@@ -180,6 +180,17 @@ pub fn enqueue_task(
 
     let record = get_task(conn, &id)?
         .ok_or_else(|| "Failed to load newly enqueued orchestrator task".to_string())?;
+    crate::audit_event(
+        conn,
+        "daemon",
+        Some(&record.id),
+        "run.queued",
+        json!({
+            "repoPath": record.repo_path,
+            "maxTurns": record.max_turns,
+            "maxTokens": record.max_tokens,
+        }),
+    );
     emit_task_updated(events, &record);
     Ok(record)
 }
@@ -305,6 +316,29 @@ pub fn update_task_status(
 
     let updated = get_task(conn, &update.id)?
         .ok_or_else(|| format!("Orchestrator task not found after update: {}", update.id))?;
+    if existing.status != updated.status {
+        let event = match updated.status {
+            OrchestratorTaskStatus::Running => Some("run.started"),
+            OrchestratorTaskStatus::Completed
+            | OrchestratorTaskStatus::Failed
+            | OrchestratorTaskStatus::Cancelled => Some("run.finished"),
+            OrchestratorTaskStatus::Queued | OrchestratorTaskStatus::AwaitingApproval => None,
+        };
+        if let Some(event) = event {
+            crate::audit_event(
+                conn,
+                "daemon",
+                Some(&updated.id),
+                event,
+                json!({
+                    "status": updated.status.as_str(),
+                    "turnsUsed": updated.turns_used,
+                    "tokensUsed": updated.tokens_used,
+                    "error": updated.error,
+                }),
+            );
+        }
+    }
     emit_task_updated(events, &updated);
     Ok(updated)
 }

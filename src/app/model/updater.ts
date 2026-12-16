@@ -3,6 +3,7 @@ import { BundleType, getBundleType, getVersion } from "@tauri-apps/api/app";
 import { message } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import { appendAuditEvent } from "../../features/settings/model/audit";
 import { readFlag, writeFlag } from "../../features/settings/model/storageFlags";
 import { announceUpdateAvailable } from "../../features/settings/model/sounds";
 import { rememberInstalledUpdate } from "./updateNotice";
@@ -576,6 +577,11 @@ export async function installPendingUpdate(
         pendingUpdate = null;
         stagedVersion = null;
         await update.install();
+        await appendAuditEvent({
+          actor: "user",
+          event: "update.installed",
+          payload: { from: currentVersion, to: update.version },
+        });
         await relaunch();
         const finished = buildSnapshot("current", update.version);
         emitSnapshot(finished, onProgress);
@@ -638,6 +644,11 @@ export async function installPendingUpdate(
       });
       pendingUpdate = null;
       stagedVersion = null;
+      await appendAuditEvent({
+        actor: "user",
+        event: "update.installed",
+        payload: { from: currentVersion, to: update.version },
+      });
       await relaunch();
       const finished = buildSnapshot("current", update.version);
       emitSnapshot(finished, onProgress);

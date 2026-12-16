@@ -13,6 +13,7 @@ pub use pulsecode_core::store::pulse as pulse_store;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
+use pulsecode_core::audit::{append as append_audit, AuditInput};
 use pulsecode_core::files::document::{read_document, Document};
 use pulsecode_core::files::{create_path, delete_path, list_dir, rename_path};
 use pulsecode_core::notes::NoteUpsert;
@@ -222,6 +223,28 @@ pub enum AuthScope {
     Pulse(String),
 }
 
+/// Best-effort audit append for daemon events; the user action still succeeds
+/// if the audit write fails, with the error captured on stderr.
+pub(crate) fn audit_event(
+    conn: &Connection,
+    actor: &str,
+    session_id: Option<&str>,
+    event: &str,
+    payload: Value,
+) {
+    if let Err(error) = append_audit(
+        conn,
+        AuditInput {
+            actor: actor.into(),
+            session_id: session_id.map(str::to_string),
+            event: event.into(),
+            payload,
+        },
+    ) {
+        eprintln!("[audit] cannot append {event}: {error}");
+    }
+}
+
 pub struct DaemonState {
     conn: Mutex<Connection>,
     config: DaemonConfig,
@@ -330,6 +353,7 @@ impl DaemonState {
         ensure_trusted_worktree_hooks_table(&conn).map_err(|e| e.to_string())?;
         ensure_orchestrator_table(&conn).map_err(|e| e.to_string())?;
         pulse_store::ensure_pulse_tables(&conn).map_err(|e| e.to_string())?;
+        pulsecode_core::audit::ensure_schema(&conn).map_err(|e| e.to_string())?;
         let (events, _) = broadcast::channel(256);
         Ok(Self {
             conn: Mutex::new(conn),

@@ -25,3 +25,15 @@ CREATE TABLE notes(id TEXT PRIMARY KEY,slug TEXT NOT NULL UNIQUE,title TEXT NOT 
 CREATE TABLE session_reminders(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
  due_at INTEGER NOT NULL CHECK(due_at>0),fired_at INTEGER);
 CREATE INDEX session_reminders_pending ON session_reminders(due_at) WHERE fired_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS audit_events (
+ id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL,
+ session_id TEXT, event TEXT NOT NULL, payload_json TEXT NOT NULL,
+ prev_hash TEXT NOT NULL, hash TEXT NOT NULL UNIQUE);
+CREATE INDEX IF NOT EXISTS audit_events_ts_idx ON audit_events(ts DESC,id DESC);
+CREATE INDEX IF NOT EXISTS audit_events_event_idx ON audit_events(event,id DESC);
+CREATE INDEX IF NOT EXISTS audit_events_session_idx ON audit_events(session_id,id DESC) WHERE session_id IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS audit_events_append_only_update BEFORE UPDATE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_events_append_only_delete BEFORE DELETE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;

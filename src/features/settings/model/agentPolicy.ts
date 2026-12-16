@@ -1,4 +1,5 @@
 import type { RuntimeMode } from "../../sessions/model/session";
+import { appendAuditEvent } from "./audit";
 import { schedulePreferencesMirror } from "./kvPreferences";
 
 export const AGENT_POLICY_PROFILES = ["safe", "standard", "full"] as const;
@@ -33,6 +34,7 @@ export type AgentPolicyRequest = {
 export type AgentPolicyAuditEvent = {
   ts: number;
   harness: string;
+  sessionId?: string;
   profile: AgentPolicyProfile;
   runtimeMode: RuntimeMode;
   action: AgentPolicyAction;
@@ -102,6 +104,11 @@ export function saveAgentPolicy(
   } catch {
     // Private mode or a full storage quota keeps the in-memory session usable.
   }
+  void appendAuditEvent({
+    actor: "user",
+    event: "permission.changed",
+    payload: { harness, profile },
+  });
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(POLICY_CHANGE_EVENT, {
@@ -236,6 +243,25 @@ export function subscribeAgentPolicyAudit(
 }
 
 export function recordAgentPolicyAudit(event: AgentPolicyAuditEvent): void {
+  void appendAuditEvent({
+    actor: event.source === "user" ? "user" : "system",
+    sessionId: event.sessionId,
+    event:
+      event.decision === "requires_approval"
+        ? "approval.requested"
+        : "approval.resolved",
+    payload: {
+      harness: event.harness,
+      profile: event.profile,
+      runtimeMode: event.runtimeMode,
+      action: event.action,
+      decision: event.decision,
+      source: event.source,
+      kind: event.kind,
+      title: event.title,
+      callId: event.callId,
+    },
+  });
   for (const listener of auditListeners) {
     try {
       listener(event);
@@ -254,6 +280,7 @@ export function recordAgentPolicyAudit(event: AgentPolicyAuditEvent): void {
 
 export function auditPermissionDecision(input: {
   harness: string;
+  sessionId?: string;
   runtimeMode: RuntimeMode;
   decision: AgentPolicyDecision;
   source: AgentPolicyAuditEvent["source"];
@@ -264,6 +291,7 @@ export function auditPermissionDecision(input: {
   recordAgentPolicyAudit({
     ts: Date.now(),
     harness: input.harness,
+    sessionId: input.sessionId,
     profile: loadAgentPolicy(input.harness),
     runtimeMode: input.runtimeMode,
     action: policyActionForTool(input.kind, input.title),

@@ -540,6 +540,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "permission policy policies safe standard full access approval cli provider ceiling",
   },
   {
+    id: "audit-log",
+    section: "providers",
+    label: "Audit log",
+    keywords:
+      "audit log events permissions approvals chain verify export jsonl webhook",
+  },
+  {
     id: "provider-accounts",
     section: "providers",
     label: "Provider accounts",
