@@ -161,7 +161,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Webhooks",
     description:
       "Send signed session, approval, pull request, and CI events to your own endpoint.",
-    keywords: "webhook endpoint hmac event automation integration callback",
+    keywords:
+      "webhook endpoint hmac event automation integration callback teams microsoft approval adaptive card",
   },
   {
     id: "rules",
@@ -264,6 +265,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Outbound webhooks",
     keywords:
       "webhook endpoint hmac event session approval pull request ci callback",
+  },
+  {
+    id: "teams-approvals",
+    section: "webhooks",
+    label: "Microsoft Teams approvals",
+    keywords:
+      "teams microsoft approval adaptive card webhook decision gate approve deny",
   },
   {
     id: "update",

@@ -626,7 +626,7 @@ git commit -m "feat: add read-only plugin API v1"
 
 ## Phase 3 — Governance (Weeks 6–10)
 
-**Status (2026-12-16):** Tasks 3.1–3.4 implemented. Tasks 3.5–3.6 pending.
+**Status (2026-12-16):** Tasks 3.1–3.5 implemented (3.5 live Teams webhook verification pending credentials). Task 3.6 pending.
 
 ### Task 3.1: Per-CLI permission policies
 
@@ -785,11 +785,11 @@ git commit -m "feat: add decision gates and checkpoints"
 **Interfaces:**
 - Produces: Teams Adaptive Card with `Approve` / `Deny` actions; callback URL validates a signed token; the decision uses the same orchestration `respond` path.
 
-- [ ] **Step 1: Write the failing card test** — a pending approval produces a card with the session title, command, and two actions.
-- [ ] **Step 2: Implement card generation and callback validation.**
-- [ ] **Step 3: Add settings** for Teams webhook URL and shared secret.
+- [x] **Step 1: Write the failing card test** — a pending approval produces a card with the session title, command, and two actions.
+- [x] **Step 2: Implement card generation and callback validation.**
+- [x] **Step 3: Add settings** for Teams webhook URL and shared secret.
 - [ ] **Step 4: Test with a Teams channel webhook** and record the result in `docs/integrations/teams.md`.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/pulsecode-daemon/src/teams.rs crates/pulsecode-daemon/tests/teams.rs src/features/settings/ui/WebhooksSettings.tsx docs/integrations/teams.md

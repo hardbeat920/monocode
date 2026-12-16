@@ -7,6 +7,7 @@ pub mod pulse_supervisor;
 pub mod relay_client;
 pub mod relay_e2ee;
 pub mod relay_server;
+pub mod teams;
 pub use pulsecode_core::remote;
 pub use pulsecode_core::store::pulse as pulse_store;
 
@@ -104,6 +105,10 @@ const SUPPORTED_METHODS: &[&str] = &[
     "orchestrator.respondGate",
     "orchestrator.saveCheckpoint",
     "orchestrator.restoreCheckpoint",
+    "teams.getConfig",
+    "teams.save",
+    "teams.generateSecret",
+    "teams.test",
     "pulses.spawn",
     "pulses.list",
     "pulses.get",
@@ -496,7 +501,12 @@ pub async fn start_daemon(state: Arc<DaemonState>) -> Result<RunningDaemon, Stri
                         Ok((stream, _peer)) => {
                             let conn_state = Arc::clone(&join_state);
                             tokio::spawn(async move {
-                                let _ = handle_connection(stream, conn_state).await;
+                                let mut stream = stream;
+                                if teams::is_callback_request(&mut stream).await {
+                                    let _ = teams::handle_http(stream, conn_state).await;
+                                } else {
+                                    let _ = handle_connection(stream, conn_state).await;
+                                }
                             });
                         }
                         Err(_) => break,
@@ -1585,11 +1595,14 @@ fn handle_rpc_method(
         "orchestrator.requestGate" => {
             let p: RequestGateParams =
                 serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
-            let conn = state
-                .conn
-                .lock()
-                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
-            let task = request_gate(&conn, &state.events, p).map_err(|e| (-32000, e))?;
+            let task = {
+                let conn = state
+                    .conn
+                    .lock()
+                    .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+                request_gate(&conn, &state.events, p).map_err(|e| (-32000, e))?
+            };
+            teams::dispatch_gate(state, &task);
             serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
         }
         "orchestrator.respondGate" => {
@@ -1611,6 +1624,54 @@ fn handle_rpc_method(
                 .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
             let task = save_checkpoint(&conn, &state.events, p).map_err(|e| (-32000, e))?;
             serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
+        }
+        "teams.getConfig" => {
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let config = teams::load_config(&conn).map_err(|e| (-32000, e))?;
+            serde_json::to_value(config.view()).map_err(|e| (-32000, e.to_string()))
+        }
+        "teams.save" => {
+            let input: teams::TeamsConfigInput =
+                serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let current = teams::load_config(&conn).map_err(|e| (-32000, e))?;
+            let next = teams::apply_config_input(&current, &input).map_err(|e| (-32000, e))?;
+            teams::save_config(&conn, &next).map_err(|e| (-32000, e))?;
+            serde_json::to_value(next.view()).map_err(|e| (-32000, e.to_string()))
+        }
+        "teams.generateSecret" => {
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let mut config = teams::load_config(&conn).map_err(|e| (-32000, e))?;
+            let secret = teams::generate_secret();
+            config.shared_secret = secret.clone();
+            teams::save_config(&conn, &config).map_err(|e| (-32000, e))?;
+            Ok(Value::String(secret))
+        }
+        "teams.test" => {
+            let config = {
+                let conn = state
+                    .conn
+                    .lock()
+                    .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+                teams::load_config(&conn).map_err(|e| (-32000, e))?
+            };
+            if config.shared_secret.is_empty() {
+                return Err((
+                    -32000,
+                    "Generate a Teams shared secret before sending a test".to_string(),
+                ));
+            }
+            let delivery = teams::send_test(&config).map_err(|e| (-32000, e))?;
+            serde_json::to_value(delivery).map_err(|e| (-32000, e.to_string()))
         }
         "orchestrator.restoreCheckpoint" => {
             let p: RestoreCheckpointParams =

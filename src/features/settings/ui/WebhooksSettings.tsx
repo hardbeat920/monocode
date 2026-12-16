@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { TeamsSettings } from "./TeamsSettings";
 import {
   generateWebhookSecret,
   getWebhookConfig,
@@ -137,6 +138,7 @@ export function WebhooksSettings() {
 
   return (
     <div className="flex flex-col gap-5">
+      <TeamsSettings />
       <section
         data-setting-id="outbound-webhooks"
         className="rounded-xl border border-stroke p-4"

@@ -6429,6 +6429,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "ureq",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
 ]
