@@ -1,4 +1,4 @@
-export const SITE_VERSION = "0.2.3";
+export const SITE_VERSION = "0.2.4";
 export const WEBSITE_URL = "https://pulsecode-one.vercel.app";
 export const SITE_TAGLINE =
   "The Windows-native, approval-first workspace for all your coding agents.";

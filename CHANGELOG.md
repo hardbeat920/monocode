@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-16
+
+### Added
+
+- **Per-CLI Permission Policies**: Configure safe, standard, or full permission ceilings per supported agent CLI from Settings, with policy decisions audited.
+- **Append-Only Audit Log**: Settings now shows a tamper-evident, hash-chained event log with search, chain verification, and JSONL export.
+- **Token and Cost Budgets**: Set per-session or per-provider token and USD limits; sessions warn at 80% and stop before the next turn at 100%.
+- **Decision Gates and Checkpoints**: Pulses can pause before writes, shell actions, or merges for explicit approval, with checkpoints that can be restored when clean.
+- **Microsoft Teams Approvals**: Post approval cards to a Microsoft Teams Workflow webhook with signed Approve and Deny action links.
+
+### Improved
+
+- **File Previews**: Preview panes now use the editor's syntax highlighting and language detection across a wider set of file types.
+- **Pulse Visuals**: Updated Pulse starburst and mascot visuals across desktop and mobile.
+
 ## [0.2.3] - 2026-12-16
 
 ### Added
