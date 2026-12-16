@@ -19,8 +19,29 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.3 — Portable Skill Packs",
+    version: "v0.2.4 — Governance, Approval Gates & Richer Previews",
     tag: "Latest",
+    date: "2026-12-16",
+    highlights: [
+      "Configure safe, standard, or full permission policies per agent CLI, with every policy decision recorded in an append-only audit log you can verify and export.",
+      "Set per-session or per-provider token and cost budgets, with warnings at 80% and a stop before the next turn at 100%.",
+      "Pause Pulses before writes, shell actions, or merges with decision gates and restorable checkpoints, and resolve approvals from Microsoft Teams using signed Approve and Deny links.",
+      "Expanded syntax highlighting in file previews and refreshed Pulse starburst visuals across desktop and mobile.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.4",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.4",
+      },
+    ],
+  },
+  {
+    version: "v0.2.3 — Portable Skill Packs",
+    tag: "Release",
     date: "2026-12-16",
     highlights: [
       "Export selected agent skills as a ZIP and import them on another machine or teammate workspace.",
