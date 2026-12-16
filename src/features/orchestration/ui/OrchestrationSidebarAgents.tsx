@@ -1,6 +1,11 @@
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { findModel } from "../../sessions/model/models";
-import { orchestrator } from "../model/orchestration";
+import {
+  canRestoreCheckpoint,
+  gateLabel,
+  orchestrator,
+  pendingDecisionGate,
+} from "../model/orchestration";
 import {
   daemonPulseStatusLabel,
   daemonPulsesForParent,
@@ -80,13 +85,21 @@ export function OrchestrationSidebarAgents({
   };
   // A saved run has no live entry, so the card stays read-only after a reload.
   const run = runs.find((entry) => entry.leadId === leadId);
+  const gate = pendingDecisionGate(run);
+  const gateCheckpoint = gate?.checkpointId
+    ? run?.checkpoints?.find(
+        (checkpoint) => checkpoint.id === gate.checkpointId,
+      )
+    : undefined;
   const stopping = !!run?.tasks.some(
     (task) => task.status === "running" || task.status === "cancelling",
   );
   const resumeBlocker =
-    run?.status === "paused" ? orchestrator.resumeBlocker(leadId) : undefined;
+    run?.status === "paused" && !gate
+      ? orchestrator.resumeBlocker(leadId)
+      : undefined;
   const leadBusy =
-    run?.status === "paused" && orchestrator.resumeLeadBusy(leadId);
+    run?.status === "paused" && !gate && orchestrator.resumeLeadBusy(leadId);
   const perform = async (operation: () => Promise<void>) => {
     setPending(true);
     setError(undefined);
@@ -511,7 +524,82 @@ export function OrchestrationSidebarAgents({
       )}
       {/* Stopping a run belongs to the composer, which stops the lead and its
           agents together. Resume has no other home, so it stays. */}
-      {run?.status === "paused" && (
+      {run?.status === "paused" && gate ? (
+        <div
+          role="region"
+          aria-label="Decision gate"
+          className="mt-1.5 space-y-1.5 border-t border-stroke pt-1.5"
+        >
+          <p className="px-0.5 text-[11px] font-medium text-amber-400">
+            Decision gate · {gateLabel(gate.kind)}
+          </p>
+          <p className="px-0.5 text-[11px] leading-snug text-content/70">
+            <span className="text-content/90">{gate.taskTitle}</span>:{" "}
+            {gate.action}
+          </p>
+          {gateCheckpoint ? (
+            <p className="px-0.5 font-mono text-[10px] text-content/45">
+              Checkpoint{" "}
+              {gateCheckpoint.worktreeHead
+                ? gateCheckpoint.worktreeHead.slice(0, 8)
+                : "no worktree"}{" "}
+              · rev {String(gateCheckpoint.sessionRevision)} ·{" "}
+              {gateCheckpoint.clean ? "clean" : "not clean"}
+            </p>
+          ) : null}
+          <div className="-mr-1.5 flex flex-wrap items-center justify-end gap-1">
+            {gateCheckpoint ? (
+              <button
+                type="button"
+                className={action}
+                disabled={pending || !canRestoreCheckpoint(gateCheckpoint)}
+                title={
+                  canRestoreCheckpoint(gateCheckpoint)
+                    ? "Restore the worker to this clean checkpoint and cancel this task"
+                    : "Only a clean, unrestored checkpoint can be restored"
+                }
+                onClick={() =>
+                  void perform(async () => {
+                    await orchestrator.restoreCheckpoint(
+                      leadId,
+                      gateCheckpoint.id,
+                    );
+                  })
+                }
+              >
+                Restore checkpoint
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={solidAction}
+              disabled={pending}
+              onClick={() =>
+                void perform(async () => {
+                  await orchestrator.respondGate(leadId, gate.id, "allow");
+                })
+              }
+            >
+              Allow
+            </button>
+            <button
+              type="button"
+              className={action}
+              disabled={pending}
+              onClick={() =>
+                void perform(async () => {
+                  await orchestrator.respondGate(leadId, gate.id, "deny");
+                })
+              }
+            >
+              Deny
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {/* Stopping a run belongs to the composer, which stops the lead and its
+          agents together. Resume has no other home, so it stays. */}
+      {run?.status === "paused" && !gate && (
         <div className="mt-1.5 space-y-1.5 border-t border-stroke pt-1.5">
           <p className="px-0.5 text-[11px] leading-relaxed text-content/45">
             {stopping

@@ -1,7 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import { HARNESSES, type HarnessId, type Session } from "../../sessions/model/session";
+import {
+  HARNESSES,
+  type HarnessId,
+  type Session,
+} from "../../sessions/model/session";
 import { pathKey } from "../../../shared/lib/paths";
-import type { ApprovalDecision, HarnessEvent } from "../../../integrations/harness/core/types";
+import type {
+  ApprovalDecision,
+  HarnessEvent,
+} from "../../../integrations/harness/core/types";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import {
@@ -20,6 +27,18 @@ import {
   type OrchestrationTask,
   type OrchestrationWorkspace,
 } from "./orchestrationState";
+import {
+  gateSatisfied,
+  parseDecisionGateKinds,
+  pendingDecisionGate,
+  requestDecisionGate,
+  respondToDecisionGate,
+  restoreCheckpointMetadata,
+  type CheckpointRecord,
+  type DecisionGate,
+  type DecisionGateDecision,
+  type GateCheckpointState,
+} from "./gates";
 
 export {
   orchestrationCheckoutCwd,
@@ -37,6 +56,14 @@ export type {
   TaskStatus,
   WorkspacePolicy,
 } from "./orchestrationState";
+export { canRestoreCheckpoint, gateLabel, pendingDecisionGate } from "./gates";
+export type {
+  CheckpointRecord,
+  DecisionGate,
+  DecisionGateDecision,
+  DecisionGateKind,
+  GateCheckpointState,
+} from "./gates";
 export type ControlOutcome = {
   status: "completed" | "failed" | "cancelled";
   text: string;
@@ -79,6 +106,17 @@ export type OrchestrationHost = {
     decision: ApprovalDecision,
   ): void;
   answerQuestion(id: string, requestId: number, reply: UserQuestionReply): void;
+  /** Read the worker worktree HEAD, session revision and safe-restore state. */
+  checkpointState?(
+    run: OrchestrationRun,
+    task: OrchestrationTask,
+  ): Promise<GateCheckpointState>;
+  /** Restore a clean worker checkpoint; must refuse stale or foreign changes. */
+  restoreCheckpoint?(
+    run: OrchestrationRun,
+    task: OrchestrationTask,
+    checkpoint: CheckpointRecord,
+  ): Promise<void>;
 };
 type Storage = {
   save(run: OrchestrationRun): Promise<void>;
@@ -199,7 +237,10 @@ function strings(value: unknown, label: string, max = 64): string[] {
  */
 const FIELDS = new Map<string, string[]>([
   ["list", []],
-  ["delegate", ["title", "harness", "model", "prompt", "files", "dependsOn"]],
+  [
+    "delegate",
+    ["title", "harness", "model", "prompt", "files", "dependsOn", "gates"],
+  ],
   ["get", ["taskId"]],
   ["message", ["taskId", "text"]],
   ["retry", ["taskId", "text", "files"]],
@@ -700,6 +741,10 @@ export class Orchestrator {
     )
       throw new Error("Choose installed worker harnesses");
     const previous = this.run(leadId);
+    if (previous && pendingDecisionGate(previous))
+      throw new Error(
+        "Respond to the pending decision gate before resuming this run",
+      );
     if (
       previous?.status === "active" ||
       (approved && previous?.status === "paused")
@@ -904,7 +949,74 @@ export class Orchestrator {
       })),
     };
   }
+  private async captureCheckpoint(
+    run: OrchestrationRun,
+    task: OrchestrationTask,
+  ): Promise<GateCheckpointState | undefined> {
+    if (!this.host?.checkpointState) return undefined;
+    try {
+      return await this.host.checkpointState(run, task);
+    } catch (error) {
+      throw new Error(`Could not capture checkpoint: ${messageOf(error)}`);
+    }
+  }
+  async respondGate(
+    leadId: string,
+    gateId: string,
+    decision: DecisionGateDecision,
+  ): Promise<DecisionGate> {
+    const run = this.run(leadId);
+    if (!run) throw new Error("No orchestration run was found for this lead");
+    const pending = pendingDecisionGate(run);
+    if (!pending) throw new Error("This run is not waiting at a decision gate");
+    if (pending.id !== gateId)
+      throw new Error("Decision gate is no longer pending");
+    const result = respondToDecisionGate(run, gateId, decision);
+    await this.commit(result.run);
+    if (decision === "allow") {
+      if (result.gate.kind === "before_merge") {
+        await this.handle(leadId, `gate-${result.gate.id}`, "review", {
+          taskId: result.gate.taskId,
+        });
+      } else {
+        void this.pump();
+      }
+    } else {
+      void this.pump();
+    }
+    return result.gate;
+  }
+  async restoreCheckpoint(
+    leadId: string,
+    checkpointId: string,
+  ): Promise<CheckpointRecord> {
+    const run = this.run(leadId);
+    if (!run) throw new Error("No orchestration run was found for this lead");
+    const checkpoint = run.checkpoints?.find(
+      (entry) => entry.id === checkpointId,
+    );
+    if (!checkpoint) throw new Error("Checkpoint not found");
+    const task = run.tasks.find((entry) => entry.id === checkpoint.taskId);
+    if (!task) throw new Error("Checkpoint task not found");
+    // Validate before touching the worker checkout.
+    restoreCheckpointMetadata(run, checkpointId);
+    if (!this.host?.restoreCheckpoint)
+      throw new Error("Checkpoint restore is unavailable");
+    await this.host.restoreCheckpoint(run, task, checkpoint);
+    const latest = this.run(leadId)!;
+    const pending = pendingDecisionGate(latest);
+    const base =
+      pending && pending.taskId === task.id
+        ? respondToDecisionGate(latest, pending.id, "deny").run
+        : latest;
+    const restored = restoreCheckpointMetadata(base, checkpointId);
+    await this.commit(restored.run);
+    return restored.checkpoint;
+  }
   private inactiveReason(run: OrchestrationRun): string {
+    const gate = pendingDecisionGate(run);
+    if (gate)
+      return `This run is paused at a ${gate.kind} decision gate (${gate.action}). Respond to the gate in PulseCode; list and get remain available for inspection.`;
     return run.status === "paused"
       ? `This run is paused. ${run.error ?? "Work was interrupted."} list, get and wait remain available for inspection. Do not retry mutations or keep polling: explain the pause and ask the user to click Resume in PulseCode. Resume will continue interrupted tasks from their retained worker checkouts; policy-blocked tasks remain stopped for an explicit retry or cancellation.`
       : `This run is ${run.status}. Inspect results with list or get; do not keep retrying commands for this run.`;
@@ -1051,6 +1163,7 @@ export class Orchestrator {
           );
         const title = text(input.title, "title", 160);
         const prompt = text(input.prompt, "prompt");
+        const gates = parseDecisionGateKinds(input.gates);
         const files = strings(input.files, "files");
         if (!files.length)
           throw new Error(
@@ -1086,6 +1199,7 @@ export class Orchestrator {
           result: "",
           delivered: true,
           workspacePolicy: "isolated-child",
+          ...(gates.length ? { gates } : {}),
         };
         return record(
           {
@@ -1128,6 +1242,7 @@ export class Orchestrator {
             delivered: true,
             activeDispatchId: undefined,
             acceptedDispatchId: undefined,
+            gateCycle: (target.gateCycle ?? 0) + 1,
           },
           { taskId: target.id, status: "queued" },
         );
@@ -1174,6 +1289,7 @@ export class Orchestrator {
             delivered: true,
             activeDispatchId: undefined,
             acceptedDispatchId: undefined,
+            gateCycle: (target.gateCycle ?? 0) + 1,
           },
           { taskId: target.id, status: "queued", files },
         );
@@ -1259,6 +1375,33 @@ export class Orchestrator {
         const dispatchId = target.lastDispatchId;
         if (!dispatchId)
           throw new Error("This task has no completed dispatch to review");
+        const mergeActionId = `merge:${target.id}:${dispatchId}`;
+        if (
+          target.gates?.includes("before_merge") &&
+          !gateSatisfied(
+            this.run(run.leadId)!,
+            target.id,
+            "before_merge",
+            mergeActionId,
+          )
+        ) {
+          const checkpoint = await this.captureCheckpoint(
+            this.run(run.leadId)!,
+            target,
+          );
+          const requested = requestDecisionGate(this.run(run.leadId)!, {
+            kind: "before_merge",
+            task: target,
+            action: `Merge ${target.title} into ${orchestrationCheckoutCwd(run)}`,
+            actionId: mergeActionId,
+            checkpoint,
+          });
+          return record(requested.run, {
+            taskId: target.id,
+            status: "awaiting_gate",
+            gateId: requested.gate.id,
+          });
+        }
         const isolated = target.workspacePolicy !== "shared";
         if (!target.accepted) {
           if (isolated) {
@@ -1486,6 +1629,27 @@ export class Orchestrator {
             )
           )
             continue;
+          const dispatchGateKind = (
+            ["before_write", "before_shell"] as const
+          ).find((kind) => task.gates?.includes(kind));
+          if (dispatchGateKind) {
+            const actionId = `dispatch:${task.id}:${task.gateCycle ?? 0}`;
+            if (!gateSatisfied(run, task.id, dispatchGateKind, actionId)) {
+              const checkpoint = await this.captureCheckpoint(run, task);
+              const requested = requestDecisionGate(run, {
+                kind: dispatchGateKind,
+                task,
+                action:
+                  dispatchGateKind === "before_write"
+                    ? `Worker will edit ${task.files.join(", ")}`
+                    : `Worker will run shell-capable work in ${orchestrationCheckoutCwd(run)}`,
+                actionId,
+                checkpoint,
+              });
+              await this.commit(requested.run);
+              break;
+            }
+          }
           if (!this.host.session(run.leadId)) {
             await this.stopRun(run.leadId);
             break;

@@ -484,6 +484,8 @@ import {
   notifyReviewChanged,
   prepareSessionCheckpoint,
   sessionCheckpointCleanupSafe,
+  sessionCheckpointStatus,
+  undoSessionChanges,
 } from "../features/sessions/model/checkpoint";
 import { notifyDirsChanged } from "../features/files/model/fileTree";
 import {
@@ -12805,6 +12807,52 @@ function Workspace({
         await forgetSessionCheckpoint(task.sessionId);
         notifyReviewChanged(task.sessionId);
         return true;
+      },
+      checkpointState: async (run, task) => {
+        const cwd =
+          task.workspace?.checkoutCwd ?? orchestrationCheckoutCwd(run);
+        const session = sessionsRef.current.find(
+          (entry) => entry.id === task.sessionId,
+        );
+        let worktreeHead = "";
+        if (task.workspace?.kind === "worktree") {
+          const listed = await listWorktrees(orchestrationCheckoutCwd(run));
+          const tree = listed.worktrees.find((entry) =>
+            sameProjectPath(entry.path, cwd),
+          );
+          worktreeHead = tree?.head ?? "";
+        }
+        const status =
+          task.workspace?.kind === "worktree"
+            ? await sessionCheckpointStatus(task.sessionId, cwd)
+            : { files: [] };
+        return {
+          worktreeHead,
+          sessionRevision: session?.blocks.length ?? 0,
+          clean: status.files.every((file) => file.undoable),
+        };
+      },
+      restoreCheckpoint: async (run, task, checkpoint) => {
+        const cwd = task.workspace?.checkoutCwd;
+        if (!cwd)
+          throw new Error("Only isolated worker checkpoints can be restored");
+        const listed = await listWorktrees(orchestrationCheckoutCwd(run));
+        const tree = listed.worktrees.find((entry) =>
+          sameProjectPath(entry.path, cwd),
+        );
+        if (!tree)
+          throw new Error("The worker checkout is no longer available.");
+        if (checkpoint.worktreeHead && tree.head !== checkpoint.worktreeHead)
+          throw new Error(
+            "The worker checkout moved since this checkpoint was captured.",
+          );
+        const status = await sessionCheckpointStatus(task.sessionId, cwd);
+        if (!status.files.every((file) => file.undoable))
+          throw new Error(
+            "This checkpoint is no longer clean, so it cannot be restored safely.",
+          );
+        await undoSessionChanges(task.sessionId, cwd);
+        notifyReviewChanged(task.sessionId);
       },
       submit: (id, text, done) => {
         void submitWithSettlement({

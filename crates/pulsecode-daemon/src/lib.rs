@@ -50,8 +50,10 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message;
 
 use orchestrator::{
-    enqueue_task, ensure_orchestrator_table, get_task, list_tasks, update_task_status,
-    EnqueueTaskParams, OrchestratorTaskStatus, UpdateTaskStatusParams,
+    enqueue_task, ensure_orchestrator_table, get_task, list_tasks, request_gate, respond_gate,
+    restore_checkpoint, save_checkpoint, update_task_status, EnqueueTaskParams,
+    OrchestratorTaskStatus, RequestGateParams, RespondGateParams, RestoreCheckpointParams,
+    SaveCheckpointParams, UpdateTaskStatusParams,
 };
 use pty::{DaemonNotification, DaemonPtyHost, PtySpawnParams};
 use pulse_store::{get_worktree_lease, lease_worktree_port, PulseStatus};
@@ -98,6 +100,10 @@ const SUPPORTED_METHODS: &[&str] = &[
     "orchestrator.get",
     "orchestrator.updateStatus",
     "orchestrator.cancel",
+    "orchestrator.requestGate",
+    "orchestrator.respondGate",
+    "orchestrator.saveCheckpoint",
+    "orchestrator.restoreCheckpoint",
     "pulses.spawn",
     "pulses.list",
     "pulses.get",
@@ -1574,6 +1580,46 @@ fn handle_rpc_method(
                 },
             )
             .map_err(|e| (-32000, e))?;
+            serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
+        }
+        "orchestrator.requestGate" => {
+            let p: RequestGateParams =
+                serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let task = request_gate(&conn, &state.events, p).map_err(|e| (-32000, e))?;
+            serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
+        }
+        "orchestrator.respondGate" => {
+            let p: RespondGateParams =
+                serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let task = respond_gate(&conn, &state.events, p).map_err(|e| (-32000, e))?;
+            serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
+        }
+        "orchestrator.saveCheckpoint" => {
+            let p: SaveCheckpointParams =
+                serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let task = save_checkpoint(&conn, &state.events, p).map_err(|e| (-32000, e))?;
+            serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
+        }
+        "orchestrator.restoreCheckpoint" => {
+            let p: RestoreCheckpointParams =
+                serde_json::from_value(params).map_err(|e| (-32602, e.to_string()))?;
+            let conn = state
+                .conn
+                .lock()
+                .map_err(|_| (-32000, "Daemon store is locked".to_string()))?;
+            let task = restore_checkpoint(&conn, &state.events, p).map_err(|e| (-32000, e))?;
             serde_json::to_value(task).map_err(|e| (-32000, e.to_string()))
         }
         "pulses.spawn" => {

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies, Phase 3.2 audit log, and Phase 3.3 cost/token budgets implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies, Phase 3.2 audit log, Phase 3.3 cost/token budgets, and Phase 3.4 decision gates/checkpoints implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -626,7 +626,7 @@ git commit -m "feat: add read-only plugin API v1"
 
 ## Phase 3 — Governance (Weeks 6–10)
 
-**Status (2026-12-16):** Tasks 3.1–3.3 implemented. Tasks 3.4–3.6 pending.
+**Status (2026-12-16):** Tasks 3.1–3.4 implemented. Tasks 3.5–3.6 pending.
 
 ### Task 3.1: Per-CLI permission policies
 
@@ -741,20 +741,23 @@ git commit -m "feat: add token and cost budgets"
 ### Task 3.4: Decision gates and checkpoints for Pulses
 
 **Files:**
-- Modify: `src/features/orchestration/model/orchestrator.ts`
-- Modify: `src/features/pulses/model/pulses.ts`
-- Modify: `src/features/orchestration/ui/OrchestratorPanel.tsx`
+- Create: `src/features/orchestration/model/gates.ts`
 - Create: `src/features/orchestration/model/gates.test.ts`
+- Modify: `src/features/orchestration/model/orchestration.ts`
+- Modify: `src/features/orchestration/model/orchestrationState.ts`
+- Modify: `src/features/orchestration/ui/OrchestrationSidebarAgents.tsx`
+- Modify: `src/app/App.tsx`
 - Modify: `crates/pulsecode-daemon/src/orchestrator.rs`
+- Modify: `crates/pulsecode-daemon/src/lib.rs`
 
 **Interfaces:**
-- Produces: a gate types `before_write`, `before_shell`, `before_merge`; a run pauses at a gate until `respond`; checkpoint records worktree HEAD and session revision.
+- Produces: gate types `before_write`, `before_shell`, `before_merge`; a run pauses at a gate until the user responds; checkpoint records worktree HEAD and session revision. Daemon task queue exposes the same gates and clean-checkpoint restore through RPC.
 
-- [ ] **Step 1: Write failing gate tests** — a `before_write` gate blocks a write task; `respond allow` releases it; `deny` cancels it.
-- [ ] **Step 2: Implement gate state in the orchestrator** and persist it in the run record.
-- [ ] **Step 3: Add UI** to show the gate, the pending action, and allow/deny.
-- [ ] **Step 4: Add checkpoint metadata** to the run and a “restore” action that only restores a clean checkpoint.
-- [ ] **Step 5: Verify**
+- [x] **Step 1: Write failing gate tests** — a `before_write` gate blocks a write task; `respond allow` releases it; `deny` cancels it.
+- [x] **Step 2: Implement gate state in the orchestrator** and persist it in the run record. Tasks declare gates on `delegate`; the desktop run pauses in `gates`/`checkpoints`, and the daemon persists `gate_json`/`checkpoint_json` with `orchestrator.requestGate`, `respondGate`, `saveCheckpoint`, and `restoreCheckpoint`.
+- [x] **Step 3: Add UI** to show the gate, the pending action, and allow/deny. The orchestration sidebar renders a decision-gate panel with checkpoint metadata and Restore checkpoint when the checkpoint is clean.
+- [x] **Step 4: Add checkpoint metadata** to the run and a “restore” action that only restores a clean checkpoint. Checkpoint capture reads worktree HEAD, session block revision, and whether every recorded file is undoable; restore re-checks the worktree and checkpoint safety before undoing.
+- [x] **Step 5: Verify**
 
 ```bash
 npx vitest run src/features/orchestration/model/gates.test.ts
@@ -764,7 +767,7 @@ npm run check:web
 
 Expected: all pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/features/orchestration src/features/pulses crates/pulsecode-daemon/src/orchestrator.rs
