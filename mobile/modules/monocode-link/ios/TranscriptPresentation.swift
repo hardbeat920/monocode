@@ -20,6 +20,7 @@ struct TranscriptStyle: Equatable {
   var error = "#f87171"
   var rail = "#2e2e2e"
   var agent = ""
+  var agentColor = ""
   var agentRects: [TranscriptPixel] = []
   /// Its talking frame, swapped with the rest while it works, as PixelMascot.
   var agentTalkRects: [TranscriptPixel] = []

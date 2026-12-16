@@ -11,6 +11,7 @@ struct Frame {
     x: f32,
     y: f32,
     facing: i32,
+    #[allow(dead_code)]
     rows: Vec<String>,
     coins: Vec<Coin>,
     stars: Vec<Star>,
@@ -181,7 +182,14 @@ impl Render for Runner {
                             }
                         }
                     };
-                    sprite(&frame.rows, frame.x, frame.y, 16., frame.facing, 1., window);
+                    let runner_cy = 64. - frame.y - 8.;
+                    if runner_cy < 64. {
+                        let angle = frame.x * 0.08 * frame.facing as f32;
+                        let center = bounds.origin + point(px(frame.x), px(runner_cy));
+                        crate::pulses::avatar::paint_starburst(
+                            center, 16., color, angle, 0.28, window,
+                        );
+                    }
                     let coin = [
                         "........", "..####..", ".######.", "########", "########", ".######.",
                         "..####..", "........",

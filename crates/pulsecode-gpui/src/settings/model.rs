@@ -160,7 +160,7 @@ impl Section {
             Section::Providers => "bot",
             Section::Mcp => "globe",
             Section::Skills => "sparkles",
-            Section::Pulses => "ghost",
+            Section::Pulses => "pulse-starburst",
             Section::Inbox => "inbox-hi",
             Section::Archive => "archive",
             Section::Worktrees => "folder-tree",

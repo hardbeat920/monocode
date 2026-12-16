@@ -270,7 +270,7 @@ final class TranscriptRowView: UIView, UIScrollViewDelegate {
   /// A working Mono's mascot beside its "Thinking…" line, flipping between
   /// its rest and talk frames as PixelMascot does.
   private let mascot = UIImageView()
-  private var mascotFrames: (rects: [TranscriptPixel], talk: [TranscriptPixel], size: CGSize)?
+  private var mascotFrames: (key: String, rects: [TranscriptPixel], talk: [TranscriptPixel], size: CGSize)?
 
   /// Shows Liquid Glass inside a surface's view where the surface asks for it
   /// and the system has it, else hides any left from a reused row. True when
@@ -476,34 +476,84 @@ final class TranscriptRowView: UIView, UIScrollViewDelegate {
     }
     configureAccessibility()
   }
+  private static let starburstBlades: [[CGPoint]] = [
+    [CGPoint(x: 131.56, y: 99.56), CGPoint(x: 134.21, y: 80.56), CGPoint(x: 139.51, y: 81.4), CGPoint(x: 133.44, y: 99.56)],
+    [CGPoint(x: 138.16, y: 101.52), CGPoint(x: 148.23, y: 94.59), CGPoint(x: 150.59, y: 97.85), CGPoint(x: 139.49, y: 102.85)],
+    [CGPoint(x: 141.45, y: 107.57), CGPoint(x: 160.45, y: 110.22), CGPoint(x: 159.61, y: 115.52), CGPoint(x: 141.45, y: 109.45)],
+    [CGPoint(x: 139.49, y: 114.17), CGPoint(x: 146.42, y: 124.24), CGPoint(x: 143.16, y: 126.6), CGPoint(x: 138.16, y: 115.5)],
+    [CGPoint(x: 133.44, y: 117.46), CGPoint(x: 130.79, y: 136.46), CGPoint(x: 125.49, y: 135.62), CGPoint(x: 131.56, y: 117.46)],
+    [CGPoint(x: 126.84, y: 115.5), CGPoint(x: 116.77, y: 122.43), CGPoint(x: 114.41, y: 119.17), CGPoint(x: 125.51, y: 114.17)],
+    [CGPoint(x: 123.55, y: 109.45), CGPoint(x: 104.55, y: 106.8), CGPoint(x: 105.39, y: 101.5), CGPoint(x: 123.55, y: 107.57)],
+    [CGPoint(x: 125.51, y: 102.85), CGPoint(x: 118.58, y: 92.78), CGPoint(x: 121.84, y: 90.42), CGPoint(x: 126.84, y: 101.52)],
+  ]
+  private func renderStarburst(size: CGSize, color: UIColor, angle: CGFloat, pulse: CGFloat) -> UIImage {
+    let cx: CGFloat = 132.5
+    let cy: CGFloat = 108.51
+    let span: CGFloat = 73
+    let scale = min(size.width, size.height) / span
+    return UIGraphicsImageRenderer(size: size).image { context in
+      let cg = context.cgContext
+      cg.translateBy(x: size.width / 2, y: size.height / 2)
+      let auraRadius = 22 * scale
+      color.withAlphaComponent(0.24 + 0.14 * pulse).setFill()
+      cg.fillEllipse(in: CGRect(x: -auraRadius, y: -auraRadius, width: auraRadius * 2, height: auraRadius * 2))
+      cg.rotate(by: angle)
+      cg.scaleBy(x: scale, y: scale)
+      cg.translateBy(x: -cx, y: -cy)
+      for (index, blade) in Self.starburstBlades.enumerated() {
+        let path = UIBezierPath()
+        path.move(to: blade[0])
+        for point in blade.dropFirst() { path.addLine(to: point) }
+        path.close()
+        color.withAlphaComponent(index % 2 == 0 ? 1.0 : 0.78).setFill()
+        path.fill()
+      }
+    }
+  }
   private func configureMascot(_ model: TranscriptRowModel) {
-    guard let rect = model.mascotRect, !model.style.agentRects.isEmpty else {
+    let style = model.style
+    let hasStarburst = !style.agent.isEmpty || !style.agentColor.isEmpty
+    guard let rect = model.mascotRect, (hasStarburst || !style.agentRects.isEmpty) else {
       mascot.stopAnimating()
       mascot.isHidden = true
       return
     }
     mascot.isHidden = false
     mascot.frame = rect
-    let style = model.style
-    if mascotFrames.map({ $0.rects != style.agentRects || $0.talk != style.agentTalkRects || $0.size != rect.size }) ?? true {
-      mascotFrames = (style.agentRects, style.agentTalkRects, rect.size)
-      let draw = { (pixels: [TranscriptPixel]) in
-        UIGraphicsImageRenderer(size: rect.size).image { context in
-          for pixel in pixels {
-            UIColor.transcriptHex(pixel.fill).setFill()
-            context.fill(
-              CGRect(
-                x: pixel.x * rect.width / 16, y: pixel.y * rect.height / 16,
-                width: pixel.w * rect.width / 16, height: pixel.h * rect.height / 16))
+    let cacheKey = hasStarburst ? "\(style.agentColor)|\(style.accent)" : ""
+    if mascotFrames.map({ $0.key != cacheKey || $0.rects != style.agentRects || $0.talk != style.agentTalkRects || $0.size != rect.size }) ?? true {
+      mascotFrames = (cacheKey, style.agentRects, style.agentTalkRects, rect.size)
+      mascot.stopAnimating()
+      if hasStarburst {
+        let tint = UIColor.transcriptHex(style.agentColor.isEmpty ? style.accent : style.agentColor)
+        let frameCount = 12
+        let frames = (0..<frameCount).map { step in
+          let progress = CGFloat(step) / CGFloat(frameCount)
+          let angle = progress * .pi * 2
+          let pulse = abs(sin(progress * .pi * 2))
+          return renderStarburst(size: rect.size, color: tint, angle: angle, pulse: pulse)
+        }
+        mascot.image = frames.first
+        mascot.animationImages = frames
+        mascot.animationDuration = 1.44
+      } else {
+        let draw = { (pixels: [TranscriptPixel]) in
+          UIGraphicsImageRenderer(size: rect.size).image { context in
+            for pixel in pixels {
+              UIColor.transcriptHex(pixel.fill).setFill()
+              context.fill(
+                CGRect(
+                  x: pixel.x * rect.width / 16, y: pixel.y * rect.height / 16,
+                  width: pixel.w * rect.width / 16, height: pixel.h * rect.height / 16))
+            }
           }
         }
+        let rest = draw(style.agentRects)
+        mascot.image = rest
+        // 300ms a frame, as the desktop's and the header's mascots.
+        mascot.animationImages = style.agentTalkRects.isEmpty ? nil : [rest, draw(style.agentTalkRects)]
+        mascot.animationDuration = 0.6
       }
-      let rest = draw(style.agentRects)
-      mascot.stopAnimating()
-      mascot.image = rest
-      // 300ms a frame, as the desktop's and the header's mascots.
-      mascot.animationImages = style.agentTalkRects.isEmpty ? nil : [rest, draw(style.agentTalkRects)]
-      mascot.animationDuration = 0.6
     }
     animateMascot()
   }

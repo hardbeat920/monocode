@@ -59,6 +59,9 @@ pub(super) const ACTIONS: [Action; 2] = [
 pub struct MenuMascot {
     #[serde(rename = "monoId")]
     pulse_agent_id: String,
+    #[serde(default)]
+    color: String,
+    #[serde(default)]
     rects: Vec<MascotRect>,
 }
 
@@ -278,18 +281,92 @@ pub(super) fn icon_for(
     mascots
         .iter()
         .find(|mascot| mascot.pulse_agent_id == pulse_agent_id)
-        .map(|mascot| portrait(&mascot.rects))
+        .map(|mascot| {
+            if let Some(fill) = (!mascot.color.is_empty())
+                .then(|| color(&mascot.color))
+                .flatten()
+            {
+                starburst_portrait(fill)
+            } else {
+                portrait(&mascot.rects)
+            }
+        })
 }
 
-fn portrait(rects: &[MascotRect]) -> tauri::image::Image<'static> {
-    // Feed real RGBA pixels to IconMenuItemBuilder so the native menu model
-    // owns the image. Render at 2× for a crisp 28pt Retina portrait, using the
-    // same shaded layers and crisp rectangle edges as the in-app mascot.
-    let mut rgba = vec![0; PORTRAIT_PIXELS * PORTRAIT_PIXELS * 4];
+const STARBURST_CX: f64 = 132.5;
+const STARBURST_CY: f64 = 108.51;
+const STARBURST_VIEW_SPAN: f64 = 73.0;
+const STARBURST_DRAW_SPAN: f64 = 36.0;
+const STARBURST_BLADES: [[(f64, f64); 4]; 8] = [
+    [
+        (131.56, 99.56),
+        (134.21, 80.56),
+        (139.51, 81.40),
+        (133.44, 99.56),
+    ],
+    [
+        (138.16, 101.52),
+        (148.23, 94.59),
+        (150.59, 97.85),
+        (139.49, 102.85),
+    ],
+    [
+        (141.45, 107.57),
+        (160.45, 110.22),
+        (159.61, 115.52),
+        (141.45, 109.45),
+    ],
+    [
+        (139.49, 114.17),
+        (146.42, 124.24),
+        (143.16, 126.60),
+        (138.16, 115.50),
+    ],
+    [
+        (133.44, 117.46),
+        (130.79, 136.46),
+        (125.49, 135.62),
+        (131.56, 117.46),
+    ],
+    [
+        (126.84, 115.50),
+        (116.77, 122.43),
+        (114.41, 119.17),
+        (125.51, 114.17),
+    ],
+    [
+        (123.55, 109.45),
+        (104.55, 106.80),
+        (105.39, 101.50),
+        (123.55, 107.57),
+    ],
+    [
+        (125.51, 102.85),
+        (118.58, 92.78),
+        (121.84, 90.42),
+        (126.84, 101.52),
+    ],
+];
+
+fn point_in_quad(px: f64, py: f64, quad: &[(f64, f64); 4]) -> bool {
+    let mut pos = 0usize;
+    let mut neg = 0usize;
+    for i in 0..4 {
+        let (x1, y1) = quad[i];
+        let (x2, y2) = quad[(i + 1) % 4];
+        let cross = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+        if cross >= 0.0 {
+            pos += 1;
+        }
+        if cross <= 0.0 {
+            neg += 1;
+        }
+    }
+    pos == 4 || neg == 4
+}
+
+fn paint_backing_circle(rgba: &mut [u8]) {
     let center = PORTRAIT_PIXELS as f64 / 2.0;
-    // The sprite sits centred in the circle, like the glyphs in macOS's
-    // own status menus, rather than filling it.
-    let inset = center - 8.0 * SPRITE_SCALE;
     for y in 0..PORTRAIT_PIXELS {
         for x in 0..PORTRAIT_PIXELS {
             let distance =
@@ -301,6 +378,62 @@ fn portrait(rects: &[MascotRect]) -> tauri::image::Image<'static> {
             );
         }
     }
+}
+
+fn starburst_portrait(fill: [f64; 4]) -> tauri::image::Image<'static> {
+    let mut rgba = vec![0; PORTRAIT_PIXELS * PORTRAIT_PIXELS * 4];
+    paint_backing_circle(&mut rgba);
+    let center = PORTRAIT_PIXELS as f64 / 2.0;
+    let scale = STARBURST_VIEW_SPAN / STARBURST_DRAW_SPAN;
+    let aura_radius = 13.5;
+
+    for y in 0..PORTRAIT_PIXELS {
+        for x in 0..PORTRAIT_PIXELS {
+            let dx = x as f64 + 0.5 - center;
+            let dy = y as f64 + 0.5 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist < aura_radius {
+                let falloff = (1.0 - dist / aura_radius).powi(2) * 0.42 * fill[3];
+                blend(
+                    &mut rgba[(y * PORTRAIT_PIXELS + x) * 4..][..4],
+                    [fill[0], fill[1], fill[2], falloff],
+                );
+            }
+            let mut coverage = 0.0;
+            for oy in [0.25, 0.75] {
+                for ox in [0.25, 0.75] {
+                    let sx = STARBURST_CX + (x as f64 + ox - center) * scale;
+                    let sy = STARBURST_CY + (y as f64 + oy - center) * scale;
+                    for (ix, quad) in STARBURST_BLADES.iter().enumerate() {
+                        if point_in_quad(sx, sy, quad) {
+                            coverage += if ix % 2 == 0 { 1.0 } else { 0.78 };
+                            break;
+                        }
+                    }
+                }
+            }
+            if coverage > 0.0 {
+                let alpha = (coverage / 4.0) * fill[3];
+                blend(
+                    &mut rgba[(y * PORTRAIT_PIXELS + x) * 4..][..4],
+                    [fill[0], fill[1], fill[2], alpha],
+                );
+            }
+        }
+    }
+    tauri::image::Image::new_owned(rgba, PORTRAIT_PIXELS as u32, PORTRAIT_PIXELS as u32)
+}
+
+fn portrait(rects: &[MascotRect]) -> tauri::image::Image<'static> {
+    // Feed real RGBA pixels to IconMenuItemBuilder so the native menu model
+    // owns the image. Render at 2× for a crisp 28pt Retina portrait, using the
+    // same shaded layers and crisp rectangle edges as the in-app mascot.
+    let mut rgba = vec![0; PORTRAIT_PIXELS * PORTRAIT_PIXELS * 4];
+    let center = PORTRAIT_PIXELS as f64 / 2.0;
+    // The sprite sits centred in the circle, like the glyphs in macOS's
+    // own status menus, rather than filling it.
+    let inset = center - 8.0 * SPRITE_SCALE;
+    paint_backing_circle(&mut rgba);
     for rect in rects {
         let Some(fill) = color(&rect.fill) else {
             continue;
@@ -479,6 +612,7 @@ mod tests {
         let mascots = [
             MenuMascot {
                 pulse_agent_id: "second".into(),
+                color: String::new(),
                 rects: vec![MascotRect {
                     x: 2.0,
                     y: 2.0,
@@ -489,6 +623,7 @@ mod tests {
             },
             MenuMascot {
                 pulse_agent_id: "first".into(),
+                color: String::new(),
                 rects: vec![MascotRect {
                     x: 2.0,
                     y: 2.0,
@@ -508,5 +643,21 @@ mod tests {
             [0, 0, 255, 255]
         );
         assert!(icon_for("missing", &mascots).is_none());
+    }
+
+    #[test]
+    fn starburst_portrait_draws_tinted_rays_with_transparent_corners() {
+        let mascots = [MenuMascot {
+            pulse_agent_id: "pulse-1".into(),
+            color: "#22c55e".into(),
+            rects: Vec::new(),
+        }];
+        let image = icon_for("pulse-1", &mascots).unwrap();
+        assert_eq!((image.width(), image.height()), (56, 56));
+        let pixel = |x: usize, y: usize| &image.rgba()[(y * 56 + x) * 4..][..4];
+        assert_eq!(pixel(0, 0), [0, 0, 0, 0]);
+        assert!(pixel(28, 28)[3] > 0);
+        // Top blade sits near center-top inside the backing circle.
+        assert!(pixel(29, 18)[1] > pixel(29, 18)[0]);
     }
 }

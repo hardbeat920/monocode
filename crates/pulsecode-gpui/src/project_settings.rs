@@ -8,7 +8,7 @@ use crate::{
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
     MouseDownEvent, MouseMoveEvent, ObjectFit, PathPromptOptions, Role, SharedString, Subscription,
-    Window, canvas, div, prelude::*, px, rgb,
+    Window, div, prelude::*, px, rgb,
 };
 use pulsecode_core::project_appearance::{
     Background, COLORS, Effect, MASCOTS, ProjectAppearance, Scope, import_image,
@@ -20,72 +20,8 @@ pub(crate) enum Event {
     Close,
 }
 
-// The original 8x8 project sprites from projectMascots.ts.
-const SPRITES: [[&str; 8]; 10] = [
-    [
-        "..#..#..", ".######.", "##.##.##", "########", ".######.", ".#.##.#.", "#.#..#.#",
-        "........",
-    ],
-    [
-        "..####..", ".######.", "##.##.##", "########", "########", "########", "########",
-        "#.##.##.",
-    ],
-    [
-        "...#....", ".######.", ".#.##.#.", ".######.", ".#....#.", ".######.", "..#..#..",
-        "........",
-    ],
-    [
-        ".#....#.", ".##..##.", "########", "#.####.#", "########", "###..###", ".######.",
-        "..#..#..",
-    ],
-    [
-        ".######.", "########", "##.##.##", "########", ".##..##.", ".######.", ".#.##.#.",
-        "........",
-    ],
-    [
-        "#......#", ".#....#.", ".######.", "##.##.##", "########", "#.####.#", "#......#",
-        "........",
-    ],
-    [
-        "..####..", ".######.", "########", "##.##.##", "########", "...##...", "...##...",
-        "..####..",
-    ],
-    [
-        "...##...", "..####..", "..#..#..", "..####..", ".######.", ".######.", "##....##",
-        "..####..",
-    ],
-    [
-        "...#####", "...##.##", "...#####", ".#######", "########", "#####...", ".##.##..",
-        "..#..#..",
-    ],
-    [
-        "........", "##....##", "#.####.#", "########", "########", ".######.", "##....##",
-        "........",
-    ],
-];
-fn mascot(index: usize, side: f32, color: gpui::Hsla) -> AnyElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let unit = bounds.size.width / 8.;
-            for (y, row) in SPRITES[index].iter().enumerate() {
-                for (x, pixel) in row.bytes().enumerate() {
-                    if pixel == b'#' {
-                        window.paint_quad(gpui::fill(
-                            gpui::Bounds::new(
-                                bounds.origin + gpui::point(unit * x as f32, unit * y as f32),
-                                gpui::size(unit, unit),
-                            ),
-                            color,
-                        ));
-                    }
-                }
-            }
-        },
-    )
-    .size(px(side))
-    .flex_shrink_0()
-    .into_any_element()
+fn mascot(_index: usize, side: f32, color: gpui::Hsla) -> AnyElement {
+    crate::pulses::avatar::starburst(Some(color), side, false)
 }
 pub(crate) fn project_icon(appearance: &ProjectAppearance, project: &str, side: f32) -> AnyElement {
     if project.starts_with("remote://") && appearance.logo.is_none() {

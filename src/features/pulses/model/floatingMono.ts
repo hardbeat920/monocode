@@ -3,7 +3,6 @@ import type { Attachment, Session } from "../../sessions/model/session";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import { displayAttachments } from "../../sessions/model/attachments";
 import { listPulseAgents, pulseAgentLook, pulseAgentState, type PulseAgentStatus } from "./mono";
-import { pixelLayers } from "../../projects/model/pixelMascots";
 
 export const FLOATING_PULSE_AGENT_CHANGED = "pulse_chat_changed";
 export const FLOATING_PULSE_AGENT_REQUEST = "pulse_chat_request";
@@ -56,12 +55,13 @@ export function floatingPulseAgentRoster(
     : [];
 }
 
-/** Draw the same portraits in AppKit without a second set of mascot assets. */
+/** Pass each Pulse's starburst color so AppKit draws its native portrait. */
 export function floatingPulseAgentMenuMascots(pulseAgents: FloatingPulseAgentEntry[]) {
-  return pulseAgents.map((pulseAgent) => {
-    const { body, open } = pixelLayers(pulseAgent.mascot, pulseAgent.color);
-    return { monoId: pulseAgent.id, rects: [...body, ...open] };
-  });
+  return pulseAgents.map((pulseAgent) => ({
+    monoId: pulseAgent.id,
+    color: pulseAgent.color,
+    rects: [] as Array<{ x: number; y: number; w: number; h: number; fill: string }>,
+  }));
 }
 
 /** Blob URLs belong to their webview; send attachment bytes/paths instead. */

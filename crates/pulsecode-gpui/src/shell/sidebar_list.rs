@@ -581,7 +581,7 @@ impl Shell {
                 .toggle(self.workspace.sidebar_inbox_visible)
                 .into(),
             MenuAction::new("sidebar-monos", "Pulses")
-                .icon("ghost")
+                .icon("pulse-starburst")
                 .toggle(self.workspace.preferences.monos)
                 .into(),
             MenuAction::new("sidebar-activity", "Activity")

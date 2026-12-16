@@ -150,6 +150,7 @@ impl AssetSource for Assets {
    "bot"=>include_bytes!("../assets/hugeicons/bot.svg"),
    "globe"=>include_bytes!("../assets/hugeicons/globe.svg"),
    "ghost"=>include_bytes!("../assets/hugeicons/ghost.svg"),
+   "pulse-starburst"=>include_bytes!("../assets/hugeicons/pulse-starburst.svg"),
    "arrow-left"=>include_bytes!("../assets/hugeicons/arrow-left.svg"),
    "rotate-ccw"=>include_bytes!("../assets/hugeicons/rotate-ccw.svg"),
    "search-01"=>include_bytes!("../assets/hugeicons/search-01.svg"),

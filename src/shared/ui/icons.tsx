@@ -18,7 +18,7 @@ import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import BotIcon from "@hugeicons/core-free-icons/BotIcon";
 import Camera01Icon from "@hugeicons/core-free-icons/Camera01Icon";
 import CursorAddSelection01Icon from "@hugeicons/core-free-icons/CursorAddSelection01Icon";
-import GhostIcon from "@hugeicons/core-free-icons/GhostIcon";
+import { SPARK_BLADES } from "./PulseCodeLogo";
 import AiIdeaIcon from "@hugeicons/core-free-icons/AiIdeaIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import CaseSensitiveIcon from "@hugeicons/core-free-icons/CaseSensitiveIcon";
@@ -173,7 +173,25 @@ export const ArrowUp = wrap(ArrowUp01Icon, "ArrowUp");
 export const Bot = wrap(BotIcon, "Bot");
 export const Camera = wrap(Camera01Icon, "Camera");
 export const Crosshair = wrap(CursorAddSelection01Icon, "Crosshair");
-export const Ghost = wrap(GhostIcon, "Ghost");
+export const Pulse = forwardRef(function Pulse(
+  { strokeWidth: _strokeWidth, ...props }: IconProps,
+  ref: Ref<SVGSVGElement>,
+) {
+  return (
+    <svg
+      ref={ref}
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="96 72 73 73"
+      fill="currentColor"
+      aria-hidden="true"
+      {...props}
+    >
+      {SPARK_BLADES.map((d, index) => (
+        <path key={d} d={d} fillOpacity={index % 2 === 0 ? 1 : 0.78} />
+      ))}
+    </svg>
+  );
+}) as IconComponent;
 export const AiIdea = wrap(AiIdeaIcon, "AiIdea");
 export const CaseSensitive = wrap(CaseSensitiveIcon, "CaseSensitive");
 export const Chatting = wrap(Chatting01Icon, "Chatting");

@@ -57,6 +57,70 @@ const BLADES: [[(f32, f32); 4]; 8] = [
     ],
 ];
 
+pub(crate) fn paint_starburst(
+    center: gpui::Point<gpui::Pixels>,
+    side: f32,
+    base: Hsla,
+    angle: f32,
+    core_pulse: f32,
+    window: &mut gpui::Window,
+) {
+    let (sin, cos) = angle.sin_cos();
+    let scale = px(side / VIEW_SPAN);
+
+    let mut core_color = base;
+    core_color.a *= core_pulse;
+
+    // Soft central aura disc
+    let aura_r = px(15. * (side / VIEW_SPAN));
+    window.paint_quad(gpui::fill(
+        gpui::Bounds::centered_at(center, gpui::size(aura_r * 2., aura_r * 2.)),
+        core_color,
+    ));
+
+    for (ix, quad) in BLADES.iter().enumerate() {
+        let mut builder = PathBuilder::fill();
+        for (pt_ix, &(x, y)) in quad.iter().enumerate() {
+            let dx = (x - CX) * scale;
+            let dy = (y - CY) * scale;
+            let pt = center + point(dx * cos - dy * sin, dx * sin + dy * cos);
+            if pt_ix == 0 {
+                builder.move_to(pt);
+            } else {
+                builder.line_to(pt);
+            }
+        }
+        builder.close();
+        if let Ok(path) = builder.build() {
+            let mut blade_color = base;
+            blade_color.a *= if ix % 2 == 0 { 1. } else { 0.78 };
+            window.paint_path(path, blade_color);
+        }
+    }
+}
+
+pub(crate) fn starburst(color: Option<Hsla>, side: f32, active: bool) -> AnyElement {
+    canvas(
+        move |_, window, _| color.unwrap_or_else(|| window.text_style().color),
+        move |bounds, base, window, cx| {
+            let animate = active && crate::pulse::request(crate::pulse::Rate::Half, window, cx);
+            let t = crate::pulse::elapsed(cx).as_secs_f32();
+            let angle = if animate { t * 1.4 } else { 0. };
+            let core_pulse = if animate {
+                0.24 + 0.14 * (t * 2.6).sin().abs()
+            } else {
+                0.22
+            };
+            let span = bounds.size.width.as_f32().max(side);
+            let center = bounds.origin + point(bounds.size.width * 0.5, bounds.size.height * 0.5);
+            paint_starburst(center, span, base, angle, core_pulse, window);
+        },
+    )
+    .size(px(side))
+    .flex_shrink_0()
+    .into_any_element()
+}
+
 pub(crate) fn avatar(_name: &str, color: u32, status: &str, side: f32, still: bool) -> AnyElement {
     let status = status.to_string();
     canvas(
@@ -72,45 +136,21 @@ pub(crate) fn avatar(_name: &str, color: u32, status: &str, side: f32, still: bo
             let animate = moves && crate::pulse::request(rate, window, cx);
             let t = crate::pulse::elapsed(cx).as_secs_f32();
             let angle = if animate && working { t * 1.4 } else { 0. };
-            let (sin, cos) = angle.sin_cos();
-            let scale = bounds.size.width / px(VIEW_SPAN);
-            let center = bounds.origin + point(bounds.size.width * 0.5, bounds.size.height * 0.5);
-
-            let base: Hsla = rgb(color).into();
             let core_pulse = if animate {
                 0.24 + 0.14 * (t * 2.6).sin().abs()
             } else {
                 0.22
             };
-            let mut core_color = base;
-            core_color.a = core_pulse;
-
-            // Soft central aura disc
-            let aura_r = px(15. * scale);
-            window.paint_quad(gpui::fill(
-                gpui::Bounds::centered_at(center, gpui::size(aura_r * 2., aura_r * 2.)),
-                core_color,
-            ));
-
-            for (ix, quad) in BLADES.iter().enumerate() {
-                let mut builder = PathBuilder::fill();
-                for (pt_ix, &(x, y)) in quad.iter().enumerate() {
-                    let dx = (x - CX) * scale;
-                    let dy = (y - CY) * scale;
-                    let pt = center + point(px(dx * cos - dy * sin), px(dx * sin + dy * cos));
-                    if pt_ix == 0 {
-                        builder.move_to(pt);
-                    } else {
-                        builder.line_to(pt);
-                    }
-                }
-                builder.close();
-                if let Ok(path) = builder.build() {
-                    let mut blade_color = base;
-                    blade_color.a = if ix % 2 == 0 { 1. } else { 0.78 };
-                    window.paint_path(path, blade_color);
-                }
-            }
+            let base: Hsla = rgb(color).into();
+            let center = bounds.origin + point(bounds.size.width * 0.5, bounds.size.height * 0.5);
+            paint_starburst(
+                center,
+                bounds.size.width.as_f32(),
+                base,
+                angle,
+                core_pulse,
+                window,
+            );
 
             if status == "needs-you" {
                 let badge_pos =

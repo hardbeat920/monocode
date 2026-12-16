@@ -105,10 +105,8 @@ it("streams each open Mono on transcript commits without waiting for a poll", as
     payload.mascots.map((mascot: { monoId: string }) => mascot.monoId),
   ).toEqual(payload.monos.map((pulseAgent: { id: string }) => pulseAgent.id));
   for (const mascot of payload.mascots) {
-    expect(mascot.rects.length).toBeGreaterThan(0);
-    expect(mascot.rects).toContainEqual(
-      expect.objectContaining({ fill: "#263331" }),
-    );
+    expect(mascot.color).toBe("#aaf");
+    expect(mascot.rects).toEqual([]);
   }
   expect(host.open).toHaveBeenCalledWith("first");
   expect(host.open).toHaveBeenCalledWith("second");
