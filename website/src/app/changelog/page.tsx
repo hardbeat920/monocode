@@ -19,8 +19,28 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.4 — Governance, Approval Gates & Richer Previews",
+    version: "v0.2.5 — Offline Licensing & Founder Pro",
     tag: "Latest",
+    date: "2026-12-16",
+    highlights: [
+      "Activate signed offline license keys from Settings, with plan, seats, expiry, and a 14-day grace period.",
+      "Eligible early installs can claim 12 months of Pro once without an account; existing Free features remain free.",
+      "Antigravity and Devin runtime modes now follow the modes each CLI advertises, so Plan, Auto-accept edits, and Full access pick supported modes across CLI versions.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.5",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.5",
+      },
+    ],
+  },
+  {
+    version: "v0.2.4 — Governance, Approval Gates & Richer Previews",
+    tag: "Release",
     date: "2026-12-16",
     highlights: [
       "Configure safe, standard, or full permission policies per agent CLI, with every policy decision recorded in an append-only audit log you can verify and export.",
