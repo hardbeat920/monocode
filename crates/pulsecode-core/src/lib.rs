@@ -17,6 +17,7 @@ pub mod git;
 pub mod github_star;
 pub mod harness_updates;
 pub mod inbox;
+pub mod license;
 pub mod mobile;
 pub mod notes;
 pub mod process;

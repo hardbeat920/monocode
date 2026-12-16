@@ -35,6 +35,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rquickjs = "0.14.0"
 semver = { version = "1", features = ["serde"] }
 minisign-verify = "0.2.5"
+ring = "0.17"
 tempfile = "3"
 flate2 = "1"
 tar = "0.4"

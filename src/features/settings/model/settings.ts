@@ -555,6 +555,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "audit log events permissions approvals chain verify export jsonl webhook",
   },
   {
+    id: "license-plan",
+    section: "providers",
+    label: "License & plan",
+    keywords:
+      "license key plan pro team enterprise founder entitlement activate deactivate offline",
+  },
+  {
     id: "usage-budgets",
     section: "analytics",
     label: "Usage budgets",

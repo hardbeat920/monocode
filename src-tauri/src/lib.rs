@@ -26,6 +26,7 @@ mod harness_updates;
 mod inbox_media;
 mod jira;
 mod jsonc;
+mod license;
 mod linear;
 mod link_preview;
 mod lsp;
@@ -578,6 +579,10 @@ pub fn run() {
             audit::audit_list,
             audit::audit_verify,
             audit::audit_export,
+            license::license_status,
+            license::license_activate,
+            license::license_deactivate,
+            license::license_founder_claim,
             search::search_project,
             search::cancel_project_search,
             codebase_index::index_codebase,

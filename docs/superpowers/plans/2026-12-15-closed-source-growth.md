@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies, Phase 3.2 audit log, Phase 3.3 cost/token budgets, and Phase 3.4 decision gates/checkpoints implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials) · 2026-12-16 · Phases 4–6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -626,7 +626,7 @@ git commit -m "feat: add read-only plugin API v1"
 
 ## Phase 3 — Governance (Weeks 6–10)
 
-**Status (2026-12-16):** Tasks 3.1–3.5 implemented (3.5 live Teams webhook verification pending credentials). Task 3.6 pending.
+**Status (2026-12-16):** Tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials). Task 3.6 keeps the already-shipped audit export free; the entitlement model reserves `audit_export` for paid plans without locking an existing Free feature.
 
 ### Task 3.1: Per-CLI permission policies
 
@@ -813,8 +813,8 @@ git commit -m "feat: add Microsoft Teams approvals"
 - Produces: license JSON `{ "v": 1, "plan": "free" | "pro" | "team" | "enterprise", "seats": 1, "expires": "2027-12-15", "features": ["audit_export"], "licensee": "Acme", "keyId": "k_01H8Z" }`, signed over canonical JSON.
 - **Rules:** no license means Free; invalid/tampered means Free; expired means Free after a 14-day grace period; no local data is ever locked.
 
-- [ ] **Step 1: Write the failing verifier test** — a valid signed license unlocks `audit_export`; a one-byte payload change fails; an expired license returns Free with `graceDaysRemaining = 14`.
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 1: Write the failing verifier test** — a valid signed license unlocks `audit_export`; a one-byte payload change fails; an expired license returns Free with `graceDaysRemaining = 14`.
+- [x] **Step 2: Run it and confirm it fails**
 
 ```bash
 cargo test -p pulsecode-core --test license
@@ -822,10 +822,10 @@ cargo test -p pulsecode-core --test license
 
 Expected: FAIL because the verifier does not exist.
 
-- [ ] **Step 3: Implement canonical JSON + Ed25519 verification** and the entitlement mapping (`free`, `pro`, `team`, `enterprise`).
-- [ ] **Step 4: Add the TypeScript entitlement model** and tests for `hasFeature("audit_export")`, seat count, and expiry.
-- [ ] **Step 5: Add `LicenseSettings`** with paste license, plan/seats/expiry, “Deactivate this device”, and a founder-claim button.
-- [ ] **Step 6: Run the checks**
+- [x] **Step 3: Implement canonical JSON + Ed25519 verification** and the entitlement mapping (`free`, `pro`, `team`, `enterprise`).
+- [x] **Step 4: Add the TypeScript entitlement model** and tests for `hasFeature("audit_export")`, seat count, and expiry.
+- [x] **Step 5: Add `LicenseSettings`** with paste license, plan/seats/expiry, “Deactivate this device”, and a founder-claim button.
+- [x] **Step 6: Run the checks**
 
 ```bash
 cargo test -p pulsecode-core --test license
@@ -836,7 +836,7 @@ npm run check:web
 
 Expected: all pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add crates/pulsecode-core/src/license.rs crates/pulsecode-core/tests/license.rs crates/pulsecode-core/src/lib.rs crates/pulsecode-core/Cargo.toml src/features/settings/model/entitlements.ts src/features/settings/model/entitlements.test.ts src/features/settings/ui/LicenseSettings.tsx src/features/settings/ui/SettingsView.tsx
