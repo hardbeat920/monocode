@@ -21,7 +21,12 @@ import {
 } from "../../core/child";
 import type { PiFlavor } from "./piFlavor";
 import { PiRpc } from "./piClient";
-import { piSubagentEvents } from "./piSubagents";
+import {
+  piSubagentEvents,
+  registerAsyncSubagentJobs,
+  waitSubagentEvents,
+  type AsyncAgentJobRef,
+} from "./piSubagents";
 import {
   addPiTurnUsage,
   agentEndWillRetry,
@@ -109,6 +114,7 @@ type Live = {
   nextApprovalUiId: number;
   toolsByIndex: Map<number, InFlightTool>;
   toolsById: Map<string, InFlightTool>;
+  asyncAgentJobs: Map<string, AsyncAgentJobRef>;
   cancelled: boolean;
   muteUpdates: boolean;
   compacting: boolean;
@@ -414,6 +420,7 @@ export async function stopSession(
     for (const question of live.questions.values())
       question.resolve({ kind: "skipped" });
     live.questions.clear();
+    live.asyncAgentJobs.clear();
     live.activeTurn = false;
     live.turnDone?.();
     live.turnDone = null;
@@ -524,6 +531,7 @@ async function startLive(
     nextApprovalUiId: 1,
     toolsByIndex: new Map(),
     toolsById: new Map(),
+    asyncAgentJobs: new Map(),
     cancelled: false,
     muteUpdates: false,
     compacting: false,
@@ -865,18 +873,41 @@ function handleFrame(
       );
       return;
     }
-    if (type === "agent_end" && rec.isTerminal === false) return;
+    if (type === "agent_end" && rec.isTerminal === false) {
+      if (agentEndWillRetry(rec) === true) live.turnError = null;
+      return;
+    }
   }
   if (type === "compaction_start") live.compacting = true;
   if (type === "compaction_end") live.compacting = false;
-  if (type === "auto_retry_start") live.retrying = true;
-  if (type === "auto_retry_end") live.retrying = false;
+  if (type === "auto_retry_start") {
+    live.retrying = true;
+    live.turnError = null;
+  }
+  if (type === "auto_retry_end") {
+    live.retrying = false;
+    if (rec.success === false && live.turnError === null) {
+      const finalError = stringField(rec, "finalError");
+      if (finalError) live.turnError = finalError;
+    }
+  }
 
   const status = statusFromPiEvent(rec);
   if (status) live.onEvent({ type: "status", text: status });
 
+  const message = asRecord(rec.message);
+  if (type === "message_start" && stringField(message, "role") === "assistant") {
+    live.turnError = null;
+  }
   const turnError = turnErrorFromEvent(rec);
-  if (turnError !== null) live.turnError = turnError;
+  if (turnError !== null) {
+    live.turnError = turnError;
+  } else if (
+    type === "message_end" &&
+    stringField(message, "role") === "assistant"
+  ) {
+    live.turnError = null;
+  }
 
   const context = contextFromUsage(rec, live.contextWindow);
   if (context) live.onEvent({ type: "context", ...context });
@@ -949,15 +980,7 @@ function handleFrame(
         detail: execUpdate.detail,
         preview: previewFromTool(tool.name, tool.input, execUpdate.detail),
       });
-      if (toolKindFromName(tool.name) === "agent") {
-        for (const event of piSubagentEvents(
-          tool.id,
-          tool.input,
-          rec.partialResult,
-          false,
-        ))
-          live.onEvent(event);
-      }
+      emitToolSubagentUpdates(live, tool, rec.partialResult, false, false);
     }
   }
 
@@ -975,16 +998,7 @@ function handleFrame(
         detail: execEnd.detail,
         preview: previewFromTool(tool.name, tool.input, execEnd.detail),
       });
-      if (toolKindFromName(tool.name) === "agent") {
-        for (const event of piSubagentEvents(
-          tool.id,
-          tool.input,
-          rec.result,
-          true,
-          execEnd.isError,
-        ))
-          live.onEvent(event);
-      }
+      emitToolSubagentUpdates(live, tool, rec.result, true, execEnd.isError);
     }
   }
 
@@ -1335,6 +1349,40 @@ function finishActiveTurn(live: Live, extraEvents: HarnessEvent[] = []): void {
     return;
   }
   if (!failed) live.turnEndPending = true;
+}
+
+function emitToolSubagentUpdates(
+  live: Live,
+  tool: InFlightTool,
+  result: unknown,
+  completed: boolean,
+  isError: boolean,
+): void {
+  if (toolKindFromName(tool.name) === "agent") {
+    registerAsyncSubagentJobs(
+      tool.id,
+      tool.input,
+      result,
+      completed,
+      isError,
+      live.asyncAgentJobs,
+    );
+    for (const event of piSubagentEvents(
+      tool.id,
+      tool.input,
+      result,
+      completed,
+      isError,
+    )) {
+      live.onEvent(event);
+    }
+    return;
+  }
+  if (tool.name.toLowerCase() === "wait") {
+    for (const event of waitSubagentEvents(live.asyncAgentJobs, result)) {
+      live.onEvent(event);
+    }
+  }
 }
 
 function settlePendingTurn(live: Live): void {

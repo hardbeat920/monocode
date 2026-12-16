@@ -857,4 +857,165 @@ describe("OMP workflow dialogs", () => {
     });
     expect(events.some((e) => e.type === "question.resolved")).toBe(true);
   });
+
+  it("clears transient stream-stall errors after omp retries and completes cleanly", async () => {
+    const running = await started();
+    frame("omp-test", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "OpenAI completions stream stalled while waiting for the next event",
+      },
+    });
+    frame("omp-test", {
+      type: "agent_end",
+      isTerminal: false,
+      willRetry: true,
+    });
+    frame("omp-test", {
+      type: "auto_retry_start",
+      attempt: 1,
+      maxAttempts: 10,
+    });
+    frame("omp-test", { type: "auto_retry_end", success: true });
+    frame("omp-test", {
+      type: "message_start",
+      message: { role: "assistant" },
+    });
+    frame("omp-test", {
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "text_delta",
+        delta: "Completed after retry.",
+      },
+    });
+    frame("omp-test", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Completed after retry." }],
+      },
+    });
+    frame("omp-test", {
+      type: "agent_end",
+      isTerminal: true,
+      willRetry: false,
+    });
+    await running.turn;
+
+    expect(events.some((e) => e.type === "session.error")).toBe(false);
+    expect(events).toContainEqual({
+      type: "message.delta",
+      text: "Completed after retry.",
+    });
+  });
+
+  it("still emits session.error when retries are exhausted and final attempt errors", async () => {
+    const running = await started();
+    frame("omp-test", {
+      type: "auto_retry_start",
+      attempt: 1,
+      maxAttempts: 3,
+    });
+    frame("omp-test", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "OpenAI completions stream stalled while waiting for the next event",
+      },
+    });
+    frame("omp-test", {
+      type: "auto_retry_end",
+      success: false,
+    });
+    frame("omp-test", {
+      type: "agent_end",
+      isTerminal: true,
+      willRetry: false,
+    });
+    await running.turn;
+
+    expect(events).toContainEqual({
+      type: "session.error",
+      message: "OpenAI completions stream stalled while waiting for the next event",
+    });
+  });
+
+  it("settles async task subagents when omp wait reports job completion", async () => {
+    const running = await started();
+    const taskInput = {
+      tasks: [{ id: "ReviewTask", description: "Review Task 3" }],
+    };
+    frame("omp-test", {
+      type: "tool_execution_start",
+      toolCallId: "call-task-1",
+      toolName: "task",
+      args: taskInput,
+    });
+    frame("omp-test", {
+      type: "tool_execution_end",
+      toolCallId: "call-task-1",
+      toolName: "task",
+      isError: false,
+      result: {
+        details: {
+          async: { state: "running" },
+          results: [],
+          progress: [
+            {
+              index: 0,
+              id: "ReviewTask",
+              agent: "reviewer",
+              description: "Review Task 3",
+              status: "pending",
+            },
+          ],
+        },
+      },
+    });
+    frame("omp-test", {
+      type: "tool_execution_start",
+      toolCallId: "call-wait-1",
+      toolName: "wait",
+      args: {},
+    });
+    frame("omp-test", {
+      type: "tool_execution_end",
+      toolCallId: "call-wait-1",
+      toolName: "wait",
+      isError: false,
+      result: {
+        details: {
+          op: "wait",
+          jobs: [
+            {
+              id: "ReviewTask",
+              type: "task",
+              status: "completed",
+              resolvedModelIdentity: "opencode-z/deepseek-v4.1-flash-free",
+              resultText:
+                '<task-result id="ReviewTask" status="completed">\n<output>\nApproved cleanly.\n</output>\n</task-result>',
+            },
+          ],
+        },
+      },
+    });
+    frame("omp-test", { type: "agent_end" });
+    await running.turn;
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "tool.updated",
+        callId: "call-task-1:agent:0",
+        kind: "agent",
+        title: "Review Task 3",
+        status: "completed",
+        agentModel: "opencode-z/deepseek-v4.1-flash-free",
+        detail: "Approved cleanly.",
+      }),
+    );
+  });
 });

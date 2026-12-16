@@ -605,7 +605,10 @@ impl Protocol {
                     self.text_key = None;
                 }
             }
-            "message_start" if v["message"]["role"] == "assistant" => self.pi.message += 1,
+            "message_start" if v["message"]["role"] == "assistant" => {
+                self.pi.message += 1;
+                self.pi.error = None;
+            }
             "message_update" => {
                 let event = &v["assistantMessageEvent"];
                 let delta = event["delta"]
@@ -632,6 +635,8 @@ impl Protocol {
                             .unwrap_or("Provider turn failed")
                             .into(),
                     );
+                } else {
+                    self.pi.error = None;
                 }
                 let text = v["message"]["content"]
                     .as_array()
@@ -772,7 +777,14 @@ impl Protocol {
                 self.pi.error = None;
                 events.push(Event::Status("Retrying…".into()));
             }
-            "auto_retry_end" => self.pi.retrying = false,
+            "auto_retry_end" => {
+                self.pi.retrying = false;
+                if v["success"] == false && self.pi.error.is_none() {
+                    if let Some(error) = v["finalError"].as_str().filter(|s| !s.is_empty()) {
+                        self.pi.error = Some(error.into());
+                    }
+                }
+            }
             "compaction_start" => {
                 self.pi.compacting = true;
                 self.compaction(None, ToolState::Running, &mut events);
@@ -1016,5 +1028,46 @@ mod tests {
         .unwrap();
         assert!(p.done);
         assert_eq!(p.catalog_result.unwrap()["models"][0]["id"], "gpt-5");
+    }
+    #[test]
+    fn assistant_recovery_clears_prior_transient_stream_error() {
+        let mut p = protocol(Kind::Omp);
+        let mut out = Vec::new();
+        p.pi_start(&mut out).unwrap();
+        p.frame(
+            json!({"type":"response","id":"native-state","success":true,"data":{"sessionId":"saved","model":{"provider":"tokenrouter","id":"deepseek","contextWindow":200000}}}),
+            &mut out,
+        )
+        .unwrap();
+        p.frame(
+            json!({"type":"response","id":"native-prompt","success":true}),
+            &mut out,
+        )
+        .unwrap();
+        p.frame(
+            json!({"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"OpenAI completions stream stalled while waiting for the next event"}}),
+            &mut out,
+        )
+        .unwrap();
+        assert!(p.pi.error.is_some());
+        p.frame(
+            json!({"type":"message_start","message":{"role":"assistant"}}),
+            &mut out,
+        )
+        .unwrap();
+        assert!(p.pi.error.is_none());
+        p.frame(
+            json!({"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Recovered"}]}}),
+            &mut out,
+        )
+        .unwrap();
+        p.frame(json!({"type":"agent_end"}), &mut out).unwrap();
+        let events = p
+            .frame(
+                json!({"type":"response","id":"native-stats","success":true,"data":{}}),
+                &mut out,
+            )
+            .unwrap();
+        assert!(events.contains(&Event::Done));
     }
 }
