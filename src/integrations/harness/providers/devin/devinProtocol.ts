@@ -4,9 +4,9 @@ import type { Attachment, RuntimeMode, ToolPreview } from "../../../../features/
 import { nativeCommandInvocation, type NativeCommand } from "../../core/nativeCommands";
 import type { HarnessEvent } from "../../core/types";
 import {
+  acpSessionModeIds,
   asRecord,
   eventsFromAcpUpdate,
-  readConfigOptions,
   stringField,
 } from "../antigravity/antigravityProtocol";
 
@@ -36,25 +36,7 @@ export const DEVIN_SESSION_MODES: readonly DevinModeId[] = [
  * `modes.availableModes`, or the `mode` select when the server lists them as
  * a config option instead. Empty when the result carries neither.
  */
-export function devinSessionModeIds(raw: unknown): string[] {
-  const record = asRecord(raw);
-  const state =
-    asRecord(record?.modes) ?? asRecord(asRecord(record?.session)?.modes);
-  const available = state?.availableModes ?? state?.available_modes;
-  if (Array.isArray(available)) {
-    const ids = available.flatMap((mode) => {
-      const entry = asRecord(mode);
-      const id =
-        stringField(entry ?? {}, "id") ?? stringField(entry ?? {}, "modeId");
-      return id ? [id] : [];
-    });
-    if (ids.length > 0) return ids;
-  }
-  const modeOption = readConfigOptions(record?.configOptions).find(
-    (option) => option.id === "mode" || option.category === "mode",
-  );
-  return [...(modeOption?.choices ?? [])];
-}
+export const devinSessionModeIds = acpSessionModeIds;
 
 /**
  * Devin's ACP server has no "ask before every edit" mode: its most careful

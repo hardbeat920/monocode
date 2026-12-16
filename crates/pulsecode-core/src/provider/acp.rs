@@ -342,17 +342,7 @@ impl Protocol {
         let settings = &self.request.settings;
         let planning = settings.plan || settings.access == AccessMode::ReadOnly;
         let mode = match kind {
-            Kind::Antigravity => {
-                if planning {
-                    "default"
-                } else {
-                    match settings.access {
-                        AccessMode::FullAccess => "yolo",
-                        AccessMode::AutoAcceptEdits => "auto_edit",
-                        _ => "default",
-                    }
-                }
-            }
+            Kind::Antigravity => antigravity_mode(setup, settings, planning),
             Kind::Hermes => {
                 if planning {
                     "default"
@@ -394,9 +384,9 @@ impl Protocol {
             Kind::Cursor => "",
             _ => "",
         };
-        let modes = setup["modes"]["availableModes"].as_array();
+        let modes = acp_available_modes(setup);
         if !mode.is_empty()
-            && (modes.is_some_and(|modes| modes.iter().any(|m| m["id"] == mode))
+            && (modes.iter().any(|m| m == mode)
                 || matches!(
                     kind,
                     Kind::Antigravity | Kind::Hermes | Kind::Devin | Kind::Fx
@@ -1150,6 +1140,61 @@ impl Protocol {
     }
 }
 
+fn acp_available_modes(setup: &Value) -> Vec<String> {
+    let available = setup["modes"]["availableModes"]
+        .as_array()
+        .or_else(|| setup["modes"]["available_modes"].as_array());
+    if let Some(list) = available {
+        let ids: Vec<String> = list
+            .iter()
+            .filter_map(|m| m["id"].as_str().or_else(|| m["modeId"].as_str()))
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !ids.is_empty() {
+            return ids;
+        }
+    }
+    let mut ids = Vec::new();
+    if let Some(config) = setup["configOptions"].as_array() {
+        if let Some(option) = config
+            .iter()
+            .find(|o| config_id(o) == "mode" || o["category"] == "mode")
+        {
+            config_choices(&option["options"], &mut ids);
+        }
+    }
+    ids
+}
+
+fn antigravity_mode(setup: &Value, settings: &Settings, planning: bool) -> &'static str {
+    let advertised = acp_available_modes(setup);
+    let defaults = ["default", "accept-edits", "auto", "plan"];
+    let has = |candidate: &str| -> bool {
+        if advertised.is_empty() {
+            defaults.contains(&candidate)
+        } else {
+            advertised.iter().any(|id| id == candidate)
+        }
+    };
+    let pick = |preferred: &[&'static str]| -> &'static str {
+        preferred
+            .iter()
+            .copied()
+            .find(|candidate| has(candidate))
+            .unwrap_or(preferred[0])
+    };
+    if planning {
+        return pick(&["plan", "default"]);
+    }
+    match settings.access {
+        AccessMode::FullAccess => pick(&["yolo", "auto", "accept-edits", "auto_edit", "default"]),
+        AccessMode::Auto => pick(&["auto", "default"]),
+        AccessMode::AutoAcceptEdits => pick(&["accept-edits", "auto_edit", "default"]),
+        _ => pick(&["default"]),
+    }
+}
+
 fn config_id(option: &Value) -> &str {
     option["id"]
         .as_str()
@@ -1710,6 +1755,37 @@ mod tests {
             let events = p.frame(json!({"id":"permission","method":"session/request_permission","params":{"toolCall":{"kind":"execute"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}), &mut out).unwrap();
             assert!(events.is_empty());
             assert_eq!(last(&mut out)["result"]["outcome"]["optionId"], "no");
+        }
+    }
+    #[test]
+    fn antigravity_picks_supported_modes_across_cli_versions() {
+        let modern = json!({"modes":{"availableModes":[{"id":"default"},{"id":"accept-edits"},{"id":"auto"},{"id":"plan"}]}});
+        let legacy =
+            json!({"modes":{"availableModes":[{"id":"default"},{"id":"auto_edit"},{"id":"yolo"}]}});
+        for (access, plan, exp_modern, exp_legacy) in [
+            (AccessMode::Supervised, false, "default", "default"),
+            (
+                AccessMode::AutoAcceptEdits,
+                false,
+                "accept-edits",
+                "auto_edit",
+            ),
+            (AccessMode::Auto, false, "auto", "default"),
+            (AccessMode::FullAccess, false, "auto", "yolo"),
+            (AccessMode::FullAccess, true, "plan", "default"),
+            (AccessMode::ReadOnly, false, "plan", "default"),
+        ] {
+            let mut p = protocol(Kind::Antigravity);
+            p.request.settings.access = access;
+            p.request.settings.plan = plan;
+            p.acp_options(&modern).unwrap();
+            assert_eq!(p.acp.mode, Some(exp_modern));
+            p.acp.mode = None;
+            p.acp_options(&legacy).unwrap();
+            assert_eq!(p.acp.mode, Some(exp_legacy));
+            p.acp.mode = None;
+            p.acp_options(&json!({})).unwrap();
+            assert_eq!(p.acp.mode, Some(exp_modern));
         }
     }
 }

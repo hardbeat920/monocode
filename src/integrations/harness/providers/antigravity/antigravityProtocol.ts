@@ -12,7 +12,20 @@ import {
 } from "../../core/preview";
 import { acpAgentInfo } from "../../core/acpSubagents";
 
-export type AntigravityModeId = "default" | "auto_edit" | "yolo";
+export type AntigravityModeId =
+  | "default"
+  | "accept-edits"
+  | "auto"
+  | "plan"
+  | "auto_edit"
+  | "yolo";
+
+export const ANTIGRAVITY_DEFAULT_MODES: readonly AntigravityModeId[] = [
+  "default",
+  "accept-edits",
+  "auto",
+  "plan",
+];
 
 export type AntigravityPermissionRequest = {
   title: string;
@@ -46,15 +59,48 @@ export function antigravitySpawnCwd(binary: string, fallback: string): string {
   return separator >= 0 ? binary.slice(0, separator + 1) : fallback;
 }
 
+/**
+ * The mode ids an ACP `session/new`, `session/load`, or `session/resume`
+ * result advertises: `modes.availableModes` or a `mode` select config option.
+ */
+export function acpSessionModeIds(raw: unknown): string[] {
+  const record = asRecord(raw);
+  const state =
+    asRecord(record?.modes) ?? asRecord(asRecord(record?.session)?.modes);
+  const available = state?.availableModes ?? state?.available_modes;
+  if (Array.isArray(available)) {
+    const ids = available.flatMap((mode) => {
+      const entry = asRecord(mode);
+      const id =
+        stringField(entry ?? {}, "id") ?? stringField(entry ?? {}, "modeId");
+      return id ? [id] : [];
+    });
+    if (ids.length > 0) return ids;
+  }
+  const modeOption = readConfigOptions(record?.configOptions).find(
+    (option) => option.id === "mode" || option.category === "mode",
+  );
+  return [...(modeOption?.choices ?? [])];
+}
+
 export function antigravityModeId(
   runtimeMode: RuntimeMode,
   planning = false,
+  offered: readonly string[] = ANTIGRAVITY_DEFAULT_MODES,
 ): AntigravityModeId {
-  // No native plan mode. Use default and deny non-read permissions on the client.
-  if (planning) return "default";
-  if (runtimeMode === "full-access") return "yolo";
-  if (runtimeMode === "auto-accept-edits") return "auto_edit";
-  return "default";
+  const modes = offered.length > 0 ? offered : ANTIGRAVITY_DEFAULT_MODES;
+  const pick = (...preferred: AntigravityModeId[]): AntigravityModeId =>
+    preferred.find((mode) => modes.includes(mode)) ?? preferred[0];
+  // Use native plan mode when advertised; client-side gating still denies writes.
+  if (planning) return pick("plan", "default");
+  if (runtimeMode === "full-access") {
+    return pick("yolo", "auto", "accept-edits", "auto_edit", "default");
+  }
+  if (runtimeMode === "auto") return pick("auto", "default");
+  if (runtimeMode === "auto-accept-edits") {
+    return pick("accept-edits", "auto_edit", "default");
+  }
+  return pick("default");
 }
 
 export function autoPermissionOption(

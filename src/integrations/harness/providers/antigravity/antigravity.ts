@@ -11,6 +11,7 @@ import {
   watchChild,
 } from "../../core/child";
 import {
+  acpSessionModeIds,
   autoPermissionOption,
   asRecord,
   eventsFromAcpUpdate,
@@ -36,6 +37,7 @@ type SessionSetupResult = {
   sessionId?: string;
   session_id?: string;
   configOptions?: unknown;
+  modes?: unknown;
 };
 
 type Live = {
@@ -49,6 +51,7 @@ type Live = {
   cwd: string;
   modelConfigId: string;
   configOptions: SessionConfigOption[];
+  availableModes: string[];
   muteUpdates: boolean;
   cancelled: boolean;
   /** Server state is unknowable after a mid-prompt cancel; recycle before reuse. */
@@ -575,6 +578,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       cwd: input.cwd,
       modelConfigId: extractModelConfigId(configOptions),
       configOptions,
+      availableModes: acpSessionModeIds(setup),
       muteUpdates: didLoad,
       cancelled: false,
       stale: false,
@@ -645,12 +649,12 @@ async function applyRuntimeMode(
   runtimeMode: RuntimeMode,
   planning = false,
 ): Promise<void> {
-  // Fail closed: a rejected downgrade must not leave a prior yolo mode active.
+  // Fail closed: a rejected downgrade must not leave a prior auto/yolo mode active.
   await live.acp.request(
     "session/set_mode",
     {
       sessionId: live.acpSessionId,
-      modeId: antigravityModeId(runtimeMode, planning),
+      modeId: antigravityModeId(runtimeMode, planning, live.availableModes),
     },
     CONTROL_TIMEOUT_MS,
   );

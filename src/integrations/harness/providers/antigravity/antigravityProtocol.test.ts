@@ -6,7 +6,7 @@ import * as antigravity from "./antigravityProtocol";
 const providers = [
   { id: "antigravity", protocol: antigravity, mode: antigravity.antigravityModeId,
     blocks: antigravity.antigravityPromptBlocks,
-    modes: ["default", "auto_edit", "default", "yolo"], plan: "default" },
+    modes: ["default", "accept-edits", "auto", "auto"], plan: "plan" },
 ] as const;
 
 describe.each(providers)("$id ACP protocol", ({ id, protocol, mode, blocks, modes, plan }) => {
@@ -107,6 +107,35 @@ describe.each(providers)("$id ACP protocol", ({ id, protocol, mode, blocks, mode
     expect(protocol.autoPermissionOption("auto-accept-edits", "execute", request.optionIds, request.optionKinds)).toBeNull();
     expect(protocol.autoPermissionOption("auto-accept-edits", "edit", request.optionIds, request.optionKinds)).toBe("yes-7");
     expect(protocol.autoPermissionOption("full-access", "execute", request.optionIds, request.optionKinds)).toBe("yes-7");
+  });
+
+  it("maps modes against advertised availableModes and supports legacy servers", () => {
+    const legacy = ["default", "auto_edit", "yolo"];
+    expect(RUNTIME_MODES.map((m) => protocol.antigravityModeId(m, false, legacy))).toEqual([
+      "default",
+      "auto_edit",
+      "default",
+      "yolo",
+    ]);
+    expect(protocol.antigravityModeId("full-access", true, legacy)).toBe("default");
+
+    const fromModes = protocol.acpSessionModeIds({
+      modes: { availableModes: [{ id: "default" }, { id: "accept-edits" }, { id: "auto" }, { id: "plan" }] },
+    });
+    expect(fromModes).toEqual(["default", "accept-edits", "auto", "plan"]);
+    expect(RUNTIME_MODES.map((m) => protocol.antigravityModeId(m, false, fromModes))).toEqual([
+      "default",
+      "accept-edits",
+      "auto",
+      "auto",
+    ]);
+    expect(protocol.antigravityModeId("full-access", true, fromModes)).toBe("plan");
+
+    const fromConfig = protocol.acpSessionModeIds({
+      configOptions: [{ id: "mode", category: "mode", options: [{ value: "default" }, { value: "auto" }] }],
+    });
+    expect(fromConfig).toEqual(["default", "auto"]);
+    expect(protocol.antigravityModeId("auto-accept-edits", false, fromConfig)).toBe("default");
   });
 
   it("maps text, reasoning, tools and plans without fx-specific result decoding", () => {
