@@ -10,6 +10,15 @@ import {
   effectiveRuntimeModeForAgentPolicy,
 } from "../../../features/settings/model/agentPolicy";
 import { appendAuditEvent } from "../../../features/settings/model/audit";
+import {
+  invokeSessionTokenAnalytics,
+  type TokenAnalyticsReport,
+} from "../../../features/analytics/model/tokenAnalytics";
+import {
+  evaluateTurnBudget,
+  hasProviderBudgets,
+  loadUsageBudgetConfig,
+} from "../../../features/usage/model/budget";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { transferProviderSession } from "./child";
 import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle";
@@ -282,6 +291,51 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
     if (!adapter.live) {
       throw new Error(`${input.harness} is not connected yet`);
     }
+    const { budgetSession, ...turnInput } = input;
+    const controlled = typeof isTauri === "function" && isTauri();
+    const budgetConfig = loadUsageBudgetConfig();
+    let providerReport: TokenAnalyticsReport | null = null;
+    if (hasProviderBudgets(budgetConfig) && controlled) {
+      try {
+        providerReport = await invokeSessionTokenAnalytics(null, null);
+      } catch {
+        providerReport = null;
+      }
+    }
+    const budget = evaluateTurnBudget({
+      session: budgetSession,
+      harness: input.harness,
+      report: providerReport,
+      config: budgetConfig,
+    });
+    if (budget.status === "warn") {
+      void appendAuditEvent({
+        actor: "system",
+        sessionId: input.sessionId,
+        event: "budget.warning",
+        payload: {
+          harness: input.harness,
+          session: budget.session.status,
+          provider: budget.provider.status,
+          reason: budget.reason,
+        },
+      });
+    }
+    if (budget.status === "stop") {
+      const reason = budget.reason ?? "Budget exceeded";
+      void appendAuditEvent({
+        actor: "system",
+        sessionId: input.sessionId,
+        event: "budget.stopped",
+        payload: {
+          harness: input.harness,
+          session: budget.session.status,
+          provider: budget.provider.status,
+          reason,
+        },
+      });
+      throw new Error(reason);
+    }
     cancelIdlePark(input.sessionId);
     const runtimeMode = effectiveRuntimeModeForAgentPolicy(
       input.harness,
@@ -322,7 +376,6 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
       }
       input.onEvent(event);
     };
-    const controlled = typeof isTauri === "function" && isTauri();
     if (controlled)
       await invoke("control_authorize_turn", {
         sessionId: input.sessionId,
@@ -343,7 +396,7 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
     });
     try {
       await adapter.sendTurn({
-        ...input,
+        ...turnInput,
         runtimeMode,
         onEvent,
         onAccepted: () => {

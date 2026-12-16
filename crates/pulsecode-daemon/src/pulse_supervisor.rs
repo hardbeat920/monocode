@@ -941,6 +941,27 @@ fn evaluate_gate(
     Ok(None)
 }
 
+fn persist_pulse_usage(
+    state: &Arc<DaemonState>,
+    pulse_id: &str,
+    turns_used: u32,
+    tokens_used: u64,
+    provider_session_id: &Option<String>,
+) {
+    if let Ok(conn) = state.conn.lock() {
+        let _ = update_pulse_node(
+            &conn,
+            pulse_id,
+            PulseNodeUpdate {
+                turns_used: Some(turns_used),
+                tokens_used: Some(tokens_used),
+                provider_session_id: provider_session_id.clone(),
+                ..Default::default()
+            },
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_pulse_loop(
     state: Arc<DaemonState>,
@@ -1299,6 +1320,13 @@ async fn run_pulse_loop(
                     provider_session_id = Some(sid);
                 }
                 tokens_used = tokens_used.saturating_add(delta_tokens);
+                persist_pulse_usage(
+                    &state,
+                    &pulse_id,
+                    turns_used,
+                    tokens_used,
+                    &provider_session_id,
+                );
                 if err != "Loop detected" {
                     if let Ok(conn) = state.conn.lock() {
                         let is_timeout = timed_out.load(Ordering::Relaxed);

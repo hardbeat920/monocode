@@ -547,6 +547,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "audit log events permissions approvals chain verify export jsonl webhook",
   },
   {
+    id: "usage-budgets",
+    section: "analytics",
+    label: "Usage budgets",
+    keywords:
+      "budget budget limit tokens usd provider session warning stop spend",
+  },
+  {
     id: "provider-accounts",
     section: "providers",
     label: "Provider accounts",

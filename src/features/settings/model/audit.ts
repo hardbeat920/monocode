@@ -39,6 +39,8 @@ export const AUDIT_EVENT_OPTIONS = [
   "approval.requested",
   "approval.resolved",
   "permission.changed",
+  "budget.warning",
+  "budget.stopped",
   "update.installed",
   "plugin.installed",
   "plugin.exported",

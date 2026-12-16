@@ -270,7 +270,9 @@ pub fn update_task_status(
     let existing = get_task(conn, &update.id)?
         .ok_or_else(|| format!("Orchestrator task not found: {}", update.id))?;
     let next_turns = update.turns_used.unwrap_or(existing.turns_used);
-    let next_tokens = update.tokens_used.unwrap_or(existing.tokens_used);
+    let next_tokens = existing
+        .tokens_used
+        .max(update.tokens_used.unwrap_or(existing.tokens_used));
 
     let (final_status, final_error) = if next_turns > existing.max_turns {
         (
@@ -280,11 +282,11 @@ pub fn update_task_status(
                 existing.max_turns
             )),
         )
-    } else if next_tokens > existing.max_tokens {
+    } else if next_tokens >= existing.max_tokens {
         (
             OrchestratorTaskStatus::Failed,
             Some(format!(
-                "Token budget exceeded ({next_tokens} > {})",
+                "Token budget exceeded ({next_tokens} >= {})",
                 existing.max_tokens
             )),
         )
@@ -334,6 +336,9 @@ pub fn update_task_status(
                     "status": updated.status.as_str(),
                     "turnsUsed": updated.turns_used,
                     "tokensUsed": updated.tokens_used,
+                    "maxTokens": updated.max_tokens,
+                    "budgetExceeded": updated.status == OrchestratorTaskStatus::Failed
+                        && updated.error.as_deref().is_some_and(|error| error.contains("budget exceeded")),
                     "error": updated.error,
                 }),
             );
@@ -386,4 +391,92 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrchestratorTaskRe
         created_at_ms: row.get(13)?,
         updated_at_ms: row.get(14)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        pulsecode_core::audit::ensure_schema(&conn).unwrap();
+        ensure_orchestrator_table(&conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn run_totals_are_monotonic_and_stop_at_token_budget() {
+        let conn = test_db();
+        let (events, _) = broadcast::channel(8);
+        let queued = enqueue_task(
+            &conn,
+            &events,
+            EnqueueTaskParams {
+                id: Some("run-budget".into()),
+                repo_path: "D:/repo".into(),
+                prompt: "work".into(),
+                tasks: vec![],
+                isolate_credentials: true,
+                max_turns: 24,
+                timeout_secs: 900,
+                max_tokens: 1_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(queued.tokens_used, 0);
+
+        let updated = update_task_status(
+            &conn,
+            &events,
+            UpdateTaskStatusParams {
+                id: "run-budget".into(),
+                status: OrchestratorTaskStatus::Running,
+                turns_used: Some(1),
+                tokens_used: Some(800),
+                output: None,
+                error: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.tokens_used, 800);
+        assert_eq!(updated.status, OrchestratorTaskStatus::Running);
+
+        let stopped = update_task_status(
+            &conn,
+            &events,
+            UpdateTaskStatusParams {
+                id: "run-budget".into(),
+                status: OrchestratorTaskStatus::Running,
+                turns_used: Some(2),
+                tokens_used: Some(1_000),
+                output: None,
+                error: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(stopped.status, OrchestratorTaskStatus::Failed);
+        assert_eq!(stopped.tokens_used, 1_000);
+        assert!(stopped
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Token budget exceeded"));
+
+        // A stale caller cannot lower the recorded run total.
+        let stale = update_task_status(
+            &conn,
+            &events,
+            UpdateTaskStatusParams {
+                id: "run-budget".into(),
+                status: OrchestratorTaskStatus::Running,
+                turns_used: Some(2),
+                tokens_used: Some(10),
+                output: None,
+                error: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(stale.tokens_used, 1_000);
+        assert_eq!(stale.status, OrchestratorTaskStatus::Failed);
+    }
 }

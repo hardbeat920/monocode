@@ -1,4 +1,5 @@
 import { recoverMobileUsage } from "../features/mobile/model/mobileUsageLimit";
+import { evaluateSessionBudget } from "../features/usage/model/budget";
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
 import { appAccessContext } from "../features/agent-app/model/appAccessContext";
 import { useMobileWorkspace } from "../features/mobile/hooks/useMobileWorkspace";
@@ -8167,6 +8168,15 @@ function Workspace({
       if (editedResend) {
         current = { ...current, blocks: editedResend.blocks };
       }
+      const sessionBudget = evaluateSessionBudget(current);
+      if (sessionBudget.status === "stop") {
+        enqueueHarnessEvent(sessionId, {
+          type: "session.error",
+          message: sessionBudget.reason ?? "Budget exceeded",
+        });
+        flushHarnessEvents();
+        return false;
+      }
       const intent = options?.intent ?? "default";
       if (intent === "orchestrate") {
         try {
@@ -9243,6 +9253,7 @@ function Workspace({
                 operatorAccess ||
                 orchestrator.run(sessionId)?.status === "active",
               appAccess: operatorAccess,
+              budgetSession: current,
               text,
               attachments: turnAttachments,
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),

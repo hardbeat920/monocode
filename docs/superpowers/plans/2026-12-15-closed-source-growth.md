@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies and Phase 3.2 audit log implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3.1 permission policies, Phase 3.2 audit log, and Phase 3.3 cost/token budgets implemented · 2026-12-16 · Remaining Phase 3–6 tasks pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -626,7 +626,7 @@ git commit -m "feat: add read-only plugin API v1"
 
 ## Phase 3 — Governance (Weeks 6–10)
 
-**Status (2026-12-16):** Task 3.1 implemented. Tasks 3.2–3.6 pending.
+**Status (2026-12-16):** Tasks 3.1–3.3 implemented. Tasks 3.4–3.6 pending.
 
 ### Task 3.1: Per-CLI permission policies
 
@@ -717,11 +717,11 @@ git commit -m "feat: add append-only audit log"
 **Interfaces:**
 - Produces: per-session and per-provider budgets (USD or tokens); warning at 80%, stop at 100%; usage persists across restarts.
 
-- [ ] **Step 1: Write failing tests** — a budget of 100 with 80 used returns `warn`; 100 used returns `stop`.
-- [ ] **Step 2: Implement the budget model and UI.**
-- [ ] **Step 3: Parse provider usage** from the existing `devin_usage.rs`, `pi_usage.rs`, and provider events; store per session.
-- [ ] **Step 4: Enforce stop** before the next turn; show a clear reason in the session.
-- [ ] **Step 5: Verify**
+- [x] **Step 1: Write failing tests** — a budget of 100 with 80 used returns `warn`; 100 used returns `stop`.
+- [x] **Step 2: Implement the budget model and UI.**
+- [x] **Step 3: Parse provider usage** from the existing `devin_usage.rs`, `pi_usage.rs`, and provider events; store per session. Provider `turn.metrics` already persist in each session's `blocks_json`; the existing Devin and Pi account quota fetchers remain the source for subscription windows.
+- [x] **Step 4: Enforce stop** before the next turn; show a clear reason in the session. Session budgets are checked in the composer; session and provider budgets are checked again in the harness registry before the adapter starts.
+- [x] **Step 5: Verify**
 
 ```bash
 npx vitest run src/features/usage/model/budget.test.ts
@@ -731,7 +731,7 @@ npm run check:web
 
 Expected: all pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/features/usage src/features/settings/ui/SettingsView.tsx crates/pulsecode-daemon

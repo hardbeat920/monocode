@@ -50,6 +50,7 @@ import { McpSettings } from "./McpSettings";
 import { WebhooksSettings } from "./WebhooksSettings";
 import { RulesPage } from "../../rules/ui/RulesPage";
 import { AnalyticsPage } from "../../analytics/ui/AnalyticsPage";
+import { BudgetSettings } from "../../usage/ui/BudgetSettings";
 import { SandboxPage } from "../../sandbox/ui/SandboxPage";
 import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
@@ -760,7 +761,10 @@ export function SettingsView({
               ) : null}
               {section === "rules" ? <RulesPage cwd={cwd} /> : null}
               {section === "analytics" ? (
-                <AnalyticsPage cwd={cwd} recents={recents} />
+                <div className="flex flex-col gap-8">
+                  <AnalyticsPage cwd={cwd} recents={recents} />
+                  <BudgetSettings liveSessions={liveSessions} />
+                </div>
               ) : null}
               {section === "sandbox" ? <SandboxPage /> : null}
               {section === "providers" ? (
