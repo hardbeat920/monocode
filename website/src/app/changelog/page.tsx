@@ -26,6 +26,7 @@ const RELEASES: Release[] = [
       "Activate signed offline license keys from Settings, with plan, seats, expiry, and a 14-day grace period.",
       "Eligible early installs can claim 12 months of Pro once without an account; existing Free features remain free.",
       "Antigravity and Devin runtime modes now follow the modes each CLI advertises, so Plan, Auto-accept edits, and Full access pick supported modes across CLI versions.",
+      "OMP turns recover after transient stream retries, and Pi background subagents settle when a wait reports completion.",
     ],
     links: [
       {

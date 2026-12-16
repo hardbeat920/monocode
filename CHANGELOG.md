@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Antigravity and Devin Modes**: Runtime modes now follow the modes each CLI advertises, so Plan, Auto-accept edits, and Full access pick a supported mode across CLI versions.
+- **OMP Retries and Pi Async Subagents**: OMP turns now recover cleanly after transient stream retries instead of showing a stale error, and Pi background subagents settle when a later wait reports their result.
 
 ## [0.2.4] - 2026-12-16
 
