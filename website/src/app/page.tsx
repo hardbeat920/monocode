@@ -230,6 +230,9 @@ export default async function HomePage() {
             <Link href="/docs" className="transition-colors hover:text-[var(--color-foreground)]">
               Docs
             </Link>
+            <Link href="/roadmap" className="transition-colors hover:text-[var(--color-foreground)]">
+              Roadmap
+            </Link>
             <Link href="/pricing" className="transition-colors hover:text-[var(--color-foreground)]">
               Pricing
             </Link>
