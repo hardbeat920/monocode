@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1 implemented · Phase 5.2 implemented · Phase 5.3 implemented · 2026-12-17 · Phases 5.4–5.5 and 6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1–5.3 and 5.5 implemented · 2026-12-17 · Phase 5.4 pending billing provider credentials · Phase 6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -1083,19 +1083,24 @@ git commit -m "feat: add billing sandbox and license fulfillment"
 
 ### Task 5.5: Public roadmap and community surface
 
+**Status (2026-12-17):** implemented and verified; public `/roadmap` lists Now, Next, Later, and Not planned with no dates or fake Discord link. Verified website tsc, check:web, production build, copy gate, claims scan, and HTTP route smoke check.
+
 **Files:**
 - Create: `docs/community/roadmap.md`
 - Create: `website/src/app/roadmap/page.tsx`
 - Modify: `website/src/app/page.tsx` (footer)
+- Modify: `website/src/app/sitemap.ts`
+- Create: `docs/superpowers/plans/2026-12-17-roadmap-page.md`
 
 **Interfaces:**
-- Produces: a public roadmap with `Now`, `Next`, `Later`, `Not planned`; a Discord invite placeholder owned by the user.
+- Produces: a public roadmap with `Now`, `Next`, `Later`, `Not planned`; a feature-request path using `mailto:SUPPORT_EMAIL`.
+- Note: the feature-request path uses `mailto:SUPPORT_EMAIL`; no placeholder Discord link is published. A real Discord invite can be added when the owner creates one.
 
-- [ ] **Step 1: Write the roadmap** from Phases 0–5; do not promise dates you cannot keep.
-- [ ] **Step 2: Build the page** and link it in the footer.
-- [ ] **Step 3: Add a “request a feature” link** to a public form or Discord.
-- [ ] **Step 4: Verify build.**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write the roadmap** from Phases 0–5; do not promise dates you cannot keep.
+- [x] **Step 2: Build the page** and link it in the footer.
+- [x] **Step 3: Add a “request a feature” link** to a public form or Discord.
+- [x] **Step 4: Verify build.**
+- [x] **Step 5: Commit**
 
 ```bash
 git add docs/community/roadmap.md website/src/app/roadmap website/src/app/page.tsx
