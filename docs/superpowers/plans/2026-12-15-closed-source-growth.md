@@ -993,9 +993,15 @@ git commit -m "docs: add honest competitor comparisons"
 - [x] **Step 4: Verify build and links.**
 - [x] **Step 5: Commit**
 
+The work landed as three split commits plus a final polish commit:
+- `6146d33b` — `docs: add migration guide data and layout` (`website/src/lib/migrationGuides.ts`, `website/src/components/MigrationGuide.tsx`)
+- `e515eb0b` — `docs: add competitor migration guides` (`website/src/app/docs/migrate/{orca,paseo,conductor}/page.tsx`, `website/src/app/docs/page.tsx`, `website/src/app/sitemap.ts`)
+- `91f62285` — `docs: mark Task 5.2 implemented` (`docs/superpowers/plans/2026-12-15-closed-source-growth.md`, `docs/superpowers/plans/2026-12-17-migration-guides.md`)
+- final polish (`docs: polish migration guides and plan records`) — sitemap uses `migrationUrl`, renderer displays `guide.tagline`, and both plan records are updated
+
 ```bash
-git add website/src/app/docs/migrate website/src/app/docs/page.tsx
-git commit -m "docs: add competitor migration guides"
+git add website/src/lib/migrationGuides.ts website/src/components/MigrationGuide.tsx website/src/app/docs/migrate website/src/app/docs/page.tsx website/src/app/sitemap.ts docs/superpowers/plans/2026-12-15-closed-source-growth.md docs/superpowers/plans/2026-12-17-migration-guides.md
+git commit -m "docs: polish migration guides and plan records"
 ```
 
 ### Task 5.3: Pricing page — free now, prices announced with Team

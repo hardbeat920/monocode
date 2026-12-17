@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { migrationUrl } from "@/lib/migrationGuides";
 import { WEBSITE_URL } from "@/lib/site";
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -49,17 +50,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.7,
     },
     {
-      url: `${WEBSITE_URL}/docs/migrate/orca`,
+      url: migrationUrl("orca"),
       changeFrequency: "monthly",
       priority: 0.6,
     },
     {
-      url: `${WEBSITE_URL}/docs/migrate/paseo`,
+      url: migrationUrl("paseo"),
       changeFrequency: "monthly",
       priority: 0.6,
     },
     {
-      url: `${WEBSITE_URL}/docs/migrate/conductor`,
+      url: migrationUrl("conductor"),
       changeFrequency: "monthly",
       priority: 0.6,
     },

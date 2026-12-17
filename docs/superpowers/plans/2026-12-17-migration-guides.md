@@ -43,7 +43,7 @@
 - Consumes: `WEBSITE_URL` and `Metadata` patterns from `website/src/lib/site.ts` / `website/src/lib/compare.ts`; `Navbar` from `website/src/components/Navbar.tsx`; icons from `lucide-react`.
 - Produces: `MigrationSlug = "orca" | "paseo" | "conductor"`; `migrationGuides: Record<MigrationSlug, MigrationGuideData>`; `migrationMetadata(slug)`; `migrationPath(slug)`; `<MigrationGuide slug={slug} />`.
 
-- [ ] **Step 1: Create the typed data module**
+- [x] **Step 1: Create the typed data module**
 
 Create `website/src/lib/migrationGuides.ts` with these exact interfaces and content structure:
 
@@ -155,7 +155,7 @@ Then add `migrationGuides` with all three entries using this exact content (keep
 - `staysBehind`: `["Conductor Cloud workspaces, sandboxes, and cloud chat history", "Conductor team/organization settings and shared cloud workspaces", "Conductor custom prompts, actions, slash commands, and setup/archive scripts", "Conductor iOS remote control pairing and cloud billing"]`
 - `compareHref: "/compare/conductor"`, `sourceUrl: "https://www.conductor.build/"`.
 
-- [ ] **Step 2: Create the shared renderer**
+- [x] **Step 2: Create the shared renderer**
 
 Create `website/src/components/MigrationGuide.tsx` with this structure:
 
@@ -338,7 +338,7 @@ Use the existing `--color-accent`, `--color-on-accent`, `--color-accent-hover`, 
 - Consumes: `migrationMetadata`, `migrationPath`, `MigrationSlug` from `website/src/lib/migrationGuides.ts`; `<MigrationGuide>` from `website/src/components/MigrationGuide.tsx`.
 - Produces: routes `/docs/migrate/orca`, `/docs/migrate/paseo`, `/docs/migrate/conductor`.
 
-- [ ] **Step 1: Add the three thin route pages**
+- [x] **Step 1: Add the three thin route pages**
 
 For each competitor create `website/src/app/docs/migrate/<slug>/page.tsx`:
 
@@ -356,7 +356,7 @@ export default function OrcaMigrationPage() {
 
 Repeat with `"paseo"`/`PaseoMigrationPage` and `"conductor"`/`ConductorMigrationPage`.
 
-- [ ] **Step 2: Link guides from the docs index**
+- [x] **Step 2: Link guides from the docs index**
 
 In `website/src/app/docs/page.tsx`:
 - Add `ArrowRight` (or existing icon) and `MIGRATION_LINKS` card row under the enterprise link or after the enterprise section:
@@ -367,7 +367,7 @@ In `website/src/app/docs/page.tsx`:
 - Update `metadata.description` to include migration guides (still no banned words; keep under 160-ish chars if possible).
 - Keep existing docs sections unchanged.
 
-- [ ] **Step 3: Add routes to sitemap**
+- [x] **Step 3: Add routes to sitemap**
 
 In `website/src/app/sitemap.ts`, add three entries mirroring the existing compare entries:
 
@@ -394,7 +394,7 @@ In `website/src/app/sitemap.ts`, add three entries mirroring the existing compar
 **Files:**
 - Modify: `docs/superpowers/plans/2026-12-15-closed-source-growth.md`
 
-- [ ] **Step 1: Typecheck the website**
+- [x] **Step 1: Typecheck the website**
 
 Run:
 ```bash
@@ -402,7 +402,7 @@ npm --prefix website exec -- tsc --noEmit
 ```
 Expected: exit 0, no TypeScript errors.
 
-- [ ] **Step 2: Run the web checks and production build**
+- [x] **Step 2: Run the web checks and production build**
 
 Run:
 ```bash
@@ -411,7 +411,7 @@ npm --prefix website run build
 ```
 Expected: `check:web` passes, `next build` succeeds and lists `/docs/migrate/orca`, `/docs/migrate/paseo`, and `/docs/migrate/conductor` as generated routes.
 
-- [ ] **Step 3: Verify links and public copy**
+- [x] **Step 3: Verify links and public copy**
 
 Run the website copy gate and a route file check:
 ```bash
@@ -423,7 +423,7 @@ grep -R "migrationPath\|/docs/migrate" -n website/src/app/docs/page.tsx website/
 ```
 Expected: copy gate prints `website copy: OK`, all files exist, and links/sitemap entries reference all three routes. Confirm every href in the new pages resolves to a real route or external URL.
 
-- [ ] **Step 4: Mark Task 5.2 complete in the growth plan**
+- [x] **Step 4: Mark Task 5.2 complete in the growth plan**
 
 In `docs/superpowers/plans/2026-12-15-closed-source-growth.md`:
 - Add `**Status (2026-12-17):** implemented; ...` under Task 5.2 with verification results.
@@ -431,12 +431,20 @@ In `docs/superpowers/plans/2026-12-15-closed-source-growth.md`:
 - Update the top status line to include "Phase 5.2 implemented · Phases 5.3–5.5 and 6 pending".
 - Do not touch Task 5.3 or later beyond the status line.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
+
+The work landed as three split commits:
+- `6146d33b` — `docs: add migration guide data and layout` (`website/src/lib/migrationGuides.ts`, `website/src/components/MigrationGuide.tsx`)
+- `e515eb0b` — `docs: add competitor migration guides` (`website/src/app/docs/migrate/{orca,paseo,conductor}/page.tsx`, `website/src/app/docs/page.tsx`, `website/src/app/sitemap.ts`)
+- `91f62285` — `docs: mark Task 5.2 implemented` (`docs/superpowers/plans/2026-12-15-closed-source-growth.md`, `docs/superpowers/plans/2026-12-17-migration-guides.md`)
+
+The final polish commit (`docs: polish migration guides and plan records`) updates `website/src/app/sitemap.ts` to use `migrationUrl`, renders `guide.tagline` in `website/src/components/MigrationGuide.tsx`, and corrects the plan records.
 
 ```bash
-git add website/src/lib/migrationGuides.ts website/src/components/MigrationGuide.tsx website/src/app/docs/migrate website/src/app/docs/page.tsx website/src/app/sitemap.ts docs/superpowers/plans/2026-12-15-closed-source-growth.md
-git commit -m "docs: add competitor migration guides"
+git add website/src/lib/migrationGuides.ts website/src/components/MigrationGuide.tsx website/src/app/docs/migrate website/src/app/docs/page.tsx website/src/app/sitemap.ts docs/superpowers/plans/2026-12-15-closed-source-growth.md docs/superpowers/plans/2026-12-17-migration-guides.md
+git commit -m "docs: polish migration guides and plan records"
 ```
+
 
 ## Self-Review
 

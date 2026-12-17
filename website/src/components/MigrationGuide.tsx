@@ -43,6 +43,9 @@ export function MigrationGuide({ slug }: { slug: MigrationSlug }) {
           <p className="mt-3 max-w-3xl text-base leading-relaxed text-[var(--color-muted-foreground)]">
             {guide.intro}
           </p>
+          <p className="mt-2 max-w-3xl text-base leading-relaxed text-[var(--color-muted-foreground)]">
+            {guide.tagline}
+          </p>
           <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-[var(--color-muted-foreground)]">
             <span className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-1.5 font-mono">
               Last verified: {guide.lastVerified}
