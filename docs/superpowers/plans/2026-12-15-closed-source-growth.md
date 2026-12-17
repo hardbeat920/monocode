@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1 implemented · 2026-12-17 · Phases 5.2–5.5 and 6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1 implemented · Phase 5.2 implemented · 2026-12-17 · Phases 5.3–5.5 and 6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -976,6 +976,8 @@ git commit -m "docs: add honest competitor comparisons"
 
 ### Task 5.2: Migration guides
 
+**Status (2026-12-17):** implemented; guides for Orca, Paseo, and Conductor published at `/docs/migrate/{orca,paseo,conductor}` with exact menu paths, `Last verified: 2026-12-17`, and "what stays behind" sections. Verified: `tsc --noEmit` exit 0; `npm run check:web` passed (576 test files / 5866 tests passed, 2 files / 13 tests skipped); website copy gate `website copy: OK`; `npm --prefix website run build` generated `/docs/migrate/orca`, `/docs/migrate/paseo`, and `/docs/migrate/conductor`; live route check returned HTTP 200 for all three guides, docs index links, comparison pages, and sitemap entries.
+
 **Files:**
 - Create: `website/src/app/docs/migrate/orca/page.tsx`
 - Create: `website/src/app/docs/migrate/conductor/page.tsx`
@@ -985,11 +987,11 @@ git commit -m "docs: add honest competitor comparisons"
 **Interfaces:**
 - Produces: step-by-step migration from each competitor: install, point at the same repos, import settings where possible, start first session.
 
-- [ ] **Step 1: Document what imports automatically** (repos, worktrees, agent CLIs) and what does not (settings, sessions, plugins).
-- [ ] **Step 2: Write the three guides** with screenshots or exact menu paths.
-- [ ] **Step 3: Add a “what stays behind” section** for each.
-- [ ] **Step 4: Verify build and links.**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Document what imports automatically** (repos, worktrees, agent CLIs) and what does not (settings, sessions, plugins).
+- [x] **Step 2: Write the three guides** with screenshots or exact menu paths.
+- [x] **Step 3: Add a “what stays behind” section** for each.
+- [x] **Step 4: Verify build and links.**
+- [x] **Step 5: Commit**
 
 ```bash
 git add website/src/app/docs/migrate website/src/app/docs/page.tsx
