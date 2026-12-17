@@ -707,6 +707,33 @@ describe("settings search", () => {
     ]);
   });
 
+  it("registers prompt optimizer settings and conflict-free keybinding", () => {
+    mockLocalStorage();
+    try {
+      expect(
+        SETTINGS_INDEX.some(
+          (entry) => entry.id === "composer-prompt-optimizer",
+        ),
+      ).toBe(true);
+      expect(
+        SETTINGS_INDEX.some(
+          (entry) => entry.id === "composer-prompt-optimizer-model",
+        ),
+      ).toBe(true);
+      const binding = KEYBINDINGS.find(
+        (row) => row.command === "Composer: Optimize Input",
+      );
+      expect(binding?.keys).toBe(`${MOD}${SHIFT}O`);
+      expect(() =>
+        saveKeybindingOverride("App: Search", {
+          shortcut: IS_MAC ? "Command+Shift+KeyO" : "Control+Shift+KeyO",
+        }),
+      ).toThrow(/Composer: Optimize Input/);
+    } finally {
+      localStorage.removeItem(KEYBINDING_OVERRIDES_KEY);
+    }
+  });
+
   it("caps the result list", () => {
     expect(searchSettings("e", 4)).toHaveLength(4);
   });

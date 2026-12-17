@@ -135,7 +135,19 @@ import { InboxMiniCard } from "../../inbox/ui/InboxMiniCard";
 import { NoteMiniCard } from "../../notes/ui/NoteMiniCard";
 import { HandoffMiniCard } from "./HandoffMiniCard";
 import { ModelControlPills, ModelPicker } from "./ModelPicker";
+import { OptimizePromptButton } from "./OptimizePromptButton";
 import { RaceModelsButton } from "./RaceModelsButton";
+import { resolveModel } from "../model/models";
+import {
+  extractOptimizableDraft,
+  optimizeComposerPrompt,
+  type OptimizeTurnSummary,
+} from "../model/promptOptimizer";
+import {
+  usePromptOptimizerEnabled,
+  type PromptOptimizerModelMode,
+} from "../model/promptOptimizerPrefs";
+import { IS_MAC, MOD, SHIFT } from "../../../platform/tauri/platform";
 import { VoicePill, type VoicePillHandle } from "../../../shared/ui/VoicePill";
 import { useVoiceDictation } from "../model/useVoiceDictation";
 import {
@@ -157,10 +169,13 @@ import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
 import {
   COMPOSER_RUNNER_CHANGE_EVENT,
+  keybindingPressed,
+  keybindingShortcutLabel,
   loadComposerRunner,
   loadModelControls,
   loadNotesEnabled,
   loadVoiceDictation,
+  subscribeKeybindings,
   subscribeModelControls,
   subscribeNotesEnabled,
   subscribeVoiceDictation,
@@ -347,6 +362,11 @@ type Props = {
   onDraftChange?: (text: string) => void;
   onRecallLastTurnReady?: (recall: () => void) => void;
   onEditingLastTurnChange?: (editing: boolean) => void;
+  optimizeContext?: {
+    branch?: string;
+    recentTurns: OptimizeTurnSummary[];
+  };
+  onOpenOptimizerSettings?: () => void;
   children?: ReactNode;
 };
 
@@ -467,6 +487,8 @@ export function Composer({
   onDraftChange,
   onRecallLastTurnReady,
   onEditingLastTurnChange,
+  optimizeContext,
+  onOpenOptimizerSettings,
   children,
 }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -593,6 +615,22 @@ export function Composer({
     loadVoiceDictation,
     () => true,
   );
+  const promptOptimizerEnabled = usePromptOptimizerEnabled();
+  const optimizeShortcutLabel = useSyncExternalStore(
+    subscribeKeybindings,
+    () =>
+      keybindingShortcutLabel("Composer: Optimize Input", `${MOD}${SHIFT}O`),
+    () => `${MOD}${SHIFT}O`,
+  );
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizeError, setOptimizeError] = useState<string | null>(null);
+  const [optimizeUndo, setOptimizeUndo] = useState<{
+    beforeText: string;
+    beforeStart: number;
+    beforeEnd: number;
+    lastOptimizedText: string;
+  } | null>(null);
+  const optimizeAbortRef = useRef<AbortController | null>(null);
   const modelControls = useSyncExternalStore(
     subscribeModelControls,
     loadModelControls,
@@ -714,6 +752,10 @@ export function Composer({
     [slashItems],
   );
   const leadingMode = leadingModeCommand(draft, skillNames);
+  const optimizableDraft = useMemo(
+    () => extractOptimizableDraft(draft, skillNames),
+    [draft, skillNames],
+  );
   const modeIndent = leadingMode ? MODE_COMMAND_INDENT : undefined;
   useLayoutEffect(() => {
     // The indent can rewrap the first line after the input already resized.
@@ -1089,6 +1131,11 @@ export function Composer({
     setMention(null);
     setCreatingSkill(false);
     setCreateError(null);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
     syncHasValue("", attachmentsRef.current);
   }, [draftResetToken, onDraftChange, syncHasValue]);
 
@@ -1419,6 +1466,11 @@ export function Composer({
     setMention(null);
     setMcpPickerOpen(false);
     setSelectedMcp([]);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
     syncHasValue("", []);
     ref.current?.focus();
   }, [onDraftChange, onEditingLastTurnChange, syncHasValue]);
@@ -1449,7 +1501,170 @@ export function Composer({
     draftRevisionRef.current += 1;
     setResendEdited(false);
     onEditingLastTurnChange?.(false);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
   }, [sessionId, onEditingLastTurnChange]);
+
+  useEffect(() => {
+    return () => {
+      optimizeAbortRef.current?.abort();
+      optimizeAbortRef.current = null;
+    };
+  }, []);
+
+  const cancelOptimize = useCallback(() => {
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+  }, []);
+
+  const undoOptimize = useCallback(() => {
+    if (!optimizeUndo) return;
+    const el = ref.current;
+    draftRevisionRef.current += 1;
+    if (el) {
+      el.value = optimizeUndo.beforeText;
+      resizeComposer(el);
+      const start = Math.min(
+        optimizeUndo.beforeStart,
+        optimizeUndo.beforeText.length,
+      );
+      const end = Math.min(
+        optimizeUndo.beforeEnd,
+        optimizeUndo.beforeText.length,
+      );
+      try {
+        el.setSelectionRange(start, end);
+      } catch {
+        // ignore selection failures in unmounted or readonly states
+      }
+      el.focus();
+    }
+    setDraft(optimizeUndo.beforeText);
+    onDraftChange?.(optimizeUndo.beforeText);
+    setOptimizeUndo(null);
+    setOptimizeError(null);
+    setSlash(null);
+    setMention(null);
+    syncHasValue(optimizeUndo.beforeText, attachmentsRef.current);
+  }, [onDraftChange, optimizeUndo, syncHasValue]);
+
+  const runOptimize = useCallback(
+    async (modeOverride?: PromptOptimizerModelMode) => {
+      if (
+        remote ||
+        compact ||
+        !promptOptimizerEnabled ||
+        disabled ||
+        worktreeRemoved
+      ) {
+        return;
+      }
+      const el = ref.current;
+      const currentText = el?.value ?? draft;
+      const extracted = extractOptimizableDraft(currentText, skillNames);
+      if (!extracted.canOptimize) return;
+
+      optimizeAbortRef.current?.abort();
+      const controller = new AbortController();
+      optimizeAbortRef.current = controller;
+      const startedRevision = draftRevisionRef.current;
+      const beforeStart = el?.selectionStart ?? currentText.length;
+      const beforeEnd = el?.selectionEnd ?? currentText.length;
+      setOptimizeError(null);
+      setOptimizing(true);
+
+      try {
+        const mentionExtras = [
+          ...(looksLikeProject(executionCwd) ? [codebaseAsProjectFile()] : []),
+          ...(notesEnabled ? notesAsProjectFiles(notes) : []),
+        ];
+        const result = await optimizeComposerPrompt({
+          draft: currentText,
+          skillNames,
+          cwd: localCwd || executionCwd,
+          providerAccountId,
+          branch: optimizeContext?.branch ?? branch ?? draftBranches?.current ?? undefined,
+          recentTurns: optimizeContext?.recentTurns,
+          attachments: attachmentsRef.current,
+          elementContexts: elementContextsRef.current,
+          files,
+          mentionExtras,
+          mcpTags: selectedMcp,
+          harness,
+          model,
+          modelSettings,
+          modeOverride,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || optimizeAbortRef.current !== controller) {
+          return;
+        }
+        if (draftRevisionRef.current !== startedRevision) {
+          return;
+        }
+        const targetEl = ref.current;
+        if (targetEl) {
+          targetEl.value = result.text;
+          resizeComposer(targetEl);
+          const end = result.text.length;
+          try {
+            targetEl.setSelectionRange(end, end);
+          } catch {
+            // ignore
+          }
+          targetEl.focus();
+        }
+        draftRevisionRef.current += 1;
+        setDraft(result.text);
+        onDraftChange?.(result.text);
+        setOptimizeUndo({
+          beforeText: currentText,
+          beforeStart,
+          beforeEnd,
+          lastOptimizedText: result.text,
+        });
+        setSlash(null);
+        setMention(null);
+        syncHasValue(result.text, attachmentsRef.current);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setOptimizeError(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (optimizeAbortRef.current === controller) {
+          optimizeAbortRef.current = null;
+          setOptimizing(false);
+        }
+      }
+    },
+    [
+      branch,
+      compact,
+      disabled,
+      draft,
+      draftBranches?.current,
+      executionCwd,
+      files,
+      harness,
+      localCwd,
+      model,
+      modelSettings,
+      notes,
+      notesEnabled,
+      onDraftChange,
+      optimizeContext,
+      promptOptimizerEnabled,
+      providerAccountId,
+      remote,
+      selectedMcp,
+      skillNames,
+      syncHasValue,
+      worktreeRemoved,
+    ],
+  );
 
   useEffect(() => {
     if (editLastTurnSupported) return;
@@ -1676,11 +1891,53 @@ export function Composer({
     setCreatingSkill(false);
     setCreateError(null);
     setPasteError(null);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
     syncHasValue("", []);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (disabled) return;
     if (isImeComposition(e.nativeEvent)) return;
+    if (optimizing && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelOptimize();
+      return;
+    }
+    if (
+      optimizeUndo &&
+      e.currentTarget.value === optimizeUndo.lastOptimizedText &&
+      (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.code === "KeyZ"
+    ) {
+      e.preventDefault();
+      undoOptimize();
+      return;
+    }
+    if (
+      !remote &&
+      !compact &&
+      promptOptimizerEnabled &&
+      !optimizing &&
+      !worktreeRemoved &&
+      keybindingPressed(
+        "Composer: Optimize Input",
+        e,
+        (e.metaKey || e.ctrlKey) &&
+          e.shiftKey &&
+          !e.altKey &&
+          (e.code === "KeyO" || e.key.toLowerCase() === "o"),
+      )
+    ) {
+      e.preventDefault();
+      void runOptimize();
+      return;
+    }
     if (creatingSkill) return;
     if (
       e.key === "Enter" &&
@@ -2379,6 +2636,9 @@ export function Composer({
                     : retained;
                 });
                 setPasteError(null);
+                setOptimizeError(null);
+                if (optimizing) cancelOptimize();
+                if (optimizeUndo && !el.value.trim()) setOptimizeUndo(null);
                 if (
                   sessionFolderSelected &&
                   !consumeSessionFolderCommand(el.value).matched
@@ -2701,6 +2961,20 @@ export function Composer({
               </button>
             ) : null}
             <div className="flex shrink-0 items-center gap-1">
+              {!remote && !compact && promptOptimizerEnabled ? (
+                <OptimizePromptButton
+                  optimizing={optimizing}
+                  canOptimize={optimizableDraft.canOptimize}
+                  canUndo={!!optimizeUndo}
+                  disabled={disabled || worktreeRemoved}
+                  currentModelName={resolveModel(harness, model).name || model}
+                  shortcutLabel={optimizeShortcutLabel}
+                  onOptimize={(modeOverride) => void runOptimize(modeOverride)}
+                  onCancel={cancelOptimize}
+                  onUndo={undoOptimize}
+                  onOpenSettings={onOpenOptimizerSettings}
+                />
+              ) : null}
               {onStartRace && !remote && !shell ? (
                 <RaceModelsButton
                   currentHarness={harness}
@@ -2787,6 +3061,22 @@ export function Composer({
               type="button"
               onClick={voice.clearError}
               aria-label="Dismiss voice error"
+              className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-red-500/15 hover:text-red-300"
+            >
+              <X className="size-3" strokeWidth={1.8} />
+            </button>
+          </div>
+        ) : null}
+        {optimizeError ? (
+          <div
+            role="status"
+            className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-[11.5px] text-red-400"
+          >
+            <span className="truncate">{optimizeError}</span>
+            <button
+              type="button"
+              onClick={() => setOptimizeError(null)}
+              aria-label="Dismiss optimizer error"
               className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-red-500/15 hover:text-red-300"
             >
               <X className="size-3" strokeWidth={1.8} />

@@ -103,6 +103,7 @@ import {
 } from "../../settings/model/settings";
 import { getComposerDraft, setComposerDraft } from "../model/draftCache";
 import { resolveModel } from "../model/models";
+import { summarizeRecentTurns } from "../model/promptOptimizer";
 import { isAstraModel } from "../model/astraWelcome";
 import { isOpus55Model } from "../model/opusWelcome";
 import { AstraWelcome } from "./AstraWelcome";
@@ -275,6 +276,7 @@ export type SessionPaneProps = {
     modelSettings: Record<string, string>,
   ) => void;
   onNewTerminal: (sessionId: string) => void;
+  onOpenOptimizerSettings?: () => void;
 
   onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void;
   /** Keeps this transcript mounted after the pane closes. */
@@ -386,6 +388,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onBtwStop,
   onBtwModelChange,
   onNewTerminal,
+  onOpenOptimizerSettings,
   onPaneDragStart,
   transcriptPool,
 }: Props) {
@@ -678,6 +681,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
     };
   }, [addSelectionToChat, addToChatTarget]);
   const workCwd = sessionWorkCwd(session);
+  const optimizeContext = useMemo(
+    () =>
+      remoteSession
+        ? undefined
+        : { recentTurns: summarizeRecentTurns(session.blocks, workCwd) },
+    [remoteSession, session.blocks, workCwd],
+  );
   const reviewHidden =
     remote ||
     !!session.inboxAsk ||
@@ -843,6 +853,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
         recallLastTurnRef.current = recall;
       }}
       onEditingLastTurnChange={setEditingLastTurn}
+      optimizeContext={optimizeContext}
+      onOpenOptimizerSettings={onOpenOptimizerSettings}
     />
   );
 

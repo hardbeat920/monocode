@@ -288,6 +288,16 @@ import {
   useRailPulseAgentsPinned,
   useShowRemainingUsage,
 } from "../model/displayPrefs";
+import { BTW_HARNESSES } from "../../sessions/model/btw";
+import {
+  savePromptOptimizerCustomTarget,
+  savePromptOptimizerEnabled,
+  savePromptOptimizerModelMode,
+  usePromptOptimizerCustomTarget,
+  usePromptOptimizerEnabled,
+  usePromptOptimizerModelMode,
+  type PromptOptimizerModelMode,
+} from "../../sessions/model/promptOptimizerPrefs";
 import {
   accountStatus,
   accountUsageKey,
@@ -1198,6 +1208,49 @@ function ChatPage() {
     loadVoiceWhisperApiKey,
   );
   const composerAutocorrect = useComposerAutocorrect();
+  const promptOptimizerEnabled = usePromptOptimizerEnabled();
+  const promptOptimizerModelMode = usePromptOptimizerModelMode();
+  const promptOptimizerCustomTarget = usePromptOptimizerCustomTarget();
+  const availability = useSyncExternalStore(
+    subscribeHarnessAvailability,
+    getHarnessAvailabilitySnapshot,
+  );
+  const modelsSnap = useSyncExternalStore(subscribeModels, getModelSnapshot);
+  const availableOptimizerHarnesses = useMemo(() => {
+    void availability;
+    const installed = BTW_HARNESSES.filter((id) => isHarnessAvailable(id));
+    return installed.length > 0 ? installed : BTW_HARNESSES;
+  }, [availability]);
+  const selectedOptimizerHarness = useMemo(() => {
+    if (
+      promptOptimizerCustomTarget &&
+      BTW_HARNESSES.includes(promptOptimizerCustomTarget.harness)
+    ) {
+      return promptOptimizerCustomTarget.harness;
+    }
+    return availableOptimizerHarnesses[0] ?? "claude";
+  }, [availableOptimizerHarnesses, promptOptimizerCustomTarget]);
+  const optimizerModelsForHarness = useMemo(() => {
+    void modelsSnap;
+    return modelsFor(selectedOptimizerHarness);
+  }, [modelsSnap, selectedOptimizerHarness]);
+  const selectedOptimizerModel = useMemo(() => {
+    if (
+      promptOptimizerCustomTarget &&
+      promptOptimizerCustomTarget.harness === selectedOptimizerHarness &&
+      promptOptimizerCustomTarget.model
+    ) {
+      return promptOptimizerCustomTarget.model;
+    }
+    return (
+      optimizerModelsForHarness[0]?.id ??
+      defaultModelId(selectedOptimizerHarness)
+    );
+  }, [
+    optimizerModelsForHarness,
+    promptOptimizerCustomTarget,
+    selectedOptimizerHarness,
+  ]);
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
     loadGridArcadeEnabled,
   );
@@ -1351,6 +1404,87 @@ function ChatPage() {
             onChange={saveComposerAutocorrect}
           />
         </Row>
+        <Row
+          id="composer-prompt-optimizer"
+          label="Prompt optimizer"
+          description="Show the sparkle optimize button in the composer to rewrite rough drafts into crisp, codebase-aware prompts. Alt+click or right-click it to run with the session's current model."
+        >
+          <Toggle
+            label="Prompt optimizer"
+            on={promptOptimizerEnabled}
+            onChange={savePromptOptimizerEnabled}
+          />
+        </Row>
+        <Row
+          id="composer-prompt-optimizer-model"
+          label="Prompt optimizer model"
+          description="Smart fast uses a low-latency model (and falls back to the current model if needed). Current model runs optimization with the active session model at minimal thinking."
+        >
+          <Segmented
+            label="Prompt optimizer model"
+            value={promptOptimizerModelMode}
+            options={[
+              { value: "smart", label: "Smart fast" },
+              { value: "current", label: "Current model" },
+              { value: "custom", label: "Custom" },
+            ]}
+            onChange={(next: PromptOptimizerModelMode) => {
+              savePromptOptimizerModelMode(next);
+              if (next === "custom" && !promptOptimizerCustomTarget) {
+                const harness = availableOptimizerHarnesses[0] ?? "claude";
+                const model = modelsFor(harness)[0]?.id ?? defaultModelId(harness);
+                savePromptOptimizerCustomTarget({ harness, model });
+              }
+            }}
+          />
+        </Row>
+        {promptOptimizerModelMode === "custom" ? (
+          <Row
+            label="Pinned optimizer model"
+            description="Choose which installed provider and model runs prompt optimization when Custom is selected."
+          >
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Select
+                label="Prompt optimizer provider"
+                value={selectedOptimizerHarness}
+                options={availableOptimizerHarnesses.map((id) => ({
+                  value: id,
+                  label: HARNESS_TITLE[id],
+                  icon: <HarnessIcon harness={id} className="size-3.5" />,
+                }))}
+                onChange={(nextHarness) => {
+                  const harness = nextHarness as HarnessId;
+                  const model =
+                    modelsFor(harness)[0]?.id ?? defaultModelId(harness);
+                  savePromptOptimizerCustomTarget({ harness, model });
+                }}
+              />
+              <Select
+                label="Prompt optimizer target model"
+                value={selectedOptimizerModel}
+                options={
+                  optimizerModelsForHarness.length > 0
+                    ? optimizerModelsForHarness.map((item) => ({
+                        value: item.id,
+                        label: item.name || item.id,
+                      }))
+                    : [
+                        {
+                          value: selectedOptimizerModel,
+                          label: selectedOptimizerModel,
+                        },
+                      ]
+                }
+                onChange={(nextModel) => {
+                  savePromptOptimizerCustomTarget({
+                    harness: selectedOptimizerHarness,
+                    model: nextModel,
+                  });
+                }}
+              />
+            </div>
+          </Row>
+        ) : null}
         <Row
           id="composer-voice-dictation"
           label="Voice dictation"

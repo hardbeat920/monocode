@@ -478,6 +478,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "spelling spell check autocorrect typo macos composer",
   },
   {
+    id: "composer-prompt-optimizer",
+    section: "chat",
+    label: "Prompt optimizer",
+    keywords: "optimize prompt input rewrite enhance magic sparkles composer",
+  },
+  {
+    id: "composer-prompt-optimizer-model",
+    section: "chat",
+    label: "Prompt optimizer model",
+    keywords: "optimize prompt model smart fast current custom haiku luna",
+  },
+  {
     id: "composer-voice-dictation",
     section: "chat",
     label: "Voice dictation",
@@ -1499,6 +1511,11 @@ export const KEYBINDINGS: KeybindingRow[] = [
     command: "Composer: Toggle Workspace",
     keys: `${MOD}${SHIFT}G`,
     when: "Draft session composer",
+  },
+  {
+    command: "Composer: Optimize Input",
+    keys: `${MOD}${SHIFT}O`,
+    when: "composerFocus && !remoteSession",
   },
   { command: "View: Reload", keys: `${MOD}${SHIFT}R`, when: "Always" },
   { command: "View: Zoom In", keys: `${MOD}+`, when: "Always" },

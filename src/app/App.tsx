@@ -15412,6 +15412,10 @@ function Workspace({
     () => openSettings("worktrees"),
     [openSettings],
   );
+  const onOpenOptimizerSettings = useCallback(
+    () => openSettings("chat", "composer-prompt-optimizer"),
+    [openSettings],
+  );
 
   useFloatingPulseAgent(sessions, pulseAgentsSnap, pulseAgentsEnabled, {
     open: (pulseAgentId) =>
@@ -15497,6 +15501,7 @@ function Workspace({
     onBtwStop,
     onBtwModelChange,
     onNewTerminal: onNewTerminalInSession,
+    onOpenOptimizerSettings,
   };
 
   // Renames, mascot picks and new projects show up on the rail.
