@@ -440,25 +440,12 @@ impl State {
                         .as_str()
                         .or_else(|| permission["action"].as_str())
                         .unwrap_or("tool");
-                    let planning = self.protocol.request.settings.plan
-                        || self.protocol.request.settings.access == AccessMode::ReadOnly;
-                    if planning
-                        || self.protocol.request.settings.access == AccessMode::FullAccess
-                        || !interactive
-                    {
-                        let action = action.to_lowercase();
-                        let writing = ["bash", "command", "shell", "edit", "write", "patch"]
-                            .iter()
-                            .any(|kind| action.contains(kind));
-                        let reading = ["read", "grep", "glob", "search", "find"]
-                            .iter()
-                            .any(|kind| action.contains(kind));
-                        let allow = if planning {
-                            !writing && reading
-                        } else {
-                            interactive
-                                && self.protocol.request.settings.access == AccessMode::FullAccess
-                        };
+                    if let Some(allow) = permission_decision(
+                        self.protocol.request.settings.access,
+                        self.protocol.request.settings.plan,
+                        interactive,
+                        action,
+                    ) {
                         client.permission(&session, id, allow)?;
                     } else {
                         let ui = format!("opencode-permission-{id}");
@@ -918,4 +905,77 @@ pub(super) fn error_message(value: &Value) -> String {
         .or_else(|| value["error"]["message"].as_str())
         .unwrap_or("OpenCode session failed.")
         .into()
+}
+
+fn permission_decision(
+    access: AccessMode,
+    plan: bool,
+    interactive: bool,
+    action: &str,
+) -> Option<bool> {
+    let planning = plan || access == AccessMode::ReadOnly;
+    let action = action.to_lowercase();
+    let command = ["bash", "command", "shell"]
+        .iter()
+        .any(|kind| action.contains(kind));
+    let editing = ["edit", "write", "patch"]
+        .iter()
+        .any(|kind| action.contains(kind));
+    let reading = ["read", "grep", "glob", "search", "find"]
+        .iter()
+        .any(|kind| action.contains(kind));
+    if planning {
+        return Some(!command && !editing && reading);
+    }
+    if !interactive {
+        return Some(false);
+    }
+    let auto_allow = match access {
+        AccessMode::FullAccess | AccessMode::Auto => true,
+        AccessMode::AutoAcceptEdits => !command && (editing || reading),
+        AccessMode::Supervised | AccessMode::ReadOnly => false,
+    };
+    auto_allow.then_some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permission_decision;
+    use crate::agent::AccessMode;
+
+    #[test]
+    fn permission_decision_respects_access_modes_and_plan() {
+        assert_eq!(
+            permission_decision(AccessMode::Supervised, false, true, "bash"),
+            None
+        );
+        assert_eq!(
+            permission_decision(AccessMode::AutoAcceptEdits, false, true, "edit"),
+            Some(true)
+        );
+        assert_eq!(
+            permission_decision(AccessMode::AutoAcceptEdits, false, true, "bash"),
+            None
+        );
+        assert_eq!(
+            permission_decision(AccessMode::Auto, false, true, "bash"),
+            Some(true)
+        );
+        assert_eq!(
+            permission_decision(AccessMode::FullAccess, false, true, "bash"),
+            Some(true)
+        );
+        assert_eq!(
+            permission_decision(AccessMode::FullAccess, true, true, "edit"),
+            Some(false)
+        );
+        assert_eq!(
+            permission_decision(AccessMode::FullAccess, true, true, "read"),
+            Some(true)
+        );
+        assert_eq!(
+            permission_decision(AccessMode::Auto, false, false, "edit"),
+            Some(false)
+        );
+    }
 }

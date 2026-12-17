@@ -275,7 +275,7 @@ impl Protocol {
     }
     fn acp_new(&mut self, stdin: &mut impl Write) -> Result<(), String> {
         let mut params = json!({"cwd":self.request.cwd,"mcpServers":self.mcp_servers()});
-        if self.request.kind == Kind::Grok {
+        if self.request.kind == Kind::Grok && !self.probe && !self.request.settings.plan {
             if self.request.settings.access == AccessMode::FullAccess {
                 params["_meta"] = json!({"yoloMode":true});
             }
@@ -694,8 +694,7 @@ impl Protocol {
                         || self.request.settings.plan
                         || self.request.settings.access == AccessMode::ReadOnly;
                     let access = self.request.settings.access;
-                    let auto = self.request.kind == Kind::Fx
-                        || access == AccessMode::FullAccess
+                    let auto = access == AccessMode::FullAccess
                         || (access == AccessMode::Auto
                             && self.request.kind != Kind::Antigravity
                             && self.request.kind != Kind::Devin)
@@ -1787,5 +1786,45 @@ mod tests {
             p.acp_options(&json!({})).unwrap();
             assert_eq!(p.acp.mode, Some(exp_modern));
         }
+    }
+    #[test]
+    fn fx_prompts_in_supervised_and_auto_allows_in_full_access() {
+        let mut p = protocol(Kind::Fx);
+        p.acp.stage = Stage::Prompt;
+        p.request.settings.access = AccessMode::Supervised;
+        let mut out = Vec::new();
+        let events = p
+            .frame(
+                json!({"id":1,"method":"session/request_permission","params":{"toolCall":{"kind":"execute"},"options":[{"kind":"allow_once","optionId":"once"},{"kind":"allow_always","optionId":"session"},{"kind":"reject_once","optionId":"no"}]}}),
+                &mut out,
+            )
+            .unwrap();
+        assert!(matches!(events.as_slice(), [Event::Approval(_)]));
+        assert!(out.is_empty());
+
+        p.request.settings.access = AccessMode::FullAccess;
+        let events = p
+            .frame(
+                json!({"id":2,"method":"session/request_permission","params":{"toolCall":{"kind":"execute"},"options":[{"kind":"allow_once","optionId":"once"},{"kind":"allow_always","optionId":"session"},{"kind":"reject_once","optionId":"no"}]}}),
+                &mut out,
+            )
+            .unwrap();
+        assert!(events.is_empty());
+        assert_eq!(last(&mut out)["result"]["outcome"]["optionId"], "session");
+    }
+    #[test]
+    fn grok_plan_mode_omits_yolo_and_auto_meta() {
+        let mut p = protocol(Kind::Grok);
+        p.request.settings.access = AccessMode::FullAccess;
+        p.request.settings.plan = true;
+        let mut out = Vec::new();
+        p.acp_new(&mut out).unwrap();
+        let sent = last(&mut out);
+        assert!(sent["params"].get("_meta").is_none());
+
+        p.request.settings.plan = false;
+        p.acp_new(&mut out).unwrap();
+        let sent = last(&mut out);
+        assert_eq!(sent["params"]["_meta"]["yoloMode"], true);
     }
 }

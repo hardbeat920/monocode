@@ -59,6 +59,9 @@ pub(super) fn configure(command: &mut Command, request: &Request, probe: bool) {
             },
         ]);
     }
+    if !probe && !request.settings.text_only && request.kind == Kind::Omp {
+        command.args(["--approval-mode", omp_approval_mode(request)]);
+    }
     if let Some(id) = &request.provider_id {
         command.args([
             if request.kind == Kind::Omp {
@@ -747,16 +750,43 @@ impl Protocol {
                         )?;
                         return Ok(events);
                     }
+                    let title = v["title"].as_str().unwrap_or("Provider confirmation");
+                    let detail = v["message"].as_str().unwrap_or("");
+                    let target = strip_ansi(&format!("{title} {detail}"));
+                    if should_auto_approve_pi(&self.request, &target) {
+                        self.respond(
+                            Control {
+                                id,
+                                decision: Decision::Allow,
+                            },
+                            stdin,
+                        )?;
+                        return Ok(events);
+                    }
                     events.push(Event::Approval(Approval {
                         id,
-                        title: v["title"]
-                            .as_str()
-                            .unwrap_or("Provider confirmation")
-                            .into(),
-                        detail: v["message"].as_str().unwrap_or("").into(),
+                        title: title.into(),
+                        detail: detail.into(),
                         can_remember: false,
                     }));
                 } else if matches!(method, "select" | "input" | "editor") {
+                    if !self.pi.cancelling && method == "select" {
+                        let stripped_title = strip_ansi(v["title"].as_str().unwrap_or(""));
+                        if let (Some(tool), Some(approve_value)) = (
+                            omp_tool_approval_name(&stripped_title),
+                            v["options"]
+                                .as_array()
+                                .and_then(|opts| select_approve_option(opts)),
+                        ) {
+                            if should_auto_approve_pi(&self.request, tool) {
+                                write_json(
+                                    stdin,
+                                    json!({"type":"extension_ui_response","id":v["id"],"value":approve_value}),
+                                )?;
+                                return Ok(events);
+                            }
+                        }
+                    }
                     self.question(v["id"].clone(), "pi", v.clone(), &mut events, stdin)?;
                     if self.pi.cancelling {
                         self.respond(
@@ -890,6 +920,126 @@ fn custom_message_text(content: &Value) -> String {
         .filter_map(|part| part["text"].as_str())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn omp_approval_mode(request: &Request) -> &'static str {
+    if request.settings.plan {
+        return "always-ask";
+    }
+    match request.settings.access {
+        AccessMode::FullAccess => "yolo",
+        AccessMode::AutoAcceptEdits | AccessMode::Auto => "write",
+        AccessMode::Supervised | AccessMode::ReadOnly => "always-ask",
+    }
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'[' {
+                i += 2;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i + 1] == b']' {
+                i += 2;
+                while i < bytes.len() {
+                    if bytes[i] == 0x07 {
+                        i += 1;
+                        break;
+                    }
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn starts_with_word_ci(s: &str, word: &str) -> bool {
+    if s.len() < word.len() || !s.is_char_boundary(word.len()) {
+        return false;
+    }
+    if !s[..word.len()].eq_ignore_ascii_case(word) {
+        return false;
+    }
+    s[word.len()..]
+        .chars()
+        .next()
+        .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+}
+
+fn contains_edit_keyword(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|tok| {
+            matches!(
+                tok.to_ascii_lowercase().as_str(),
+                "edit" | "write" | "patch" | "create" | "delete" | "move" | "rename"
+            )
+        })
+}
+
+fn omp_tool_approval_name(stripped_title: &str) -> Option<&str> {
+    let trimmed = stripped_title.trim_start();
+    if trimmed.len() < 11
+        || !trimmed.is_char_boundary(11)
+        || !trimmed[..11].eq_ignore_ascii_case("allow tool:")
+    {
+        return None;
+    }
+    let after = trimmed[11..].trim_start_matches([' ', '\t']);
+    let line = after.split('\n').next().unwrap_or("").trim();
+    (!line.is_empty()).then_some(line)
+}
+
+fn select_approve_option(options: &[Value]) -> Option<String> {
+    let strings: Vec<&str> = options.iter().filter_map(|v| v.as_str()).collect();
+    let has_approve = strings
+        .iter()
+        .any(|opt| starts_with_word_ci(opt.trim(), "approve"));
+    let has_deny = strings.iter().any(|opt| {
+        let t = opt.trim();
+        starts_with_word_ci(t, "deny") || starts_with_word_ci(t, "reject")
+    });
+    if !has_approve || !has_deny {
+        return None;
+    }
+    strings
+        .iter()
+        .find(|opt| opt.trim().eq_ignore_ascii_case("approve"))
+        .or_else(|| {
+            strings
+                .iter()
+                .find(|opt| starts_with_word_ci(opt.trim(), "approve"))
+        })
+        .map(|s| (*s).to_owned())
+}
+
+fn should_auto_approve_pi(request: &Request, target: &str) -> bool {
+    if request.settings.plan {
+        return false;
+    }
+    match request.settings.access {
+        AccessMode::FullAccess => true,
+        AccessMode::AutoAcceptEdits | AccessMode::Auto => contains_edit_keyword(target),
+        AccessMode::Supervised | AccessMode::ReadOnly => false,
+    }
 }
 
 #[cfg(test)]
@@ -1069,5 +1219,177 @@ mod tests {
             )
             .unwrap();
         assert!(events.contains(&Event::Done));
+    }
+
+    fn protocol_with(kind: Kind, access: AccessMode, plan: bool) -> Protocol {
+        let mut req = Request {
+            kind,
+            binary: "unused".into(),
+            cwd: "/tmp".into(),
+            prompt: "Hello".into(),
+            provider_id: None,
+            model: None,
+            settings: Default::default(),
+        };
+        req.settings.access = access;
+        req.settings.plan = plan;
+        Protocol::new(req)
+    }
+
+    #[test]
+    fn configure_sets_omp_approval_mode_only_for_non_probe_omp_sessions() {
+        let args = |kind: Kind, access: AccessMode, plan: bool, probe: bool| {
+            let mut cmd = Command::new("omp");
+            let mut req = Request {
+                kind,
+                binary: "omp".into(),
+                cwd: "/tmp".into(),
+                prompt: "Hello".into(),
+                provider_id: None,
+                model: None,
+                settings: Default::default(),
+            };
+            req.settings.access = access;
+            req.settings.plan = plan;
+            configure(&mut cmd, &req, probe);
+            cmd.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+
+        let full = args(Kind::Omp, AccessMode::FullAccess, false, false);
+        assert!(full.windows(2).any(|w| w == ["--approval-mode", "yolo"]));
+
+        let write = args(Kind::Omp, AccessMode::AutoAcceptEdits, false, false);
+        assert!(write.windows(2).any(|w| w == ["--approval-mode", "write"]));
+
+        let auto = args(Kind::Omp, AccessMode::Auto, false, false);
+        assert!(auto.windows(2).any(|w| w == ["--approval-mode", "write"]));
+
+        let supervised = args(Kind::Omp, AccessMode::Supervised, false, false);
+        assert!(supervised
+            .windows(2)
+            .any(|w| w == ["--approval-mode", "always-ask"]));
+
+        let plan_full = args(Kind::Omp, AccessMode::FullAccess, true, false);
+        assert!(plan_full
+            .windows(2)
+            .any(|w| w == ["--approval-mode", "always-ask"]));
+
+        let probe_args = args(Kind::Omp, AccessMode::FullAccess, false, true);
+        assert!(!probe_args.iter().any(|a| a == "--approval-mode"));
+
+        let pi_args = args(Kind::Pi, AccessMode::FullAccess, false, false);
+        assert!(!pi_args.iter().any(|a| a == "--approval-mode"));
+    }
+
+    #[test]
+    fn omp_tool_approval_select_auto_approves_by_access_mode() {
+        let bash_req = json!({
+            "type": "extension_ui_request",
+            "id": "req-1",
+            "method": "select",
+            "title": "Allow tool: bash\nCommand: npm test",
+            "options": ["Approve bash for this session", "Approve", "Deny"]
+        });
+        let edit_req = json!({
+            "type": "extension_ui_request",
+            "id": "req-2",
+            "method": "select",
+            "title": "Allow tool: write\nPath: foo.txt",
+            "options": ["Approve write for this session", "Approve", "Deny"]
+        });
+
+        // FullAccess auto-approves bash and picks exact "Approve".
+        let mut p = protocol_with(Kind::Omp, AccessMode::FullAccess, false);
+        let mut out = Vec::new();
+        let events = p.frame(bash_req.clone(), &mut out).unwrap();
+        assert!(events.is_empty());
+        let sent: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            sent,
+            json!({"type": "extension_ui_response", "id": "req-1", "value": "Approve"})
+        );
+        assert!(p.questions.is_empty());
+
+        // AutoAcceptEdits / Auto auto-approves edit tools but asks for bash.
+        for mode in [AccessMode::AutoAcceptEdits, AccessMode::Auto] {
+            let mut p = protocol_with(Kind::Omp, mode, false);
+            let mut out = Vec::new();
+            let events = p.frame(edit_req.clone(), &mut out).unwrap();
+            assert!(events.is_empty());
+            let sent: Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(sent["value"], "Approve");
+
+            let mut out = Vec::new();
+            let events = p.frame(bash_req.clone(), &mut out).unwrap();
+            assert!(out.is_empty());
+            assert!(matches!(events.as_slice(), [Event::Question(_)]));
+        }
+
+        // Supervised, ReadOnly, and plan mode always prompt.
+        for (mode, plan) in [
+            (AccessMode::Supervised, false),
+            (AccessMode::ReadOnly, false),
+            (AccessMode::FullAccess, true),
+        ] {
+            let mut p = protocol_with(Kind::Omp, mode, plan);
+            let mut out = Vec::new();
+            let events = p.frame(bash_req.clone(), &mut out).unwrap();
+            assert!(out.is_empty());
+            assert!(matches!(events.as_slice(), [Event::Question(_)]));
+        }
+    }
+
+    #[test]
+    fn confirm_and_non_approval_select_respect_access_mode() {
+        let confirm_bash = json!({
+            "type": "extension_ui_request",
+            "id": "c-1",
+            "method": "confirm",
+            "title": "Run command?",
+            "message": "npm test"
+        });
+        let confirm_edit = json!({
+            "type": "extension_ui_request",
+            "id": "c-2",
+            "method": "confirm",
+            "title": "Write file?",
+            "message": "Update src/main.rs"
+        });
+        let user_select = json!({
+            "type": "extension_ui_request",
+            "id": "s-1",
+            "method": "select",
+            "title": "Choose branch",
+            "options": ["main", "dev"]
+        });
+
+        let mut p = protocol_with(Kind::Pi, AccessMode::FullAccess, false);
+        let mut out = Vec::new();
+        let events = p.frame(confirm_bash.clone(), &mut out).unwrap();
+        assert!(events.is_empty());
+        let sent: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            sent,
+            json!({"type": "extension_ui_response", "id": "c-1", "confirmed": true, "cancelled": false})
+        );
+
+        let mut out = Vec::new();
+        let events = p.frame(user_select, &mut out).unwrap();
+        assert!(out.is_empty());
+        assert!(matches!(events.as_slice(), [Event::Question(_)]));
+
+        let mut p = protocol_with(Kind::Pi, AccessMode::AutoAcceptEdits, false);
+        let mut out = Vec::new();
+        let events = p.frame(confirm_edit, &mut out).unwrap();
+        assert!(events.is_empty());
+        let sent: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(sent["confirmed"], true);
+
+        let mut out = Vec::new();
+        let events = p.frame(confirm_bash, &mut out).unwrap();
+        assert!(out.is_empty());
+        assert!(matches!(events.as_slice(), [Event::Approval(_)]));
     }
 }
