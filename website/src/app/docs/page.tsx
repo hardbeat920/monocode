@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowRight,
   GitBranch,
   Lock,
   Network,
@@ -9,13 +10,32 @@ import {
   Terminal,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { migrationPath } from "@/lib/migrationGuides";
 import { SITE_VERSION, WEBSITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Docs — PulseCode",
   description:
-    "Documentation for PulseCode: installation, .pulsecode/hooks.json lifecycle hooks, experimental SSH remote host, E2EE relay, and sub-agent DAG orchestration.",
+    "Documentation for PulseCode: installation, lifecycle hooks, remote SSH, E2EE relay, orchestration, and migration guides for Orca, Paseo, and Conductor.",
 };
+
+const MIGRATION_LINKS = [
+  {
+    title: "Migrate from Orca",
+    text: "Reuse repos, worktrees, and PATH-installed CLIs.",
+    href: migrationPath("orca"),
+  },
+  {
+    title: "Migrate from Paseo",
+    text: "Bring the same repo and CLI logins; recreate Paseo integrations.",
+    href: migrationPath("paseo"),
+  },
+  {
+    title: "Migrate from Conductor",
+    text: "Move from Mac/Cloud to a local Windows repo and CLI setup.",
+    href: migrationPath("conductor"),
+  },
+];
 
 const DOC_SECTIONS = [
   {
@@ -173,6 +193,35 @@ export default function DocsPage() {
           <Server className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
           Enterprise deployment guide: silent install, Intune, proxy, signing
         </Link>
+
+        <section className="mt-10" aria-labelledby="migration-guides">
+          <h2
+            id="migration-guides"
+            className="font-[family-name:var(--font-space-grotesk)] text-xl font-bold text-[var(--color-foreground)] sm:text-2xl"
+          >
+            Migrating from another ADE
+          </h2>
+          <nav aria-label="Migration guides" className="mt-4 grid gap-4 sm:grid-cols-3">
+            {MIGRATION_LINKS.map(({ title, text, href }) => (
+              <Link
+                key={href}
+                href={href}
+                className="group rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)]/85 p-5 transition-colors hover:border-[var(--color-accent)]"
+              >
+                <span className="flex items-center justify-between gap-2 font-[family-name:var(--font-space-grotesk)] text-base font-semibold">
+                  {title}
+                  <ArrowRight
+                    className="h-4 w-4 shrink-0 text-[var(--color-accent)] transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span className="mt-2 block text-sm leading-6 text-[var(--color-muted-foreground)]">
+                  {text}
+                </span>
+              </Link>
+            ))}
+          </nav>
+        </section>
 
         <div className="mt-10 space-y-8">
           {DOC_SECTIONS.map(({ id, title, Icon, summary, code, notes }) => (

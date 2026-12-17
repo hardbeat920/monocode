@@ -48,5 +48,20 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "monthly",
       priority: 0.7,
     },
+    {
+      url: `${WEBSITE_URL}/docs/migrate/orca`,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
+    {
+      url: `${WEBSITE_URL}/docs/migrate/paseo`,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
+    {
+      url: `${WEBSITE_URL}/docs/migrate/conductor`,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
   ];
 }
