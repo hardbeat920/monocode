@@ -4800,7 +4800,8 @@ impl TranscriptView {
             Body::Visual(document) => self.visual_row(message_start, document, cx),
             Body::Interjection(ref note) => {
                 let open = self.expanded.contains(&message_start);
-                let long = note.text.lines().count() > 4 || note.text.len() > 300;
+                let display_text = note.display_text();
+                let long = display_text.lines().count() > 4 || display_text.len() > 300;
                 let severity = note.severity.as_deref();
                 let color = match severity {
                     Some("blocker") => rgb(0xf87171).into(),
@@ -4845,7 +4846,7 @@ impl TranscriptView {
                             })
                             .child(div().h(px(1.)).flex_1().bg(content(0.12))),
                     )
-                    .when(!note.text.is_empty(), |d| {
+                    .when(!display_text.is_empty(), |d| {
                         d.child(
                             div()
                                 .w_full()
@@ -4853,7 +4854,7 @@ impl TranscriptView {
                                 .line_height(px(20.))
                                 .text_color(content(0.7))
                                 .when(!open, |d| d.max_h(px(80.)).overflow_hidden())
-                                .child(note.text.clone()),
+                                .child(display_text),
                         )
                     })
                     .when(long, |d| {

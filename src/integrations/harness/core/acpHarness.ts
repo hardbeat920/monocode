@@ -124,7 +124,7 @@ function stringField(
   return typeof val === "string" && val.trim() ? val.trim() : undefined;
 }
 
-function authMethodFromInit(init: unknown): string | null {
+export function authMethodFromInit(init: unknown): string | null {
   const rec = asRecord(init);
   if (!rec) return null;
   const meta = asRecord(rec._meta);

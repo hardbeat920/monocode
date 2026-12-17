@@ -103,9 +103,13 @@ pub(crate) fn starburst(color: Option<Hsla>, side: f32, active: bool) -> AnyElem
     canvas(
         move |_, window, _| color.unwrap_or_else(|| window.text_style().color),
         move |bounds, base, window, cx| {
-            let animate = active && crate::pulse::request(crate::pulse::Rate::Half, window, cx);
+            let animate = active && crate::pulse::request(crate::pulse::Rate::Smooth, window, cx);
             let t = crate::pulse::elapsed(cx).as_secs_f32();
-            let angle = if animate { t * 1.4 } else { 0. };
+            let angle = if animate {
+                t * (std::f32::consts::TAU / 1.8)
+            } else {
+                0.
+            };
             let core_pulse = if animate {
                 0.24 + 0.14 * (t * 2.6).sin().abs()
             } else {
@@ -127,15 +131,20 @@ pub(crate) fn avatar(_name: &str, color: u32, status: &str, side: f32, still: bo
         |_, _, _| {},
         move |bounds, _, window, cx| {
             let working = status == "working";
-            let moves = working || (!still && status != "needs-you");
-            let rate = if working {
-                crate::pulse::Rate::Half
+            let moves = working || !still;
+            let rate = if moves {
+                crate::pulse::Rate::Smooth
             } else {
                 crate::pulse::Rate::Low
             };
             let animate = moves && crate::pulse::request(rate, window, cx);
             let t = crate::pulse::elapsed(cx).as_secs_f32();
-            let angle = if animate && working { t * 1.4 } else { 0. };
+            let angle = if animate {
+                let period = if working { 1.8 } else { 16.0 };
+                t * (std::f32::consts::TAU / period)
+            } else {
+                0.
+            };
             let core_pulse = if animate {
                 0.24 + 0.14 * (t * 2.6).sin().abs()
             } else {

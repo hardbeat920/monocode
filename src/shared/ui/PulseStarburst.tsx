@@ -25,15 +25,15 @@ export function PulseStarburst({
   const uid = useId();
   const auraId = `${uid}-pulse-aura`;
   const variant =
-    status === "working" ? "loader" : still ? "mark" : "settled";
+    still ? "mark" : status === "working" ? "loader" : "settled";
 
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="96 72 73 73"
+      viewBox="0 0 73 73"
       overflow="visible"
       aria-hidden="true"
-      className={`pulsecode-logo pulsecode-logo--${variant} ${
+      className={`pulsecode-logo pulsecode-logo--${variant} pulsecode-starburst pulsecode-starburst--${variant} ${
         status === "needs-you" && !still ? "motion-safe:animate-pulse" : ""
       } ${className}`}
       style={color && color !== "currentColor" ? { color } : undefined}
@@ -47,30 +47,31 @@ export function PulseStarburst({
       </defs>
 
       <circle
-        cx="132.5"
-        cy="108.51"
+        cx="36.5"
+        cy="36.51"
         r="24"
         fill={`url(#${auraId})`}
         className="pulsecode-spark-core"
       />
 
       <g className="pulsecode-spark-spin">
-        {SPARK_BLADES.map((d, index) => (
-          <path
-            key={d}
-            fill={color}
-            fillOpacity={index % 2 === 0 ? 1 : 0.78}
-            d={d}
-            className="pulsecode-spark-blade"
-            style={still ? undefined : { animationDelay: `${index * 0.14}s` }}
-          />
-        ))}
+        <g transform="translate(-96 -72)">
+          {SPARK_BLADES.map((d, index) => (
+            <path
+              key={d}
+              fill={color}
+              fillOpacity={index % 2 === 0 ? 1 : 0.78}
+              d={d}
+              className="pulsecode-spark-blade"
+            />
+          ))}
+        </g>
       </g>
 
       {status === "needs-you" ? (
         <circle
-          cx="159"
-          cy="82"
+          cx="63"
+          cy="10"
           r="6.5"
           fill={color}
           stroke="var(--color-background-base, #070B12)"

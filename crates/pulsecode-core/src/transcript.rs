@@ -15,9 +15,94 @@ impl Interjection {
     pub fn label(&self) -> &str {
         match self.custom_type.as_str() {
             "advisor" => "Advisor",
+            "async-result" => "Background job",
             "custom" => "Notice",
             label => label,
         }
+    }
+
+    /// Strips harness wrapper tags and prompt-only directives for display
+    /// without altering the stored raw text used for transcript alignment.
+    pub fn display_text(&self) -> String {
+        if self.custom_type != "async-result" {
+            return self.text.clone();
+        }
+        format_async_result_text(&self.text)
+    }
+}
+
+fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> &'a str {
+    let Some(head) = text.get(..prefix.len()) else {
+        return text;
+    };
+    if head.eq_ignore_ascii_case(prefix) {
+        &text[prefix.len()..]
+    } else {
+        text
+    }
+}
+
+fn strip_ascii_suffix<'a>(text: &'a str, suffix: &str) -> &'a str {
+    let Some(start) = text.len().checked_sub(suffix.len()) else {
+        return text;
+    };
+    let Some(tail) = text.get(start..) else {
+        return text;
+    };
+    if tail.eq_ignore_ascii_case(suffix) {
+        &text[..start]
+    } else {
+        text
+    }
+}
+
+fn strip_trailing_directive(line: &str) -> Option<String> {
+    const DIRECTIVE: &str = "Resume your work using the result below";
+    let trimmed = line.trim();
+    let trimmed_no_dot = trimmed.strip_suffix('.').unwrap_or(trimmed);
+    if trimmed_no_dot.eq_ignore_ascii_case(DIRECTIVE) {
+        return None;
+    }
+    let line_end = line.trim_end();
+    let base = line_end.strip_suffix('.').unwrap_or(line_end);
+    let tail_match = base
+        .len()
+        .checked_sub(DIRECTIVE.len())
+        .and_then(|start| base.get(start..).map(|tail| (start, tail)));
+    if let Some((start, tail)) = tail_match {
+        if tail.eq_ignore_ascii_case(DIRECTIVE) {
+            let before = &base[..start];
+            if before.ends_with([' ', '\t']) {
+                return Some(before.trim_end().to_string());
+            }
+        }
+    }
+    Some(line.to_string())
+}
+
+fn format_async_result_text(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n");
+    let body = strip_ascii_suffix(
+        strip_ascii_prefix(normalized.trim(), "<system-notice>").trim_start(),
+        "</system-notice>",
+    )
+    .trim();
+    let joined = body
+        .lines()
+        .filter_map(strip_trailing_directive)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let stripped = strip_ascii_prefix(joined.trim(), "Background job");
+    let stripped =
+        if stripped.len() < joined.trim().len() && stripped.starts_with(char::is_whitespace) {
+            stripped.trim()
+        } else {
+            joined.trim()
+        };
+    if stripped.is_empty() {
+        raw.to_string()
+    } else {
+        stripped.to_string()
     }
 }
 
@@ -147,5 +232,29 @@ mod tests {
         assert_eq!(snapshot_remainder("Hello", "Hello world"), " world");
         assert_eq!(snapshot_remainder("Hello world", "Hello"), "");
         assert_eq!(snapshot_remainder("Hello", "Hello"), "");
+    }
+
+    #[test]
+    fn async_result_interjection_formats_label_and_strips_system_notice_wrapper() {
+        let note = Interjection {
+            custom_type: "async-result".into(),
+            severity: None,
+            text: "<system-notice>\nBackground job rtk-lint (rtk lint 2>&1) has completed.\nResume your work using the result below.\nESLint: No issues found\n\n[took 70.51s]\n</system-notice>".into(),
+        };
+        assert_eq!(note.label(), "Background job");
+        assert_eq!(
+            note.display_text(),
+            "rtk-lint (rtk lint 2>&1) has completed.\nESLint: No issues found\n\n[took 70.51s]"
+        );
+
+        let inline = Interjection {
+            custom_type: "async-result".into(),
+            severity: None,
+            text: "<system-notice>\nBackground job CpuMemSnapshot has completed. Resume your work using the result below.\n<task-result id=\"CpuMemSnapshot\" status=\"completed\" />\n</system-notice>".into(),
+        };
+        assert_eq!(
+            inline.display_text(),
+            "CpuMemSnapshot has completed.\n<task-result id=\"CpuMemSnapshot\" status=\"completed\" />"
+        );
     }
 }

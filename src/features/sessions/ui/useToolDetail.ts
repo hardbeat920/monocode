@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { loadToolDetail } from "../data/sessionStore";
-import type { Block } from "../model/session";
+import type { AgentStep, Block } from "../model/session";
 
 /** The saved session that rows in this transcript fetch omitted output from. */
 export const ToolDetailSession = createContext<string | undefined>(undefined);
@@ -13,6 +13,35 @@ const stepOwners = new WeakMap<Block, { blockId: string; stepId: string }>();
 export function ownStepBlock(block: Block, blockId: string, stepId: string) {
   stepOwners.set(block, { blockId, stepId });
   return block;
+}
+
+/**
+ * Mirrors one subagent step into a transcript block so it uses the same
+ * labels, file chips, diffs, and omitted-output fetching as the main transcript.
+ */
+export function agentStepBlock(step: AgentStep, parentId: string): Block {
+  if (step.kind !== "tool") {
+    return {
+      id: step.id,
+      role: step.kind === "reasoning" ? "reasoning" : "assistant",
+      text: step.text,
+    };
+  }
+  const block: Block = {
+    id: step.id,
+    role: "tool",
+    text: step.text,
+    tool: {
+      callId: step.id,
+      title: step.text,
+      ...(step.toolKind ? { kind: step.toolKind } : {}),
+      ...(step.status ? { status: step.status } : {}),
+      ...(step.detail ? { detail: step.detail } : {}),
+      ...(step.detailOmitted ? { detailOmitted: true } : {}),
+      ...(step.preview ? { preview: step.preview } : {}),
+    },
+  };
+  return ownStepBlock(block, parentId, step.id);
 }
 
 export type ToolDetail = {

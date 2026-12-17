@@ -209,4 +209,17 @@ export type {
   UserQuestionPrompt,
   UserQuestionReply,
 } from "../../features/sessions/model/userQuestion";
+export {
+  supportsAcpDiscovery,
+  normalizeAcpSessionListResult,
+  AcpReplayCollector,
+  listAcpExternalSessions,
+  replayAcpExternalSession,
+} from "./core/acpDiscovery";
+export type {
+  ExternalSessionSummary,
+  ExternalSessionToolCall,
+  ExternalSessionMessage,
+  ExternalSessionTranscript,
+} from "./core/acpDiscovery";
 export type { HarnessAdapter, TextPromptInput } from "./core/registry";

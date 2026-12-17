@@ -132,12 +132,18 @@ type SessionUpsertPayload = {
 
 /** Only real chats belong in project history — blank tabs stay ephemeral. */
 export function shouldPersistSession(session: Session): boolean {
+  const hasBoundExternalSession =
+    Boolean(
+      session.providerSessionId &&
+        isPersistableProviderSessionId(session.providerSessionId),
+    ) && session.blocks.length > 0;
   return (
     !session.ephemeral &&
     !session.inboxAsk &&
     !isRemoteProjectPath(session.cwd) &&
     session.cwd !== "~" &&
     (session.blocks.some((block) => block.role === "user") ||
+      hasBoundExternalSession ||
       (isPulseAgentSession(session.id) &&
         (session.blocks.length > 0 || !!session.pulseAgentTranscript)))
   );
@@ -146,6 +152,16 @@ export function shouldPersistSession(session: Session): boolean {
 /** Matches Rust `validate_id` — a path here fails the whole upsert. */
 export function isPersistableId(value: string): boolean {
   return /^[A-Za-z0-9_-]+$/.test(value);
+}
+
+/** Matches Rust `validate_provider_session_id` — allows `.` and `:` in external IDs. */
+export function isPersistableProviderSessionId(value: string): boolean {
+  return (
+    value.length > 0 &&
+    !value.startsWith(".") &&
+    !value.includes("..") &&
+    /^[A-Za-z0-9_.:-]+$/.test(value)
+  );
 }
 
 function persistableMeta(
@@ -171,7 +187,8 @@ function persistableMeta(
           queueStatus: session.queueStatus ?? "active",
         }
       : {}),
-    ...(session.providerSessionId && isPersistableId(session.providerSessionId)
+    ...(session.providerSessionId &&
+    isPersistableProviderSessionId(session.providerSessionId)
       ? { providerSessionId: session.providerSessionId }
       : {}),
     ...(session.providerAccountId && isPersistableId(session.providerAccountId)

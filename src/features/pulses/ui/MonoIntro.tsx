@@ -87,6 +87,7 @@ export function PulseAgentIntroCard({ look, onCreate, onHide }: Props) {
                 <PixelMascot
                   name={mascot.name}
                   color={mascot.color}
+                  still
                   className="size-3.5"
                 />
               </div>

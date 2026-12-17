@@ -200,6 +200,22 @@ describe("file picker command mode", () => {
     expect(callbacks.onClose).toHaveBeenCalledOnce();
     expect(callbacks.onOpenFile).not.toHaveBeenCalled();
   });
+
+  it("runs Import External CLI Session when filtered and selected", () => {
+    const callbacks = renderPicker("> import external");
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!;
+    const selected = dialog.querySelector<HTMLButtonElement>(
+      '[role="option"][aria-selected="true"]',
+    )!;
+
+    act(() => selected.click());
+
+    expect(callbacks.onRunAction).toHaveBeenCalledExactlyOnceWith(
+      "import-external",
+    );
+    expect(callbacks.onClose).toHaveBeenCalledOnce();
+    expect(callbacks.onOpenFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("file picker on a remote project", () => {

@@ -7,12 +7,13 @@
   --tl-settle: 350ms;
   --tl-blur: 2px;
   --tl-shimmer: 1.8s;
-  --tl-done: 0.72;
-  --tl-timer: 0.55;
+  --tl-done: 0.85;
+  --tl-timer: 0.65;
 
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  width: 100%;
   min-width: 0;
   color: var(--tl-color);
   font-family: inherit;
@@ -42,6 +43,12 @@
 .thought-line__head[data-toggle] {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+
+.thought-line__head[data-toggle]:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--tl-color) 45%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .thought-line__glyph {
@@ -136,6 +143,7 @@
 
 .thought-line__chevron {
   display: inline-flex;
+  flex: none;
   margin-left: 0.1em;
   opacity: 0;
   transition:
@@ -264,7 +272,6 @@
   0% {
     transform: rotate(0deg);
   }
-  82%,
   100% {
     transform: rotate(360deg);
   }
@@ -365,7 +372,7 @@
 .pulsecode-logo--loader .pulsecode-spark-spin {
   transform-box: view-box;
   transform-origin: 132.5px 108.51px;
-  animation: pulsecode-spark-drift 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: pulsecode-spark-drift 1.8s linear infinite;
 }
 
 .pulsecode-logo--loader .pulsecode-spark-blade {

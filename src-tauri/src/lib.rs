@@ -18,6 +18,7 @@ mod devin_config;
 mod devin_usage;
 mod diagnostics;
 mod external_editor;
+mod external_sessions;
 mod fs;
 mod gitlab;
 #[cfg(target_os = "windows")]
@@ -651,6 +652,8 @@ pub fn run() {
             pty::pty_kill_all,
             session_store::session_upsert,
             session_store::session_list_by_project,
+            external_sessions::external_sessions_list,
+            external_sessions::external_session_read,
             session_store::session_rebase_project,
             session_store::session_list_linked,
             session_store::session_search,

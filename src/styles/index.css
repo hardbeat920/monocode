@@ -2774,6 +2774,79 @@ html:not(.theme-light) .markdown-code-token {
   opacity: 0;
 }
 
+/* Pulse starburst spins smoothly clockwise around its exact center when working,
+   without pixel-arcade hopping or staggered blade jitter. */
+@keyframes pulse-starburst-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse-starburst-core-glow {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes pulse-starburst-core-ambient {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.34;
+    transform: scale(1.05);
+  }
+}
+
+.pulsecode-starburst.mascot-active {
+  animation: none;
+}
+
+.pulsecode-starburst.pulsecode-starburst--loader .pulsecode-spark-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-starburst-spin 1.8s linear infinite;
+}
+
+.pulsecode-starburst.pulsecode-starburst--loader .pulsecode-spark-blade {
+  animation: none;
+}
+
+.pulsecode-starburst.pulsecode-starburst--loader .pulsecode-spark-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-starburst-core-glow 2.2s ease-in-out infinite;
+}
+
+.pulsecode-starburst.pulsecode-starburst--settled .pulsecode-spark-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-starburst-spin 16s linear infinite;
+}
+
+.pulsecode-starburst.pulsecode-starburst--settled .pulsecode-spark-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-starburst-core-ambient 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulsecode-starburst * {
+    animation: none !important;
+  }
+}
+
 /* The agent's name pill, which the mascot stands on. */
 .pulse-pill {
   border-color: color-mix(in srgb, var(--color-content) 14%, transparent);

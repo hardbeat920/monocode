@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CircleDashed,
   Copy,
+  ExternalLink,
   FilePlusCorner,
   ListBullet,
   Minus,
@@ -44,7 +45,7 @@ import {
   onLayoutTransitionEnd,
 } from "../../../shared/lib/layoutTransition";
 import {
-  ownStepBlock,
+  agentStepBlock,
   ToolDetailSession,
   useToolDetail,
 } from "./useToolDetail";
@@ -85,6 +86,7 @@ import {
 } from "../../../integrations/harness/core/authSupport";
 import {
   isEditTool,
+  isExecuteTool,
   isReadTool,
   isSearchTool,
   stubFilePreview,
@@ -264,6 +266,7 @@ type Props = {
   onOpenArtifact?: (id: string) => void;
   onOpenDiff?: (path: string) => void;
   onOpenPlan?: (blockId: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
   onBuildPlan?: (blockId: string, target?: PlanBuildTarget) => void;
   planBuildTargets?: boolean;
   onSecondOpinion?: (target: ModelTarget, turn: Block[]) => void;
@@ -330,6 +333,7 @@ function AgentTranscriptComponent({
   onOpenArtifact,
   onOpenDiff,
   onOpenPlan,
+  onOpenSubagent,
   onBuildPlan,
   planBuildTargets = true,
   onSecondOpinion,
@@ -1413,6 +1417,7 @@ function AgentTranscriptComponent({
                 live={live}
                 onOpenFile={onOpenFile}
                 onOpenDiff={onOpenDiff}
+                onOpenSubagent={onOpenSubagent}
               />
             ) : item.type !== "block" ? (
               inlineWork ? (
@@ -1446,6 +1451,7 @@ function AgentTranscriptComponent({
                   onApproval={onApproval}
                   onOpenFile={onOpenFile}
                   onOpenDiff={onOpenDiff}
+                  onOpenSubagent={onOpenSubagent}
                 />
               )
             ) : (
@@ -3191,7 +3197,8 @@ function WorkFoldLine({
             <PixelMascot
               name={agentMascot.mascot}
               color={agentMascot.color}
-              still
+              status={live ? "working" : "idle"}
+              still={!live}
               className={`size-3.5 shrink-0 ${expandable ? "group-hover:opacity-0" : ""}`}
             />
           ) : live ? (
@@ -3294,6 +3301,7 @@ type ActivityPhasesProps = {
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 };
 
 const ActivityPhases = memo(function ActivityPhases({
@@ -3304,6 +3312,7 @@ const ActivityPhases = memo(function ActivityPhases({
   onApproval,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: ActivityPhasesProps) {
   const phases = useMemo(() => buildActivityPhases(blocks), [blocks]);
 
@@ -3318,6 +3327,7 @@ const ActivityPhases = memo(function ActivityPhases({
           onApproval={onApproval}
           onOpenFile={onOpenFile}
           onOpenDiff={onOpenDiff}
+          onOpenSubagent={onOpenSubagent}
         />
       ))}
     </div>
@@ -3337,6 +3347,7 @@ function sameActivity(a: ActivityPhasesProps, b: ActivityPhasesProps): boolean {
     a.onApproval === b.onApproval &&
     a.onOpenFile === b.onOpenFile &&
     a.onOpenDiff === b.onOpenDiff &&
+    a.onOpenSubagent === b.onOpenSubagent &&
     a.blocks.length === b.blocks.length &&
     a.blocks.every((block, index) => block === b.blocks[index])
   );
@@ -3543,7 +3554,8 @@ function PulseAgentTurnHeader({
     <PixelMascot
       name={agentMascot.mascot}
       color={agentMascot.color}
-      still
+      status={live ? "working" : "idle"}
+      still={!live}
       className="size-3.5 shrink-0"
     />
   ) : harness ? (
@@ -3773,6 +3785,7 @@ function ActivityPhaseGroup({
   onApproval,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   phase: ActivityPhase;
   cwd?: string;
@@ -3780,6 +3793,7 @@ function ActivityPhaseGroup({
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   const [override, setOverride] = useState<boolean | null>(null);
   const waiting = phase.steps.some(needsApproval);
@@ -3838,6 +3852,7 @@ function ActivityPhaseGroup({
             onApproval={onApproval}
             onOpenFile={onOpenFile}
             onOpenDiff={onOpenDiff}
+            onOpenSubagent={onOpenSubagent}
           />
         </div>
       </div>
@@ -3875,29 +3890,22 @@ function ActivityPhaseGroup({
           open ? `Hide the steps for ${title}` : `Show the steps for ${title}`
         }
         onClick={() => setOverride(!open)}
-        className="group flex w-full min-w-0 items-center gap-1.5 py-1 text-left"
+        className="group flex w-full min-w-0 items-center gap-1.5 rounded py-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
       >
-        {/*
-         * The two icons share one 14px box, so the swap is instant: fading
-         * between them leaves both half-drawn on top of each other.
-         */}
-        <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
           {pulseAgentCodePhase ? (
-            <PulseCodeMark className="size-3.5 group-hover:opacity-0" />
+            <PulseCodeMark className="size-3.5" />
           ) : (
-            <ActivityPhaseIcon
-              kind={phase.kind}
-              className="group-hover:opacity-0"
-            />
+            <ActivityPhaseIcon kind={phase.kind} />
           )}
-          <ChevronRight
-            className={`absolute size-3.5 text-content/45 opacity-0 transition-transform duration-200 group-hover:opacity-100 ${
-              open ? "rotate-90" : ""
-            }`}
-            strokeWidth={1.75}
-          />
         </span>
         {label}
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-content/40 transition-transform duration-200 group-hover:text-content/70 ${
+            open ? "rotate-90 text-content/60" : ""
+          }`}
+          strokeWidth={1.75}
+        />
       </button>
       <div className="zen-phase-body" data-open={open}>
         {open ? (
@@ -3936,6 +3944,7 @@ function ActivityPhaseGroup({
                       onApproval={onApproval}
                       onOpenFile={onOpenFile}
                       onOpenDiff={onOpenDiff}
+                      onOpenSubagent={onOpenSubagent}
                     />
                   </PhaseStep>
                 );
@@ -4057,6 +4066,7 @@ function SubagentStack({
   embedded = false,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   blocks: Block[];
   cwd?: string;
@@ -4064,6 +4074,7 @@ function SubagentStack({
   embedded?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   return (
     <div className={`flex min-w-0 flex-col ${embedded ? "" : "px-4"}`}>
@@ -4075,6 +4086,7 @@ function SubagentStack({
           live={live}
           onOpenFile={onOpenFile}
           onOpenDiff={onOpenDiff}
+          onOpenSubagent={onOpenSubagent}
         />
       ))}
     </div>
@@ -4094,12 +4106,14 @@ function SubagentRow({
   live = false,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   block: Block;
   cwd?: string;
   live?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? toolCallState(block) === "rejected";
@@ -4112,6 +4126,7 @@ function SubagentRow({
       onToggle={() => setOverride(!open)}
       onOpenFile={onOpenFile}
       onOpenDiff={onOpenDiff}
+      onOpenTab={onOpenSubagent ? () => onOpenSubagent(block.id) : undefined}
     />
   );
 }
@@ -4130,6 +4145,7 @@ function SubagentPanel({
   onToggle,
   onOpenFile,
   onOpenDiff,
+  onOpenTab,
 }: {
   block: Block;
   cwd?: string;
@@ -4138,6 +4154,7 @@ function SubagentPanel({
   onToggle: () => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenTab?: () => void;
 }) {
   const name = subagentName(block);
   const brief = subagentBrief(block);
@@ -4192,9 +4209,42 @@ function SubagentPanel({
     </span>
   );
 
-  // A run that has not reported a step yet has nothing to open into. The row
-  // still holds its place, so the chevron arriving does not move anything.
+  const openTabButton = onOpenTab ? (
+    <button
+      type="button"
+      aria-label={`Open ${name} in tab`}
+      title="Open tasks in new tab"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenTab();
+      }}
+      className="shrink-0 rounded p-0.5 text-content/45 opacity-75 transition-all hover:bg-content/10 hover:text-content hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
+    >
+      <ExternalLink className="size-3" strokeWidth={1.75} />
+    </button>
+  ) : null;
+
+  // A run that has not reported a step yet has nothing to open into. When tab
+  // view is wired, clicking still opens its live tab; otherwise hold the slot.
   if (steps.length === 0 && !report && !output.omitted) {
+    if (onOpenTab) {
+      return (
+        <button
+          type="button"
+          aria-label={`Open ${name} in tab`}
+          title={`${brief} — Open tasks in new tab`}
+          onClick={onOpenTab}
+          className="group -mx-1.5 flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors duration-200 hover:bg-content/8 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
+        >
+          <SubagentMascot name={name} state={state} active={active} />
+          {label}
+          <ExternalLink
+            className="size-3 shrink-0 text-content/45 opacity-75 transition-opacity group-hover:text-content/80 group-hover:opacity-100"
+            strokeWidth={1.75}
+          />
+        </button>
+      );
+    }
     return (
       <div
         aria-label={`Subagent: ${name}`}
@@ -4210,27 +4260,32 @@ function SubagentPanel({
 
   return (
     <div className="flex min-w-0 flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? `Hide ${name}'s work` : `Show ${name}'s work`}
-        title={brief}
-        onClick={onToggle}
+      <div
         // An open row keeps the wash it lit up under the cursor, so the panel
         // below reads as hanging off it rather than off the transcript.
-        className={`group -mx-1.5 flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors duration-200 hover:bg-content/8 ${
+        className={`group -mx-1.5 flex w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-1 transition-colors duration-200 hover:bg-content/8 ${
           open ? "bg-content/8" : ""
         }`}
       >
-        <SubagentMascot name={name} state={state} active={active} />
-        {label}
-        <ChevronRight
-          className={`size-3.5 shrink-0 text-content/35 transition-transform duration-200 group-hover:text-content/60 ${
-            open ? "rotate-90" : ""
-          }`}
-          strokeWidth={1.75}
-        />
-      </button>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={open ? `Hide ${name}'s work` : `Show ${name}'s work`}
+          title={brief}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40 rounded"
+        >
+          <SubagentMascot name={name} state={state} active={active} />
+          {label}
+          <ChevronRight
+            className={`size-3.5 shrink-0 text-content/35 transition-transform duration-200 group-hover:text-content/60 ${
+              open ? "rotate-90" : ""
+            }`}
+            strokeWidth={1.75}
+          />
+        </button>
+        {openTabButton}
+      </div>
       <div className="zen-phase-body" data-open={open}>
         {open ? (
           /*
@@ -4303,35 +4358,6 @@ function SubagentMascot({
   );
 }
 
-/**
- * A mirrored step as the transcript block it stands for, so a subagent's trail
- * goes through the same rows — labels, file chips, diffs — as the main agent's.
- */
-function agentStepBlock(step: AgentStep, parentId: string): Block {
-  if (step.kind !== "tool") {
-    return {
-      id: step.id,
-      role: step.kind === "reasoning" ? "reasoning" : "assistant",
-      text: step.text,
-    };
-  }
-  const block: Block = {
-    id: step.id,
-    role: "tool",
-    text: step.text,
-    tool: {
-      callId: step.id,
-      title: step.text,
-      ...(step.toolKind ? { kind: step.toolKind } : {}),
-      ...(step.status ? { status: step.status } : {}),
-      ...(step.detail ? { detail: step.detail } : {}),
-      ...(step.detailOmitted ? { detailOmitted: true } : {}),
-      ...(step.preview ? { preview: step.preview } : {}),
-    },
-  };
-  return ownStepBlock(block, parentId, step.id);
-}
-
 /** What a delegated run is up to: its newest step, or how much it got through. */
 /**
  * A run is counted, never narrated. Echoing the call in flight put a second
@@ -4391,6 +4417,7 @@ function ActivityRow({
   onApproval,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   block: Block;
   cwd?: string;
@@ -4398,6 +4425,7 @@ function ActivityRow({
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   if (isThinkingBlock(block)) {
     return (
@@ -4438,6 +4466,7 @@ function ActivityRow({
         live={live}
         onOpenFile={onOpenFile}
         onOpenDiff={onOpenDiff}
+        onOpenSubagent={onOpenSubagent}
       />
     );
   }
@@ -4477,8 +4506,9 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
   const [open, setOpen] = useState(false);
   const meta = block.interjection;
   if (!meta) return null;
+  const displayText = interjectionDisplayText(meta, block.text);
   const chrome = interjectionChrome(meta);
-  const summary = proseSummary(block.text);
+  const summary = proseSummary(displayText);
   const label = (
     <span className="min-w-0 flex-1 truncate font-sans text-sm">
       <span className="text-content/55">{chrome.label}</span>
@@ -4497,7 +4527,7 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
     </span>
   );
 
-  if (!block.text.trim()) {
+  if (!displayText.trim()) {
     return (
       <div
         aria-label={`${chrome.label} note`}
@@ -4523,7 +4553,7 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
       </button>
       {open ? (
         <div className="min-w-0 pb-2">
-          <pre className={INTERJECTION_BODY}>{block.text}</pre>
+          <pre className={INTERJECTION_BODY}>{displayText}</pre>
         </div>
       ) : null}
     </div>
@@ -4563,7 +4593,7 @@ function ActivityThinkingRow({
     return (
       <div
         aria-label={`Thinking: ${text}`}
-        className="min-w-0 py-1 text-content/60"
+        className={`min-w-0 py-1 ${bare ? "text-content/75 font-normal" : "text-content/70"}`}
       >
         <ThoughtLine
           working={streaming}
@@ -4575,7 +4605,7 @@ function ActivityThinkingRow({
           defaultOpen={false}
           collapseOnSettle
           showTimer={streaming || wasStreaming}
-          fontSize={13.5}
+          fontSize={bare ? 14 : 13.5}
           breathPeriod={1.6}
           breathDepth={0.38}
           settleDuration={350}
@@ -4585,7 +4615,9 @@ function ActivityThinkingRow({
   }
 
   return (
-    <div className="min-w-0 py-1 text-content/60">
+    <div
+      className={`min-w-0 py-1 ${bare ? "text-content/75 font-normal" : "text-content/70"}`}
+    >
       <ThoughtLine
         working={streaming}
         label={text}
@@ -4596,7 +4628,7 @@ function ActivityThinkingRow({
         defaultOpen={streaming}
         collapseOnSettle
         showTimer={streaming || wasStreaming}
-        fontSize={13.5}
+        fontSize={bare ? 14 : 13.5}
         breathPeriod={1.6}
         breathDepth={0.38}
         settleDuration={350}
@@ -4692,7 +4724,8 @@ function ActivityToolRow({
   onOpenDiff?: (path: string) => void;
 }) {
   const [errorOpen, setErrorOpen] = useState(false);
-  const output = useToolDetail(block, errorOpen);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const output = useToolDetail(block, errorOpen || detailOpen);
   const appCall = pulseAgentCodeToolCall(block);
   if (appCall) {
     return (
@@ -4708,10 +4741,38 @@ function ActivityToolRow({
         ? (output.detail?.trim() ?? LOADING_OUTPUT)
         : output.detail?.trim()
       : undefined;
+  const isExecute =
+    block.tool?.preview?.kind === "shell" ||
+    isExecuteTool(block.tool?.kind, label);
+  const rawCommand = (block.text || block.tool?.title || "").trim();
+  const hasLongCommand =
+    isExecute && (label.length > 60 || rawCommand.includes("\n"));
+  const inlineOutput =
+    output.detail?.trim() ?? block.tool?.preview?.output?.trim() ?? "";
+  const canExpandCommand =
+    !pending &&
+    !errorDetail &&
+    isExecute &&
+    (hasLongCommand || output.omitted || !!inlineOutput);
+  const expandedCommandBody = canExpandCommand
+    ? [
+        hasLongCommand ? rawCommand : "",
+        output.pending ? LOADING_OUTPUT : inlineOutput,
+      ]
+        .filter(Boolean)
+        .join("\n\n") || label
+    : "";
+  const bareLiveSpinner = bare && live && state === "pending" && !pending ? (
+    <CircleDashed
+      className="size-3 shrink-0 text-content/50 zen-tool-spin"
+      strokeWidth={1.75}
+    />
+  ) : null;
   const summary = (
     <ToolCallSummary
       label={label}
       preview={block.tool?.preview}
+      toolKind={block.tool?.kind}
       cwd={cwd}
       chip={bare}
       failed={state === "rejected"}
@@ -4728,7 +4789,7 @@ function ActivityToolRow({
           aria-label={`Failed tool call: ${label}`}
           className="group flex min-w-0 items-center gap-1.5 py-1"
         >
-          {bare ? null : <ActivityToolIcon state={state} live={live} />}
+          {bare ? bareLiveSpinner : <ActivityToolIcon state={state} live={live} />}
           <div
             className="flex min-w-0 flex-1 cursor-pointer"
             onClick={() => setErrorOpen((value) => !value)}
@@ -4741,7 +4802,7 @@ function ActivityToolRow({
             aria-expanded={errorOpen}
             aria-label={`${errorOpen ? "Hide" : "Show"} error details for ${label}`}
             onClick={() => setErrorOpen((value) => !value)}
-            className="-m-1 shrink-0 rounded p-1"
+            className="-m-1 shrink-0 rounded p-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
           >
             <ChevronRight
               className={`size-3.5 text-red-400/60 transition-transform ${errorOpen ? "rotate-90" : ""}`}
@@ -4749,12 +4810,30 @@ function ActivityToolRow({
             />
           </button>
         </div>
+      ) : canExpandCommand ? (
+        <button
+          type="button"
+          aria-expanded={detailOpen}
+          aria-label={`${detailOpen ? "Hide" : "Show"} command details for ${label}`}
+          onClick={() => setDetailOpen((value) => !value)}
+          className="group flex w-full min-w-0 items-center gap-1.5 rounded py-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
+        >
+          {bare ? bareLiveSpinner : <ActivityToolIcon state={state} live={live} />}
+          {summary}
+          {pending ? null : <ToolCallStatusIcon state={state} />}
+          <ChevronRight
+            className={`size-3.5 shrink-0 text-content/40 transition-transform duration-150 group-hover:text-content/70 ${
+              detailOpen ? "rotate-90 text-content/60" : ""
+            }`}
+            strokeWidth={1.75}
+          />
+        </button>
       ) : (
         <div
           aria-label={`Tool call: ${label}`}
           className="flex min-w-0 items-center gap-1.5 py-1"
         >
-          {bare ? null : <ActivityToolIcon state={state} live={live} />}
+          {bare ? bareLiveSpinner : <ActivityToolIcon state={state} live={live} />}
           {summary}
           {pending ? null : <ToolCallStatusIcon state={state} />}
         </div>
@@ -4767,6 +4846,12 @@ function ActivityToolRow({
           className={`min-w-0 whitespace-pre-wrap break-words py-1 font-mono text-[12px] leading-5 text-red-400/80 ${bare ? "" : "pl-5"}`}
         >
           {errorDetail}
+        </pre>
+      ) : detailOpen && expandedCommandBody ? (
+        <pre
+          className={`mt-0.5 max-h-48 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded bg-content/5 px-2.5 py-1.5 font-mono text-[12px] leading-5 text-content/70 ${bare ? "" : "ml-5"}`}
+        >
+          {expandedCommandBody}
         </pre>
       ) : null}
     </div>
@@ -5019,6 +5104,7 @@ function ToolCall({
             <ToolCallSummary
               label={label}
               preview={preview}
+              toolKind={block.tool?.kind}
               cwd={cwd}
               failed={state === "rejected"}
               status={state}
@@ -5048,6 +5134,7 @@ function ToolCall({
           <ToolCallSummary
             label={label}
             preview={preview}
+            toolKind={block.tool?.kind}
             cwd={cwd}
             failed={state === "rejected"}
             onOpenFile={onOpenFile}
@@ -5066,6 +5153,7 @@ function ToolCall({
           <ToolCallSummary
             label={label}
             preview={preview}
+            toolKind={block.tool?.kind}
             cwd={cwd}
             failed={state === "rejected"}
             onOpenFile={onOpenFile}
@@ -5085,6 +5173,7 @@ function ToolCall({
 function ToolCallSummary({
   label,
   preview,
+  toolKind,
   cwd,
   onOpenFile,
   onOpenDiff,
@@ -5095,6 +5184,7 @@ function ToolCallSummary({
 }: {
   label: string;
   preview?: ToolPreview;
+  toolKind?: string;
   cwd?: string;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
@@ -5106,7 +5196,45 @@ function ToolCallSummary({
 }) {
   const { action, target, fileName, filePath, isFile, previewMatchesFile } =
     resolveToolCallDisplay(label, preview, cwd);
+  const actionTone = failed ? "text-red-400" : "text-content/50";
+  const targetTone = failed
+    ? "text-red-400"
+    : chip
+      ? "text-content/70"
+      : "text-content/85";
   if (!action || !target) {
+    if (/^delegate subagents?$/i.test(label.trim())) {
+      return (
+        <span
+          className={`inline-flex min-w-0 flex-1 items-center gap-1.5 font-sans text-sm ${targetTone}`}
+          title={label}
+        >
+          <Bot className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
+          <span className="truncate">{label}</span>
+        </span>
+      );
+    }
+    const isExecute =
+      preview?.kind === "shell" || isExecuteTool(toolKind, label);
+    const hasActionPrefix =
+      /^(?:Run|List|Read|Find|Search|Build|Test|Check|Lint|Format|Install|Delete|Move|Copy|Diff|Commit|Push|Pull)\b/i.test(
+        label,
+      );
+    if (isExecute && !hasActionPrefix) {
+      return (
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-[13px]">
+          <span className={`shrink-0 font-sans text-sm ${actionTone}`}>
+            Run
+          </span>
+          <span
+            className={`min-w-0 flex-1 truncate ${targetTone}`}
+            title={label}
+          >
+            {label}
+          </span>
+        </span>
+      );
+    }
     return (
       <span
         className={`min-w-0 flex-1 truncate font-mono text-[13px] ${
@@ -5129,12 +5257,6 @@ function ToolCallSummary({
     previewMatchesFile &&
     (preview.contentOnly ||
       preview.lines?.some((line) => line.kind !== "context"));
-  const actionTone = failed ? "text-red-400" : "text-content/50";
-  const targetTone = failed
-    ? "text-red-400"
-    : chip
-      ? "text-content/70"
-      : "text-content/85";
 
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-[13px]">
@@ -5282,18 +5404,19 @@ function HandoffDivider({ block }: { block: Block }) {
   );
 }
 
+const INTERJECTION_LABELS: Record<string, string> = {
+  advisor: "Advisor",
+  "async-result": "Background job",
+  custom: "Notice",
+};
+
 /** The label and severity chrome an interjection wears, wherever it sits. */
 function interjectionChrome(meta: InterjectionMeta): {
   label: string;
   severityText?: string;
   severityClass: string;
 } {
-  const label =
-    meta.customType === "advisor"
-      ? "Advisor"
-      : meta.customType === "custom"
-        ? "Notice"
-        : meta.customType;
+  const label = INTERJECTION_LABELS[meta.customType] ?? meta.customType;
   const severityText =
     meta.severity === "blocker"
       ? "Blocker"
@@ -5311,6 +5434,32 @@ function interjectionChrome(meta: InterjectionMeta): {
   return { label, severityText, severityClass };
 }
 
+/** Strips harness XML wrappers and prompt directives for display while leaving stored text untouched. */
+function interjectionDisplayText(meta: InterjectionMeta, text: string): string {
+  if (meta.customType !== "async-result") return text;
+  let body = text
+    .replace(/\r\n/g, "\n")
+    .trim()
+    .replace(/^<system-notice>\s*/i, "")
+    .replace(/\s*<\/system-notice>$/i, "")
+    .trim();
+  body = body
+    .split("\n")
+    .flatMap((line) => {
+      if (/^Resume your work using the result below\.?$/i.test(line.trim())) {
+        return [];
+      }
+      return [
+        line.replace(/[ \t]+Resume your work using the result below\.?$/i, ""),
+      ];
+    })
+    .join("\n")
+    .trim()
+    .replace(/^Background job\s+/i, "")
+    .trim();
+  return body || text;
+}
+
 /** The advisory body under an interjection, wherever the note is surfaced. */
 const INTERJECTION_BODY =
   "min-w-0 whitespace-pre-wrap break-words font-sans text-[12.5px] leading-5 text-content/70";
@@ -5322,9 +5471,12 @@ function InterjectionDivider({ block }: { block: Block }) {
   const [overflows, setOverflows] = useState(false);
   const textRef = useRef<HTMLPreElement>(null);
 
+  const meta = block.interjection;
+  const displayText = meta ? interjectionDisplayText(meta, block.text) : block.text;
+
   useLayoutEffect(() => {
     const el = textRef.current;
-    if (!el || !block.text) {
+    if (!el || !displayText) {
       setOverflows(false);
       return;
     }
@@ -5337,9 +5489,8 @@ function InterjectionDivider({ block }: { block: Block }) {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [block.text, expanded]);
+  }, [displayText, expanded]);
 
-  const meta = block.interjection;
   if (!meta) return null;
   const { label, severityText, severityClass } = interjectionChrome(meta);
   return (
@@ -5360,13 +5511,13 @@ function InterjectionDivider({ block }: { block: Block }) {
         </div>
         <div className="h-px min-w-4 flex-1 bg-content/12" />
       </div>
-      {block.text ? (
+      {displayText ? (
         <div className="mt-2 px-2">
           <pre
             ref={textRef}
             className={`${INTERJECTION_BODY} ${expanded ? "" : "line-clamp-2"}`}
           >
-            {block.text}
+            {displayText}
           </pre>
           {overflows ? (
             <button

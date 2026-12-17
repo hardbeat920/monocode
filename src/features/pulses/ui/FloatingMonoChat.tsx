@@ -239,6 +239,7 @@ export function FloatingPulseAgentChat({ onShown }: { onShown: () => void }) {
               <PixelMascot
                 name={pulseAgent.mascot}
                 color={pulseAgent.color}
+                status="working"
                 className="size-12"
               />
             ) : (
@@ -341,6 +342,8 @@ function PulseAgentRail({
               <PixelMascot
                 name={pulseAgent.mascot}
                 color={pulseAgent.color}
+                status={pulseAgent.status}
+                still={pulseAgent.status === "idle"}
                 className="pointer-events-none size-7"
               />
             </button>
@@ -403,6 +406,7 @@ function FloatingConversation({
             <PixelMascot
               name={pulseAgent.mascot}
               color={pulseAgent.color}
+              status={pulseAgentState(session).status}
               className="size-12"
             />
             <p className="text-[13px] leading-6 text-content/45">

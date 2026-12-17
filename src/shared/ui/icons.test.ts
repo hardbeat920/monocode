@@ -4,7 +4,15 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
+import {
+  HARNESSES,
+  type HarnessId,
+} from "../../features/sessions/model/session";
+import {
+  HARNESS_ICONS,
+  HarnessIcon,
+  MONOCHROME_HARNESSES,
+} from "../../features/sessions/ui/HarnessIcon";
 import { FilePlus, FoldVertical, UnfoldVertical } from "./icons";
 
 const SRC = fileURLToPath(new URL("../..", import.meta.url));
@@ -61,5 +69,25 @@ describe("hugeicons imports", () => {
     );
     expect(html).toContain("items-center justify-center");
     expect(html).toContain("size-[72%]");
+  });
+
+  it("gives every agent CLI its own icon without falling back to OpenCode or another provider", () => {
+    const allHarnesses: HarnessId[] = [...HARNESSES, "custom"];
+    const seen = new Map<string, HarnessId>();
+    for (const harness of allHarnesses) {
+      const asset = HARNESS_ICONS[harness];
+      expect(asset, harness).toBeTruthy();
+      expect(seen.get(asset), `${harness} duplicates ${seen.get(asset)}`).toBeUndefined();
+      seen.set(asset, harness);
+
+      const html = renderToStaticMarkup(
+        createElement(HarnessIcon, { harness, className: "size-4" }),
+      );
+      if (MONOCHROME_HARNESSES.has(harness)) {
+        expect(html, harness).toMatch(/fill="currentColor"|bg-current/);
+      } else {
+        expect(html, harness).toContain("<img ");
+      }
+    }
   });
 });

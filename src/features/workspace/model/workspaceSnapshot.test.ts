@@ -16,6 +16,7 @@ import {
   newEditorWorkspaceTab,
   newReleaseNotesWorkspaceTab,
   newSessionChangesTab,
+  newSubagentTab,
   newTab,
   newTerminalFile,
   splitPane,
@@ -242,6 +243,30 @@ describe("collectWorkspaceSnapshot", () => {
     ]);
     expect("blocks" in snapshot.sessions[0]!).toBe(false);
     expect(snapshot.projectTerminals).toEqual([]);
+  });
+
+  it("round-trips a subagent tab in workspace snapshots", () => {
+    const subagent = newSubagentTab("s1", "b1", "Security audit", "/tmp/a");
+    const tab = {
+      ...newTab("s1"),
+      id: "t1",
+      editorPanes: [{ id: "e1", files: [subagent], activeFileId: subagent.id }],
+    };
+    const snapshot = collectWorkspaceSnapshot(
+      [tab],
+      [],
+      "t1",
+      "/tmp/a",
+      new Map(),
+    );
+    const parsed = parseWorkspaceSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    expect(parsed?.tabs[0]?.editorPanes[0]?.files[0]).toMatchObject({
+      subagent: {
+        sessionId: "s1",
+        blockId: "b1",
+        title: "Security audit",
+      },
+    });
   });
 
   it("drops agent tabs, and the pane holding only them", () => {

@@ -1891,6 +1891,10 @@ impl Pulses {
         let add = pulse.id.clone();
         let reset = pulse.id.clone();
         let chat = self.chat();
+        let status = chat
+            .as_ref()
+            .map(|v| v.read(cx).pulse_status())
+            .unwrap_or("idle");
         let model = chat
             .as_ref()
             .map(|v| v.read(cx).pulse_model_label())
@@ -1940,7 +1944,7 @@ impl Pulses {
                     .flex().items_center().justify_center().rounded_2xl().border_1().border_color(content(0.04))
                     .bg(content(0.04)).hover(|s|s.bg(content(0.08)))
                     .child(self.settings_anchor.probe())
-                    .child(avatar::avatar(&pulse.mascot, pulse.color, "idle", 48., false))
+                    .child(avatar::avatar(&pulse.mascot, pulse.color, status, 48., false))
                     .on_click(cx.listener(move |this, _, w, cx|this.open_settings_look(&look,w,cx))))
                 .child(div().id("mono-name-field").debug_selector(||"mono-name-field".into()).mt_3().h(px(32.)).w(px(256.)).max_w_full().px_2().py_1p5()
                     .rounded_md().font_weight(FontWeight::MEDIUM).hover(|s|s.bg(content(0.05))).child(name)))

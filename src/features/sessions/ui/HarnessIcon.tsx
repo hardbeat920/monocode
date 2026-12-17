@@ -1,15 +1,31 @@
 import type { ReactNode } from "react";
+import aider from "../../../assets/providers/aider.svg";
+import amp from "../../../assets/providers/amp.svg";
+import antigravity from "../../../assets/providers/antigravity.svg";
+import auggie from "../../../assets/providers/auggie.svg";
 import claude from "../../../assets/providers/claude.svg";
+import cline from "../../../assets/providers/cline.svg";
 import codex from "../../../assets/providers/codex.svg";
+import copilot from "../../../assets/providers/copilot.svg";
+import crush from "../../../assets/providers/crush.svg";
 import cursor from "../../../assets/providers/cursor.svg";
+import custom from "../../../assets/providers/custom.svg";
 import devin from "../../../assets/providers/devin.svg";
 import fx from "../../../assets/providers/fx.svg";
+import gemini from "../../../assets/providers/gemini.svg";
+import goose from "../../../assets/providers/goose.svg";
 import grok from "../../../assets/providers/grok.svg";
 import hermes from "../../../assets/providers/hermes.svg";
+import junie from "../../../assets/providers/junie.svg";
+import kimi from "../../../assets/providers/kimi.svg";
+import kiro from "../../../assets/providers/kiro.svg";
 import omp from "../../../assets/providers/omp.svg";
 import opencode from "../../../assets/providers/opencode.svg";
 import pi from "../../../assets/providers/pi.svg";
-import antigravity from "../../../assets/providers/antigravity.svg";
+import qoder from "../../../assets/providers/qoder.svg";
+import qwen from "../../../assets/providers/qwen.svg";
+import roo from "../../../assets/providers/roo.svg";
+import vibe from "../../../assets/providers/vibe.svg";
 import type { HarnessId } from "../model/session";
 
 export const HARNESS_ICONS: Record<HarnessId, string> = {
@@ -24,25 +40,25 @@ export const HARNESS_ICONS: Record<HarnessId, string> = {
   hermes,
   antigravity,
   devin,
-  gemini: antigravity,
-  copilot: codex,
-  aider: opencode,
-  goose: opencode,
-  qwen: opencode,
-  amp: opencode,
-  cline: opencode,
-  kiro: opencode,
-  roo: opencode,
-  crush: opencode,
-  vibe: opencode,
-  kimi: opencode,
-  junie: opencode,
-  auggie: opencode,
-  qoder: opencode,
-  custom: opencode,
+  gemini,
+  copilot,
+  aider,
+  goose,
+  qwen,
+  amp,
+  cline,
+  kiro,
+  roo,
+  crush,
+  vibe,
+  kimi,
+  junie,
+  auggie,
+  qoder,
+  custom,
 };
 
-/** White marks that must follow `currentColor` so they stay visible in light mode. */
+/** Monochrome marks that follow `currentColor` so they stay visible in light mode. */
 export const MONOCHROME_HARNESSES = new Set<HarnessId>([
   "cursor",
   "grok",
@@ -51,17 +67,14 @@ export const MONOCHROME_HARNESSES = new Set<HarnessId>([
   "fx",
   "hermes",
   "devin",
+  "copilot",
   "aider",
   "goose",
   "qwen",
-  "amp",
   "cline",
   "kiro",
   "roo",
-  "crush",
-  "vibe",
   "kimi",
-  "junie",
   "auggie",
   "qoder",
   "custom",
@@ -112,30 +125,6 @@ export function HarnessIcon({
       </PulseAgentIcon>
     );
   }
-  if (harness === "hermes" || harness === "devin") {
-    const mark = HARNESS_ICONS[harness];
-    return (
-      <span
-        aria-hidden
-        className={`inline-flex items-center justify-center ${className}`}
-      >
-        <span
-          className={`block ${harness === "hermes" ? "size-[72%]" : "size-[88%]"} bg-current`}
-          style={{
-            // Quoted: Vite inlines small SVGs as data URIs that contain spaces.
-            maskImage: `url("${mark}")`,
-            maskPosition: "center",
-            maskRepeat: "no-repeat",
-            maskSize: "contain",
-            WebkitMaskImage: `url("${mark}")`,
-            WebkitMaskPosition: "center",
-            WebkitMaskRepeat: "no-repeat",
-            WebkitMaskSize: "contain",
-          }}
-        />
-      </span>
-    );
-  }
   if (harness === "grok") {
     return (
       <PulseAgentIcon className={className} viewBox="0 0 35 33">
@@ -144,7 +133,7 @@ export function HarnessIcon({
       </PulseAgentIcon>
     );
   }
-  if (HARNESS_ICONS[harness] === opencode) {
+  if (harness === "opencode") {
     return (
       <PulseAgentIcon className={className}>
         <path
@@ -163,6 +152,36 @@ export function HarnessIcon({
         />
         <path d="M22 15H28V28H22V15Z" />
       </PulseAgentIcon>
+    );
+  }
+  if (MONOCHROME_HARNESSES.has(harness)) {
+    const mark = HARNESS_ICONS[harness];
+    const inset =
+      harness === "hermes"
+        ? "size-[72%]"
+        : harness === "devin"
+          ? "size-[88%]"
+          : "size-full";
+    return (
+      <span
+        aria-hidden
+        className={`inline-flex items-center justify-center ${className}`}
+      >
+        <span
+          className={`block ${inset} bg-current`}
+          style={{
+            // Quoted: Vite inlines small SVGs as data URIs that contain spaces.
+            maskImage: `url("${mark}")`,
+            maskPosition: "center",
+            maskRepeat: "no-repeat",
+            maskSize: "contain",
+            WebkitMaskImage: `url("${mark}")`,
+            WebkitMaskPosition: "center",
+            WebkitMaskRepeat: "no-repeat",
+            WebkitMaskSize: "contain",
+          }}
+        />
+      </span>
     );
   }
   return (

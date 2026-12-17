@@ -16,6 +16,7 @@ import {
   isReleaseNotesTab,
   isReviewTab,
   isSessionChangesTab,
+  isSubagentTab,
   isTerminalTab,
   type EditorPane,
   type FilePaneTab,
@@ -32,6 +33,7 @@ import {
   subscribeDiffViewer,
 } from "../../settings/model/settings";
 import { AgentTabView } from "../../sessions/ui/AgentTabView";
+import { SubagentTabView } from "../../sessions/ui/SubagentTabView";
 import { MarkdownPreview } from "../../sessions/ui/AgentMarkdown";
 import { BinaryFileView } from "./BinaryFileView";
 import { ReleaseNotesSurface } from "../../../app/ui/ReleaseNotesSurface";
@@ -223,6 +225,16 @@ function FilePaneComponent({
                   focused={focused && file.id === pane.activeFileId}
                   onOpenFile={onOpenFile}
                 />
+              ) : isSubagentTab(file) ? (
+                <SubagentTabView
+                  blockId={file.subagent.blockId}
+                  session={sessions.find(
+                    (entry) => entry.id === file.subagent.sessionId,
+                  )}
+                  visible={visible && file.id === pane.activeFileId}
+                  focused={focused && file.id === pane.activeFileId}
+                  onOpenFile={onOpenFile}
+                />
               ) : isPlanTab(file) ? (
                 <PlanSurface
                   file={file}
@@ -327,8 +339,9 @@ export const FilePane = memo(FilePaneComponent, (previous, next) => {
   }
 
   for (const file of next.pane.files) {
-    // Plans and agent tabs both read a live session object from this pane.
-    const sessionId = file.plan?.sessionId ?? file.agent?.sessionId;
+    // Plans, agent tabs, and subagent tabs read a live session object.
+    const sessionId =
+      file.plan?.sessionId ?? file.agent?.sessionId ?? file.subagent?.sessionId;
     if (!sessionId) continue;
     const before = previous.sessions.find(
       (session) => session.id === sessionId,

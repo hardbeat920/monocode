@@ -199,3 +199,20 @@ it("explains when permissions take effect while the Mono is working", async () =
     "Access changes apply to the next turn. Stop and resend to apply them now.",
   );
 });
+
+it("forwards live pulse status to the settings hero starburst badge", async () => {
+  await render("auto", false);
+  const idleSvg = dialog().querySelector('[aria-label="Change color"] svg');
+  expect(idleSvg?.classList.contains("pulsecode-starburst--settled")).toBe(
+    true,
+  );
+  expect(idleSvg?.classList.contains("pulsecode-starburst--loader")).toBe(
+    false,
+  );
+
+  await render("auto", true);
+  const workingSvg = dialog().querySelector('[aria-label="Change color"] svg');
+  expect(workingSvg?.classList.contains("pulsecode-starburst--loader")).toBe(
+    true,
+  );
+});

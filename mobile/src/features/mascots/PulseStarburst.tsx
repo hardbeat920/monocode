@@ -6,7 +6,6 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withDelay,
   withRepeat,
   withSequence,
   withTiming,
@@ -28,9 +27,6 @@ const SPARK_BLADES = [
   "M 123.55 109.45 L 104.55 106.8 L 105.39 101.5 L 123.55 107.57 Z",
   "M 125.51 102.85 L 118.58 92.78 L 121.84 90.42 L 126.84 101.52 Z",
 ] as const;
-
-const SPARK_EASE = Easing.bezier(0.22, 1, 0.36, 1);
-const RAY_EASE = Easing.bezier(0.4, 0, 0.2, 1);
 
 /**
  * The canonical 8-blade Living Core Starburst with the same choreography as desktop
@@ -77,24 +73,11 @@ export function PulseStarburst({
       spin.set(0);
       spin.set(
         withRepeat(
-          withSequence(
-            withTiming(360, { duration: 1968, easing: SPARK_EASE }),
-            withDelay(432, withTiming(360, { duration: 0 })),
-          ),
+          withTiming(360, { duration: 1800, easing: Easing.linear }),
           -1,
         ),
       );
-      rayScale.set(0.88);
-      rayScale.set(
-        withRepeat(
-          withSequence(
-            withTiming(1.12, { duration: 990, easing: RAY_EASE }),
-            withTiming(0.95, { duration: 660, easing: RAY_EASE }),
-            withTiming(0.88, { duration: 550, easing: RAY_EASE }),
-          ),
-          -1,
-        ),
-      );
+      rayScale.set(1);
       coreScale.set(0.86);
       coreScale.set(
         withRepeat(
@@ -119,6 +102,12 @@ export function PulseStarburst({
     }
 
     spin.set(0);
+    spin.set(
+      withRepeat(
+        withTiming(360, { duration: 16000, easing: Easing.linear }),
+        -1,
+      ),
+    );
     if (status === "needs-you") {
       rayScale.set(1);
       rayScale.set(

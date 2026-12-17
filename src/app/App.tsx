@@ -1,3 +1,4 @@
+import { subagentName } from "../features/sessions/model/transcriptActivity";
 import { recoverMobileUsage } from "../features/mobile/model/mobileUsageLimit";
 import { evaluateSessionBudget } from "../features/usage/model/budget";
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
@@ -125,6 +126,7 @@ import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotic
 import { NewLayoutNotice } from "./shell/NewLayoutNotice";
 import { UpdateDialog } from "./shell/UpdateDialog";
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
+import { ExternalSessionsDialog } from "../features/sessions/ui/ExternalSessionsDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
 import {
   PulseAgentViewActions,
@@ -322,6 +324,7 @@ import {
   newEditorWorkspaceTab,
   newFileTab,
   newPlanTab,
+  newSubagentTab,
   newTab,
   newTerminalFile,
   newTerminalWorkspaceTab,
@@ -1703,6 +1706,7 @@ function Workspace({
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [filePickerInitialQuery, setFilePickerInitialQuery] = useState("");
   const [filePickerResetToken, setFilePickerResetToken] = useState(0);
+  const [externalSessionsOpen, setExternalSessionsOpen] = useState(false);
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(
     () => new Set(windowTransfer?.dirtyFileIds ?? []),
   );
@@ -5726,6 +5730,51 @@ function Workspace({
     [ensureOpenSession, closePulseAgentView, setSidebarTab, onSelectHistorySession],
   );
 
+  const onExternalSessionImported = useCallback(
+    (session: Session) => {
+      setExternalSessionsOpen(false);
+      workspaceNavigation.cancel();
+      closePulseAgentView();
+      setSearchViewOpen(false);
+      setSettingsOpen(false);
+      setInboxViewOpen(false);
+      setNotesViewOpen(false);
+      setAutomationsViewOpen(false);
+      const next = [...sessionsRef.current.filter((s) => s.id !== session.id), session];
+      sessionsRef.current = next;
+      setSessions(next);
+      const now = Date.now();
+      setHistory((current) =>
+        mergeProjectHistorySummary(current, {
+          id: session.id,
+          cwd: session.cwd,
+          harness: session.harness,
+          model: session.model,
+          runtimeMode: session.runtimeMode,
+          title: session.title,
+          providerSessionId: session.providerSessionId,
+          branch: session.branch,
+          worktreeCwd: session.worktreeCwd,
+          archived: false,
+          pinned: false,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      if (looksLikeProject(session.cwd)) {
+        setProjectCwd(normalizeProjectPath(session.cwd));
+      }
+      setSidebarTab("sessions", session.cwd);
+      if (!replaceBlankPaneWithSession(session)) {
+        const tab = newTab(session.id);
+        appendTab(tab, session.cwd);
+        setActiveTabId(tab.id);
+      }
+      setComposerFocused(true);
+    },
+    [appendTab, closePulseAgentView, replaceBlankPaneWithSession, setSidebarTab],
+  );
+
   // A launched session opens over the overview, where it can be followed,
   // answered or stopped without leaving the chat. Back lands on every session
   // the Mono started; opening the one already shown hides it again.
@@ -7536,6 +7585,33 @@ function Workspace({
           session.id,
           block.id,
           planTitle(block.text),
+          sessionWorkCwd(session),
+        ),
+        ...(session.worktreeCwd ? { projectCwd: session.cwd } : {}),
+      };
+      setTabs((prev) =>
+        prev.map((entry) =>
+          entry.id === tab.id ? openEditorTab(entry, file) : entry,
+        ),
+      );
+      setComposerFocused(false);
+    },
+    [activeTabId],
+  );
+
+  const onOpenSubagent = useCallback(
+    (sessionId: string, blockId: string) => {
+      const tab = tabsRef.current.find((entry) => entry.id === activeTabId);
+      const session = sessionsRef.current.find(
+        (entry) => entry.id === sessionId,
+      );
+      const block = session?.blocks.find((entry) => entry.id === blockId);
+      if (!tab || !session || !block) return;
+      const file = {
+        ...newSubagentTab(
+          session.id,
+          block.id,
+          subagentName(block),
           sessionWorkCwd(session),
         ),
         ...(session.worktreeCwd ? { projectCwd: session.cwd } : {}),
@@ -15316,6 +15392,7 @@ function Workspace({
     onOpenFile,
     onOpenDiff,
     onOpenPlan,
+    onOpenSubagent,
     onBuildPlan,
     onSecondOpinion,
     onStartRace,
@@ -15932,6 +16009,7 @@ function Workspace({
       pulseAgents={sidebarPulseAgents}
       pulseAgentViewActive={pulseAgentCovers}
       onNew={onNew}
+      onImportExternal={() => setExternalSessionsOpen(true)}
       openSessions={openProjectSessions}
       onNewTerminal={onNewTerminal}
       onSearch={onOpenSearch}
@@ -16582,6 +16660,7 @@ function Workspace({
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload();
                 else if (id === "open-preview") void openAppPreview();
+                else if (id === "import-external") setExternalSessionsOpen(true);
               }}
               onClose={() => setFilePickerOpen(false)}
             />
@@ -16708,6 +16787,21 @@ function Workspace({
               key={providerSignInRequest.key}
               harness={providerSignInRequest.harness}
               onClose={() => setProviderSignInRequest(null)}
+            />
+          ) : null}
+          {externalSessionsOpen ? (
+            <ExternalSessionsDialog
+              projectCwd={sidebarCwd}
+              activeWorktreeCwd={active?.worktreeCwd}
+              activeBranch={active?.branch}
+              existingSessions={history}
+              recentProjects={recents}
+              onClose={() => setExternalSessionsOpen(false)}
+              onOpenExistingSession={(sessionId) => {
+                setExternalSessionsOpen(false);
+                void onSelectHistorySession(sessionId);
+              }}
+              onSessionImported={onExternalSessionImported}
             />
           ) : null}
         </div>

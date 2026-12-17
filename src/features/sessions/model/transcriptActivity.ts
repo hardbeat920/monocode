@@ -832,7 +832,9 @@ export function toolCategory(block: Block): ActivityWorkKind {
   const title = block.text || block.tool?.title;
   const preview = block.tool?.preview;
   const label = toolCallLabel(block);
-  if (isAgentTool(kind, title)) return "agent";
+  if (isAgentTool(kind, title) || /^delegate subagents?$/i.test(title?.trim() ?? "")) {
+    return "agent";
+  }
   if (isEditTool(kind, title, preview)) return "edit";
   if (isSearchTool(kind, title, preview)) return "research";
   if (isReadTool(kind, title, preview)) return "research";

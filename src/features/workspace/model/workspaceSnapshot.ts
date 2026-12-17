@@ -16,6 +16,7 @@ import {
   type LayoutNode,
   type PlanTabSource,
   type SessionChangesSource,
+  type SubagentTabSource,
   type WorkspaceTab,
 } from "./layout";
 import type { ReleaseNotesTabSource } from "../../../app/model/releaseNotes";
@@ -561,7 +562,8 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   if (typeof value.id !== "string" || !value.id) return null;
   if (typeof value.path !== "string" || !value.path) return null;
   if (typeof value.cwd !== "string" || !value.cwd) return null;
-  const plan = sanitizePlan(value.plan);
+  const plan = sanitizeBlockTabSource(value.plan);
+  const subagent = sanitizeBlockTabSource(value.subagent);
   const hasReleaseNotes = "releaseNotes" in value;
   const releaseNotes = sanitizeReleaseNotes(value.releaseNotes);
   const hasCommit = "commit" in value;
@@ -585,6 +587,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   if (
     remoteFile &&
     (value.plan != null ||
+      value.subagent != null ||
       releaseNotes ||
       commit ||
       sessionChanges ||
@@ -594,6 +597,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   if (
     sessionChanges &&
     (value.plan != null ||
+      value.subagent != null ||
       releaseNotes != null ||
       commit != null ||
       value.changes === true ||
@@ -604,6 +608,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   if (
     releaseNotes &&
     (value.plan != null ||
+      value.subagent != null ||
       value.review === true ||
       value.changes === true ||
       sessionChanges != null ||
@@ -615,6 +620,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   if (
     commit &&
     (value.plan != null ||
+      value.subagent != null ||
       value.review === true ||
       value.changes === true ||
       sessionChanges != null ||
@@ -625,6 +631,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   if (
     appPreview &&
     (value.plan != null ||
+      value.subagent != null ||
       releaseNotes != null ||
       commit != null ||
       sessionChanges != null ||
@@ -643,6 +650,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
       ? { projectCwd: value.projectCwd }
       : {}),
     ...(plan ? { plan } : {}),
+    ...(subagent ? { subagent } : {}),
     ...(appPreview ? { appPreview } : {}),
     ...(releaseNotes ? { releaseNotes } : {}),
     ...(commit ? { commit } : {}),
@@ -763,7 +771,9 @@ function sanitizeProjectTerminal(raw: unknown): ProjectTerminalDock | null {
   };
 }
 
-function sanitizePlan(raw: unknown): PlanTabSource | undefined {
+function sanitizeBlockTabSource(
+  raw: unknown,
+): PlanTabSource | SubagentTabSource | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const value = raw as Record<string, unknown>;
   if (typeof value.sessionId !== "string" || !value.sessionId) return undefined;

@@ -117,7 +117,7 @@ export function PulseAgentSettingsDialog({
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {section === "general" ? (
-            <GeneralSection pulseAgentId={pulseAgentId} agent={agent} {...general} />
+            <GeneralSection pulseAgentId={pulseAgentId} agent={agent} status={status} {...general} />
           ) : section === "soul" ? (
             <SoulPage pulseAgentId={pulseAgentId} agent={agent} files={files} />
           ) : (
@@ -132,6 +132,7 @@ export function PulseAgentSettingsDialog({
 function GeneralSection({
   pulseAgentId,
   agent,
+  status,
   cwd,
   harness,
   model,
@@ -142,7 +143,7 @@ function GeneralSection({
   onModelSettingsChange,
   onRuntimeModeChange,
   onReset,
-}: Omit<Props, "status" | "initialSection" | "onClose">) {
+}: Omit<Props, "initialSection" | "onClose">) {
   const lock = useLockOverscroll<HTMLDivElement>();
   const shown = useSyncExternalStore(
     subscribePulseAgents,
@@ -160,7 +161,7 @@ function GeneralSection({
       <h3 className="text-[14px] font-medium text-content">General</h3>
 
       <div className="flex flex-col items-center pb-6 pt-4">
-        <LookButton pulseAgentId={pulseAgentId} agent={agent} />
+        <LookButton pulseAgentId={pulseAgentId} agent={agent} status={status} />
         <NameField key={pulseAgentId} pulseAgentId={pulseAgentId} fallback={agent.mascot} />
       </div>
 
@@ -334,7 +335,15 @@ function SettingRow({
 }
 
 /** The Mono's face, which opens its mascots and colors in a popover. */
-function LookButton({ pulseAgentId, agent }: { pulseAgentId: string; agent: PulseAgentLook }) {
+function LookButton({
+  pulseAgentId,
+  agent,
+  status,
+}: {
+  pulseAgentId: string;
+  agent: PulseAgentLook;
+  status: PulseAgentState["status"];
+}) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   return (
@@ -354,6 +363,7 @@ function LookButton({ pulseAgentId, agent }: { pulseAgentId: string; agent: Puls
         <PixelMascot
           name={agent.mascot}
           color={agent.color}
+          status={status}
           className="size-12 shrink-0"
         />
       </button>

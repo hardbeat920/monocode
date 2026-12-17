@@ -65,6 +65,7 @@ import { EmptySession } from "./EmptySession";
 import {
   pulseAgentForSession,
   pulseAgentLook,
+  pulseAgentState,
   pulseAgentsSnapshot,
   subscribePulseAgents,
 } from "../../pulses/model/mono";
@@ -236,6 +237,7 @@ export type SessionPaneProps = {
   /** Offer committing a settled turn's changes from its review card. */
   onCommitChanges?: (session: { sessionId: string; cwd: string }) => void;
   onOpenPlan: (sessionId: string, blockId: string) => void;
+  onOpenSubagent?: (sessionId: string, blockId: string) => void;
   onBuildPlan: (
     sessionId: string,
     blockId: string,
@@ -373,6 +375,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   openPulseAgentSessionId,
   pulseAgentComposerUsage = true,
   onOpenPlan,
+  onOpenSubagent,
   onBuildPlan,
   onSecondOpinion,
   onStartRace,
@@ -432,6 +435,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
   const pulseAgent = pulseAgentForSession(session.id);
   const agent = pulseAgent ? pulseAgentLook(pulseAgent) : undefined;
+  const agentState = pulseAgent ? pulseAgentState(session) : undefined;
   // A Mono shows only its own background, never the project's or the app's.
   const projectBackground = pulseAgent
     ? pulseAgentChatBackground(pulseAgent.id)
@@ -467,6 +471,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const openPlan = useCallback(
     (blockId: string) => onOpenPlan(session.id, blockId),
     [onOpenPlan, session.id],
+  );
+  const openSubagent = useCallback(
+    (blockId: string) => onOpenSubagent?.(session.id, blockId),
+    [onOpenSubagent, session.id],
   );
   const buildPlan = useCallback(
     (blockId: string, target?: PlanBuildTarget) =>
@@ -955,7 +963,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
             {remoteSessionLoading ? null : isEmpty ? (
               agent ? (
                 <div className="scrollbar-none h-full min-h-0 overflow-y-auto">
-                  <PulseAgentHeader agent={agent} greeting />
+                  <PulseAgentHeader agent={agent} state={agentState} greeting />
                 </div>
               ) : session.inboxAsk ? (
                 <div className="scrollbar-none h-full min-h-0 overflow-y-auto">
@@ -1083,6 +1091,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onOpenFile={onOpenFile}
                     onOpenDiff={onOpenDiff}
                     onOpenPlan={openPlan}
+                    onOpenSubagent={onOpenSubagent ? openSubagent : undefined}
                     onBuildPlan={
                       session.worktreeRemoved ? undefined : buildPlan
                     }

@@ -161,9 +161,9 @@ impl Floating {
                             .child(avatar::avatar(
                                 &pulse.mascot,
                                 pulse.color,
-                                "idle",
+                                &state,
                                 28.,
-                                true,
+                                state == "idle",
                             ))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.selected != id {
@@ -393,9 +393,9 @@ impl gpui::Render for Floating {
                                             d.child(avatar::avatar(
                                                 &pulse.mascot,
                                                 pulse.color,
-                                                "idle",
+                                                "working",
                                                 48.,
-                                                true,
+                                                false,
                                             ))
                                         })
                                         .child(
@@ -463,7 +463,7 @@ impl Pulses {
                 pulse.color,
                 "idle",
                 48.,
-                true,
+                false,
             ))
             .child(
                 div()

@@ -1018,3 +1018,68 @@ describe("worker assignment prompts", () => {
     expect(markup).not.toContain("You are a worker managed by a MonoCode lead");
   });
 });
+
+describe("activity UX and subagent tab controls", () => {
+  it("adds Run verb and expandable command disclosure for long shell calls, and sans styling for Delegate subagents", () => {
+    const longCommand =
+      'node -e "const fs=require(\'fs\'),cp=require(\'child_process\'); console.log(cp.execSync(\'rg -l verifyScopedAdmin\'))"';
+    const markup = renderToStaticMarkup(
+      createElement(AgentTranscript, {
+        busy: true,
+        blocks: [
+          { id: "user", role: "user", text: "Batch check", startedAt: 1_000 },
+          {
+            id: "cmd",
+            role: "tool",
+            text: longCommand,
+            tool: { kind: "execute", status: "completed" },
+          },
+          {
+            id: "del",
+            role: "tool",
+            text: "Delegate subagents",
+            tool: { kind: "other", status: "in_progress" },
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain(">Run<");
+    expect(markup).toContain("Show command details for");
+    expect(markup).toContain("Delegate subagents");
+  });
+
+  it("renders open-in-tab controls on subagent rows", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AgentTranscript, {
+        busy: true,
+        onOpenSubagent: () => {},
+        blocks: [
+          { id: "user", role: "user", text: "Run review", startedAt: 1_000 },
+          {
+            id: "a1",
+            role: "tool",
+            text: "Security audit",
+            tool: { kind: "agent", status: "completed" },
+            agentRun: {
+              name: "Security audit",
+              steps: [
+                { id: "s1", kind: "tool", text: "Read src/auth.ts" },
+              ],
+            },
+          },
+          {
+            id: "a2",
+            role: "tool",
+            text: "Pending scout",
+            tool: { kind: "agent", status: "in_progress" },
+            agentRun: { name: "Pending scout", steps: [] },
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain("Open Security audit in tab");
+    expect(markup).toContain("Open Pending scout in tab");
+  });
+});

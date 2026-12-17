@@ -41,6 +41,11 @@ export function reloadActionHint(mod = MOD, shift = SHIFT) {
 const ACTIONS: Action[] = [
   { id: "reload", label: "Reload PulseCode", hint: reloadActionHint() },
   { id: "open-preview", label: "Open App Preview", hint: "Browser" },
+  {
+    id: "import-external",
+    label: "Import External CLI Session",
+    hint: "Sessions",
+  },
 ];
 
 type Props = {

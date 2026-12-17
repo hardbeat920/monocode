@@ -369,6 +369,7 @@ type Props = {
   onOpenProject?: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
   onNew?: () => string | void;
+  onImportExternal?: () => void;
   onNewTerminal?: () => void;
   onSearch?: () => void;
   onOpenInbox?: () => void;
@@ -482,6 +483,7 @@ function SidebarComponent({
   onOpenProject,
   onRemoveProject,
   onNew,
+  onImportExternal,
   onSearch,
   onOpenInbox,
   onOpenInboxItem,
@@ -2418,6 +2420,15 @@ function SidebarComponent({
 
   // The inset list names its loose sessions like the groups above them, and
   // carries the filter the search row holds elsewhere.
+  const importExternalButton =
+    onImportExternal && !remoteProject ? (
+      <SessionsHeaderButton
+        label="Import external CLI session"
+        onClick={onImportExternal}
+      >
+        <Clock className="size-3" strokeWidth={1.75} />
+      </SessionsHeaderButton>
+    ) : null;
   const sessionsFilterButton = (
     <SessionsHeaderButton
       label="Filter sessions"
@@ -2433,6 +2444,7 @@ function SidebarComponent({
   // filter stays reachable.
   const sessionsLabel = inset ? (
     <SidebarSectionLabel label="Sessions">
+      {importExternalButton}
       {sessionsFilterButton}
     </SidebarSectionLabel>
   ) : null;
@@ -2640,6 +2652,7 @@ function SidebarComponent({
               <Search className="pointer-events-none absolute left-2 size-3 shrink-0 opacity-50" />
               {sessionSearchInput}
             </div>
+            {importExternalButton}
             <SessionsHeaderButton
               label="Filter sessions"
               active={filtersActive}

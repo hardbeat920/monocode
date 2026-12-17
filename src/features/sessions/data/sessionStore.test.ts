@@ -644,6 +644,16 @@ describe("sanitizeSessionForPersist", () => {
     );
   });
 
+  it("keeps provider session ids with dots or colons and persists bound sessions", () => {
+    const session = newSession("opencode", "/tmp/project");
+    session.providerSessionId = "ses_1234.abc:5678";
+    session.blocks = [{ id: "s1", role: "system", text: "Linked session" }];
+
+    expect(sanitizeSessionForPersist(session).providerSessionId).toBe(
+      "ses_1234.abc:5678",
+    );
+  });
+
   it("keeps a handoff divider and settles a preparing one", () => {
     const session = newSession("cursor", "/tmp/project");
     session.blocks = [

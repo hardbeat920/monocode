@@ -412,13 +412,14 @@ pub fn pulse_agent_session_upsert(
     append_only: bool,
 ) -> Result<SessionSummary, String> {
     session_store::validate_id(&session.id, "session")?;
-    for id in [
-        &session.provider_session_id,
-        &session.provider_account_id,
-        &session.automation_id,
-    ]
-    .into_iter()
-    .flatten()
+    if let Some(id) = session.provider_session_id.as_deref() {
+        if !id.is_empty() {
+            session_store::validate_provider_session_id(id, "provider session")?;
+        }
+    }
+    for id in [&session.provider_account_id, &session.automation_id]
+        .into_iter()
+        .flatten()
     {
         session_store::validate_id(id, "provider")?;
     }

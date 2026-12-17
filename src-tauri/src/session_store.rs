@@ -233,7 +233,7 @@ pub fn session_upsert(
     }
     if let Some(provider_session_id) = &session.provider_session_id {
         if !provider_session_id.is_empty() {
-            validate_id(provider_session_id, "provider session")?;
+            validate_provider_session_id(provider_session_id, "provider session")?;
         }
     }
     if let Some(provider_account_id) = &session.provider_account_id {
@@ -2512,6 +2512,21 @@ pub(crate) fn validate_id(value: &str, label: &str) -> Result<(), String> {
         || !value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(format!("Invalid {label} id"));
+    }
+    Ok(())
+}
+
+/// Validates external provider/ACP session IDs (which may include `.` or `:`),
+/// while still blocking path traversal, slashes, whitespace, and leading dots.
+pub(crate) fn validate_provider_session_id(value: &str, label: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.starts_with('.')
+        || value.contains("..")
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
     {
         return Err(format!("Invalid {label} id"));
     }
@@ -4943,5 +4958,15 @@ mod tests {
         let filtered_cwd = compute_token_analytics(&conn, None, Some("c:/repo/beta/")).unwrap();
         assert_eq!(filtered_cwd.totals.session_count, 1);
         assert_eq!(filtered_cwd.top_sessions[0].id, "s2");
+    }
+
+    #[test]
+    fn provider_session_id_allows_colons_and_dots_but_blocks_paths() {
+        assert!(validate_provider_session_id("ses_1234-abc.def:ghi", "provider session").is_ok());
+        assert!(validate_provider_session_id("../etc/passwd", "provider session").is_err());
+        assert!(validate_provider_session_id("a/b", "provider session").is_err());
+        assert!(validate_provider_session_id("a\\b", "provider session").is_err());
+        assert!(validate_provider_session_id(".hidden", "provider session").is_err());
+        assert!(validate_provider_session_id("", "provider session").is_err());
     }
 }
