@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials) · 2026-12-16 · Phases 4–6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1 implemented · 2026-12-17 · Phases 5.2–5.5 and 6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -940,8 +940,11 @@ git commit -m "feat: add local diagnostics export"
 
 ### Task 5.1: Comparison pages
 
+**Status (2026-12-17):** implemented and verified; facts checked against official sources and labeled `Last verified: 2026-12-17`. Unverified pricing/licensing details are called out on the pages.
+
 **Files:**
 - Create: `website/src/lib/compare.ts`
+- Create: `website/src/components/ComparisonPage.tsx`
 - Create: `website/src/app/compare/orca/page.tsx`
 - Create: `website/src/app/compare/paseo/page.tsx`
 - Create: `website/src/app/compare/conductor/page.tsx`
@@ -951,11 +954,11 @@ git commit -m "feat: add local diagnostics export"
 **Interfaces:**
 - Produces: honest comparison pages with a `Last verified` date, source links, and a “where the competitor wins” section.
 
-- [ ] **Step 1: Write the comparison data** with fields: platform, license, agents, mobile, remote, review, extensibility, price, source URL.
-- [ ] **Step 2: Build the four pages** from the shared data; do not duplicate copy per page.
-- [ ] **Step 3: Add “where Orca/Paseo/Emdash/Conductor wins”** sections; no strawman comparisons.
-- [ ] **Step 4: Add canonical URLs, meta description, and sitemap entries.**
-- [ ] **Step 5: Verify**
+- [x] **Step 1: Write the comparison data** with fields: platform, license, agents, mobile, remote, review, extensibility, price, source URL.
+- [x] **Step 2: Build the four pages** from the shared data; do not duplicate copy per page.
+- [x] **Step 3: Add “where Orca/Paseo/Emdash/Conductor wins”** sections; no strawman comparisons.
+- [x] **Step 4: Add canonical URLs, meta description, and sitemap entries.**
+- [x] **Step 5: Verify**
 
 ```bash
 npm --prefix website exec -- tsc --noEmit
@@ -964,7 +967,7 @@ npm run check:web
 
 Expected: both pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add website/src/lib/compare.ts website/src/app/compare website/src/app/sitemap.ts
