@@ -60,6 +60,9 @@ export function Navbar() {
           <Link href="/docs" className={desktopLinkClass}>
             Docs
           </Link>
+          <Link href="/pricing" className={desktopLinkClass}>
+            Pricing
+          </Link>
           <Link href="/changelog" className={desktopLinkClass}>
             Changelog
           </Link>
@@ -117,6 +120,11 @@ export function Navbar() {
           <li>
             <Link href="/docs" className={mobileLinkClass} onClick={() => setOpen(false)}>
               Docs
+            </Link>
+          </li>
+          <li>
+            <Link href="/pricing" className={mobileLinkClass} onClick={() => setOpen(false)}>
+              Pricing
             </Link>
           </li>
           <li>

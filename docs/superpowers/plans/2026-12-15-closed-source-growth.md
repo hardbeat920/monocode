@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1 implemented · Phase 5.2 implemented · 2026-12-17 · Phases 5.3–5.5 and 6 pending
+**Status:** Phase 0 implemented; Phase 1 free scope implemented; Phase 2 CLI, MCP and skill packs implemented; Phase 3 governance tasks 3.1–3.6 implemented (3.5 live Teams webhook verification pending credentials); Phase 4 tasks 4.1–4.3 implemented (4.1 physical Android device check pending); Phase 5.1 implemented · Phase 5.2 implemented · Phase 5.3 implemented · 2026-12-17 · Phases 5.4–5.5 and 6 pending
 **Goal:** Grow PulseCode from a feature-complete Windows ADE into a credible closed-source, Windows-first, governed agent workspace that teams can deploy and trust.
 
 **Architecture:** Three layers, shipped in order: (1) trust and Windows distribution, (2) open protocol around a closed core, (3) enterprise governance and a focused mobile wedge. Product breadth stays agent-agnostic; differentiation comes from Windows deployment, approval-first remote control, and auditable execution.
@@ -1006,22 +1006,28 @@ git commit -m "docs: polish migration guides and plan records"
 
 ### Task 5.3: Pricing page — free now, prices announced with Team
 
+**Status (2026-12-17):** implemented; public `/pricing` is price-free (no dollar amounts, countdown, or checkout); the waitlist opens a prefilled email to support and the site stores no answers. Verified `tsc --noEmit`, `npm run check:web`, website production build (`/pricing` generated), website copy gate, dollar-amount scan, and HTTP 200 route smoke check.
+
 **Files:**
 - Create: `website/src/app/pricing/page.tsx`
 - Create: `website/src/lib/pricing.ts`
-- Modify: `website/src/app/page.tsx` (nav/footer)
+- Create: `website/src/components/PricingWaitlistForm.tsx`
+- Modify: `website/src/components/Navbar.tsx`
+- Modify: `website/src/app/page.tsx` (footer)
+- Modify: `website/src/app/sitemap.ts`
 - Create: `docs/product/pricing.md`
+- Create: `docs/superpowers/plans/2026-12-17-pricing-page.md`
 
 **Interfaces:**
 - Produces: a `/pricing` page that says PulseCode is free during beta; Pro/Team/Enterprise pricing will be announced with the Team release; waitlist only.
 - **Do not publish prices, a countdown, or a checkout** in this task. The page must not promise a date.
 
-- [ ] **Step 1: Write `docs/product/pricing.md`** with the internal target tiers from this plan and the public copy rules: free now, founder promise, announced with Team, no fake urgency.
-- [ ] **Step 2: Build the page** with a Free card and three “announced with Team” cards; no dollar amounts.
-- [ ] **Step 3: Add a feature matrix** — Free includes all current features; Pro/Team/Enterprise features are labeled “planned”, not “available”.
-- [ ] **Step 4: Add a waitlist form** (email + company + team size + “what would you pay for?”) with privacy copy.
-- [ ] **Step 5: Add an FAQ** — what stays free, founder promise, no account required, offline use, bring-your-own agent keys, refunds after billing.
-- [ ] **Step 6: Verify**
+- [x] **Step 1: Write `docs/product/pricing.md`** with the internal target tiers from this plan and the public copy rules: free now, founder promise, announced with Team, no fake urgency.
+- [x] **Step 2: Build the page** with a Free card and three “announced with Team” cards; no dollar amounts.
+- [x] **Step 3: Add a feature matrix** — Free includes all current features; Pro/Team/Enterprise features are labeled “planned”, not “available”.
+- [x] **Step 4: Add a waitlist form** (email + company + team size + “what would you pay for?”) with privacy copy.
+- [x] **Step 5: Add an FAQ** — what stays free, founder promise, no account required, offline use, bring-your-own agent keys, refunds after billing.
+- [x] **Step 6: Verify**
 
 ```bash
 npm --prefix website exec -- tsc --noEmit
@@ -1030,10 +1036,10 @@ npm run check:web
 
 Expected: both pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
-git add website/src/app/pricing website/src/lib/pricing.ts website/src/app/page.tsx docs/product/pricing.md
+git add website/src/app/pricing website/src/lib/pricing.ts website/src/components/PricingWaitlistForm.tsx website/src/components/Navbar.tsx website/src/app/page.tsx website/src/app/sitemap.ts docs/product/pricing.md docs/superpowers/plans/2026-12-17-pricing-page.md docs/superpowers/plans/2026-12-15-closed-source-growth.md
 git commit -m "docs: add free-now pricing page and pilot waitlist"
 ```
 
