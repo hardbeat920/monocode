@@ -88,7 +88,7 @@ learn from operators. Section definitions:
 
 ## Not planned
 
-- Open-sourcing the core.
+- Making the core source code public.
 - Reselling model tokens or hosting models.
 - Becoming a general-purpose cloud agent platform.
 - A full mobile terminal; the phone stays focused on approvals, chat, and diff review.
@@ -180,7 +180,7 @@ const ROADMAP_SECTIONS = [
     icon: MapIcon,
     accent: false,
     items: [
-      "Open-sourcing the core.",
+      "Making the core source code public.",
       "Reselling model tokens or hosting models.",
       "Becoming a general-purpose cloud agent platform.",
       "A full mobile terminal; the phone stays focused on approvals, chat, and diff review.",
@@ -380,7 +380,7 @@ Run:
 ```bash
 grep -nE 'faster|lighter|free forever|rebrand|formerly|monocode|https?://github\.com' website/src/app/roadmap/page.tsx
 ```
-Expected: no matches. `Open-sourcing the core` is an intentional Not planned item and must not be flagged.
+Expected: no matches. `Making the core source code public.` is the intentional Not planned item (public copy avoids the phrase "open source") and must not be flagged.
 
 Serve the built site on a free port (for example `npm --prefix website run start -- -p 3101`), then request `/roadmap` and confirm HTTP 200 plus the four headings `Now`, `Next`, `Later`, `Not planned`. Stop the server afterward.
 
@@ -393,11 +393,12 @@ In `docs/superpowers/plans/2026-12-15-closed-source-growth.md`:
 - Change all Task 5.5 step checkboxes from `- [ ]` to `- [x]`.
 - Update the Task 5.5 file list to include `website/src/app/sitemap.ts` and `docs/superpowers/plans/2026-12-17-roadmap-page.md`.
 - Update the task's note to say the feature-request path uses `mailto:SUPPORT_EMAIL`; a real Discord invite will be added when the owner creates one, and no placeholder link is published.
-- Update the top status line to: `Phase 5.1–5.3 and 5.5 implemented; Phase 5.4 pending billing provider credentials; Phase 6 pending`.
+- Update the top status line tail (the phase prefix before it stays as shipped) to: `Phase 5.1–5.3 and 5.5 implemented · 2026-12-17 · Phase 5.4 pending billing provider credentials · Phase 6 pending`.
 
 - [x] **Step 7: Commit**
 
-```bash
-git add docs/community/roadmap.md website/src/app/roadmap/page.tsx website/src/app/page.tsx website/src/app/sitemap.ts docs/superpowers/plans/2026-12-17-roadmap-page.md docs/superpowers/plans/2026-12-15-closed-source-growth.md
-git commit -m "docs: publish public roadmap"
-```
+The work shipped as three split commits rather than one:
+`2e1645ec` (`docs: add public roadmap page`) — Task 1 implementation;
+`20e06725` (`docs: mark Task 5.5 implemented`) — growth plan status and checkboxes;
+`9bd41818` (`docs: mark Task 5.5 implemented`) — this implementation plan.
+Controller rulings applied: the Not planned item uses the replacement wording `Making the core source code public.` instead of the earlier open-source phrasing, and feature requests are `mailto:SUPPORT_EMAIL` only with no fake Discord placeholder.
