@@ -19,8 +19,29 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.5 — Offline Licensing & Founder Pro",
+    version: "v0.2.6 — Mobile Approvals, Diagnostics & Policy Fixes",
     tag: "Latest",
+    date: "2026-12-17",
+    highlights: [
+      "Approve or deny tool requests from Android notifications with biometric confirmation, and review changed files with inline unified diffs and comments before sending feedback to the session.",
+      "Open Settings → Providers → Diagnostics to view app, OS, GPU, and session summaries, copy a redacted report, or export a local diagnostics ZIP. Nothing is uploaded automatically.",
+      "Safe, Standard, and Full permission ceilings are now enforced consistently across every supported agent CLI, including project-boundary checks for edits and explicit approval for shell and network access.",
+      "Published reproducible Windows x64 benchmarks covering cold start, memory with eight sessions, idle CPU, and installer size.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.6",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.6",
+      },
+    ],
+  },
+  {
+    version: "v0.2.5 — Offline Licensing & Founder Pro",
+    tag: "Release",
     date: "2026-12-16",
     highlights: [
       "Activate signed offline license keys from Settings, with plan, seats, expiry, and a 14-day grace period.",

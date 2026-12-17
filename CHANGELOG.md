@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-17
+
+### Added
+
+- **Mobile Push Approvals & Diff Review**: Approval notifications open a dedicated approval screen with biometric confirmation for Allow, and sessions now include a Review changes screen with unified diffs, file comments, and Send to session over the encrypted relay.
+- **Local Diagnostics**: Settings → Providers → Diagnostics shows app, OS, GPU, and session summaries, copies a redacted report, and exports a local ZIP with logs and crash markers. Nothing is uploaded automatically.
+
+### Fixed
+
+- **Per-CLI Permission Policies**: Safe, Standard, and Full ceilings are now enforced consistently across FX, Cursor, Grok, Hermes, Antigravity, Codex, OpenCode, Pi/omp, Aider, and custom ACP CLIs, including project-boundary checks for edits and explicit approval for shell and network access.
+
+### Improved
+
+- **Performance Transparency**: Published reproducible Windows x64 benchmarks covering cold start, memory with eight sessions, idle CPU, and installer size.
+
 ## [0.2.5] - 2026-12-16
 
 ### Added
