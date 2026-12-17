@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.7] - 2026-12-17
+
+### Added
+
+- **Public Roadmap and Pricing Pages**: `/roadmap` lists Now, Next, Later, and Not planned work, while `/pricing` explains that PulseCode is free during beta and opens a pilot waitlist without storing answers or showing prices.
+- **External Sessions and Subagent Tabs**: Discover existing sessions from supported CLI agents, open subagent work in dedicated tabs, and see refreshed provider logos and Pulse starburst animations.
+- **Compatibility and Migration Guides**: Compare PulseCode with Orca, Paseo, Emdash, and Conductor, and follow migration guides for Orca, Paseo, and Conductor.
+
+### Fixed
+
+- **CLI Permission Modes**: Safe, Standard, and Full modes are enforced consistently across ACP, OpenCode, and Pi-based providers.
+
+### Improved
+
+- **Windows CLI on PATH**: The Windows installer now bundles `pulsecode-cli.exe` and adds its `bin` directory to the user PATH during install, removes only that entry on uninstall, and preserves long PATH values and environment variables.
+
 ## [0.2.6] - 2026-12-17
 
 ### Added

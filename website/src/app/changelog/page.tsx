@@ -19,8 +19,29 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.6 — Mobile Approvals, Diagnostics & Policy Fixes",
+    version: "v0.2.7 — Public Roadmap, Pricing & Windows CLI on PATH",
     tag: "Latest",
+    date: "2026-12-17",
+    highlights: [
+      "Explore the public roadmap at /roadmap with Now, Next, Later, and Not planned sections, plus a /pricing page that keeps PulseCode free during beta and opens a pilot waitlist.",
+      "Discover existing sessions from supported CLI agents, open subagent work in dedicated tabs, and see refreshed provider logos and Pulse starburst visuals.",
+      "Compare PulseCode with Orca, Paseo, Emdash, and Conductor, and follow migration guides for Orca, Paseo, and Conductor.",
+      "The Windows installer bundles pulsecode-cli.exe, adds its bin directory to your user PATH on install, removes only that entry on uninstall, and preserves long PATH values.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.7",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.7",
+      },
+    ],
+  },
+  {
+    version: "v0.2.6 — Mobile Approvals, Diagnostics & Policy Fixes",
+    tag: "Release",
     date: "2026-12-17",
     highlights: [
       "Approve or deny tool requests from Android notifications with biometric confirmation, and review changed files with inline unified diffs and comments before sending feedback to the session.",
