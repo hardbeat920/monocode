@@ -28,5 +28,25 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "monthly",
       priority: 0.6,
     },
+    {
+      url: `${WEBSITE_URL}/compare/orca`,
+      changeFrequency: "monthly",
+      priority: 0.7,
+    },
+    {
+      url: `${WEBSITE_URL}/compare/paseo`,
+      changeFrequency: "monthly",
+      priority: 0.7,
+    },
+    {
+      url: `${WEBSITE_URL}/compare/conductor`,
+      changeFrequency: "monthly",
+      priority: 0.7,
+    },
+    {
+      url: `${WEBSITE_URL}/compare/emdash`,
+      changeFrequency: "monthly",
+      priority: 0.7,
+    },
   ];
 }
