@@ -27,10 +27,14 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "../packaging/windows/nsis-cli-path.nsh",
         "sidebarImage": "icons/installer-sidebar.bmp",
         "installerIcon": "icons/icon.ico"
       }
     },
-    "resources": null
+    "resources": {
+      "../target/release/pulsecode-cli.exe": "bin/pulsecode-cli.exe",
+      "../packaging/windows/nsis-cli-path.ps1": "bin/nsis-cli-path.ps1"
+    }
   }
 }

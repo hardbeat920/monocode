@@ -9,6 +9,9 @@ on disk, and the server never opens a network port.
 - PulseCode desktop is running.
 - `pulsecode-cli` is on `PATH`, or use the absolute path to `pulsecode-cli.exe`.
   The portable ZIP also ships `bin\pulsecode.cmd`, which forwards to the binary.
+  The Windows NSIS installer adds its `bin` directory to your user `PATH`;
+  open a new terminal after installing or updating before using
+  `pulsecode-cli`.
 - The agent client can launch a stdio command.
 
 ## Tools

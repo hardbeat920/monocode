@@ -424,7 +424,10 @@ git commit -m "docs: add enterprise deployment guide"
 **Status (2026-12-16):** Task 2.1 (public CLI), Task 2.2 (MCP server), Task
 2.3 (outbound webhooks) and Task 2.4 (skill packs, replacing the full plugin
 API) are implemented. The CLI ships as `pulsecode-cli.exe`; the portable ZIP
-also contains `bin/pulsecode.cmd`. NSIS PATH integration is pending.
+also contains `bin/pulsecode.cmd`. The Windows NSIS installer bundles
+`bin\pulsecode-cli.exe`, adds that directory to the per-user PATH on install,
+and removes only that entry on uninstall; live install, reinstall, and
+uninstall smoke passed on 2026-12-17 with a 2185-character PATH.
 
 ### Task 2.1: Public `pulsecode` CLI
 

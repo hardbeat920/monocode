@@ -1,13 +1,13 @@
 # Windows install matrix
 
-Status: 2026-12-15. Only what is built and verified here is marked supported.
+Status: 2026-12-17. Only what is built and verified here is marked supported.
 
 | Package | Architecture | Silent install | Auto-update | Enterprise deployment | Status |
 | --- | --- | --- | --- | --- | --- |
 | NSIS installer | x64 | `/S` | Yes, Tauri updater + signed `latest.json` | Intune Win32 app, per-user | Supported |
 | Portable ZIP | x64 | None needed (unzip and run) | In-app update installs the NSIS build; the portable folder is not updated in place | Intune Win32 app or file copy | Supported, unsigned |
 | winget | x64 | `winget install --id PulseCode.PulseCode -e --silent` | NSIS updater after install | winget/Intune | Manifest ready; submission pending |
-| Public CLI (`pulsecode-cli.exe`) | x64 | None (standalone file) | Uses the running desktop daemon | Portable ZIP `bin/`, release asset | Supported; NSIS PATH integration pending |
+| Public CLI (`pulsecode-cli.exe`) | x64 | None (standalone file) | Uses the running desktop daemon | Portable ZIP `bin/`, release asset | Supported; NSIS installer adds `<install dir>\bin` to the per-user PATH |
 | MSIX / Microsoft Store | x64 | N/A | Store-managed | Intune Store app | Not planned in this phase |
 | ARM64 | arm64 | N/A | N/A | N/A | No-go in the current toolchain |
 
@@ -72,3 +72,8 @@ on Windows ARM succeed.
   this machine exits 0 because the installed 0.2.0 app owns the single-instance
   lock. A clean-VM launch and session smoke test is still required before
   advertising the portable build broadly.
+- NSIS installer live smoke passed on 2026-12-17 with a 2185-character PATH:
+  silent install placed `bin\pulsecode-cli.exe`, added the bin directory once
+  without truncating existing PATH entries, a fresh shell resolved
+  `pulsecode-cli`, reinstall added no duplicate, and uninstall removed only
+  that entry and restored the rest of PATH.
