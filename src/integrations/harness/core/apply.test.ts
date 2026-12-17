@@ -676,14 +676,13 @@ describe("status blocks", () => {
     expect(session.blocks.some((block) => block.role === "system")).toBe(false);
   });
 
-  it("updates a keyed status in place for the rest of the turn", () => {
+  it("stores keyed extension status on the session instead of transcript blocks", () => {
     let session = appendUser(newSession("pi", "/tmp"), "go");
     session = applyHarnessEvent(session, {
       type: "status",
       key: "caveman",
       text: "⠋ caveman level: ULTRA",
     });
-    const id = session.blocks[1]?.id;
     session = applyHarnessEvent(session, {
       type: "message.delta",
       text: "Working.",
@@ -697,11 +696,12 @@ describe("status blocks", () => {
     }
     expect(session.blocks.map((block) => [block.role, block.text])).toEqual([
       ["user", "go"],
-      ["system", "⠸ caveman level: ULTRA"],
       ["assistant", "Working."],
     ]);
-    expect(session.blocks[1]).toMatchObject({ id, statusKey: "caveman" });
-    expect(session.blocks[2]?.streaming).toBe(true);
+    expect(session.extensionStatuses).toEqual({
+      caveman: "⠸ caveman level: ULTRA",
+    });
+    expect(session.blocks[1]?.streaming).toBe(true);
   });
 
   it("removes a keyed status when its text is cleared", () => {
@@ -716,75 +716,27 @@ describe("status blocks", () => {
       key: "caveman",
       text: " ",
     });
+    expect(session.extensionStatuses).toBeUndefined();
     expect(session.blocks.map((block) => block.role)).toEqual(["user"]);
   });
 
-  it("keeps the same keyed status across pending and accepted Mono follow-ups", () => {
+  it("clears keyed extension statuses when the harness restarts or exits", () => {
     let session = appendUser(newSession("pi", "/tmp"), "go");
     session = applyHarnessEvent(session, {
       type: "status",
-      key: "caveman",
-      text: "Working",
+      key: "ponytail",
+      text: "ponytail: FULL",
     });
-    const id = session.blocks[1].id;
-    session = enqueuePulseAgentMessage(session, {
-      id: "follow-up",
-      text: "Check the fallback too",
-      attachments: [],
-    });
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "Still working",
-    });
-    expect(session.blocks.filter((block) => block.statusKey === "caveman"))
-      .toEqual([expect.objectContaining({ id, text: "Still working" })]);
+    expect(session.extensionStatuses).toEqual({ ponytail: "ponytail: FULL" });
 
-    session = acknowledgePulseAgentMessage(session, session.queuedMessages![0], {
-      mode: "follow-up",
-    });
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "Checking the fallback",
-    });
-    expect(session.blocks.filter((block) => block.statusKey === "caveman"))
-      .toEqual([expect.objectContaining({ id, text: "Checking the fallback" })]);
+    const restarted = applyHarnessEvent(session, { type: "session.started" });
+    expect(restarted.extensionStatuses).toBeUndefined();
 
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "",
-    });
-    expect(session.blocks.some((block) => block.statusKey === "caveman"))
-      .toBe(false);
+    const ended = applyHarnessEvent(session, { type: "session.ended", code: 0 });
+    expect(ended.extensionStatuses).toBeUndefined();
   });
 
-  it("starts a new keyed status after a queued Mono message starts a new turn", () => {
-    let session = appendUser(newSession("pi", "/tmp"), "go");
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "First turn",
-    });
-    session = enqueuePulseAgentMessage(stopStreaming(session), {
-      id: "next-turn",
-      text: "again",
-      attachments: [],
-    });
-    session = acknowledgePulseAgentMessage(session, session.queuedMessages![0], {
-      mode: "new-turn",
-    });
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "Next turn",
-    });
-    expect(session.blocks.filter((block) => block.statusKey === "caveman")
-      .map((block) => block.text)).toEqual(["First turn", "Next turn"]);
-  });
-
-  it("keeps one row per status key", () => {
+  it("keeps one slot per status key without polluting blocks", () => {
     let session = appendUser(newSession("pi", "/tmp"), "go");
     session = applyHarnessEvent(session, {
       type: "status",
@@ -801,32 +753,13 @@ describe("status blocks", () => {
       key: "caveman",
       text: "caveman level: LITE",
     });
-    expect(
-      session.blocks
-        .filter((block) => block.role === "system")
-        .map((block) => block.text),
-    ).toEqual(["caveman level: LITE", "ponytail: FULL"]);
-  });
-
-  it("starts a new keyed status row in the next turn", () => {
-    let session = appendUser(newSession("pi", "/tmp"), "go");
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "caveman level: ULTRA",
+    expect(session.extensionStatuses).toEqual({
+      caveman: "caveman level: LITE",
+      ponytail: "ponytail: FULL",
     });
-    session = appendUser(session, "again");
-    session = applyHarnessEvent(session, {
-      type: "status",
-      key: "caveman",
-      text: "caveman level: LITE",
-    });
-    expect(session.blocks.map((block) => block.text)).toEqual([
-      "go",
-      "caveman level: ULTRA",
-      "again",
-      "caveman level: LITE",
-    ]);
+    expect(session.blocks.filter((block) => block.role === "system")).toEqual(
+      [],
+    );
   });
 });
 

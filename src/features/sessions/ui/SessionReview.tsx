@@ -95,7 +95,7 @@ export function SessionReview({
     const previous = filesRef.current.map((file) => file.path);
     void op
       .then((status) => {
-        notifyGitChanged();
+        notifyGitChanged({ cwd });
         setFiles(status.files);
         invalidateWatchedFiles(previous);
         invalidateProjectFiles(cwd);

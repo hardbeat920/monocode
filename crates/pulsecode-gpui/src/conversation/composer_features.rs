@@ -325,7 +325,8 @@ impl Conversation {
                         .to_string_lossy()
                         .to_string();
                     let photo = self.attachment_photos.get(path).cloned();
-                    let image = pulsecode_core::composer::image_mime(path).is_some();
+                    let is_dir = path.is_dir();
+                    let image = !is_dir && pulsecode_core::composer::image_mime(path).is_some();
                     let remove = div()
                         .id(("remove-attachment", ix))
                         .role(Role::Button)
@@ -396,7 +397,9 @@ impl Conversation {
                         .rounded_md()
                         .bg(content(0.06))
                         .text_size(px(11.))
-                        .child(crate::file_icons::file_type_icon(&label, false, false, 14.))
+                        .child(crate::file_icons::file_type_icon(
+                            &label, is_dir, false, 14.,
+                        ))
                         .child(div().max_w(px(190.)).truncate().child(label))
                         .child(remove)
                         .into_any_element()

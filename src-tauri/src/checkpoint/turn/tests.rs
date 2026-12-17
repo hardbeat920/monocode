@@ -694,3 +694,43 @@ fn checkpoints_scope_nested_workspaces_and_repositories_without_head() {
     f.store.undo("unborn", cwd, None).unwrap();
     assert!(!unborn.join("new.txt").exists());
 }
+
+#[test]
+fn capture_reuses_worktree_index_rotates_generations_and_prunes_newly_ignored_files() {
+    let f = Fixture::new();
+    let cwd = f.cwd();
+    let canonical = std::fs::canonicalize(&f.repo).unwrap();
+    let idx_dir = worktree_index_dir(&f.store.root, &canonical);
+
+    f.write("untracked.log", "line 1\n");
+    f.store.begin_turn("session", cwd, "turn-1").unwrap();
+    let (gen1, path1) = latest_worktree_index(&idx_dir).expect("index created on begin_turn");
+    assert_eq!(gen1, 1);
+    assert!(path1.is_file());
+
+    // Simulate a lingering lock from a killed git child on the old generation.
+    std::fs::write(lock_path_for(&path1), "stale lock").unwrap();
+
+    f.write("untracked.log", "line 1\nline 2\n");
+    f.store.finish_turn("session", cwd, "turn-1").unwrap();
+    let (gen2, path2) = latest_worktree_index(&idx_dir).expect("index rotated on finish_turn");
+    assert_eq!(gen2, 2);
+    assert!(path2.is_file());
+    assert!(!path1.exists());
+    assert!(!lock_path_for(&path1).exists());
+
+    // Now ignore *.log and verify the next turn stops tracking untracked.log.
+    f.write(".gitignore", "*.log\n");
+    f.store.begin_turn("session", cwd, "turn-2").unwrap();
+    f.write("untracked.log", "ignored edit\n");
+    f.write("a.txt", "a\nsecond\n");
+    f.store.finish_turn("session", cwd, "turn-2").unwrap();
+
+    let status = f.store.status("session", cwd).unwrap();
+    let names: Vec<&str> = status
+        .files
+        .iter()
+        .map(|file| file.relative.as_str())
+        .collect();
+    assert_eq!(names, vec!["a.txt"]);
+}

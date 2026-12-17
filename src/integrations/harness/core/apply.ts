@@ -205,6 +205,12 @@ export function applyHarnessEvent(
             }
           : {}),
       };
+    case "session.started":
+    case "session.ended": {
+      if (!session.extensionStatuses) return session;
+      const { extensionStatuses: _cleared, ...rest } = session;
+      return rest;
+    }
     case "status":
       return event.key
         ? upsertKeyedStatus(session, event.key, event.text)
@@ -751,32 +757,22 @@ function upsertKeyedStatus(
   text: string,
 ): Session {
   const trimmed = text.trim();
-  const turnStart = lastMatchingBlock(
-    session.blocks,
-    // Mono outbox bubbles and mid-turn follow-ups do not start a new turn.
-    (block) =>
-      block.role === "user" &&
-      (block.sentAt == null || block.startedAt != null) &&
-      !session.queuedMessages?.some((message) => message.blockId === block.id),
-  );
-  const index = lastMatchingBlock(
-    session.blocks,
-    (block, at) => at > turnStart && block.statusKey === key,
-  );
-  if (index < 0) {
-    if (!trimmed) return session;
-    return appendBlock(session, {
-      id: crypto.randomUUID(),
-      role: "system",
-      text: trimmed,
-      statusKey: key,
-    });
+  const current = session.extensionStatuses;
+  if (!trimmed) {
+    if (!current || !(key in current)) return session;
+    const next = { ...current };
+    delete next[key];
+    if (Object.keys(next).length === 0) {
+      const { extensionStatuses: _cleared, ...rest } = session;
+      return rest;
+    }
+    return { ...session, extensionStatuses: next };
   }
-  if (session.blocks[index].text === trimmed) return session;
-  const blocks = session.blocks.slice();
-  if (trimmed) blocks[index] = { ...blocks[index], text: trimmed };
-  else blocks.splice(index, 1);
-  return { ...session, blocks };
+  if (current?.[key] === trimmed) return session;
+  return {
+    ...session,
+    extensionStatuses: { ...(current ?? {}), [key]: trimmed },
+  };
 }
 
 function appendImage(

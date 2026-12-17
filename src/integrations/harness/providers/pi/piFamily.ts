@@ -1,5 +1,10 @@
 import { TurnNotReadyError } from "../../core/types";
-import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
+import {
+  nativeModelId,
+  resolveModel,
+  updateHarnessModelSetting,
+} from "../../../../features/sessions/model/models";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import { normalizeProjectPath } from "../../../../features/projects/model/recents";
 import {
@@ -38,25 +43,31 @@ import {
   buildPiPrompt,
   buildPiSpawnArgs,
   buildPiSteer,
+  closestPiThinkingLevel,
   contextFromSessionStats,
   autoApproveExtensionUiRequest,
   contextFromUsage,
+  defaultPiThinkingLevel,
   extensionUiResponse,
   extensionUiTitle,
   forkMessagesFromRpcData,
   isAgentSettled,
   isPiThinkingLevel,
+  loadLearnedPiThinkingLevels,
   mergeToolInput,
   needsExtensionUiReply,
+  parseAllowedThinkingLevelsFromError,
   parseExtensionUiRequest,
   parsePiModelRef,
   piNativeId,
   previewFromTool,
   providerSessionIdFromState,
+  saveLearnedPiThinkingLevels,
   sessionFromState,
   statusFromPiEvent,
   stringField,
   summarizeToolRequest,
+  thinkingSetting,
   toolCallDeltaFromEvent,
   toolCallEndFromEvent,
   toolCallStartFromEvent,
@@ -68,6 +79,7 @@ import {
   tryParseJsonRecord,
   turnErrorFromEvent,
   type PiExtensionUiRequest,
+  type PiThinkingLevel,
   type PiTurnUsage,
 } from "./piProtocol";
 import type {
@@ -133,6 +145,8 @@ type Live = {
   emittedReasoning: string;
   /** Reason the turn failed, held until we know it is not being retried. */
   turnError: string | null;
+  thinkingRecoveredThisTurn: boolean;
+  pendingThinkingRecovery: PiThinkingLevel | null;
   turnUsage: PiTurnUsage;
 };
 
@@ -549,6 +563,8 @@ async function startLive(
     emittedAssistant: "",
     emittedReasoning: "",
     turnError: null,
+    thinkingRecoveredThisTurn: false,
+    pendingThinkingRecovery: null,
     turnUsage: { done: {}, open: {} },
   };
   liveRef.current = live;
@@ -583,12 +599,15 @@ async function startLive(
   await spawnChild(
     input.sessionId,
     path,
-    buildPiSpawnArgs(flavor, {
-      resume,
-      model: modelRef ? native : undefined,
-      plan: input.intent === "plan",
-      runtimeMode: input.runtimeMode,
-    }),
+    [
+      ...buildPiSpawnArgs(flavor, {
+        resume,
+        model: modelRef ? native : undefined,
+        plan: input.intent === "plan",
+        runtimeMode: input.runtimeMode,
+      }),
+      ...resolveProviderLaunchArgs(flavor.id),
+    ],
     input.cwd,
     undefined,
     flavor.id,
@@ -623,65 +642,90 @@ async function runTurn(
   input: SendTurnInput,
 ): Promise<void> {
   await applyModel(flavor, live, input);
-  live.emittedAssistant = "";
-  live.emittedReasoning = "";
-  live.turnError = null;
-  live.turnUsage = { done: {}, open: {} };
-  live.toolsByIndex.clear();
-  live.toolsById.clear();
-  live.compacting = false;
-  live.retrying = false;
-  live.settleToken += 1;
-  live.settling = false;
-  const promptId = `mc_turn_${crypto.randomUUID()}`;
-  live.promptId = promptId;
+  live.thinkingRecoveredThisTurn = false;
+  live.pendingThinkingRecovery = null;
 
-  const turnPromise = new Promise<void>((resolve, reject) => {
-    live.turnDone = resolve;
-    live.turnFailed = reject;
-  });
-  live.activeTurn = true;
-  settlePendingTurn(live);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    live.emittedAssistant = "";
+    live.emittedReasoning = "";
+    live.turnError = null;
+    live.turnUsage = { done: {}, open: {} };
+    live.toolsByIndex.clear();
+    live.toolsById.clear();
+    live.compacting = false;
+    live.retrying = false;
+    live.settleToken += 1;
+    live.settling = false;
+    const promptId = `mc_turn_${crypto.randomUUID()}`;
+    live.promptId = promptId;
 
-  try {
-    const response = await Promise.race([
-      live.rpc.request(
-        {
-          ...buildPiPrompt({
-            text: input.text,
-            attachments: input.attachments,
-          }),
-          id: promptId,
-        },
-        flavor.id === "omp" ? COMPACT_TIMEOUT_MS : 15_000,
-      ),
-      turnPromise.then(() => null),
-    ]);
-    input.onAccepted?.();
-    if (
-      flavor.id === "omp" &&
-      asRecord(response?.data)?.agentInvoked === false
-    ) {
-      finishActiveTurn(live, [
-        { type: "message.completed" },
-        { type: "reasoning.completed" },
-      ]);
-    }
-    settlePendingTurn(live);
-    await turnPromise;
-  } catch (error) {
-    if (live.cancelled) return;
-    live.onEvent({
-      type: "session.error",
-      message: error instanceof Error ? error.message : String(error),
+    const turnPromise = new Promise<void>((resolve, reject) => {
+      live.turnDone = resolve;
+      live.turnFailed = reject;
     });
-    throw error;
-  } finally {
-    live.activeTurn = false;
-    live.promptId = null;
-    live.rpc.cancelRequest(promptId);
-    live.turnDone = null;
-    live.turnFailed = null;
+    live.activeTurn = true;
+    settlePendingTurn(live);
+
+    try {
+      const response = await Promise.race([
+        live.rpc.request(
+          {
+            ...buildPiPrompt({
+              text: input.text,
+              attachments: input.attachments,
+            }),
+            id: promptId,
+          },
+          flavor.id === "omp" ? COMPACT_TIMEOUT_MS : 15_000,
+        ),
+        turnPromise.then(() => null),
+      ]);
+      if (attempt === 0) input.onAccepted?.();
+      if (
+        flavor.id === "omp" &&
+        asRecord(response?.data)?.agentInvoked === false
+      ) {
+        finishActiveTurn(live, [
+          { type: "message.completed" },
+          { type: "reasoning.completed" },
+        ]);
+      }
+      settlePendingTurn(live);
+      await turnPromise;
+    } catch (error) {
+      if (live.cancelled) return;
+      live.onEvent({
+        type: "session.error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    } finally {
+      live.activeTurn = false;
+      live.promptId = null;
+      live.rpc.cancelRequest(promptId);
+      live.turnDone = null;
+      live.turnFailed = null;
+    }
+
+    const recoveryLevel = live.pendingThinkingRecovery;
+    if (recoveryLevel && !live.cancelled && attempt === 0) {
+      live.pendingThinkingRecovery = null;
+      live.thinkingRecoveredThisTurn = true;
+      await live.rpc
+        .request({ type: "set_thinking_level", level: recoveryLevel })
+        .catch(() => undefined);
+      live.thinking = recoveryLevel;
+      live.onEvent({
+        type: "session.configChanged",
+        modelSettings: { thinking: recoveryLevel },
+      });
+      live.onEvent({
+        type: "status",
+        text: `Adjusted thinking to ${recoveryLevel} for this model`,
+      });
+      continue;
+    }
+    break;
   }
 }
 
@@ -1026,6 +1070,30 @@ function flushTurnError(flavor: PiFlavor, live: Live): void {
   const message = live.turnError;
   if (message === null) return;
   live.turnError = null;
+  const allowed = parseAllowedThinkingLevelsFromError(message);
+  if (
+    allowed &&
+    live.nativeModel &&
+    !live.emittedAssistant &&
+    !live.thinkingRecoveredThisTurn &&
+    !live.cancelled
+  ) {
+    const saved = saveLearnedPiThinkingLevels(
+      flavor.id,
+      live.nativeModel,
+      allowed,
+    );
+    const updatedSetting = thinkingSetting(true, {
+      levels: saved,
+      defaultLevel: defaultPiThinkingLevel(saved),
+    });
+    if (updatedSetting) {
+      updateHarnessModelSetting(flavor.id, live.nativeModel, updatedSetting);
+    }
+    const current = isPiThinkingLevel(live.thinking) ? live.thinking : "medium";
+    live.pendingThinkingRecovery = closestPiThinkingLevel(current, saved);
+    return;
+  }
   live.onEvent({
     type: "session.error",
     message: message || `${flavor.label} turn failed`,
@@ -1035,6 +1103,10 @@ function flushTurnError(flavor: PiFlavor, live: Live): void {
 async function settleTurn(live: Live): Promise<void> {
   if (live.settling || live.cancelled || live.muteUpdates) return;
   if (!live.activeTurn && !live.turnDone) return;
+  if (live.pendingThinkingRecovery) {
+    finishActiveTurn(live, []);
+    return;
+  }
   live.settling = true;
   const token = live.settleToken;
   try {
@@ -1203,6 +1275,21 @@ async function handleExtensionUi(
   ).catch(() => undefined);
 }
 
+function supportedPiThinkingLevels(
+  flavor: PiFlavor,
+  modelId: string,
+  nativeId: string,
+): PiThinkingLevel[] {
+  const learned = loadLearnedPiThinkingLevels(flavor.id, nativeId);
+  if (learned && learned.length > 0) return learned;
+  const resolved = resolveModel(flavor.id, modelId);
+  const setting = resolved.settings?.find((entry) => entry.id === "thinking");
+  if (!setting) return [];
+  return setting.options
+    .map((option) => option.value)
+    .filter((value): value is PiThinkingLevel => isPiThinkingLevel(value));
+}
+
 async function applyModel(
   flavor: PiFlavor,
   live: Live,
@@ -1227,12 +1314,41 @@ async function applyModel(
     live.nativeModel = native;
   }
 
-  const thinking = input.modelSettings?.thinking;
-  if (isPiThinkingLevel(thinking) && thinking !== live.thinking) {
+  const supportedLevels = supportedPiThinkingLevels(
+    flavor,
+    input.model,
+    live.nativeModel,
+  );
+  const rawThinking = input.modelSettings?.thinking;
+  let targetThinking: PiThinkingLevel | undefined;
+  let clampedThinking = false;
+  if (isPiThinkingLevel(rawThinking)) {
+    if (supportedLevels.length > 0 && !supportedLevels.includes(rawThinking)) {
+      targetThinking = closestPiThinkingLevel(rawThinking, supportedLevels);
+      clampedThinking = targetThinking !== rawThinking;
+    } else {
+      targetThinking = rawThinking;
+    }
+  } else if (
+    supportedLevels.length > 0 &&
+    isPiThinkingLevel(live.thinking) &&
+    !supportedLevels.includes(live.thinking)
+  ) {
+    targetThinking = closestPiThinkingLevel(live.thinking, supportedLevels);
+    clampedThinking = true;
+  }
+
+  if (targetThinking && targetThinking !== live.thinking) {
     await live.rpc
-      .request({ type: "set_thinking_level", level: thinking })
+      .request({ type: "set_thinking_level", level: targetThinking })
       .catch(() => undefined);
-    live.thinking = thinking;
+    live.thinking = targetThinking;
+  }
+  if (clampedThinking && targetThinking && !live.muteUpdates) {
+    live.onEvent({
+      type: "session.configChanged",
+      modelSettings: { thinking: targetThinking },
+    });
   }
 
   const fast = input.modelSettings?.fast;

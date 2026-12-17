@@ -11,6 +11,7 @@ import {
   buildClaudeUserMessage,
   contextFromResult,
   contextUsedFromAssistant,
+  contextUsedFromCompactBoundary,
   extractExitPlanModePlan,
   isClaudeInitMessage,
   isSubagentMessage,
@@ -845,6 +846,38 @@ describe("contextFromResult", () => {
       modelUsage: { "claude-opus-5": { contextWindow: 200000 } },
     };
     expect(contextFromResult(rec)).toEqual({ used: 70_305, window: 200000 });
+  });
+
+  it("omits summed top-level usage on multi-call turns when iterations is empty", () => {
+    const rec = {
+      type: "result",
+      num_turns: 6,
+      usage: {
+        input_tokens: 100,
+        cache_read_input_tokens: 1_400_000,
+        output_tokens: 5_000,
+        iterations: [],
+      },
+      modelUsage: { "claude-opus-5": { contextWindow: 1_000_000 } },
+    };
+    expect(contextFromResult(rec)).toEqual({ window: 1_000_000 });
+  });
+
+  it("reads post-compaction tokens from compact_boundary", () => {
+    expect(
+      contextUsedFromCompactBoundary({
+        type: "system",
+        subtype: "compact_boundary",
+        compact_metadata: { trigger: "manual", post_tokens: 6316 },
+      }),
+    ).toBe(6316);
+    expect(
+      contextUsedFromCompactBoundary({
+        type: "system",
+        subtype: "compact_boundary",
+        compact_metadata: { trigger: "auto" },
+      }),
+    ).toBeUndefined();
   });
 
   it("has nothing to report for a turn that never called the API", () => {

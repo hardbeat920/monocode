@@ -1,3 +1,4 @@
+import { flushSessionChoice } from "@/features/models/sessionChoice";
 import {
   closeWatch,
   hasNativeTranscript,
@@ -474,6 +475,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // The message shows at once, as its own turn, until the desktop's transcript
   // has one more user message than when it was sent.
   const sendMessage = useCallback(async (conversationId: string, text: string, attachments: Attachment[] = []) => {
+    const synced = await flushSessionChoice(conversationId);
+    if (!synced) {
+      throw new Error("Could not apply session settings before sending.");
+    }
     const at = Date.now();
     const id = `pending:${at}`;
     const userCount = hasNativeTranscript

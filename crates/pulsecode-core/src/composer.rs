@@ -156,12 +156,14 @@ pub fn validate_attachments(paths: &[PathBuf]) -> Result<(), String> {
         let meta = path
             .metadata()
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        if !meta.is_file() {
-            return Err(format!("{} is not a file.", path.display()));
+        if !meta.is_file() && !meta.is_dir() {
+            return Err(format!("{} is not a file or folder.", path.display()));
         }
-        total += meta.len();
-        if total > MAX_EMBED_BYTES {
-            return Err("Attachments must total 20 MB or less.".into());
+        if meta.is_file() {
+            total += meta.len();
+            if total > MAX_EMBED_BYTES {
+                return Err("Attachments must total 20 MB or less.".into());
+            }
         }
     }
     Ok(())
@@ -269,6 +271,13 @@ pub fn prepare_prompt(text: &str, cwd: &str, attachments: &[PathBuf]) -> Result<
         }
     }
     for path in attachments {
+        if path.is_dir() {
+            blocks.push(format!(
+                "Attached folder (list or read the files inside from this path): {}",
+                path.display()
+            ));
+            continue;
+        }
         let mut block = format!("Attached file: {}", path.display());
         if image_mime(path).is_none() {
             if let Ok(body) = read_text(path, 128 * 1024) {

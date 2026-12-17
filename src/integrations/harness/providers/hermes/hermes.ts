@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import {
   auditPermissionDecision,
@@ -125,7 +126,8 @@ export async function steerHermesTurn(input: SteerTurnInput): Promise<void> {
   await live.acp.request(
     "session/prompt",
     { sessionId: live.acpSessionId, prompt: blocks },
-    CONTROL_TIMEOUT_MS,
+    PROMPT_TIMEOUT_MS,
+    { idle: true, held: () => live.approvals.size > 0 },
   );
 }
 
@@ -259,7 +261,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    ["acp"],
+    ["acp", ...resolveProviderLaunchArgs("hermes")],
     input.cwd,
     undefined,
     "hermes",
@@ -387,6 +389,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         "session/prompt",
         { sessionId: live.acpSessionId, prompt: blocks },
         PROMPT_TIMEOUT_MS,
+        { idle: true, held: () => live.approvals.size > 0 },
       );
       if (!accepted) {
         accepted = true;

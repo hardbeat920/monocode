@@ -1,4 +1,5 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpSubagents } from "../../core/acpSubagents";
@@ -288,7 +289,11 @@ export async function startDevinAcp(
   childId: string,
   cwd: string,
   rpc: JsonRpcClient,
-  options: { allowBrowser?: boolean; askBeforeEdits?: boolean } = {},
+  options: {
+    allowBrowser?: boolean;
+    askBeforeEdits?: boolean;
+    extraArgs?: string[];
+  } = {},
 ): Promise<void> {
   const { path } = await resolveDevinBinary();
   const apiKey = await readDevinApiKey(path);
@@ -300,7 +305,7 @@ export async function startDevinAcp(
   await spawnChild(
     childId,
     path,
-    ["acp"],
+    ["acp", ...(options.extraArgs ?? [])],
     cwd,
     undefined,
     "devin",
@@ -436,6 +441,7 @@ async function startLive(
     const asksBeforeEdits = devinAsksBeforeEdits(input.runtimeMode);
     await startDevinAcp(input.sessionId, input.cwd, rpc, {
       askBeforeEdits: asksBeforeEdits,
+      extraArgs: resolveProviderLaunchArgs("devin"),
     });
 
     let setup: unknown;
@@ -637,6 +643,7 @@ async function prompt(
       "session/prompt",
       { sessionId: live.acpSessionId, prompt: blocks },
       PROMPT_TIMEOUT_MS,
+      { idle: true, held: () => live.approvals.size > 0 },
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;

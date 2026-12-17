@@ -2868,8 +2868,15 @@ fn git_head_message_for(root: &Path) -> Result<String, String> {
     git_stdout(root, &["log", "-1", "--pretty=%B"]).ok_or_else(|| "No commits yet".to_string())
 }
 
+fn git_has_upstream(root: &Path) -> Result<bool, String> {
+    match git_stdout_checked(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]) {
+        MetadataStdout::TimedOut => Err("Timed out checking git upstream branch".to_string()),
+        MetadataStdout::Output(value) => Ok(value.is_some()),
+    }
+}
+
 fn git_push_for(root: &Path) -> Result<(), String> {
-    if git_stdout(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_some() {
+    if git_has_upstream(root)? {
         return git_checked(root, &["push"]);
     }
     let remote = git_remote_name(root).ok_or_else(|| "No git remote to push to".to_string())?;
@@ -2877,7 +2884,7 @@ fn git_push_for(root: &Path) -> Result<(), String> {
 }
 
 fn git_sync_changes_for(root: &Path) -> Result<(), String> {
-    if git_stdout(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_some() {
+    if git_has_upstream(root)? {
         git_checked(root, &["pull", "--no-edit", "--ff"]).map_err(with_signing_hint)?;
         return git_checked(root, &["push"]);
     }
@@ -5065,16 +5072,117 @@ fn git_ahead_behind(root: &Path, base: &str) -> (i64, i64) {
     (ahead, behind)
 }
 
-fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
-    let output = git_cmd().arg("-C").arg(root).args(args).output().ok()?;
-    if !output.status.success() {
-        return None;
+const GIT_METADATA_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq, Eq)]
+enum MetadataStdout {
+    Output(Option<String>),
+    TimedOut,
+}
+
+fn metadata_stdout(cmd: &mut Command, timeout: Duration) -> MetadataStdout {
+    let mut child = match cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return MetadataStdout::Output(None),
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return MetadataStdout::Output(None);
+    };
+    let (sender, receiver) = mpsc::channel();
+    let reader = thread::Builder::new()
+        .name("git-metadata-reader".to_string())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let result = stdout.read_to_end(&mut buf).map(|_| buf);
+            let _ = sender.send(result);
+        });
+    let reader = match reader {
+        Ok(handle) => handle,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return MetadataStdout::Output(None);
+        }
+    };
+
+    let deadline = Instant::now() + timeout;
+    let bytes = match receiver.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return MetadataStdout::Output(None);
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            // Detach the reader thread in case a grandchild still holds stdout open.
+            drop(reader);
+            return MetadataStdout::TimedOut;
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return MetadataStdout::Output(None);
+        }
+    };
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    drop(reader);
+                    return MetadataStdout::TimedOut;
+                };
+                thread::sleep(remaining.min(Duration::from_millis(10)));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return MetadataStdout::Output(None);
+            }
+        }
+    };
+    let _ = reader.join();
+    if !status.success() {
+        return MetadataStdout::Output(None);
     }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let text = String::from_utf8_lossy(&bytes).trim().to_string();
     if text.is_empty() {
-        None
+        MetadataStdout::Output(None)
     } else {
-        Some(text)
+        MetadataStdout::Output(Some(text))
+    }
+}
+
+fn git_stdout_checked(root: &Path, args: &[&str]) -> MetadataStdout {
+    let mut cmd = git_cmd();
+    cmd.arg("--no-pager")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    metadata_stdout(&mut cmd, GIT_METADATA_TIMEOUT)
+}
+
+fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
+    match git_stdout_checked(root, args) {
+        MetadataStdout::Output(value) => value,
+        MetadataStdout::TimedOut => None,
     }
 }
 
@@ -9510,6 +9618,36 @@ mod tests {
         setter_thread.join().unwrap();
 
         assert!(result.is_none());
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn metadata_stdout_drains_output_larger_than_pipe() {
+        let dir = tmp("git-metadata-large");
+        let payload = "x".repeat(200 * 1024);
+        if !init_git_commit(&dir.0, &[("big.txt", &payload)]) {
+            return;
+        }
+        let result = git_stdout(&dir.0, &["show", "HEAD:big.txt"]);
+        assert_eq!(result.as_deref(), Some(payload.as_str()));
+    }
+
+    #[test]
+    fn metadata_stdout_times_out_stalled_child() {
+        let dir = tmp("git-metadata-timeout");
+        if !init_git_commit(&dir.0, &[("a.txt", "a\n")]) {
+            return;
+        }
+        let mut cmd = git_cmd();
+        cmd.arg("--no-pager")
+            .arg("-C")
+            .arg(&dir.0)
+            .args(["-c", "alias.slow=!sleep 5", "slow"])
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        let started = Instant::now();
+        let result = metadata_stdout(&mut cmd, Duration::from_millis(150));
+        assert_eq!(result, MetadataStdout::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 

@@ -37,6 +37,7 @@ pub(super) struct State {
     pending_method: &'static str,
     pending_params: Value,
     deadline: Option<Instant>,
+    idle_limit: Option<Duration>,
     cancelling: bool,
     background: HashMap<String, BackgroundDispatch>,
     background_poll: Option<Instant>,
@@ -123,6 +124,7 @@ impl Protocol {
     pub(super) fn acp_cancel(&mut self, stdin: &mut impl Write) -> Result<(), String> {
         self.acp.cancelling = true;
         self.acp.deadline = None;
+        self.acp.idle_limit = None;
         self.acp.background.clear();
         if matches!(self.request.kind, Kind::Antigravity | Kind::Devin) {
             for (_, (wire, _, _)) in self.approvals.drain() {
@@ -159,14 +161,23 @@ impl Protocol {
         )
     }
 
-    /// ACP deadlines apply to individual requests, never to a quiet stream.
+    /// ACP deadlines apply to individual requests; active prompt turns use an
+    /// idle limit that resets on incoming frames and pauses while waiting on the user.
     pub(super) fn acp_tick(&mut self, stdin: &mut impl Write) -> Result<Vec<Event>, String> {
+        if self.acp.stage == Stage::Prompt
+            && (!self.approvals.is_empty() || !self.questions.is_empty())
+        {
+            if let Some(limit) = self.acp.idle_limit {
+                self.acp.deadline = Some(Instant::now() + limit);
+            }
+        }
         if self
             .acp
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             self.acp.deadline = None;
+            self.acp.idle_limit = None;
             let method = self.acp.pending_method;
             self.acp_failure(
                 &json!({"message":format!("{method} timed out")}),
@@ -235,6 +246,11 @@ impl Protocol {
                 (Kind::Devin, Stage::DeleteProbe) => Some(30),
                 _ => None,
             }
+        };
+        self.acp.idle_limit = if !self.probe && stage == Stage::Prompt {
+            seconds.map(Duration::from_secs)
+        } else {
+            None
         };
         self.acp.deadline = seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
         write_json(
@@ -630,6 +646,11 @@ impl Protocol {
         v: Value,
         stdin: &mut impl Write,
     ) -> Result<Vec<Event>, String> {
+        if self.acp.stage == Stage::Prompt {
+            if let Some(limit) = self.acp.idle_limit {
+                self.acp.deadline = Some(Instant::now() + limit);
+            }
+        }
         let mut events = Vec::new();
         if let Some(method) = v["method"].as_str() {
             if v.get("id").is_some() {

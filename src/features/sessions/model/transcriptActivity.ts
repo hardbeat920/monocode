@@ -668,6 +668,8 @@ export function initialThinkingIndex(items: TurnItem[]): number {
 }
 
 function isIgnoredTurnBlock(block: Block): boolean {
+  // Legacy persisted Pi extension setStatus rows do not belong in work history.
+  if (block.role === "system" && block.statusKey) return true;
   // Keep thinking as a step in the group, so a long think does not read as
   // the agent having stalled.
   if (block.role === "reasoning") return !block.text.trim();

@@ -296,6 +296,7 @@ import {
   basename,
   homeDir,
   notifyGitChanged,
+  pickFolder,
   pickFolders,
   type GitFileDiffKind,
   type GitHistoryCommit,
@@ -490,7 +491,10 @@ import {
   sessionCheckpointStatus,
   undoSessionChanges,
 } from "../features/sessions/model/checkpoint";
-import { notifyDirsChanged } from "../features/files/model/fileTree";
+import {
+  notifyDirsChanged,
+  rebaseFileTreeProject,
+} from "../features/files/model/fileTree";
 import {
   invalidateWatchedFiles,
   nudgeWatchedFiles,
@@ -6762,8 +6766,8 @@ function Workspace({
 
   const onBranchChange = useCallback(
     (sessionId: string) => {
-      notifyGitChanged();
       const current = sessionsRef.current.find((s) => s.id === sessionId);
+      notifyGitChanged({ cwd: current?.cwd });
       if (!current) return;
       void forgetHarnessSession(current.harness, sessionId);
       const next = {
@@ -7295,13 +7299,93 @@ function Workspace({
         projectCwdRef.current = to;
         setProjectCwd(to);
       }
-      const nextDocks = projectTerminalsRef.current.map((dock) =>
-        sameProjectPath(dock.projectPath, from)
-          ? { ...dock, projectPath: to }
-          : dock,
-      );
+      const nextDocks = projectTerminalsRef.current.map((dock) => {
+        const rebasedProject = sameProjectPath(dock.projectPath, from)
+          ? to
+          : dock.projectPath;
+        let paneChanged = false;
+        const nextFiles = dock.pane.files.map((file) => {
+          if (!isTerminalTab(file)) return file;
+          const nextCwd =
+            file.cwd && sameProjectPath(file.cwd, from) ? to : file.cwd;
+          const nextProjectCwd =
+            file.projectCwd && sameProjectPath(file.projectCwd, from)
+              ? to
+              : file.projectCwd;
+          if (nextCwd === file.cwd && nextProjectCwd === file.projectCwd) {
+            return file;
+          }
+          paneChanged = true;
+          return { ...file, cwd: nextCwd, projectCwd: nextProjectCwd };
+        });
+        if (rebasedProject === dock.projectPath && !paneChanged) return dock;
+        return {
+          ...dock,
+          projectPath: rebasedProject,
+          pane: paneChanged ? { ...dock.pane, files: nextFiles } : dock.pane,
+        };
+      });
       projectTerminalsRef.current = nextDocks;
       setProjectTerminals(nextDocks);
+
+      // Rebase tab cwd/projectCwd/worktreeCwd across editor and terminal panes.
+      const rebasePaneFile = <T extends FilePaneTab>(file: T): T => {
+        let next = file;
+        if (
+          "cwd" in next &&
+          typeof next.cwd === "string" &&
+          sameProjectPath(next.cwd, from)
+        ) {
+          next = { ...next, cwd: to };
+        }
+        if (
+          "projectCwd" in next &&
+          typeof next.projectCwd === "string" &&
+          sameProjectPath(next.projectCwd, from)
+        ) {
+          next = { ...next, projectCwd: to };
+        }
+        if (
+          "appPreview" in next &&
+          next.appPreview &&
+          typeof next.appPreview === "object" &&
+          "worktreeCwd" in next.appPreview &&
+          typeof next.appPreview.worktreeCwd === "string" &&
+          sameProjectPath(next.appPreview.worktreeCwd, from)
+        ) {
+          next = {
+            ...next,
+            appPreview: { ...next.appPreview, worktreeCwd: to },
+          };
+        }
+        return next;
+      };
+      setTabs((current) => {
+        const next = current.map((tab) => ({
+          ...tab,
+          editorPanes: tab.editorPanes.map((pane) => ({
+            ...pane,
+            files: pane.files.map(rebasePaneFile),
+          })),
+          terminalPanes: tab.terminalPanes.map((pane) => ({
+            ...pane,
+            files: pane.files.map(rebasePaneFile),
+          })),
+        }));
+        tabsRef.current = next;
+        return next;
+      });
+
+      // Rebase workspacePins.
+      const fromKey = normalizeProjectPath(from);
+      const toKey = normalizeProjectPath(to);
+      if (workspacePins.current.has(fromKey)) {
+        const pinned = workspacePins.current.get(fromKey);
+        workspacePins.current.delete(fromKey);
+        if (pinned !== undefined) workspacePins.current.set(toKey, pinned);
+      }
+
+      rebaseFileTreeProject(from, to);
       rebaseProjectData(from, to);
       setSidebarTabSelection((current) =>
         sameProjectPath(current.project, from)
@@ -7313,6 +7397,16 @@ function Workspace({
       notifyDirsChanged();
     },
     [onFileMoved],
+  );
+
+  const relinkProjectFolder = useCallback(
+    async (from: string) => {
+      if (isRemoteProjectPath(from)) return;
+      const chosen = await pickFolder("Choose new project folder");
+      if (!chosen || sameProjectPath(chosen, from)) return;
+      await applyProjectLocationChange(from, chosen);
+    },
+    [applyProjectLocationChange],
   );
 
   const onFileDeleted = useCallback((path: string) => {
@@ -16006,6 +16100,7 @@ function Workspace({
       onSelectProject={onSelectProject}
       onOpenProject={pickProject}
       onRemoveProject={onRemoveProject}
+      onRelinkProject={relinkProjectFolder}
       pulseAgents={sidebarPulseAgents}
       pulseAgentViewActive={pulseAgentCovers}
       onNew={onNew}
@@ -17051,7 +17146,7 @@ function trackSessionEdits(
 
 function nudgeWorkspace(cwd?: string) {
   invalidateProjectFiles(cwd);
-  notifyDirsChanged();
+  notifyDirsChanged(cwd);
 }
 
 function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
@@ -17063,7 +17158,7 @@ function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
     if (!completed) return;
     nudgeWatchedFiles();
     window.setTimeout(() => nudgeWatchedFiles(), 150);
-    notifyGitChanged();
+    notifyGitChanged({ cwd });
     nudgeWorkspace(cwd);
     window.setTimeout(() => nudgeWorkspace(cwd), 150);
     return;
@@ -17088,7 +17183,7 @@ function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
       () => nudgeWatchedFiles(resolved.length > 0 ? resolved : undefined),
       150,
     );
-    notifyGitChanged();
+    notifyGitChanged({ cwd });
     nudgeWorkspace(cwd);
   }
 }

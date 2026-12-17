@@ -421,6 +421,16 @@ pub async fn sandbox_test_image(image: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Best-effort synchronous removal of a sandbox container by name.
+pub fn force_remove_container(container_name: &str) {
+    let _ = docker_command()
+        .args(["rm", "-f", container_name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 #[tauri::command]
 pub async fn sandbox_kill_container(container_id: String) -> Result<(), String> {
     let trimmed = container_id.trim().to_string();
@@ -456,20 +466,28 @@ mod tests {
     fn validates_sandbox_config_bounds() {
         assert!(validate_sandbox_config(&SandboxConfig::default()).is_ok());
 
-        let mut bad_net = SandboxConfig::default();
-        bad_net.network_mode = "invalid".into();
+        let bad_net = SandboxConfig {
+            network_mode: "invalid".into(),
+            ..SandboxConfig::default()
+        };
         assert!(validate_sandbox_config(&bad_net).is_err());
 
-        let mut bad_mount = SandboxConfig::default();
-        bad_mount.mount_mode = "rx".into();
+        let bad_mount = SandboxConfig {
+            mount_mode: "rx".into(),
+            ..SandboxConfig::default()
+        };
         assert!(validate_sandbox_config(&bad_mount).is_err());
 
-        let mut bad_mem = SandboxConfig::default();
-        bad_mem.memory_mb = Some(64);
+        let bad_mem = SandboxConfig {
+            memory_mb: Some(64),
+            ..SandboxConfig::default()
+        };
         assert!(validate_sandbox_config(&bad_mem).is_err());
 
-        let mut bad_env = SandboxConfig::default();
-        bad_env.extra_env_keys = vec!["FOO=bar".into()];
+        let bad_env = SandboxConfig {
+            extra_env_keys: vec!["FOO=bar".into()],
+            ..SandboxConfig::default()
+        };
         assert!(validate_sandbox_config(&bad_env).is_err());
     }
 

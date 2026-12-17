@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   lstat,
@@ -21,9 +21,11 @@ import type {
   ProjectSearchMatch,
   ProjectSearchResult,
 } from "../src/features/search/model/search";
+import { createSingleflight, gitExec, gitExecWithInput } from "./git-exec";
 
 const exec = promisify(execFile);
 const MAX_FILE = 1024 * 1024;
+const indexSingleflight = createSingleflight<GitDiffIndex>();
 
 export function workspacePath(
   root: string,
@@ -60,16 +62,21 @@ export async function existingPath(root: string, input: unknown, allowRoot = fal
   return actual;
 }
 
-async function git(root: string, args: string[], maxBuffer = 4 * 1024 * 1024) {
-  return (
-    await exec("git", ["-c", "core.pager=cat", ...args], {
-      cwd: root,
-      timeout: 10_000,
-      maxBuffer,
-      encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C" },
-    })
-  ).stdout;
+function git(
+  root: string,
+  args: string[],
+  maxBuffer = 4 * 1024 * 1024,
+  readOnly = false,
+) {
+  return gitExec(root, args, { maxBuffer, readOnly });
+}
+
+function gitReadOnly(
+  root: string,
+  args: string[],
+  maxBuffer = 4 * 1024 * 1024,
+) {
+  return git(root, args, maxBuffer, true);
 }
 
 function gitWithInput(
@@ -77,33 +84,7 @@ function gitWithInput(
   args: string[],
   input: string,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", ["-c", "core.pager=cat", ...args], {
-      cwd: root,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    const timer = setTimeout(() => child.kill(), 10_000);
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.stdin.on("error", reject);
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(Buffer.concat(stdout).toString("utf8"));
-      else
-        reject(
-          new Error(
-            Buffer.concat(stderr).toString("utf8") || `git exited ${code}`,
-          ),
-        );
-    });
-    child.stdin.end(input);
-  });
+  return gitExecWithInput(root, args, input);
 }
 
 export type HostFileEntry = {
@@ -526,77 +507,158 @@ function statusName(code: string): string {
   return "modified";
 }
 
-export async function hostGitIndex(root: string): Promise<GitDiffIndex> {
-  // An ordinary folder has an empty Changes view, just as it does locally.
-  const repository = await git(root, [
-    "rev-parse",
-    "--is-inside-work-tree",
-  ]).catch((error) => {
-    if (String(error).includes("not a git repository")) return "";
-    throw error;
-  });
-  if (repository.trim() !== "true") {
-    return {
-      branch: null,
-      head: null,
-      files: [],
-      additions: 0,
-      deletions: 0,
-      remote: null,
-      upstream: null,
-      defaultBranch: null,
-      ahead: 0,
-      behind: 0,
-      aheadOfDefault: 0,
-      headPushed: false,
-    };
+function afterNthSpace(text: string, spaces: number): string | null {
+  let pos = 0;
+  for (let i = 0; i < spaces; i++) {
+    const next = text.indexOf(" ", pos);
+    if (next < 0) return null;
+    pos = next + 1;
   }
-  const [
-    branchText,
-    headText,
-    statusText,
-    numstat,
-    remoteText,
-    upstreamText,
-    countsText,
-    defaultText,
-  ] = await Promise.all([
-    git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => ""),
-    git(root, ["rev-parse", "--verify", "HEAD"]).catch(() => ""),
-    git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
-    git(root, [
-      "diff",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--numstat",
-      "HEAD",
-      "--",
-    ]).catch(() => ""),
-    git(root, ["remote", "get-url", "origin"]).catch(() => ""),
-    git(root, [
-      "rev-parse",
-      "--abbrev-ref",
-      "--symbolic-full-name",
-      "@{upstream}",
-    ]).catch(() => ""),
-    git(root, [
-      "rev-list",
-      "--left-right",
-      "--count",
-      "@{upstream}...HEAD",
-    ]).catch(() => ""),
-    git(root, [
+  return text.slice(pos);
+}
+
+type ParsedStatusEntry = {
+  path: string;
+  code: string;
+  staged: boolean;
+  unstaged: boolean;
+};
+
+type ParsedPorcelainV2 = {
+  branch: string | null;
+  head: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  entries: ParsedStatusEntry[];
+  hasTrackedChanges: boolean;
+};
+
+function parsePorcelainV2(statusText: string): ParsedPorcelainV2 {
+  let branch: string | null = null;
+  let head: string | null = null;
+  let upstream: string | null = null;
+  let ahead = 0;
+  let behind = 0;
+  let hasTrackedChanges = false;
+  const entries: ParsedStatusEntry[] = [];
+  const parts = statusText.split("\0");
+  for (let index = 0; index < parts.length; index++) {
+    const item = parts[index];
+    if (!item) continue;
+    if (item.startsWith("# branch.oid ")) {
+      const value = item.slice("# branch.oid ".length).trim();
+      head = value && value !== "(initial)" ? value : null;
+      continue;
+    }
+    if (item.startsWith("# branch.head ")) {
+      const value = item.slice("# branch.head ".length).trim();
+      branch = value && value !== "(detached)" ? value : null;
+      continue;
+    }
+    if (item.startsWith("# branch.upstream ")) {
+      const value = item.slice("# branch.upstream ".length).trim();
+      upstream = value || null;
+      continue;
+    }
+    if (item.startsWith("# branch.ab ")) {
+      const match = /\+(\d+)\s+-(\d+)/.exec(item);
+      if (match) {
+        ahead = Number(match[1]) || 0;
+        behind = Number(match[2]) || 0;
+      }
+      continue;
+    }
+    if (item.startsWith("? ")) {
+      const path = item.slice(2);
+      if (path) {
+        entries.push({ path, code: "??", staged: false, unstaged: true });
+      }
+      continue;
+    }
+    if (item.startsWith("1 ") || item.startsWith("2 ") || item.startsWith("u ")) {
+      const kind = item[0];
+      const xy = item.slice(2, 4);
+      const spaces = kind === "1" ? 8 : kind === "2" ? 9 : 10;
+      const path = afterNthSpace(item, spaces);
+      if (kind === "2") index++; // consume original path record
+      if (!path) continue;
+      hasTrackedChanges = true;
+      entries.push({
+        path,
+        code: xy,
+        staged: xy[0] !== ".",
+        unstaged: xy[1] !== ".",
+      });
+    }
+  }
+  return { branch, head, upstream, ahead, behind, entries, hasTrackedChanges };
+}
+
+export function invalidateHostGitIndex(root?: string): void {
+  indexSingleflight.invalidate(root);
+}
+
+async function loadHostGitIndex(root: string): Promise<GitDiffIndex> {
+  // Single porcelain v2 call replaces rev-parse --is-inside-work-tree,
+  // symbolic-ref HEAD, rev-parse HEAD, status v1, upstream, and ahead/behind.
+  let statusText: string;
+  try {
+    statusText = await gitReadOnly(root, [
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "-z",
+      "--untracked-files=all",
+    ]);
+  } catch (error) {
+    if (/not a git repository/i.test(String(error))) {
+      return {
+        branch: null,
+        head: null,
+        files: [],
+        additions: 0,
+        deletions: 0,
+        remote: null,
+        upstream: null,
+        defaultBranch: null,
+        ahead: 0,
+        behind: 0,
+        aheadOfDefault: 0,
+        headPushed: false,
+      };
+    }
+    throw error;
+  }
+
+  const parsed = parsePorcelainV2(statusText);
+  let { ahead, behind } = parsed;
+
+  const [numstat, remoteText, defaultText] = await Promise.all([
+    parsed.head && parsed.hasTrackedChanges
+      ? gitReadOnly(root, [
+          "diff",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--numstat",
+          "HEAD",
+          "--",
+        ]).catch(() => "")
+      : Promise.resolve(""),
+    gitReadOnly(root, ["remote", "get-url", "origin"]).catch(() => ""),
+    gitReadOnly(root, [
       "symbolic-ref",
       "--quiet",
       "--short",
       "refs/remotes/origin/HEAD",
     ]).catch(() => ""),
   ]);
-  let [behind, ahead] = countsText.trim().split(/\s+/).map(Number);
+
+  const hasRemote = Boolean(remoteText.trim());
   let defaultBranch = defaultText.trim().replace(/^origin\//, "");
-  if (!defaultBranch && remoteText.trim()) {
+  if (!defaultBranch && hasRemote) {
     for (const name of ["main", "master"]) {
-      const exists = await git(root, [
+      const exists = await gitReadOnly(root, [
         "rev-parse",
         "--verify",
         `refs/remotes/origin/${name}`,
@@ -610,26 +672,43 @@ export async function hostGitIndex(root: string): Promise<GitDiffIndex> {
       }
     }
   }
-  if (!upstreamText.trim() && defaultBranch) {
-    const fallback = await git(root, [
-      "rev-list", "--left-right", "--count", `origin/${defaultBranch}...HEAD`,
-    ]).catch(() => "");
-    [behind, ahead] = fallback.trim().split(/\s+/).map(Number);
-  }
-  const headPushed = Boolean((await git(root, [
-    "for-each-ref", "--count=1", "--contains", "HEAD", "refs/remotes",
-  ]).catch(() => "")).trim());
-  const aheadOfDefault = defaultBranch
-    ? Number(
-        (
-          await git(root, [
+
+  const [fallbackCounts, headPushedText, aheadOfDefaultText] =
+    await Promise.all([
+      !parsed.upstream && defaultBranch
+        ? gitReadOnly(root, [
+            "rev-list",
+            "--left-right",
+            "--count",
+            `origin/${defaultBranch}...HEAD`,
+          ]).catch(() => "")
+        : Promise.resolve(""),
+      hasRemote && parsed.head
+        ? gitReadOnly(root, [
+            "for-each-ref",
+            "--count=1",
+            "--contains",
+            "HEAD",
+            "refs/remotes",
+          ]).catch(() => "")
+        : Promise.resolve(""),
+      defaultBranch && parsed.head
+        ? gitReadOnly(root, [
             "rev-list",
             "--count",
             `origin/${defaultBranch}..HEAD`,
           ]).catch(() => "0")
-        ).trim(),
-      ) || 0
-    : 0;
+        : Promise.resolve("0"),
+    ]);
+
+  if (!parsed.upstream && defaultBranch && fallbackCounts.trim()) {
+    const [b, a] = fallbackCounts.trim().split(/\s+/).map(Number);
+    behind = b || 0;
+    ahead = a || 0;
+  }
+  const headPushed = Boolean(headPushedText.trim());
+  const aheadOfDefault = Number(aheadOfDefaultText.trim()) || 0;
+
   const counts = new Map<string, { additions: number; deletions: number }>();
   for (const line of numstat.split("\n")) {
     const match = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
@@ -639,20 +718,15 @@ export async function hostGitIndex(root: string): Promise<GitDiffIndex> {
         deletions: Number(match[2]) || 0,
       });
   }
-  const parts = statusText.split("\0");
+
   const files: GitChangedFile[] = [];
-  for (let index = 0; index < parts.length; index++) {
-    const item = parts[index];
-    if (!item || item.length < 4) continue;
-    const code = item.slice(0, 2);
-    const path = item.slice(3);
-    if (code.includes("R") || code.includes("C")) index++;
-    const count = counts.get(path) ?? { additions: 0, deletions: 0 };
-    if (code === "??") {
+  for (const entry of parsed.entries) {
+    const count = counts.get(entry.path) ?? { additions: 0, deletions: 0 };
+    if (entry.code === "??") {
       try {
-        const info = await lstat(resolve(root, path));
+        const info = await lstat(resolve(root, entry.path));
         if (info.size <= MAX_FILE && info.isFile()) {
-          const content = await readFile(resolve(root, path), "utf8");
+          const content = await readFile(resolve(root, entry.path), "utf8");
           count.additions = content
             ? content.split("\n").length - Number(content.endsWith("\n"))
             : 0;
@@ -662,30 +736,34 @@ export async function hostGitIndex(root: string): Promise<GitDiffIndex> {
       }
     }
     files.push({
-      path,
-      relative: path,
-      status: statusName(code),
+      path: entry.path,
+      relative: entry.path,
+      status: statusName(entry.code),
       additions: count.additions,
       deletions: count.deletions,
-      staged: code[0] !== " " && code !== "??",
-      unstaged: code[1] !== " " || code === "??",
+      staged: entry.staged,
+      unstaged: entry.unstaged,
     });
   }
   files.sort((a, b) => a.relative.localeCompare(b.relative));
   return {
-    branch: branchText.trim() || null,
-    head: headText.trim() || null,
+    branch: parsed.branch,
+    head: parsed.head,
     files,
     additions: files.reduce((sum, file) => sum + file.additions, 0),
     deletions: files.reduce((sum, file) => sum + file.deletions, 0),
-    remote: remoteText.trim() ? "origin" : null,
-    upstream: upstreamText.trim() || null,
+    remote: hasRemote ? "origin" : null,
+    upstream: parsed.upstream,
     defaultBranch: defaultBranch || null,
     ahead: ahead || 0,
     behind: behind || 0,
     aheadOfDefault,
     headPushed,
   };
+}
+
+export function hostGitIndex(root: string): Promise<GitDiffIndex> {
+  return indexSingleflight.run(root, () => loadHostGitIndex(root));
 }
 
 async function gitBlob(root: string, spec: string) {
@@ -752,6 +830,7 @@ export async function hostGitAction(
     if (file.status === "untracked") await rm(resolve(root, path));
     else await git(root, ["restore", "--worktree", "--", path]);
   };
+  indexSingleflight.invalidate(root);
   switch (action) {
     case "stageContents": {
       const path = relative(root, workspacePath(root, input)).split(sep).join("/");

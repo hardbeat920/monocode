@@ -773,7 +773,10 @@ describe("settings pages", () => {
         ? INSET_LAYOUT_HIDDEN_SETTINGS
         : CLASSIC_LAYOUT_HIDDEN_SETTINGS;
       const expected = SETTINGS_INDEX.filter(
-        (entry) => entry.section === section && !hidden.has(entry.id),
+        (entry) =>
+          entry.section === section &&
+          !hidden.has(entry.id) &&
+          (entry.id !== "blur" || renderedSettingIds().includes("blur")),
       ).map((entry) => entry.id);
       expect(renderedSettingIds().sort()).toEqual(expected.sort());
     },

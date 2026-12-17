@@ -44,6 +44,11 @@ import {
 } from "../../../shared/ui/ColorPickerPopover";
 import { Popover } from "../../../shared/ui/Popover";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import {
+  loadProviderLaunchArgs,
+  parseLaunchArgs,
+  saveProviderLaunchArgs,
+} from "../../providers/model/providerLaunchArgs";
 import { JiraSettings } from "./JiraSettings";
 import { GradientBlurBackground } from "./GradientBlurBackground";
 import { McpSettings } from "./McpSettings";
@@ -1397,7 +1402,7 @@ function ChatPage() {
                 }}
               />
             </Row>
-            {voiceEngine === "whisper" ? (
+            {voiceEngine === "whisper" || voiceEngine === "auto" ? (
               <>
                 <Row
                   label="Whisper endpoint"
@@ -2732,7 +2737,9 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             description={
               glassDisabled
                 ? "Light mode always uses an opaque window, so these are off. Your dark-mode values are preserved."
-                : "How much of the desktop shows through PulseCode. Blur costs more to composite the higher it goes."
+                : IS_MAC
+                  ? "How much of the desktop shows through PulseCode. Blur costs more to composite the higher it goes."
+                  : "How much of the desktop shows through PulseCode."
             }
           >
             <Row
@@ -2750,21 +2757,23 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
                 disabled={glassDisabled}
               />
             </Row>
-            <Row
-              id="blur"
-              label="Blur radius"
-              description="Background blur behind the window."
-            >
-              <Slider
+            {IS_MAC ? (
+              <Row
+                id="blur"
                 label="Blur radius"
-                value={appearance.blur}
-                display={String(appearance.blur)}
-                min={SIDEBAR_BLUR_MIN}
-                max={SIDEBAR_BLUR_MAX}
-                onChange={appearance.onBlur}
-                disabled={glassDisabled}
-              />
-            </Row>
+                description="Background blur behind the window."
+              >
+                <Slider
+                  label="Blur radius"
+                  value={appearance.blur}
+                  display={String(appearance.blur)}
+                  min={SIDEBAR_BLUR_MIN}
+                  max={SIDEBAR_BLUR_MAX}
+                  onChange={appearance.onBlur}
+                  disabled={glassDisabled}
+                />
+              </Row>
+            ) : null}
             <Row
               id="main-pane-glass"
               label="Main pane glass"
@@ -3392,6 +3401,35 @@ function ProviderBinaryControl({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [launchArgsDraft, setLaunchArgsDraft] = useState(() =>
+    loadProviderLaunchArgs(provider),
+  );
+  const [savedLaunchArgs, setSavedLaunchArgs] = useState(() =>
+    loadProviderLaunchArgs(provider),
+  );
+  const [launchArgsError, setLaunchArgsError] = useState<string | null>(null);
+  const [launchArgsSaved, setLaunchArgsSaved] = useState(false);
+
+  const saveLaunchArgs = (nextRaw: string) => {
+    const trimmed = nextRaw.trim();
+    if (trimmed) {
+      const parsed = parseLaunchArgs(trimmed);
+      if (parsed.error) {
+        setLaunchArgsError(parsed.error);
+        setLaunchArgsSaved(false);
+        return;
+      }
+    }
+    setLaunchArgsError(null);
+    if (!saveProviderLaunchArgs(provider, trimmed)) {
+      setLaunchArgsError("Could not save launch arguments.");
+      setLaunchArgsSaved(false);
+      return;
+    }
+    setLaunchArgsDraft(trimmed);
+    setSavedLaunchArgs(trimmed);
+    setLaunchArgsSaved(true);
+  };
 
   const inspect = useCallback(
     async (binaryPath?: string | null) => {
@@ -3618,6 +3656,64 @@ function ProviderBinaryControl({
                   {inspection?.version ??
                     (error ? "Retry to check this CLI" : "Checking version…")}
                 </span>
+              </div>
+              <div className="mt-2.5 border-t border-content/10 pt-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={`${provider}-launch-args`}
+                    className="text-[11px] text-content/55"
+                  >
+                    Extra launch arguments
+                  </label>
+                  {launchArgsSaved ? (
+                    <span className="text-[10px] text-emerald-400">Saved</span>
+                  ) : null}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    id={`${provider}-launch-args`}
+                    type="text"
+                    value={launchArgsDraft}
+                    placeholder="e.g. --verbose --profile dev"
+                    onChange={(event) => {
+                      setLaunchArgsDraft(event.target.value);
+                      setLaunchArgsError(null);
+                      setLaunchArgsSaved(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        saveLaunchArgs(launchArgsDraft);
+                      }
+                    }}
+                    className="h-7 min-w-0 flex-1 rounded-md border border-content/10 bg-content/[0.04] px-2 font-mono text-[11px] text-content outline-none placeholder:font-sans placeholder:text-content/35 focus:border-accent/45"
+                  />
+                  <SecondaryButton
+                    disabled={launchArgsDraft.trim() === savedLaunchArgs}
+                    onClick={() => saveLaunchArgs(launchArgsDraft)}
+                  >
+                    Save
+                  </SecondaryButton>
+                  {savedLaunchArgs ? (
+                    <SecondaryButton
+                      aria-label={`Clear ${title} launch arguments`}
+                      onClick={() => saveLaunchArgs("")}
+                    >
+                      Clear
+                    </SecondaryButton>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-[10px] text-content/40">
+                  Appended when starting new {title} chat sessions.
+                </p>
+                {launchArgsError ? (
+                  <span
+                    role="alert"
+                    className="mt-1 block text-[10px] text-red-400"
+                  >
+                    {launchArgsError}
+                  </span>
+                ) : null}
               </div>
               {error ? (
                 <span

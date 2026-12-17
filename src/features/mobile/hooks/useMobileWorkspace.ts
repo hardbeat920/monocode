@@ -476,8 +476,13 @@ export function useMobileWorkspace(options: Options) {
               }
             }
             // Conversation reads and watches are routed through the published
-            // catalog. Make this session visible there before acknowledging it.
-            if (payload.method === "session.start") await publishCatalog();
+            // catalog. Make this session visible (or updated) there before acknowledging it.
+            if (
+              payload.method === "session.start" ||
+              payload.method === "session.configure"
+            ) {
+              await publishCatalog();
+            }
             response = { ok: true, result };
           } catch (error) {
             response = {

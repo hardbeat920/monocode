@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
 import {
@@ -651,7 +652,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    ["app-server"],
+    ["app-server", ...resolveProviderLaunchArgs("codex")],
     input.cwd,
     {
       provider: "codex",

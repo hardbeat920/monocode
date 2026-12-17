@@ -1,12 +1,6 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { createSingleflight, gitExec } from "./git-exec";
 
-const exec = promisify(execFile);
-const options = (cwd: string) => ({
-  cwd,
-  timeout: 10_000,
-  maxBuffer: 1024 * 1024,
-});
+const branchesSingleflight = createSingleflight<HostBranches>();
 
 export type HostBranches = {
   current: string | null;
@@ -14,27 +8,24 @@ export type HostBranches = {
   remotes: { remote: string; name: string }[];
 };
 
-export async function hostBranches(cwd: string): Promise<HostBranches> {
-  const [{ stdout: names }, { stdout: remoteNames }, current] =
-    await Promise.all([
-      exec(
-        "git",
-        ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-        options(cwd),
-      ),
-      exec(
-        "git",
-        [
-          "for-each-ref",
-          "--format=%(refname:short)%00%(symref)",
-          "refs/remotes",
-        ],
-        options(cwd),
-      ),
-      exec("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], options(cwd))
-        .then(({ stdout }) => stdout.trim())
-        .catch(() => null),
-    ]);
+async function loadHostBranches(cwd: string): Promise<HostBranches> {
+  const [names, remoteNames, current] = await Promise.all([
+    gitExec(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"], {
+      readOnly: true,
+      maxBuffer: 1024 * 1024,
+    }),
+    gitExec(
+      cwd,
+      ["for-each-ref", "--format=%(refname:short)%00%(symref)", "refs/remotes"],
+      { readOnly: true, maxBuffer: 1024 * 1024 },
+    ),
+    gitExec(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+      readOnly: true,
+      maxBuffer: 1024 * 1024,
+    })
+      .then((stdout) => stdout.trim())
+      .catch(() => null),
+  ]);
   const remotes = remoteNames
     .split("\n")
     .filter(Boolean)
@@ -46,6 +37,10 @@ export async function hostBranches(cwd: string): Promise<HostBranches> {
         : [];
     });
   return { current, branches: names.split("\n").filter(Boolean), remotes };
+}
+
+export function hostBranches(cwd: string): Promise<HostBranches> {
+  return branchesSingleflight.run(cwd, () => loadHostBranches(cwd));
 }
 
 export async function switchHostBranch(
@@ -73,22 +68,21 @@ export async function switchHostBranch(
   if (!state.branches.includes(branch) && !remoteRef)
     throw new Error("Choose an existing local branch");
   if (state.current === branch) return state;
-  const { stdout: changes } = await exec(
-    "git",
+  const changes = await gitExec(
+    cwd,
     ["status", "--porcelain", "--untracked-files=all"],
-    options(cwd),
+    { readOnly: true, maxBuffer: 1024 * 1024 },
   );
   if (changes)
     throw new Error(
       "Commit or stash changes on the host before switching branches",
     );
+  branchesSingleflight.invalidate(cwd);
   if (remoteRef && !state.branches.includes(branch))
-    await exec(
-      "git",
-      ["switch", "--track", "-c", branch, remoteRef],
-      options(cwd),
-    );
-  else await exec("git", ["switch", branch], options(cwd));
+    await gitExec(cwd, ["switch", "--track", "-c", branch, remoteRef], {
+      maxBuffer: 1024 * 1024,
+    });
+  else await gitExec(cwd, ["switch", branch], { maxBuffer: 1024 * 1024 });
   return hostBranches(cwd);
 }
 
@@ -104,18 +98,22 @@ export async function createHostBranch(
     branch.startsWith("@")
   )
     throw new Error("Enter a valid branch name");
-  await exec("git", ["check-ref-format", "--branch", branch], options(cwd));
+  await gitExec(cwd, ["check-ref-format", "--branch", branch], {
+    readOnly: true,
+    maxBuffer: 1024 * 1024,
+  });
   const state = await hostBranches(cwd);
   if (state.branches.includes(branch)) throw new Error("Branch already exists");
-  const { stdout: changes } = await exec(
-    "git",
+  const changes = await gitExec(
+    cwd,
     ["status", "--porcelain", "--untracked-files=all"],
-    options(cwd),
+    { readOnly: true, maxBuffer: 1024 * 1024 },
   );
   if (changes)
     throw new Error(
       "Commit or stash changes on the host before switching branches",
     );
-  await exec("git", ["switch", "-c", branch], options(cwd));
+  branchesSingleflight.invalidate(cwd);
+  await gitExec(cwd, ["switch", "-c", branch], { maxBuffer: 1024 * 1024 });
   return hostBranches(cwd);
 }

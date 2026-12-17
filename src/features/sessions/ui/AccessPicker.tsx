@@ -9,14 +9,22 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import {
+  HARNESS_TITLE,
   RUNTIME_MODE_HINT,
   RUNTIME_MODE_LABEL,
   RUNTIME_MODES,
+  type HarnessId,
   type RuntimeMode,
 } from "../model/session";
+import {
+  effectiveRuntimeModeForAgentPolicy,
+  loadAgentPolicy,
+  subscribeAgentPolicy,
+} from "../../settings/model/agentPolicy";
 import { Popover } from "../../../shared/ui/Popover";
 
 type Props = {
@@ -27,6 +35,7 @@ type Props = {
   side?: "top" | "bottom";
   variant?: "pill" | "plain";
   modes?: readonly RuntimeMode[];
+  harness?: HarnessId;
 };
 
 const MENU_WIDTH = 288;
@@ -46,6 +55,7 @@ export function AccessPicker({
   side = "top",
   variant = "pill",
   modes = RUNTIME_MODES,
+  harness,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(() =>
@@ -54,6 +64,20 @@ export function AccessPicker({
   const root = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const policyProfile = useSyncExternalStore(
+    subscribeAgentPolicy,
+    () => (harness ? loadAgentPolicy(harness) : null),
+    () => null,
+  );
+  const effectiveValue =
+    harness && policyProfile
+      ? effectiveRuntimeModeForAgentPolicy(harness, value)
+      : value;
+  const isCapped = effectiveValue !== value;
+  const cappedHint =
+    isCapped && harness
+      ? ` Capped to ${RUNTIME_MODE_LABEL[effectiveValue]} by ${HARNESS_TITLE[harness]} permission policy (Settings → Permission policies).`
+      : "";
   const Icon = ICONS[value];
 
   const dismiss = (restore: boolean) => {
@@ -94,7 +118,7 @@ export function AccessPicker({
       <button
         type="button"
         data-access-picker-trigger
-        title={`${RUNTIME_MODE_HINT[value]}${busy ? " Changes apply to the next turn." : ""}`}
+        title={`${RUNTIME_MODE_HINT[value]}${cappedHint}${busy ? " Changes apply to the next turn." : ""}`}
         aria-label={RUNTIME_MODE_LABEL[value]}
         aria-expanded={open}
         aria-haspopup="listbox"
@@ -127,6 +151,14 @@ export function AccessPicker({
         >
           {RUNTIME_MODE_LABEL[value]}
         </span>
+        {isCapped ? (
+          <span
+            className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-medium text-amber-300"
+            data-policy-capped=""
+          >
+            capped
+          </span>
+        ) : null}
         <ChevronDown
           className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
           strokeWidth={1.75}
@@ -150,6 +182,11 @@ export function AccessPicker({
             const ModeIcon = ICONS[mode];
             const selected = mode === value;
             const highlighted = index === active;
+            const modeEffective =
+              harness && policyProfile
+                ? effectiveRuntimeModeForAgentPolicy(harness, mode)
+                : mode;
+            const modeCapped = modeEffective !== mode;
             return (
               <button
                 key={mode}
@@ -176,6 +213,12 @@ export function AccessPicker({
                   <span className="mt-0.5 block text-[11px] leading-4 text-content/50">
                     {RUNTIME_MODE_HINT[mode]}
                   </span>
+                  {modeCapped ? (
+                    <span className="mt-0.5 block text-[10px] leading-4 text-amber-300/90">
+                      Capped to {RUNTIME_MODE_LABEL[modeEffective]} by Settings
+                      → Permission policies
+                    </span>
+                  ) : null}
                 </span>
               </button>
             );

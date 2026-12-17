@@ -1459,6 +1459,23 @@ describe("the settled work trail", () => {
     // A thought among the statuses still reads as thinking, not a status line.
     expect(workSummaryLine([status("s1"), thought("r1")])).toBe("Thought");
   });
+
+  it("hides legacy persisted keyed extension status blocks from work history", () => {
+    const items = groupTurnItems([
+      { id: "u", role: "user", text: "hi" },
+      {
+        id: "st-keyed",
+        role: "system",
+        text: "ponytail: FULL",
+        statusKey: "ponytail",
+      },
+      { id: "a", role: "assistant", text: "Hello!" },
+    ]);
+    expect(items.map((item) => item.type)).toEqual(["block", "block"]);
+    expect(
+      items.map((item) => (item.type === "block" ? item.block.id : "")),
+    ).toEqual(["u", "a"]);
+  });
 });
 
 describe("foldableWork", () => {

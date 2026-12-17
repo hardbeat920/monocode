@@ -1369,10 +1369,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if current < 21 {
         let tx = conn.unchecked_transaction()?;
         pulsecode_core::audit::ensure_schema(&tx).map_err(|error| {
-            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                error,
-            )))
+            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(error)))
         })?;
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (21, ?1)",
@@ -1431,10 +1428,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     crate::pulse_agent_transcript::ensure_tables(conn)?;
     pulsecode_daemon::pulse_store::ensure_pulse_tables(conn)?;
     pulsecode_core::audit::ensure_schema(conn).map_err(|error| {
-        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            error,
-        )))
+        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(error)))
     })?;
     Ok(())
 }

@@ -94,6 +94,14 @@ describe("grok protocol", () => {
       mcpServers: [],
       _meta: { autoMode: true },
     });
+    expect(grokSessionNewParams("/repo", "full-access", true)).toEqual({
+      cwd: "/repo",
+      mcpServers: [],
+    });
+    expect(grokSessionNewParams("/repo", "auto", true)).toEqual({
+      cwd: "/repo",
+      mcpServers: [],
+    });
   });
 
   it("never authenticates with the browser grok.com method", () => {

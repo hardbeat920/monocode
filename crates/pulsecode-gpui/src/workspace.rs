@@ -379,7 +379,7 @@ impl Workspace {
         let read = |key: &str| -> Option<serde_json::Value> {
             let stored = metadata.get(key).or_else(|| {
                 key.strip_prefix("pulsecode")
-                    .and_then(|rest| metadata.get(&format!("monocode{rest}")))
+                    .and_then(|rest| metadata.get(format!("monocode{rest}").as_str()))
             })?;
             stored.as_str().and_then(|s| serde_json::from_str(s).ok())
         };

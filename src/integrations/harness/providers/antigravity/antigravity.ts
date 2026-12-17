@@ -1,4 +1,5 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { AcpSubagents } from "../../core/acpSubagents";
 import {
   auditPermissionDecision,
@@ -483,7 +484,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
     await spawnChild(
       childKey,
       path,
-      args,
+      [...args, ...resolveProviderLaunchArgs("antigravity")],
       antigravitySpawnCwd(path, input.cwd),
       undefined,
       "antigravity",
@@ -722,6 +723,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      { idle: true, held: () => live.approvals.size > 0 },
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;

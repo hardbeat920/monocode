@@ -161,14 +161,10 @@ pub fn handle_message(
     message: &Value,
     call: &dyn Fn(&str, &Value) -> Result<Value, String>,
 ) -> Option<Value> {
-    let id = message.get("id").cloned();
+    let id = message.get("id").cloned()?;
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
 
-    if id.is_none() {
-        return None;
-    }
-    let id = id.unwrap_or(Value::Null);
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": PROTOCOL_VERSION,

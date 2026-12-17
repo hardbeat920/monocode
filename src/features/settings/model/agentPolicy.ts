@@ -176,16 +176,40 @@ export function policyActionForTool(
   return "other";
 }
 
+function resolveSegments(path: string): string {
+  const parts = path.split("/");
+  const out: string[] = [];
+  const hasLeadingSlash = path.startsWith("/");
+  const drivePrefix = /^[A-Za-z]:$/.test(parts[0] ?? "") ? parts.shift()! : "";
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (out.length > 0) out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  if (drivePrefix) return `${drivePrefix}/${out.join("/")}`;
+  return `${hasLeadingSlash ? "/" : ""}${out.join("/")}`;
+}
+
 function isOutsideProject(
   path: string | undefined,
   cwd: string | undefined,
 ): boolean {
   if (!path || !cwd) return false;
-  const normalizedPath = path.replace(/\\/g, "/");
-  const normalizedCwd = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
-  const absolute =
-    normalizedPath.startsWith("/") || /^[A-Za-z]:\//.test(normalizedPath);
+  const rawPath = path.replace(/\\/g, "/");
+  const rawCwd = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+  const isWindowsPath =
+    /^[A-Za-z]:\//.test(rawPath) || /^[A-Za-z]:\//.test(rawCwd);
+  const absolute = rawPath.startsWith("/") || /^[A-Za-z]:\//.test(rawPath);
   if (!absolute) return false;
+  let normalizedPath = resolveSegments(rawPath).replace(/\/+$/, "");
+  let normalizedCwd = resolveSegments(rawCwd).replace(/\/+$/, "");
+  if (isWindowsPath) {
+    normalizedPath = normalizedPath.toLowerCase();
+    normalizedCwd = normalizedCwd.toLowerCase();
+  }
   return (
     normalizedPath !== normalizedCwd &&
     !normalizedPath.startsWith(`${normalizedCwd}/`)

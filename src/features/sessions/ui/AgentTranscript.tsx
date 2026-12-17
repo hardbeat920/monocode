@@ -759,13 +759,6 @@ function AgentTranscriptComponent({
   }, [visible, pinTranscript, rememberScroll, setShowJump]);
 
   useLayoutEffect(() => {
-    if (!visible || !stickToBottom.current) return;
-    const el = scroller.current;
-    syncTranscriptViewport(el);
-    followTranscript(el);
-  }, [blocks, busy, followTranscript, visible]);
-
-  useLayoutEffect(() => {
     const el = scrollerEl;
     const inner = el?.firstElementChild;
     if (!visible || !el || !inner) return;
@@ -884,9 +877,9 @@ function AgentTranscriptComponent({
   // the rest of the window arriving later would then push everything down.
   // Top up before painting until the viewport is covered.
   useLayoutEffect(() => {
+    if (visibleTurnCount >= Math.min(initialTurns, turns.length)) return;
     const el = scroller.current;
     if (!el || el.clientHeight === 0) return;
-    if (visibleTurnCount >= Math.min(initialTurns, turns.length)) return;
     if (el.scrollHeight > el.clientHeight) return;
     setVisibleTurnCount((count) =>
       Math.min(initialTurns, count + FIRST_PAINT_TURNS),

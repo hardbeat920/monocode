@@ -68,7 +68,7 @@ impl Render for DraggedFile {
             .bg(pane_fill())
             .text_size(px(12.))
             .text_color(content(1.))
-            .child(file_type_icon(&name, false, false, 16.))
+            .child(file_type_icon(&name, self.0.is_dir(), false, 16.))
             .child(div().max_w(px(240.)).truncate().child(name))
     }
 }
@@ -1387,10 +1387,8 @@ impl Explorer {
                         d.border_1().border_color(accent_color().opacity(0.4))
                     })
                     .when(cut, |d| d.opacity(0.5))
-                    .when(!is_dir, |d| {
-                        d.on_drag(DraggedFile(PathBuf::from(&entry.path)), |file, _, _, cx| {
-                            cx.new(|_| file.clone())
-                        })
+                    .on_drag(DraggedFile(PathBuf::from(&entry.path)), |file, _, _, cx| {
+                        cx.new(|_| file.clone())
                     })
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _, window, cx| {

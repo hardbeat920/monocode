@@ -339,6 +339,40 @@ export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
   emit();
 }
 
+/** Update or insert one setting on a live catalog model (e.g. learned thinking levels). */
+export function updateHarnessModelSetting(
+  harness: HarnessId,
+  modelIdOrNative: string,
+  setting: ModelSetting,
+): boolean {
+  const list = overlays[harness];
+  if (!list || list.length === 0) return false;
+  const targetSlug = nativeIdFrom(modelIdOrNative);
+  let changed = false;
+  const nextList = list.map((model) => {
+    const slug = model.nativeId ?? nativeIdFrom(model.id);
+    if (
+      model.id !== modelIdOrNative &&
+      model.id !== `${harness}:${modelIdOrNative}` &&
+      slug !== targetSlug
+    ) {
+      return model;
+    }
+    changed = true;
+    const prevSettings = model.settings ?? [];
+    const idx = prevSettings.findIndex((s) => s.id === setting.id);
+    const nextSettings =
+      idx >= 0
+        ? prevSettings.map((s, i) => (i === idx ? setting : s))
+        : [setting, ...prevSettings];
+    return { ...model, settings: nextSettings };
+  });
+  if (!changed) return false;
+  overlays = { ...overlays, [harness]: nextList };
+  emit();
+  return true;
+}
+
 /** True after a live CLI catalog has replaced the built-in fallback list. */
 export function hasLiveCatalog(harness: HarnessId): boolean {
   return overlays[harness] != null;

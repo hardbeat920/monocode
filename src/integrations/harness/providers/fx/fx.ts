@@ -1,4 +1,5 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import {
@@ -282,7 +283,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    fxSpawnArgs(input.model),
+    [...fxSpawnArgs(input.model), ...resolveProviderLaunchArgs("fx")],
     input.cwd,
     undefined,
     "fx",

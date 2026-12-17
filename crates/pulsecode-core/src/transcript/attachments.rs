@@ -10,11 +10,16 @@ pub fn from_paths(paths: &[PathBuf]) -> serde_json::Value {
         paths
             .iter()
             .map(|path| {
-                let mime = crate::composer::image_mime(path);
+                let is_dir = path.is_dir();
+                let mime = if is_dir {
+                    None
+                } else {
+                    crate::composer::image_mime(path)
+                };
                 serde_json::json!({
                     "id":path.to_string_lossy(), "path":path,
                     "name":path.file_name().unwrap_or_default().to_string_lossy(),
-                    "mimeType":mime.unwrap_or("application/octet-stream"),
+                    "mimeType":if is_dir { "inode/directory" } else { mime.unwrap_or("application/octet-stream") },
                     "kind":if mime.is_some() { "image" } else { "file" }
                 })
             })

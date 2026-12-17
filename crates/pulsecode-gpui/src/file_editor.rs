@@ -115,7 +115,7 @@ pub(crate) fn file_location(raw: &str, cwd: &str) -> (String, Option<(usize, usi
         path = String::from_utf8_lossy(&decoded).into_owned();
     }
     let path = document::resolve_path(std::path::Path::new(&path), std::path::Path::new(cwd));
-    (path.to_string_lossy().into_owned(), location)
+    (path.to_string_lossy().replace('\\', "/"), location)
 }
 
 pub(crate) enum FileEvent {

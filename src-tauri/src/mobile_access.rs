@@ -670,7 +670,7 @@ fn apply_relay_push(host: &MobileHost, inner: &mut Inner, params: &Value) -> Res
         .relay_room_id
         .as_deref()
         .filter(|s| !s.is_empty())
-        .or_else(|| {
+        .or({
             if inner.config.relay_room_id.is_empty() {
                 None
             } else {

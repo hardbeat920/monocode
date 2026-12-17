@@ -295,7 +295,10 @@ impl TranscriptView {
                         .rounded_md()
                         .bg(content(0.06))
                         .child(crate::file_icons::file_type_icon(
-                            &file.name, false, false, 16.,
+                            &file.name,
+                            file.path.as_deref().is_some_and(|p| p.is_dir()),
+                            false,
+                            16.,
                         ))
                         .child(
                             div()

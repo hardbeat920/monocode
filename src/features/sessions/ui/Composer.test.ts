@@ -1650,6 +1650,24 @@ describe("Composer question focus", () => {
     otherComposer.remove();
   });
 
+  it("takes focus from a visible split pane composer that is no longer active", async () => {
+    await renderComposer(undefined, vi.fn(), false, { focused: false });
+
+    const previousPaneComposer = document.createElement("div");
+    previousPaneComposer.setAttribute("data-composer", "");
+    previousPaneComposer.setAttribute("data-composer-focused", "false");
+    const previousInput = document.createElement("textarea");
+    previousPaneComposer.append(previousInput);
+    document.body.append(previousPaneComposer);
+    previousInput.focus();
+    expect(document.activeElement).toBe(previousInput);
+
+    await renderComposer(undefined, vi.fn(), false, { focused: true });
+
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    previousPaneComposer.remove();
+  });
+
   it("takes focus from a composer in a hidden session", async () => {
     const hiddenSession = document.createElement("div");
     hiddenSession.setAttribute("aria-hidden", "true");

@@ -386,7 +386,7 @@ fn run_merge_file_diff3(
         .map_err(|e| e.to_string())?;
 
     let code = output.status.code().unwrap_or(-1);
-    if code < 0 || code > 127 {
+    if !(0..=127).contains(&code) {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
             format!("git merge-file failed with exit code {code}")

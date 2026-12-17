@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
 import {
@@ -309,7 +310,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    ["acp"],
+    ["acp", ...resolveProviderLaunchArgs("cursor")],
     input.cwd,
     undefined,
     "cursor",

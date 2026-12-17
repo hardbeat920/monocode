@@ -222,10 +222,9 @@ pub fn verify(conn: &Connection) -> Result<AuditVerification, String> {
     let rows = statement
         .query_map([], row_to_event)
         .map_err(|e| e.to_string())?;
-    let mut expected_id = 1_i64;
     let mut previous_hash = GENESIS_HASH.to_string();
     let mut count = 0_u64;
-    for row in rows {
+    for (expected_id, row) in (1_i64..).zip(rows) {
         let event = row.map_err(|e| e.to_string())?;
         count += 1;
         if event.id != expected_id {
@@ -239,7 +238,6 @@ pub fn verify(conn: &Connection) -> Result<AuditVerification, String> {
             return Ok(invalid(count - 1, event.id, "event hash mismatch"));
         }
         previous_hash = event.hash;
-        expected_id += 1;
     }
     Ok(AuditVerification {
         valid: true,

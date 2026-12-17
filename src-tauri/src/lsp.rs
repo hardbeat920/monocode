@@ -1055,6 +1055,7 @@ fn run_command_bounded(mut cmd: Command, timeout: Duration) -> Option<String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn lsp_sync_document(
     app: AppHandle,
     host: State<'_, LspHost>,

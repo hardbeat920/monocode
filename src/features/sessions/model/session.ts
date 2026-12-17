@@ -532,6 +532,12 @@ export type Session = {
    * running in the background. In-memory only.
    */
   backgroundTasks?: string[];
+  /**
+   * Ephemeral keyed status slots reported by harness extensions (e.g. Pi
+   * `setStatus`). Kept out of transcript history and cleared when the child
+   * starts or exits. In-memory only.
+   */
+  extensionStatuses?: Record<string, string>;
   /** Follow-ups retained until they have been delivered. */
   queuedMessages?: QueuedMessage[];
   /** Paused after user stops current turn; resuming waits for continued turn. */

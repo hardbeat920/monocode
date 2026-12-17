@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import {
   modelContextWindow,
   nativeModelId,
@@ -451,7 +452,12 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     await spawnChild(
       input.sessionId,
       path,
-      ["serve", `--hostname=127.0.0.1`, `--port=${port}`],
+      [
+        "serve",
+        `--hostname=127.0.0.1`,
+        `--port=${port}`,
+        ...resolveProviderLaunchArgs("opencode"),
+      ],
       input.cwd,
       undefined,
       "opencode",

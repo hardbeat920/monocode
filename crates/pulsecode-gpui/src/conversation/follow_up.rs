@@ -59,7 +59,12 @@ impl Conversation {
         let work = cx.background_executor().spawn(async move {
             let directory = locked(&store)?.data_dir().map(Path::to_path_buf);
             snapshot.retain_attachments(id, directory.as_deref())?;
-            locked(&store)?.save_follow_ups(id, &snapshot)?;
+            let store = locked(&store)?;
+            // Refresh the cached snapshot before persisting follow-ups so a
+            // mid-session provider switch while idle does not hit a stale-revision
+            // save conflict.
+            let _ = store.load(id);
+            store.save_follow_ups(id, &snapshot)?;
             Ok::<_, String>(snapshot)
         });
         cx.spawn(async move |this, cx| {

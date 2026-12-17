@@ -3,6 +3,7 @@ import {
   substituteArgsTemplate,
   type CustomCliConfig,
 } from "../../../features/providers/model/customClis";
+import { resolveProviderLaunchArgs } from "../../../features/providers/model/providerLaunchArgs";
 import { promptBlocks } from "../../../features/sessions/model/attachments";
 import {
   nativeModelId,
@@ -257,7 +258,12 @@ async function runGenericCliTurn(input: {
     spawnChild(
       input.sessionId,
       input.binaryPath,
-      input.args,
+      [
+        ...input.args,
+        ...(input.binaryProvider
+          ? resolveProviderLaunchArgs(input.binaryProvider)
+          : []),
+      ],
       input.cwd,
       undefined,
       input.binaryProvider,
@@ -518,7 +524,12 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
     await spawnChild(
       input.sessionId,
       launch.binaryPath,
-      launch.args,
+      [
+        ...launch.args,
+        ...(launch.binaryProvider
+          ? resolveProviderLaunchArgs(launch.binaryProvider)
+          : []),
+      ],
       input.cwd,
       undefined,
       launch.binaryProvider,
@@ -677,6 +688,7 @@ function createAcpTransportRuntime(harnessId: HarnessId) {
             "session/prompt",
             { sessionId: live.acpSessionId, prompt: blocks },
             PROMPT_TIMEOUT_MS,
+            { idle: true, held: () => live.approvals.size > 0 },
           );
           if (live.cancelled) return;
           live.onEvent({ type: "message.completed" });

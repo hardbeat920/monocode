@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -162,6 +162,14 @@ struct LiveChild {
     pid: u32,
     identity: Option<String>,
     account: Option<HarnessAccount>,
+    sandbox_container: Option<String>,
+}
+
+fn terminate_live(live: &LiveChild) {
+    terminate(live.pid);
+    if let Some(container) = &live.sandbox_container {
+        crate::sandbox::force_remove_container(container);
+    }
 }
 
 struct LiveSse {
@@ -266,7 +274,7 @@ impl HarnessHost {
             return Some(live);
         }
         if let Some(prev) = inner.children.insert(session_id, live) {
-            terminate(prev.pid);
+            terminate_live(&prev);
         }
         None
     }
@@ -975,7 +983,10 @@ pub fn harness_spawn(
     // `--config` is a global option, so it precedes the `acp` subcommand.
     let devin_config = match devin_ask_edits {
         None | Some(false) => Vec::new(),
-        Some(true) if binary_provider.as_deref() == Some("devin") && args == ["acp"] => {
+        Some(true)
+            if binary_provider.as_deref() == Some("devin")
+                && args.first().map(String::as_str) == Some("acp") =>
+        {
             crate::devin_config::supervised_args(&app)?
         }
         Some(true) => return Err("Edit approvals are only supported for `devin acp`".into()),
@@ -984,7 +995,7 @@ pub fn harness_spawn(
     let _reservation = crate::worktree_lifecycle::reserve_spawn(&workdir)?;
     let (epoch, kill_all, prev) = host.begin_spawn(&session_id);
     if let Some(prev) = prev {
-        terminate(prev.pid);
+        terminate_live(&prev);
     }
 
     let mut lease_env: Vec<(String, String)> = Vec::new();
@@ -998,11 +1009,14 @@ pub fn harness_spawn(
         }
     }
 
-    let (mut cmd, codex_store) = if let Some(sandbox_cfg) = sandbox.filter(|cfg| cfg.enabled) {
+    let (mut cmd, codex_store, sandbox_container) = if let Some(sandbox_cfg) =
+        sandbox.filter(|cfg| cfg.enabled)
+    {
         crate::sandbox::validate_sandbox_config(&sandbox_cfg)?;
         crate::sandbox::check_docker_daemon()?;
         let mut inner_args = devin_config;
         inner_args.extend(args);
+        let container_name = crate::sandbox::container_name_for_session(&session_id);
         let cmd = crate::sandbox::build_docker_command(
             &sandbox_cfg,
             &session_id,
@@ -1011,7 +1025,7 @@ pub fn harness_spawn(
             &inner_args,
             &lease_env,
         )?;
-        (cmd, None)
+        (cmd, None, Some(container_name))
     } else {
         let mut cmd = pulsecode_core::process::command_for_binary(Path::new(&command));
         cmd.args(&devin_config)
@@ -1050,7 +1064,7 @@ pub fn harness_spawn(
         for (key, value) in lease_env {
             cmd.env(key, value);
         }
-        (cmd, codex_store)
+        (cmd, codex_store, None)
     };
 
     let mut child =
@@ -1076,13 +1090,14 @@ pub fn harness_spawn(
         pid,
         identity: crate::resources::identity(pid),
         account,
+        sandbox_container,
     });
     if let Some(rejected) = host.install_spawn(session_id.clone(), epoch, kill_all, live) {
         // A kill, or a newer spawn, won the race while this one was forking.
         // Returning `Ok` here would hand the caller a dead pid to store as the
         // session's live child, and this child's stdout would be parsed as the
         // stream that replaced it. Reap it without emitting anything.
-        terminate(rejected.pid);
+        terminate_live(&rejected);
         thread::spawn(move || {
             let _ = child.wait();
         });
@@ -1339,7 +1354,7 @@ pub async fn harness_write(
 pub fn harness_kill(host: State<'_, HarnessHost>, session_id: String) -> Result<(), String> {
     host.stop_sse(&session_id);
     if let Some(live) = host.kill_session(&session_id) {
-        terminate(live.pid);
+        terminate_live(&live);
     }
     Ok(())
 }
@@ -2817,6 +2832,11 @@ fn read_mentions_pi_coding_agent(path: &Path) -> bool {
 }
 
 fn file_mentions_pi_coding_agent(path: &Path) -> bool {
+    if let Ok(target) = std::fs::read_link(path) {
+        if text_mentions_pi_coding_agent(&target.to_string_lossy()) {
+            return true;
+        }
+    }
     if read_mentions_pi_coding_agent(path) {
         return true;
     }
@@ -2861,13 +2881,29 @@ fn help_output_for_args(path: &Path, args: &[&str], timeout: Duration) -> Option
     }
 }
 
+type VerifiedBinaryKey = (PathBuf, Option<SystemTime>);
+
+static VERIFIED_RPC_BINARIES: OnceLock<Mutex<HashSet<VerifiedBinaryKey>>> = OnceLock::new();
+
 fn help_mentions_rpc_mode(path: &Path) -> bool {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let key = (path.to_path_buf(), modified);
+    let cache = VERIFIED_RPC_BINARIES.get_or_init(|| Mutex::new(HashSet::new()));
+    if cache.lock().is_ok_and(|set| set.contains(&key)) {
+        return true;
+    }
     let has_rpc = |args: &[&str]| {
         help_output_for_args(path, args, Duration::from_secs(10))
             .is_some_and(|text| text.contains("--mode") && text.contains("rpc"))
     };
     // Skip plugin discovery during probe when supported; extensions can add ~6s to startup.
-    has_rpc(&["--no-extensions", "--help"]) || has_rpc(&["--help"])
+    let verified = has_rpc(&["--no-extensions", "--help"]) || has_rpc(&["--help"]);
+    if verified {
+        if let Ok(mut set) = cache.lock() {
+            set.insert(key);
+        }
+    }
+    verified
 }
 
 fn is_fx_agent(path: &Path) -> bool {
@@ -2927,38 +2963,9 @@ fn file_mentions_fx_agent(path: &Path) -> bool {
 }
 
 fn fx_help_mentions_acp(path: &Path) -> bool {
-    let mut cmd = pulsecode_core::process::command_for_binary(path);
-    cmd.arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // npm-installed harnesses are `#!/usr/bin/env node` scripts, so this probe
-    // fails outright without a PATH that has node on it.
-    apply_gui_env(&mut cmd);
-    isolate_child(&mut cmd);
-    let Ok(child) = spawn_managed(&mut cmd) else {
-        return false;
-    };
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(Ok(output)) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .to_ascii_lowercase();
-            text.contains("acp") && (text.contains("ask") || text.contains("gateway"))
-        }
-        _ => {
-            terminate(pid);
-            false
-        }
-    }
+    help_output_for_args(path, &["--help"], Duration::from_secs(10)).is_some_and(|text| {
+        text.contains("acp") && (text.contains("ask") || text.contains("gateway"))
+    })
 }
 
 fn file_mentions_grok_agent(path: &Path) -> bool {
@@ -2990,36 +2997,9 @@ fn file_mentions_grok_agent(path: &Path) -> bool {
 }
 
 fn grok_help_mentions_agent(path: &Path) -> bool {
-    let mut cmd = pulsecode_core::process::command_for_binary(path);
-    cmd.arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_gui_env(&mut cmd);
-    isolate_child(&mut cmd);
-    let Ok(child) = spawn_managed(&mut cmd) else {
-        return false;
-    };
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(Ok(output)) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .to_ascii_lowercase();
-            text.contains("grok build") || (text.contains("agent") && text.contains("stdio"))
-        }
-        _ => {
-            terminate(pid);
-            false
-        }
-    }
+    help_output_for_args(path, &["--help"], Duration::from_secs(10)).is_some_and(|text| {
+        text.contains("grok build") || (text.contains("agent") && text.contains("stdio"))
+    })
 }
 
 fn is_cursor_agent(path: &Path) -> bool {

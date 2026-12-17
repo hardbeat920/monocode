@@ -35,6 +35,7 @@ import {
   dirsTouchedByCreate,
   dirsTouchedByMove,
   forgetDir,
+  isMissingFolderError,
   listCachedDir,
   loadExpanded,
   loadSelected,
@@ -89,6 +90,7 @@ type Props = {
   onFileMoved?: (from: string, to: string) => void;
   onFileDeleted?: (path: string) => void;
   onSearch?: () => void;
+  onRelinkProject?: () => void;
   gitStatuses?: GitStatusMap;
 };
 
@@ -258,6 +260,7 @@ export const FileTree = memo(function FileTree({
   onFileMoved,
   onFileDeleted,
   onSearch,
+  onRelinkProject,
   gitStatuses,
 }: Props) {
   const [expanded, setExpanded] = useState(() => loadExpanded(cwd));
@@ -936,9 +939,9 @@ export const FileTree = memo(function FileTree({
   }, [cwd]);
 
   useEffect(() => {
-    const unsub = subscribeDirsChanged(() => setEpoch((n) => n + 1));
+    const unsub = subscribeDirsChanged(() => setEpoch((n) => n + 1), cwd);
     const onResume = () => {
-      if (!document.hidden) notifyDirsChanged();
+      if (!document.hidden) notifyDirsChanged(cwd);
     };
     window.addEventListener("focus", onResume);
     document.addEventListener("visibilitychange", onResume);
@@ -947,12 +950,12 @@ export const FileTree = memo(function FileTree({
       window.removeEventListener("focus", onResume);
       document.removeEventListener("visibilitychange", onResume);
     };
-  }, []);
+  }, [cwd]);
 
   useEffect(() => {
     if (!cwd.startsWith(REMOTE_PATH_PREFIX)) return;
     const timer = window.setInterval(() => {
-      if (!document.hidden) notifyDirsChanged();
+      if (!document.hidden) notifyDirsChanged(cwd);
     }, 5000);
     return () => window.clearInterval(timer);
   }, [cwd]);
@@ -1094,15 +1097,36 @@ export const FileTree = memo(function FileTree({
             </p>
           ) : null}
           {rootOpen ? (
-            <div role="tree" aria-label={`${name} files`}>
-              <TreeChildren
-                parent={cwd}
-                depth={0}
-                entries={children}
-                loading={children === null && !error}
-                error={error}
-              />
-            </div>
+            error && isMissingFolderError(error) && onRelinkProject ? (
+              <div className="mx-2 my-2 rounded-lg border border-content/10 bg-content/[0.03] p-3">
+                <p className="text-[12px] font-medium text-content/85">
+                  Project folder not found
+                </p>
+                <p className="mt-1 break-all font-mono text-[11px] text-content/45">
+                  {cwd}
+                </p>
+                <p className="mt-1.5 text-[11px] text-content/55">
+                  This folder may have been moved or renamed.
+                </p>
+                <button
+                  type="button"
+                  onClick={onRelinkProject}
+                  className="mt-2.5 inline-flex h-7 items-center rounded-md border border-content/15 bg-content/[0.06] px-2.5 text-[12px] font-medium text-content transition-colors hover:bg-content/[0.12]"
+                >
+                  Choose new folder…
+                </button>
+              </div>
+            ) : (
+              <div role="tree" aria-label={`${name} files`}>
+                <TreeChildren
+                  parent={cwd}
+                  depth={0}
+                  entries={children}
+                  loading={children === null && !error}
+                  error={error}
+                />
+              </div>
+            )
           ) : null}
         </div>
       </div>
@@ -1304,7 +1328,7 @@ function TreeNode({ entry, depth }: { entry: FsEntry; depth: number }) {
             }
           }}
           onPointerDown={(event) => {
-            if (!entry.isDir) onFilePointerDown(entry.path, event);
+            onFilePointerDown(entry.path, event);
           }}
           onContextMenu={(e) => onItemContextMenu(entry, e)}
           style={{ paddingLeft: 8 + depth * 12 }}

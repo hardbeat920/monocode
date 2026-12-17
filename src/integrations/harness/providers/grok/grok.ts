@@ -1,4 +1,5 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { AcpSubagents } from "../../core/acpSubagents";
 import {
   auditPermissionDecision,
@@ -298,12 +299,15 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    grokSpawnArgs({
-      model: input.model,
-      effort: grokEffort(input.modelSettings),
-      fullAccess: wantFullAccess,
-      plan: wantPlanning,
-    }),
+    [
+      ...grokSpawnArgs({
+        model: input.model,
+        effort: grokEffort(input.modelSettings),
+        fullAccess: wantFullAccess,
+        plan: wantPlanning,
+      }),
+      ...resolveProviderLaunchArgs("grok"),
+    ],
     input.cwd,
     undefined,
     "grok",
@@ -379,7 +383,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       try {
         setup = await acp.request(
           "session/new",
-          grokSessionNewParams(input.cwd, input.runtimeMode),
+          grokSessionNewParams(input.cwd, input.runtimeMode, wantPlanning),
           SESSION_TIMEOUT_MS,
         );
       } catch (error) {
@@ -471,6 +475,10 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      {
+        idle: true,
+        held: () => live.approvals.size > 0 || live.questions.size > 0,
+      },
     );
     if (live.cancelled) return;
     live.onEvent({ type: "message.completed" });

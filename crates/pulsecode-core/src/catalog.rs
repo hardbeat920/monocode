@@ -657,6 +657,163 @@ fn cli_json(kind: Kind, args: &[&str]) -> Result<Value, String> {
     let _ = reader.join();
     result
 }
+const PI_THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const PI_BASE_THINKING_LEVELS: [&str; 5] = ["off", "minimal", "low", "medium", "high"];
+
+fn normalize_pi_thinking_level(raw: &str) -> Option<&'static str> {
+    let cleaned = raw.trim().to_ascii_lowercase();
+    match cleaned.as_str() {
+        "none" | "disabled" | "false" | "off" => Some("off"),
+        "minimal" => Some("minimal"),
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" => Some("xhigh"),
+        "max" => Some("max"),
+        _ => None,
+    }
+}
+
+fn default_pi_thinking_level(levels: &[String]) -> Option<String> {
+    for preferred in ["medium", "high", "low"] {
+        if levels.iter().any(|level| level == preferred) {
+            return Some(preferred.to_owned());
+        }
+    }
+    levels
+        .iter()
+        .find(|level| level.as_str() != "off")
+        .or_else(|| levels.first())
+        .cloned()
+}
+
+fn pi_thinking_levels(row: &Value) -> Option<(Vec<String>, Option<String>)> {
+    let thinking = row.get("thinking").and_then(Value::as_object);
+    let level_map = row.get("thinkingLevelMap").and_then(Value::as_object);
+    if row["reasoning"] != true && thinking.is_none() && level_map.is_none() {
+        return None;
+    }
+
+    if let Some(obj) = thinking {
+        let raw_efforts = obj
+            .get("efforts")
+            .or_else(|| obj.get("levels"))
+            .or_else(|| obj.get("supportedLevels"))
+            .and_then(Value::as_array);
+        if let Some(efforts) = raw_efforts {
+            let mut set = std::collections::HashSet::new();
+            for item in efforts {
+                if let Some(level) = item.as_str().and_then(normalize_pi_thinking_level) {
+                    set.insert(level);
+                }
+            }
+            if !set.is_empty() {
+                let requires_effort =
+                    obj.get("requiresEffort").and_then(Value::as_bool) == Some(true);
+                let map_forbids_off = level_map
+                    .and_then(|m| m.get("off"))
+                    .is_some_and(Value::is_null);
+                if !requires_effort && !map_forbids_off {
+                    set.insert("off");
+                }
+                let levels: Vec<String> = PI_THINKING_LEVELS
+                    .iter()
+                    .filter(|level| set.contains(**level))
+                    .map(|level| (*level).to_owned())
+                    .collect();
+                let explicit_default = obj
+                    .get("defaultLevel")
+                    .and_then(Value::as_str)
+                    .and_then(normalize_pi_thinking_level)
+                    .filter(|def| levels.iter().any(|l| l == def))
+                    .map(str::to_owned);
+                let default_effort =
+                    explicit_default.or_else(|| default_pi_thinking_level(&levels));
+                return Some((levels, default_effort));
+            }
+        }
+    }
+
+    if let Some(map) = level_map {
+        let map_keys: Vec<&'static str> = PI_THINKING_LEVELS
+            .iter()
+            .copied()
+            .filter(|level| map.contains_key(*level))
+            .collect();
+        if !map_keys.is_empty() {
+            let is_full = map.contains_key("low")
+                || map.contains_key("medium")
+                || map.contains_key("high")
+                || map_keys.len() >= 4;
+            let candidates: Vec<&'static str> = if is_full {
+                PI_THINKING_LEVELS
+                    .iter()
+                    .copied()
+                    .filter(|level| {
+                        map.get(*level)
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty())
+                    })
+                    .collect()
+            } else {
+                let mut set: std::collections::HashSet<&'static str> =
+                    PI_BASE_THINKING_LEVELS.into_iter().collect();
+                for key in &map_keys {
+                    match map.get(*key) {
+                        Some(Value::String(s)) if !s.trim().is_empty() => {
+                            set.insert(*key);
+                        }
+                        Some(Value::Null) | Some(Value::Bool(false)) => {
+                            set.remove(*key);
+                        }
+                        Some(Value::String(_)) => {
+                            set.remove(*key);
+                        }
+                        _ => {}
+                    }
+                }
+                PI_THINKING_LEVELS
+                    .iter()
+                    .copied()
+                    .filter(|level| set.contains(level))
+                    .collect()
+            };
+
+            let mut target_to_canonical: std::collections::HashMap<String, &'static str> =
+                std::collections::HashMap::new();
+            for level in candidates {
+                let target = map
+                    .get(level)
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| level.to_owned());
+                let replace = match target_to_canonical.get(&target) {
+                    None => true,
+                    Some(_) => level == target,
+                };
+                if replace {
+                    target_to_canonical.insert(target, level);
+                }
+            }
+            let deduped_set: std::collections::HashSet<&'static str> =
+                target_to_canonical.values().copied().collect();
+            let levels: Vec<String> = PI_THINKING_LEVELS
+                .iter()
+                .filter(|level| deduped_set.contains(**level))
+                .map(|level| (*level).to_owned())
+                .collect();
+            if !levels.is_empty() {
+                let default_effort = default_pi_thinking_level(&levels);
+                return Some((levels, default_effort));
+            }
+        }
+    }
+
+    let levels: Vec<String> = PI_THINKING_LEVELS.iter().map(|s| (*s).to_owned()).collect();
+    Some((levels, Some("medium".into())))
+}
+
 fn pi_models(kind: Kind, value: &Value) -> Vec<Model> {
     let mut seen = std::collections::HashSet::new();
     let mut models: Vec<_> = value
@@ -673,11 +830,9 @@ fn pi_models(kind: Kind, value: &Value) -> Vec<Model> {
                 return None;
             }
             let mut model = model(&id, row["name"].as_str().unwrap_or(&id));
-            if row["reasoning"] == true {
-                model.efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-                    .map(str::to_owned)
-                    .to_vec();
-                model.default_effort = Some("medium".into());
+            if let Some((efforts, default_effort)) = pi_thinking_levels(row) {
+                model.efforts = efforts;
+                model.default_effort = default_effort;
             }
             model.fast = kind == Kind::Omp;
             Some(model)
@@ -973,5 +1128,40 @@ mod tests {
         assert_eq!(rows[0].controls.len(), 2);
         assert_eq!(rows[0].controls[0].current, "false");
         assert_eq!(rows[0].controls[1].choices[1], ("1m".into(), "1M".into()));
+    }
+    #[test]
+    fn pi_catalog_respects_per_model_thinking_metadata() {
+        let rows = pi_models(
+            Kind::Pi,
+            &json!({"models":[
+                {
+                    "provider":"opencode","id":"deepseek-v4.1-flash","name":"A DeepSeek Flash",
+                    "reasoning":true,
+                    "thinkingLevelMap":{"off":null,"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"}
+                },
+                {
+                    "provider":"qoder","id":"Ultimate","name":"B Ultimate",
+                    "reasoning":true,
+                    "thinking":{"efforts":["low","medium","high","xhigh","max"],"defaultLevel":"high","requiresEffort":true}
+                },
+                {
+                    "provider":"openai-codex","id":"gpt-6-luna","name":"C GPT Luna",
+                    "reasoning":true,
+                    "thinkingLevelMap":{"off":"none","minimal":"low","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"}
+                }
+            ]}),
+        );
+        assert_eq!(rows[0].efforts, vec!["low", "high", "max"]);
+        assert_eq!(rows[0].default_effort.as_deref(), Some("high"));
+        assert_eq!(
+            rows[1].efforts,
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(rows[1].default_effort.as_deref(), Some("high"));
+        assert_eq!(
+            rows[2].efforts,
+            vec!["off", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(rows[2].default_effort.as_deref(), Some("medium"));
     }
 }

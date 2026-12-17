@@ -80,7 +80,7 @@ impl Conversation {
                 .justify_center()
                 .text_size(px(12.))
                 .text_color(content(0.7))
-                .child("Drop files to attach")
+                .child("Drop files or folders to attach")
                 .into_any_element()
         })
     }

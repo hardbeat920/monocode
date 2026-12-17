@@ -93,6 +93,20 @@ describe("agent permission policy", () => {
         cwd: "/repo",
       }),
     ).toBe("requires_approval");
+    expect(
+      evaluateAgentPolicy("standard", {
+        kind: "edit",
+        path: "c:\\Repo\\src\\App.tsx",
+        cwd: "C:\\repo",
+      }),
+    ).toBe("allow");
+    expect(
+      evaluateAgentPolicy("standard", {
+        kind: "edit",
+        path: "C:\\repo\\..\\outside.txt",
+        cwd: "C:\\repo",
+      }),
+    ).toBe("requires_approval");
     expect(evaluateAgentPolicy("standard", { kind: "execute" })).toBe(
       "requires_approval",
     );

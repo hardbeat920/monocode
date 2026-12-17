@@ -24,7 +24,10 @@ export type ModelSource = {
   available(harness: HarnessId): boolean;
   probed(): boolean;
   /** Refresh availability and catalogs, when the source supports it. */
-  refresh(harnesses: HarnessId[]): void;
+  refresh(
+    harnesses: HarnessId[],
+    options?: { force?: boolean },
+  ): Promise<void> | void;
 };
 
 export const LOCAL_MODEL_SOURCE: ModelSource = {
@@ -33,9 +36,11 @@ export const LOCAL_MODEL_SOURCE: ModelSource = {
   find: findModel,
   available: isHarnessAvailable,
   probed: hasProbedHarnessAvailability,
-  refresh: (harnesses) => {
-    void probeHarnessAvailability();
-    void refreshHarnessCatalogs(harnesses);
+  refresh: (harnesses, options) => {
+    return Promise.all([
+      probeHarnessAvailability(),
+      refreshHarnessCatalogs(harnesses, options),
+    ]).then(() => undefined);
   },
 };
 

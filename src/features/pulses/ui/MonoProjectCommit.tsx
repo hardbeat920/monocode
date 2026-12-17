@@ -97,7 +97,7 @@ export function useProjectIndex(root: string | undefined): {
         });
     };
     load();
-    const unsubscribe = subscribeGitChanged(load);
+    const unsubscribe = subscribeGitChanged(load, root);
     window.addEventListener("focus", load);
     return () => {
       cancelled = true;
@@ -319,7 +319,7 @@ export function PulseAgentProjectCommit({
   const settle = () => {
     reloadIndex();
     reloadPr();
-    notifyGitChanged();
+    notifyGitChanged({ cwd: root });
   };
 
   const generate = async () => {

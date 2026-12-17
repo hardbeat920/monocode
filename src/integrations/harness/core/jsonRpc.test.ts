@@ -82,4 +82,64 @@ describe("JsonRpcClient", () => {
       vi.useRealTimers();
     }
   });
+
+  it("resets an idle request timeout on incoming frames and pauses while held", async () => {
+    vi.useFakeTimers();
+    try {
+      let requestId = 0;
+      transport.onWrite = async (_sessionId, line) => {
+        const parsed = JSON.parse(line) as { id?: number; method?: string };
+        if (parsed.method === "session/prompt" && parsed.id != null) {
+          requestId = parsed.id;
+        }
+      };
+      let held = false;
+      const client = new JsonRpcClient("idle", {});
+      const pending = client.request(
+        "session/prompt",
+        { prompt: [] },
+        10_000,
+        { idle: true, held: () => held },
+      );
+
+      // Stream notifications every 6s for 24s total (> 10s limit).
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(6_000);
+        client.pushLine(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { chunk: i },
+          }),
+        );
+      }
+
+      // Hold the timer while waiting on user approval well past 10s.
+      held = true;
+      await vi.advanceTimersByTimeAsync(25_000);
+      held = false;
+
+      // Completing the turn still resolves cleanly.
+      client.pushLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: requestId,
+          result: { stopReason: "end_turn" },
+        }),
+      );
+      await expect(pending).resolves.toEqual({ stopReason: "end_turn" });
+
+      // When the agent goes genuinely quiet past the idle budget, it times out.
+      const quiet = client
+        .request("session/prompt", { prompt: [] }, 10_000, {
+          idle: true,
+          held: () => false,
+        })
+        .catch((e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(11_000);
+      await expect(quiet).resolves.toMatch(/session\/prompt timed out/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

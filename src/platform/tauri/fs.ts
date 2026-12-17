@@ -212,19 +212,56 @@ export type GitDiffIndex = {
 };
 
 const pendingGitReads = new Map<string, Promise<unknown>>();
-let gitReadEpoch = 0;
+let gitMutationSeq = 0;
+let globalGitReadEpoch = 0;
+const scopedGitReadEpochs = new Map<string, number>();
+
+function normalizeGitScope(cwd?: string): string | undefined {
+  if (!cwd) return undefined;
+  const normalized = slash(cwd).replace(/\/+$/, "");
+  return normalized || "/";
+}
+
+function foldGitScope(path: string): string {
+  return /^[A-Za-z]:(?:\/|$)/.test(path) ? path.toLowerCase() : path;
+}
+
+export function gitScopeMatches(
+  changedCwd: string | undefined,
+  targetCwd: string | undefined,
+): boolean {
+  if (!changedCwd || !targetCwd) return true;
+  const a = normalizeGitScope(changedCwd);
+  const b = normalizeGitScope(targetCwd);
+  if (!a || !b) return true;
+  const fa = foldGitScope(a);
+  const fb = foldGitScope(b);
+  if (fa === fb || fa === "/" || fb === "/") return true;
+  return fa.startsWith(`${fb}/`) || fb.startsWith(`${fa}/`);
+}
+
+function gitReadEpochFor(cwd: string): number {
+  let latest = globalGitReadEpoch;
+  for (const [scope, seq] of scopedGitReadEpochs) {
+    if (seq > latest && gitScopeMatches(scope, cwd)) {
+      latest = seq;
+    }
+  }
+  return latest;
+}
 
 /** Share concurrent reads, and never resolve with a pre-mutation snapshot. */
 function readGit<T>(command: string, cwd: string): Promise<T> {
   const key = `${command}\0${cwd}`;
   const pending = pendingGitReads.get(key);
   if (pending) return pending as Promise<T>;
-  const epoch = gitReadEpoch;
+  const epoch = gitReadEpochFor(cwd);
   const request = invoke<T>(command, { cwd })
     .then(
-      (result) => (epoch === gitReadEpoch ? result : readGit<T>(command, cwd)),
+      (result) =>
+        epoch === gitReadEpochFor(cwd) ? result : readGit<T>(command, cwd),
       (error) => {
-        if (epoch !== gitReadEpoch) return readGit<T>(command, cwd);
+        if (epoch !== gitReadEpochFor(cwd)) return readGit<T>(command, cwd);
         throw error;
       },
     )
@@ -474,20 +511,54 @@ export function isCheckoutBlockedByChanges(message: string): boolean {
 
 const GIT_CHANGED = "monocode-git-changed";
 
+export type GitChangedDetail = { cwd?: string };
+
 /** Tell git UIs (diff pane, branch picker) to reload after a local git mutation. */
-export function notifyGitChanged({ invalidatePending = true } = {}) {
+export function notifyGitChanged({
+  invalidatePending = true,
+  cwd,
+}: { invalidatePending?: boolean; cwd?: string } = {}) {
+  const scope = normalizeGitScope(cwd);
   // Publishing an already-read index is not a mutation. All actual mutations
   // invalidate both new readers and original callers still awaiting old data.
   if (invalidatePending) {
-    gitReadEpoch++;
-    pendingGitReads.clear();
+    gitMutationSeq += 1;
+    if (scope) {
+      scopedGitReadEpochs.set(scope, gitMutationSeq);
+      if (scopedGitReadEpochs.size > 200) {
+        const oldest = scopedGitReadEpochs.keys().next().value;
+        if (oldest !== undefined) scopedGitReadEpochs.delete(oldest);
+      }
+      for (const key of [...pendingGitReads.keys()]) {
+        const sepIndex = key.indexOf("\0");
+        const keyCwd = sepIndex >= 0 ? key.slice(sepIndex + 1) : "";
+        if (gitScopeMatches(scope, keyCwd)) pendingGitReads.delete(key);
+      }
+    } else {
+      globalGitReadEpoch = gitMutationSeq;
+      scopedGitReadEpochs.clear();
+      pendingGitReads.clear();
+    }
   }
-  window.dispatchEvent(new Event(GIT_CHANGED));
+  const detail: GitChangedDetail = scope ? { cwd: scope } : {};
+  const event =
+    typeof CustomEvent === "function"
+      ? new CustomEvent<GitChangedDetail>(GIT_CHANGED, { detail })
+      : Object.assign(new Event(GIT_CHANGED), { detail });
+  window.dispatchEvent(event);
 }
 
-export function subscribeGitChanged(listener: () => void): () => void {
-  window.addEventListener(GIT_CHANGED, listener);
-  return () => window.removeEventListener(GIT_CHANGED, listener);
+export function subscribeGitChanged(
+  listener: (detail: GitChangedDetail) => void,
+  cwd?: string,
+): () => void {
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<GitChangedDetail | undefined>).detail ?? {};
+    if (cwd && !gitScopeMatches(detail.cwd, cwd)) return;
+    listener(detail);
+  };
+  window.addEventListener(GIT_CHANGED, handler);
+  return () => window.removeEventListener(GIT_CHANGED, handler);
 }
 
 export function createPath(
@@ -560,6 +631,22 @@ export async function pickFolders(title = "Open projects"): Promise<string[]> {
     return selected.filter((path) => !!path).map(slash);
   }
   return typeof selected === "string" && selected ? [slash(selected)] : [];
+}
+
+/** Single-folder system picker (e.g. relinking a moved project folder). */
+export async function pickFolder(
+  title = "Choose project folder",
+): Promise<string | null> {
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  if (Array.isArray(selected)) {
+    const first = selected.find((path) => !!path);
+    return first ? slash(first) : null;
+  }
+  return typeof selected === "string" && selected ? slash(selected) : null;
 }
 
 export async function pickFiles(title = "Attach files"): Promise<string[] | null> {
@@ -767,7 +854,7 @@ export async function gitRaceApplyMerge(
   const result = await invoke<RaceMergeApplyResult>("git_race_apply_merge", {
     input,
   });
-  notifyGitChanged();
+  notifyGitChanged({ cwd: input.baseCwd });
   return result;
 }
 
@@ -776,7 +863,7 @@ export async function gitRaceRollback(
   raceId: string,
 ): Promise<void> {
   await invoke<void>("git_race_rollback", { baseCwd, raceId });
-  notifyGitChanged();
+  notifyGitChanged({ cwd: baseCwd });
 }
 
 export function gitRaceForgetRollback(

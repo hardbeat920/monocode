@@ -139,8 +139,10 @@ export function grokTextSpawnArgs(): string[] {
 export function grokSessionNewParams(
   cwd: string,
   runtimeMode: RuntimeMode,
+  plan = false,
 ): Record<string, unknown> {
   const params: Record<string, unknown> = { cwd, mcpServers: [] };
+  if (plan) return params;
   if (runtimeMode === "full-access") {
     params._meta = { yoloMode: true };
   } else if (runtimeMode === "auto") {

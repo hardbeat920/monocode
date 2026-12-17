@@ -1029,13 +1029,18 @@ export function Composer({
   useEffect(() => {
     const el = ref.current;
     if (!el || !initialDraft) return;
-    if (el.value !== initialDraft) el.value = initialDraft;
+    let changed = false;
+    if (el.value !== initialDraft) {
+      el.value = initialDraft;
+      changed = true;
+    }
     if (!positionedInitialDraft.current) {
       const end = el.value.length;
       el.setSelectionRange(end, end);
       positionedInitialDraft.current = true;
+      changed = true;
     }
-    resizeComposer(el);
+    if (changed) resizeComposer(el);
   }, [initialDraft]);
 
   // Measure once the browser has laid out the activated pane. A synchronous
@@ -1297,7 +1302,13 @@ export function Composer({
     [syncHasValue],
   );
 
+  const prevFocusRef = useRef({ focused: false, focusToken });
+
   useEffect(() => {
+    const focusActivated =
+      (focused && !prevFocusRef.current.focused) ||
+      (focused && focusToken !== prevFocusRef.current.focusToken);
+    prevFocusRef.current = { focused, focusToken };
     if (!focused || disabled) return;
 
     const composer = ref.current?.closest("[data-composer]");
@@ -1305,10 +1316,19 @@ export function Composer({
     const activeComposerHidden = activeComposer?.closest(
       '[aria-hidden="true"], [inert]',
     );
-    // Inactive workspace tabs stay mounted, so focus can still be sitting in
-    // their composer when a new session becomes active. Only preserve focus
-    // for another composer that is still visible (for example, a split pane).
-    if (activeComposer && activeComposer !== composer && !activeComposerHidden)
+    const activeComposerDeactivated =
+      activeComposer?.getAttribute("data-composer-focused") === "false";
+    // Inactive workspace tabs stay mounted, and in a split layout the previous
+    // pane's composer stays visible with data-composer-focused="false". Take
+    // focus when this pane was just activated (e.g. keyboard pane switch), but
+    // do not steal focus on background busy/question updates while the user is
+    // typing in another visible composer.
+    if (
+      activeComposer &&
+      activeComposer !== composer &&
+      !activeComposerHidden &&
+      !(focusActivated && activeComposerDeactivated)
+    )
       return;
 
     if (
@@ -2005,6 +2025,7 @@ export function Composer({
   return (
     <div
       data-composer
+      data-composer-focused={focused ? "true" : "false"}
       className={`relative shrink-0 ${shell || compact ? "" : "p-1.5 pt-0"}`}
       onMouseDown={disabled ? undefined : onFocus}
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
@@ -2228,7 +2249,7 @@ export function Composer({
           />
           {fileDrag ? (
             <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] bg-accent/8 text-[12px] text-content/70">
-              Drop files to attach
+              Drop files or folders to attach
             </div>
           ) : null}
           {workspaceBarOutside ? null : workspaceBar}
@@ -2631,6 +2652,7 @@ export function Composer({
                   <AccessPicker
                     value={effectiveRuntimeMode(harness, runtimeMode)}
                     modes={runtimeModesForHarness(harness)}
+                    harness={harness}
                     busy={busy}
                     onChange={onRuntimeModeChange}
                     onClose={() => ref.current?.focus()}

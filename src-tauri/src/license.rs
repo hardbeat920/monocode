@@ -207,10 +207,7 @@ fn view(
 
 fn current_status(conn: &Connection, now_ms: i64) -> Result<EntitlementView, String> {
     let install = ensure_install(conn, now_ms)?;
-    let founder = match load_founder(conn) {
-        Ok(record) => record,
-        Err(_) => None,
-    };
+    let founder = load_founder(conn).unwrap_or_default();
     let token = stored_token(conn)?;
 
     if let Some(token) = token {

@@ -1431,20 +1431,20 @@ fn read_crush(roots: &ScanRoots, session_id: &str) -> Result<ExternalSessionTran
                                         status: Some("completed".into()),
                                     });
                                 }
-                                Some("finish") => {
+                                Some("finish")
                                     if part.pointer("/data/reason").and_then(Value::as_str)
-                                        == Some("error")
+                                        == Some("error") =>
+                                {
+                                    if let Some(err) = part
+                                        .pointer("/data/message")
+                                        .and_then(Value::as_str)
                                     {
-                                        if let Some(err) = part
-                                            .pointer("/data/message")
-                                            .and_then(Value::as_str)
-                                        {
-                                            if !err.trim().is_empty() {
-                                                texts.push(format!("[Error: {}]", err.trim()));
-                                            }
+                                        if !err.trim().is_empty() {
+                                            texts.push(format!("[Error: {}]", err.trim()));
                                         }
                                     }
                                 }
+                                Some("finish") => {}
                                 _ => {}
                             }
                         }

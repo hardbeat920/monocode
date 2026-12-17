@@ -123,8 +123,8 @@ function start(entry: Entry) {
   };
   window.addEventListener("focus", entry.onResume);
   document.addEventListener("visibilitychange", entry.onResume);
-  entry.unsubscribeGit = subscribeGitChanged(entry.onResume);
-  entry.unsubscribeDirs = subscribeDirsChanged(entry.onResume);
+  entry.unsubscribeGit = subscribeGitChanged(entry.onResume, entry.cwd);
+  entry.unsubscribeDirs = subscribeDirsChanged(entry.onResume, entry.cwd);
 }
 
 function stop(entry: Entry) {

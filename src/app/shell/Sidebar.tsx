@@ -368,6 +368,7 @@ type Props = {
   onSelectProject?: (path: string) => void;
   onOpenProject?: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
+  onRelinkProject?: (path: string) => void;
   onNew?: () => string | void;
   onImportExternal?: () => void;
   onNewTerminal?: () => void;
@@ -482,6 +483,7 @@ function SidebarComponent({
   onSelectProject,
   onOpenProject,
   onRemoveProject,
+  onRelinkProject,
   onNew,
   onImportExternal,
   onSearch,
@@ -2127,6 +2129,7 @@ function SidebarComponent({
   }, [inset, panelOpen, sidebarAvailable]);
   const headerProjectMenu = useProjectMenu({
     onRemoveProject,
+    onRelinkProject,
     onOpenNotificationSettings,
     onOpen: () => setInsetInboxMenu(null),
     // Only the inset layout uses this menu, and it has no project rail.
@@ -2513,6 +2516,11 @@ function SidebarComponent({
               onFileMoved={onFileMoved}
               onFileDeleted={onFileDeleted}
               onSearch={onOpenFilesSearch}
+              onRelinkProject={
+                !remoteProject && onRelinkProject
+                  ? () => onRelinkProject(explorer.current!.cwd)
+                  : undefined
+              }
               gitStatuses={gitStatuses}
             />
           ) : null}

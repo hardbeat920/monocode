@@ -862,8 +862,10 @@ export function modelsFromRpcData(
     seen.add(nativeId);
     const name = stringField(model, "name") || modelId;
     const contextWindow = numberField(model, "contextWindow");
+    const learned = loadLearnedPiThinkingLevels(flavor.id, nativeId);
+    const thinkingSpec = piThinkingSpecFromModel(model, learned);
     const settings = [
-      thinkingSetting(model.reasoning === true),
+      thinkingSetting(thinkingSpec != null, thinkingSpec),
       flavor.id === "omp" ? fastModeSetting() : undefined,
     ].filter((setting): setting is ModelSetting => setting != null);
     models.push({
@@ -879,16 +881,284 @@ export function modelsFromRpcData(
   return models.sort((left, right) => left.name.localeCompare(right.name));
 }
 
-export function thinkingSetting(reasoning: boolean): ModelSetting | undefined {
+export type PiThinkingSpec = {
+  levels: PiThinkingLevel[];
+  defaultLevel: PiThinkingLevel;
+};
+
+const LEARNED_THINKING_KEY = "pulsecode.piThinkingLevels.v1";
+const BASE_PI_THINKING_LEVELS: readonly PiThinkingLevel[] = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+];
+
+function canonicalOrder(levels: Iterable<PiThinkingLevel>): PiThinkingLevel[] {
+  const set = new Set(levels);
+  return PI_THINKING_LEVELS.filter((level) => set.has(level));
+}
+
+export function normalizePiThinkingLevel(raw: unknown): PiThinkingLevel | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().toLowerCase().replace(/^["'`]+|["'`]+$/g, "");
+  if (!cleaned) return null;
+  if (cleaned === "none" || cleaned === "disabled" || cleaned === "false") {
+    return "off";
+  }
+  return isPiThinkingLevel(cleaned) ? cleaned : null;
+}
+
+export function defaultPiThinkingLevel(
+  levels: readonly PiThinkingLevel[],
+): PiThinkingLevel {
+  if (levels.includes("medium")) return "medium";
+  if (levels.includes("high")) return "high";
+  if (levels.includes("low")) return "low";
+  const firstNonOff = levels.find((level) => level !== "off");
+  return firstNonOff ?? levels[0] ?? "medium";
+}
+
+export function closestPiThinkingLevel(
+  requested: PiThinkingLevel,
+  allowed: readonly PiThinkingLevel[],
+): PiThinkingLevel {
+  if (allowed.length === 0) return requested;
+  if (allowed.includes(requested)) return requested;
+  const candidates =
+    requested === "off"
+      ? allowed
+      : allowed.filter((level) => level !== "off").length > 0
+        ? allowed.filter((level) => level !== "off")
+        : allowed;
+  const targetIdx = PI_THINKING_LEVELS.indexOf(requested);
+  let best = candidates[0];
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const idx = PI_THINKING_LEVELS.indexOf(candidate);
+    const dist = Math.abs(idx - targetIdx);
+    // On an exact tie (e.g. medium between low and high), prefer the higher level.
+    if (
+      dist < bestDist ||
+      (dist === bestDist && idx > PI_THINKING_LEVELS.indexOf(best))
+    ) {
+      best = candidate;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function readLearnedThinkingStore(): Record<string, PiThinkingLevel[]> {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(LEARNED_THINKING_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, PiThinkingLevel[]> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!Array.isArray(value)) continue;
+      const levels = canonicalOrder(
+        value
+          .map((item) => normalizePiThinkingLevel(item))
+          .filter((item): item is PiThinkingLevel => item !== null),
+      );
+      if (levels.length > 0) out[key] = levels;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function loadLearnedPiThinkingLevels(
+  harness: string,
+  nativeId: string,
+): PiThinkingLevel[] | undefined {
+  if (!nativeId) return undefined;
+  return readLearnedThinkingStore()[`${harness}:${nativeId}`];
+}
+
+export function saveLearnedPiThinkingLevels(
+  harness: string,
+  nativeId: string,
+  levels: readonly PiThinkingLevel[],
+): PiThinkingLevel[] {
+  const ordered = canonicalOrder(levels);
+  if (!nativeId || ordered.length === 0) return ordered;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const store = readLearnedThinkingStore();
+      store[`${harness}:${nativeId}`] = ordered;
+      localStorage.setItem(LEARNED_THINKING_KEY, JSON.stringify(store));
+    }
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
+  return ordered;
+}
+
+/**
+ * Extract per-model thinking levels advertised by Pi/OMP (`thinking` object or
+ * `thinkingLevelMap`), falling back to learned runtime constraints or the full
+ * 7-level set when a proxy only exposes `reasoning: true`.
+ */
+export function piThinkingSpecFromModel(
+  model: Record<string, unknown>,
+  learnedLevels?: readonly PiThinkingLevel[],
+): PiThinkingSpec | null {
+  const thinkingObj = asRecord(model.thinking);
+  const levelMap = asRecord(model.thinkingLevelMap);
+  const hasReasoning =
+    model.reasoning === true || thinkingObj != null || levelMap != null;
+  if (!hasReasoning) return null;
+
+  if (learnedLevels && learnedLevels.length > 0) {
+    const levels = canonicalOrder(learnedLevels);
+    return { levels, defaultLevel: defaultPiThinkingLevel(levels) };
+  }
+
+  // 1. Explicit `thinking` descriptor (e.g. `{ efforts: [...], defaultLevel, requiresEffort }`).
+  if (thinkingObj) {
+    const rawEfforts =
+      (Array.isArray(thinkingObj.efforts) && thinkingObj.efforts) ||
+      (Array.isArray(thinkingObj.levels) && thinkingObj.levels) ||
+      (Array.isArray(thinkingObj.supportedLevels) &&
+        thinkingObj.supportedLevels) ||
+      null;
+    if (rawEfforts) {
+      const parsed = rawEfforts
+        .map((item) => normalizePiThinkingLevel(item))
+        .filter((item): item is PiThinkingLevel => item !== null);
+      if (parsed.length > 0) {
+        const allowOff =
+          thinkingObj.requiresEffort !== true &&
+          !(levelMap && "off" in levelMap && levelMap.off === null);
+        const levels = canonicalOrder(allowOff ? ["off", ...parsed] : parsed);
+        const explicitDefault = normalizePiThinkingLevel(
+          thinkingObj.defaultLevel,
+        );
+        const defaultLevel =
+          explicitDefault && levels.includes(explicitDefault)
+            ? explicitDefault
+            : defaultPiThinkingLevel(levels);
+        return { levels, defaultLevel };
+      }
+    }
+  }
+
+  // 2. `thinkingLevelMap` (either a full 7-key map or partial overrides like `{ max: "max" }`).
+  if (levelMap) {
+    const mapKeys = Object.keys(levelMap).filter((key) =>
+      isPiThinkingLevel(key),
+    ) as PiThinkingLevel[];
+    if (mapKeys.length > 0) {
+      const isFullMap =
+        "low" in levelMap ||
+        "medium" in levelMap ||
+        "high" in levelMap ||
+        mapKeys.length >= 4;
+
+      let candidates: PiThinkingLevel[];
+      if (isFullMap) {
+        candidates = PI_THINKING_LEVELS.filter((level) => {
+          const mapped = levelMap[level];
+          return typeof mapped === "string" && mapped.trim().length > 0;
+        });
+      } else {
+        const set = new Set<PiThinkingLevel>(BASE_PI_THINKING_LEVELS);
+        for (const key of mapKeys) {
+          const mapped = levelMap[key];
+          if (typeof mapped === "string" && mapped.trim().length > 0) {
+            set.add(key);
+          } else if (mapped === null || mapped === false || mapped === "") {
+            set.delete(key);
+          }
+        }
+        candidates = canonicalOrder(set);
+      }
+
+      // Deduplicate levels that map to the exact same upstream target (e.g. minimal -> "low" when low -> "low").
+      const targetToCanonical = new Map<string, PiThinkingLevel>();
+      for (const level of candidates) {
+        const mapped = levelMap[level];
+        const target =
+          typeof mapped === "string" && mapped.trim().length > 0
+            ? mapped.trim().toLowerCase()
+            : level;
+        const existing = targetToCanonical.get(target);
+        if (!existing || level === target) {
+          targetToCanonical.set(target, level);
+        }
+      }
+      const deduped = canonicalOrder(targetToCanonical.values());
+      if (deduped.length > 0) {
+        return {
+          levels: deduped,
+          defaultLevel: defaultPiThinkingLevel(deduped),
+        };
+      }
+    }
+  }
+
+  // 3. Fallback when only `reasoning: true` is reported.
+  return {
+    levels: [...PI_THINKING_LEVELS],
+    defaultLevel: "medium",
+  };
+}
+
+/**
+ * Parse allowed reasoning/thinking levels from upstream 400 validation errors such as:
+ * `reasoning_effort must be one of: none, low, high, max`
+ */
+export function parseAllowedThinkingLevelsFromError(
+  message: string,
+): PiThinkingLevel[] | null {
+  if (!message) return null;
+  if (
+    !/(reasoning[._\s-]?effort|thinking[._\s-]?level|thinking[._\s-]?effort)/i.test(
+      message,
+    )
+  ) {
+    return null;
+  }
+  const match =
+    /(?:must be one of|one of|supported values(?:\s+are)?|valid values(?:\s+are)?|allowed values(?:\s+are)?|expected(?:\s+one\s+of)?)\s*:?\s*\[?([^()}\]"\n.;]+)/i.exec(
+      message,
+    );
+  if (!match?.[1]) return null;
+  const tokens = match[1]
+    .split(/[,|/]|\bor\b/i)
+    .map((part) => normalizePiThinkingLevel(part))
+    .filter((level): level is PiThinkingLevel => level !== null);
+  const ordered = canonicalOrder(tokens);
+  return ordered.length > 0 ? ordered : null;
+}
+
+export function thinkingSetting(
+  reasoning: boolean,
+  spec?: PiThinkingSpec | null,
+): ModelSetting | undefined {
   if (!reasoning) return undefined;
+  const levels =
+    spec && spec.levels.length > 0 ? spec.levels : [...PI_THINKING_LEVELS];
+  const value =
+    spec && levels.includes(spec.defaultLevel)
+      ? spec.defaultLevel
+      : defaultPiThinkingLevel(levels);
   return {
     id: "thinking",
     label: "Thinking",
     kind: "select",
-    value: "medium",
-    options: PI_THINKING_LEVELS.map((value) => ({
-      value,
-      label: thinkingLabel(value),
+    value,
+    options: levels.map((level) => ({
+      value: level,
+      label: thinkingLabel(level),
     })),
   };
 }

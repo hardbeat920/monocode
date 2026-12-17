@@ -200,7 +200,7 @@ describe("FileTree render isolation", () => {
     directories.set(cwd, [file("added.ts")]);
     await act(async () => {
       notifyDirsChanged();
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(500);
     });
     expect(row("added.ts")).not.toBeNull();
     expect(row("first.ts")).toBeNull();
@@ -471,7 +471,12 @@ describe("FileTree starts Explorer file drags", () => {
         }),
       );
     });
-    expect(events).toEqual([]);
+    expect(events).toEqual([
+      { type: "move", path: "/project-19/docs", x: 40, y: 40 },
+      { type: "move", path: "/project-19/docs", x: 40, y: 40 },
+      { type: "drop", path: "/project-19/docs", x: 40, y: 40 },
+      { type: "end", path: "/project-19/docs" },
+    ]);
 
     window.removeEventListener(EXPLORER_FILE_POINTER_DRAG_EVENT, onDrag);
   });

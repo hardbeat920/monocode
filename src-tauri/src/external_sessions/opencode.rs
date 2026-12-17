@@ -64,6 +64,7 @@ fn has_column(db: &Connection, table: &str, column: &str) -> bool {
     let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
         return false;
     };
+    #[allow(clippy::let_and_return)]
     let found = rows.filter_map(Result::ok).any(|name| name == column);
     found
 }
@@ -305,14 +306,16 @@ fn read_from_sqlite(db: &Connection, session_id: &str) -> Option<ExternalSession
     })
 }
 
+type SessionV2Row = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+);
+
 fn read_from_sqlite_v2(db: &Connection, session_id: &str) -> Option<ExternalSessionTranscript> {
-    let (directory, title_opt, session_model_raw, created, updated): (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-    ) = db
+    let (directory, title_opt, session_model_raw, created, updated): SessionV2Row = db
         .query_row(
             "SELECT directory, title, model, time_created, time_updated FROM session_v2 WHERE id = ?1",
             [session_id],

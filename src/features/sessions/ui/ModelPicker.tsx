@@ -1,4 +1,14 @@
-import { Check, ChevronDown, ChevronRight, Gauge, Search, Star, Zap } from "../../../shared/ui/icons";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Gauge,
+  RefreshCw,
+  Search,
+  Star,
+  Zap,
+} from "../../../shared/ui/icons";
+import { refreshOpenCodeCatalogDetailed } from "../../../integrations/harness/providers/opencode/opencodeCatalog";
 import { EffortSlider } from "./EffortSlider";
 import {
   Fragment,
@@ -1558,6 +1568,58 @@ function ModelFlyout({
   const source = useModelSource();
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const activeRef = useRef<HTMLButtonElement>(null);
+  const [refreshingOpenCode, setRefreshingOpenCode] = useState(false);
+  const [openCodeRefreshStatus, setOpenCodeRefreshStatus] = useState<
+    { kind: "ok"; text: string } | { kind: "error"; text: string } | null
+  >(null);
+
+  const handleRefreshOpenCode = async () => {
+    if (refreshingOpenCode) return;
+    setRefreshingOpenCode(true);
+    setOpenCodeRefreshStatus(null);
+    try {
+      if (!source.id) {
+        const result = await refreshOpenCodeCatalogDetailed();
+        if (result.ok) {
+          setOpenCodeRefreshStatus({
+            kind: "ok",
+            text: `Updated ${result.count} OpenCode ${result.count === 1 ? "model" : "models"}`,
+          });
+        } else {
+          setOpenCodeRefreshStatus({
+            kind: "error",
+            text: result.error ?? "Failed to refresh OpenCode models.",
+          });
+        }
+      } else {
+        await source.refresh(["opencode"], { force: true });
+        setOpenCodeRefreshStatus({
+          kind: "ok",
+          text: "Refreshed OpenCode models",
+        });
+      }
+    } catch (error) {
+      setOpenCodeRefreshStatus({
+        kind: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Failed to refresh OpenCode models.",
+      });
+    } finally {
+      setRefreshingOpenCode(false);
+    }
+  };
+
+  // If the currently selected OpenCode model disappeared after a refresh,
+  // keep it visible as an unavailable row when not filtering so the user
+  // still sees what is selected (and it returns to normal if it reappears).
+  const missingSelectedOpenCode =
+    tab === "opencode" &&
+    !query.trim() &&
+    currentId.startsWith("opencode/") &&
+    !models.some((m) => m.id === currentId);
+
   const groups = modelGroups(tab, models);
 
   useEffect(() => {
@@ -1680,19 +1742,58 @@ function ModelFlyout({
       </nav>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2.5 text-content/50">
-          <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
-          <input
-            ref={searchRef}
-            type="text"
-            value={query}
-            placeholder="Search models"
-            aria-label="Search models"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
-            onChange={(event) => onQuery(event.target.value)}
-            onKeyDown={onSearchKey}
-          />
-        </label>
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-stroke px-3 py-2.5 text-content/50">
+          <label className="flex min-w-0 flex-1 items-center gap-2">
+            <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <input
+              ref={searchRef}
+              type="text"
+              value={query}
+              placeholder="Search models"
+              aria-label="Search models"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
+              onChange={(event) => onQuery(event.target.value)}
+              onKeyDown={onSearchKey}
+            />
+          </label>
+          {tab === "opencode" ? (
+            <button
+              type="button"
+              disabled={refreshingOpenCode}
+              aria-label="Refresh OpenCode models"
+              title="Refresh OpenCode models"
+              onClick={() => void handleRefreshOpenCode()}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-content/50 transition-colors hover:bg-content/[0.08] hover:text-content disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`size-3.5 ${refreshingOpenCode ? "animate-spin" : ""}`}
+                strokeWidth={1.75}
+              />
+            </button>
+          ) : null}
+        </div>
+        {tab === "opencode" && openCodeRefreshStatus ? (
+          <div
+            role={openCodeRefreshStatus.kind === "error" ? "alert" : "status"}
+            className={`flex shrink-0 items-center justify-between gap-2 border-b border-stroke px-3 py-1.5 text-[11px] ${
+              openCodeRefreshStatus.kind === "error"
+                ? "text-red-400"
+                : "text-content/55"
+            }`}
+          >
+            <span className="min-w-0 truncate">{openCodeRefreshStatus.text}</span>
+            {openCodeRefreshStatus.kind === "error" ? (
+              <button
+                type="button"
+                disabled={refreshingOpenCode}
+                onClick={() => void handleRefreshOpenCode()}
+                className="shrink-0 font-medium text-content/75 underline hover:text-content disabled:opacity-50"
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         <div
           ref={lockOverscroll}
@@ -1700,6 +1801,21 @@ function ModelFlyout({
           aria-label="Models"
           className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1"
         >
+          {missingSelectedOpenCode ? (
+            <div
+              role="option"
+              aria-selected="true"
+              aria-disabled="true"
+              className="mb-1 flex items-center justify-between gap-2 rounded-md border border-content/10 bg-content/[0.04] px-2.5 py-1.5 text-[12px] text-content/55"
+            >
+              <span className="min-w-0 truncate font-medium">
+                {currentId.slice("opencode/".length)}
+              </span>
+              <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.5 text-[10px] text-content/50">
+                Unavailable
+              </span>
+            </div>
+          ) : null}
           {models.length === 0 ? (
             <div className="px-2 py-3 text-[12px] text-content/50">
               {tab === "favorites" && !query.trim()
