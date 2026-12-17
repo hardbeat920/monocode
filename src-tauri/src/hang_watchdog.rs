@@ -33,7 +33,7 @@ const REPORT_PREFIX: &str = "ui-hang-";
 
 pub fn start(hwnd: HWND, data_dir: PathBuf) {
     let hwnd = hwnd as usize;
-    let directory = data_dir.join("hang-reports");
+    let directory = crate::diagnostics::hang_reports_dir(&data_dir);
     if let Err(error) = thread::Builder::new()
         .name("ui-watchdog".into())
         .spawn(move || run(hwnd as HWND, directory))
@@ -147,6 +147,21 @@ fn capture(directory: &Path, hwnd: HWND, stalled: Duration) {
     }
     if let Err(error) = fs::write(&text_path, body) {
         eprintln!("Could not write hang report: {error}");
+    }
+    if let Some(data_dir) = directory.parent() {
+        let _ = crate::diagnostics::append_local_log(
+            data_dir,
+            "error",
+            &format!(
+                "UI hang detected: pid={} stalled={}s report={}",
+                std::process::id(),
+                stalled.as_secs(),
+                text_path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("ui-hang")
+            ),
+        );
     }
 }
 

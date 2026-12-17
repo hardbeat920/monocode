@@ -16,6 +16,7 @@ mod cursor_store;
 mod daemon;
 mod devin_config;
 mod devin_usage;
+mod diagnostics;
 mod external_editor;
 mod fs;
 mod gitlab;
@@ -579,6 +580,9 @@ pub fn run() {
             audit::audit_list,
             audit::audit_verify,
             audit::audit_export,
+            diagnostics::diagnostics_log,
+            diagnostics::diagnostics_summary,
+            diagnostics::diagnostics_export,
             license::license_status,
             license::license_activate,
             license::license_deactivate,

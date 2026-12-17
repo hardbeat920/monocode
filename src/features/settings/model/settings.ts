@@ -562,6 +562,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "license key plan pro team enterprise founder entitlement activate deactivate offline",
   },
   {
+    id: "diagnostics",
+    section: "providers",
+    label: "Diagnostics",
+    keywords:
+      "diagnostics support bundle crash hang logs export zip local gpu session count",
+  },
+  {
     id: "usage-budgets",
     section: "analytics",
     label: "Usage budgets",

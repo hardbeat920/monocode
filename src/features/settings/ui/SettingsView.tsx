@@ -464,6 +464,7 @@ import {
 import { SkillsPage } from "../../skills/ui/SkillsPage";
 import { AgentPolicySettings } from "./AgentPolicySettings";
 import { AuditLog } from "./AuditLog";
+import { Diagnostics } from "./Diagnostics";
 import { LicenseSettings } from "./LicenseSettings";
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings";
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage";
@@ -4080,6 +4081,8 @@ function ProvidersPage({
       <AuditLog />
 
       <LicenseSettings />
+
+      <Diagnostics />
 
       <Group title="Advanced">
         <Row

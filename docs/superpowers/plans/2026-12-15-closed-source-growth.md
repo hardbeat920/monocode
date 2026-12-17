@@ -909,19 +909,25 @@ git commit -m "docs: publish Windows performance benchmarks"
 
 ### Task 4.3: Local crash-free diagnostics
 
+**Status (2026-12-17):** implemented; local-only ZIP export verified on a running debug build and opened to confirm redaction and crash markers. Added `src-tauri/src/diagnostics.rs` plus Tauri commands; frontend error logging is local-only.
+
 **Files:**
 - Create: `src/features/settings/ui/Diagnostics.tsx`
 - Create: `src/features/settings/model/diagnostics.ts`
+- Create: `src-tauri/src/diagnostics.rs`
 - Modify: `src/features/settings/ui/SettingsView.tsx`
+- Modify: `src/features/settings/model/settings.ts`
+- Modify: `src/main.tsx`
+- Modify: `src-tauri/src/lib.rs`
 - Modify: `src-tauri/src/hang_watchdog.rs`
 
 **Interfaces:**
 - Produces: a “Export diagnostics” bundle with app version, OS, GPU, last 200 log lines, crash markers, and session counts; no automatic upload.
 
-- [ ] **Step 1: Implement the local diagnostics collector** with redaction of paths and tokens.
-- [ ] **Step 2: Add the settings page** with export and “copy summary”.
-- [ ] **Step 3: Test by exporting on a running app** and opening the ZIP.
-- [ ] **Step 4: Commit**
+- [x] **Step 1: Implement the local diagnostics collector** with redaction of paths and tokens.
+- [x] **Step 2: Add the settings page** with export and “copy summary”.
+- [x] **Step 3: Test by exporting on a running app** and opening the ZIP.
+- [x] **Step 4: Commit**
 
 ```bash
 git add src/features/settings/ui/Diagnostics.tsx src/features/settings/model/diagnostics.ts src/features/settings/ui/SettingsView.tsx src-tauri/src/hang_watchdog.rs

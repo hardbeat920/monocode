@@ -27,6 +27,7 @@ import { reconcileAppVersionOnBoot } from "./app/model/updateNotice";
 import { readAppVersion } from "./app/model/updater";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
 import { migrateLegacyStorageKeys } from "./shared/lib/storageMigration";
+import { installDiagnosticsLogging } from "./features/settings/model/diagnostics";
 // Lets file commands reach a connected machine for `remote://` paths.
 import "./features/connections/model/remoteCommands";
 import "./styles/index.css";
@@ -41,6 +42,7 @@ initAppearance();
 initSounds();
 installPreferencesMirrorLifecycle();
 installNativeContextMenuGuard();
+installDiagnosticsLogging();
 // Prime the real home directory before the first render so every `~/` file
 // reference resolves consistently. The IPC call is local and failures remain
 // best-effort, falling back to inference from a session's cwd.
