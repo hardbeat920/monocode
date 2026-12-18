@@ -467,6 +467,16 @@ export function bindSession(
   stateFor(flavor).resumeByThread.set(threadId, { sessionId, cwd });
 }
 
+class PiStartupTimeoutError extends Error {
+  constructor(
+    message: string,
+    readonly sawRpcOutput: boolean,
+  ) {
+    super(message);
+    this.name = "PiStartupTimeoutError";
+  }
+}
+
 async function ensureLive(
   flavor: PiFlavor,
   input: HarnessSessionInput,
@@ -503,6 +513,13 @@ async function ensureLive(
     );
   } catch (error) {
     if (!canResume) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof PiStartupTimeoutError && !error.sawRpcOutput) {
+      throw error;
+    }
+    if (/timed out/i.test(message) && !/session|resume/i.test(message)) {
+      throw error;
+    }
     resumeByThread.delete(input.sessionId);
     await stopSession(flavor, input.sessionId);
     return startLive(flavor, input, undefined);
@@ -536,7 +553,10 @@ async function startLive(
     cwd: input.cwd,
     providerSessionId: resume ?? "",
     nativeModel: native,
-    thinking: input.modelSettings?.thinking ?? "",
+    // Leave unset until `get_state` / `set_thinking_level` confirms Pi's real level;
+    // otherwise `applyModel` thinks Pi already matches `input.modelSettings.thinking`
+    // and skips sending `set_thinking_level` on startup.
+    thinking: "",
     fastModeEnabled: undefined,
     fastModeRequested: undefined,
     planning: input.intent === "plan",
@@ -569,9 +589,22 @@ async function startLive(
   };
   liveRef.current = live;
 
+  const startupDiagnostics: string[] = [];
+  let sawRpcOutput = false;
+  const recordStartupLine = (source: "stderr" | "stdout", line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (startupDiagnostics.length >= 6) startupDiagnostics.shift();
+    startupDiagnostics.push(`${source}: ${trimmed.slice(0, 200)}`);
+  };
+
   watchChild(
     input.sessionId,
-    (line) => rpc.pushLine(line),
+    (line) => {
+      if (line.trim().startsWith("{")) sawRpcOutput = true;
+      else recordStartupLine("stdout", line);
+      rpc.pushLine(line);
+    },
     (code) => {
       rpc.close(new Error(`${flavor.label} exited`));
       liveByThread.delete(input.sessionId);
@@ -592,6 +625,7 @@ async function startLive(
       }
     },
     (line) => {
+      recordStartupLine("stderr", line);
       console.debug(`[${flavor.id}]`, line);
     },
   );
@@ -632,6 +666,16 @@ async function startLive(
     return live;
   } catch (error) {
     await stopSession(flavor, input.sessionId);
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out/i.test(message)) {
+      const detail =
+        startupDiagnostics.length > 0
+          ? ` (${startupDiagnostics.slice(-3).join(" | ")})`
+          : !sawRpcOutput
+            ? " — Pi did not respond to RPC during startup (check extensions or run `pi --mode rpc` in a terminal to see where it blocks)"
+            : "";
+      throw new PiStartupTimeoutError(`${message}${detail}`, sawRpcOutput);
+    }
     throw error;
   }
 }
@@ -1091,7 +1135,9 @@ function flushTurnError(flavor: PiFlavor, live: Live): void {
       updateHarnessModelSetting(flavor.id, live.nativeModel, updatedSetting);
     }
     const current = isPiThinkingLevel(live.thinking) ? live.thinking : "medium";
-    live.pendingThinkingRecovery = closestPiThinkingLevel(current, saved);
+    const alternatives = saved.filter((level) => level !== current);
+    const pool = alternatives.length > 0 ? alternatives : saved;
+    live.pendingThinkingRecovery = closestPiThinkingLevel(current, pool);
     return;
   }
   live.onEvent({
@@ -1406,6 +1452,10 @@ function bindState(
   data: unknown,
 ): void {
   const state = sessionFromState(data);
+  const thinking = stringField(asRecord(data), "thinkingLevel");
+  if (isPiThinkingLevel(thinking)) {
+    live.thinking = thinking;
+  }
   const providerSessionId = providerSessionIdFromState(data);
   if (state.contextWindow) live.contextWindow = state.contextWindow;
   if (providerSessionId) {
