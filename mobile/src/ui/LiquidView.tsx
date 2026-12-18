@@ -17,6 +17,7 @@ import {
   StyleSheet,
   View,
   type StyleProp,
+  type ViewInstance,
   type ViewStyle,
 } from "react-native";
 import Animated, {
@@ -53,7 +54,7 @@ export const GlassPresence = createContext<{
 
 /** Android surfaces explicitly sample this content, excluding their own UI. */
 export const GlassBlurTarget = createContext<
-  RefObject<View | null> | undefined
+  RefObject<ViewInstance | null> | undefined
 >(undefined);
 
 /** A spring with some bounce, for glass popping up into place. */

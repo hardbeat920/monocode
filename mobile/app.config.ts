@@ -2,10 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
-const baseConfig = require("./app.json") as { expo: ExpoConfig };
-
 export default ({ config }: ConfigContext): ExpoConfig => {
-  const base = baseConfig.expo ?? config;
+  const base = config as ExpoConfig;
   const googleServicesPath = path.join(__dirname, "google-services.json");
   const hasGoogleServices = fs.existsSync(googleServicesPath);
   const easProjectId =

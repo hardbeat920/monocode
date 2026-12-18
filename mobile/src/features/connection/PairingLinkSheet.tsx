@@ -1,6 +1,6 @@
 import { AdaptiveBottomSheet } from "@/ui/AdaptiveBottomSheet";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Pressable, Text, TextInput, TextInputInstance, useWindowDimensions, View } from "react-native";
 
 import { themedStyles, useColors, useScheme } from "@/ui/theme";
 
@@ -18,7 +18,7 @@ export function PairingLinkSheet({
   const scheme = useScheme();
   const styles = useStyles();
   const { width } = useWindowDimensions();
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const [link, setLink] = useState("");
   // Focused once the sheet is up, as focusing during its slide drops the keyboard.
   useEffect(() => {

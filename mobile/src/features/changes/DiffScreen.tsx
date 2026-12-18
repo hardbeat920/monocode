@@ -1,6 +1,6 @@
 import { router, Stack } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -87,11 +87,15 @@ export function DiffScreen({
   const [activeFile, setActiveFile] = useState<ChangedFile | undefined>(file);
   const [side, setSide] = useState<"unstaged" | "staged">("unstaged");
   const [busyHunkId, setBusyHunkId] = useState<string | null>(null);
+  const [previousFile, setPreviousFile] = useState(file);
 
-  useEffect(() => {
+  // Reset to the incoming file and its unstaged side when the route hands
+  // DiffScreen a different file, without an effect that sets state after paint.
+  if (file !== previousFile) {
+    setPreviousFile(file);
     setActiveFile(file);
     setSide("unstaged");
-  }, [file]);
+  }
 
   const purelyStaged = Boolean(activeFile?.staged && !activeFile?.unstaged);
   const partlyStaged = Boolean(

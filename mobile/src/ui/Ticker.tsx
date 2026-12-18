@@ -1,4 +1,3 @@
-import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   useImperativeHandle,
@@ -28,6 +27,8 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+
+import { MaskedView } from "@/ui/MaskedView";
 
 /** Points a second, about the pace of the Music app's now-playing title. */
 const SPEED = 30;

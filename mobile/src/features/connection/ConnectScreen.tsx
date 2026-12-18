@@ -11,9 +11,7 @@ import {
   View,
   type LayoutChangeEvent,
   type LayoutRectangle,
-  type NativeSyntheticEvent,
-  type TextLayoutEventData,
-  type TextLayoutLine,
+  type TextLayoutEvent,
 } from "react-native";
 import Animated, {
   Easing,
@@ -193,6 +191,8 @@ export function ConnectScreen() {
 type Part =
   "intro" | "title" | "subtitle" | "actions" | "primary" | "secondary";
 
+type TextLayoutLine = TextLayoutEvent["nativeEvent"]["lines"][number];
+
 /**
  * What the mascots land on, in screen points: each line of the words, from
  * the tops of its capitals to just under its baseline, and the buttons as
@@ -243,7 +243,7 @@ function useScreenColliders() {
       sync();
     },
     lines:
-      (part: Part) => (event: NativeSyntheticEvent<TextLayoutEventData>) => {
+      (part: Part) => (event: TextLayoutEvent) => {
         texts.current[part] = event.nativeEvent.lines;
         sync();
       },

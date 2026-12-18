@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import { Link, router, Stack, useIsFocused, useNavigation } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputInstance, View } from "react-native";
 import { showAlert } from "@/ui/alert";
 import Animated, {
   FadeIn,
@@ -219,7 +219,7 @@ export function MonoHome() {
   const footerBottom = Math.max(insets.bottom, 12);
   const footerTop = footerBottom + FOOTER_HEIGHT + 12;
   // The search rides its own keyboard, resting just above it.
-  const search = useRef<TextInput>(null);
+  const search = useRef<TextInputInstance>(null);
   const lift = useKeyboardLift(footerBottom - 10, search);
   const scheme = useScheme();
 

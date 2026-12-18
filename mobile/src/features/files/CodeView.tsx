@@ -12,6 +12,7 @@ import {
   ScrollView,
   Text,
   View,
+  type ScrollViewInstance,
 } from "react-native";
 import Animated, {
   scrollTo,
@@ -151,7 +152,7 @@ function WrappedList({ rows, palette, signs, footer }: ListProps) {
         styles.content,
         manualInset ? { paddingTop: headerHeight, paddingBottom: 40 + bottom } : null,
       ]}
-      ListFooterComponent={footer}
+      ListFooterComponent={footer ?? undefined}
     />
   );
 }
@@ -221,7 +222,7 @@ function PannedList({
     },
   });
 
-  const sideways = useRef<ScrollView>(null);
+  const sideways = useRef<ScrollViewInstance>(null);
   const [height, setHeight] = useState(0);
   useEffect(() => {
     sideways.current?.scrollTo({ x: 0, animated: false });
@@ -266,7 +267,7 @@ function PannedList({
         renderItem={({ item }) => <GutterCell row={item} signs={signs} />}
         // The same height as the code's footer, so both lists end together.
         ListFooterComponent={
-          footer ? <View style={styles.hidden}>{footer}</View> : null
+          footer ? <View style={styles.hidden}>{footer}</View> : undefined
         }
       />
       <ScrollView
@@ -289,7 +290,7 @@ function PannedList({
           onScroll={onCodeScroll}
           scrollEventThrottle={16}
           renderItem={({ item }) => <CodeCell row={item} palette={palette} />}
-          ListFooterComponent={footer}
+          ListFooterComponent={footer ?? undefined}
         />
       </ScrollView>
     </View>

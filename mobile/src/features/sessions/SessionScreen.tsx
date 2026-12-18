@@ -18,10 +18,11 @@ import {
   findNodeHandle,
   Platform,
   Text,
-  TextInput,
   View,
   type LayoutChangeEvent,
   type StyleProp,
+  type TextInputInstance,
+  type ViewInstance,
   type ViewStyle,
 } from "react-native";
 import {
@@ -120,7 +121,7 @@ const SessionLayoutContext = createContext<SessionLayout>({
   settled: true,
 });
 
-const ContentBlurTarget = createContext<RefObject<View | null> | undefined>(undefined);
+const ContentBlurTarget = createContext<RefObject<ViewInstance | null> | undefined>(undefined);
 const ContentBlurReady = createContext<(() => void) | undefined>(undefined);
 
 /** Record page content only; native header declarations must stay outside. */
@@ -490,7 +491,7 @@ export function SessionFrame({
   // Recording that whole tree can include a blur sampling its own RenderNode.
   // Only the per-screen frame may record content for its sibling surfaces.
   const androidBlur = Platform.OS === "android" && native;
-  const blurTarget = useRef<View>(null);
+  const blurTarget = useRef<ViewInstance>(null);
   const [blurTargetReady, setBlurTargetReady] = useState(false);
   const onBlurTargetLayout = useCallback(() => {
     if (blurTarget.current) setBlurTargetReady(true);
@@ -752,7 +753,7 @@ export function SessionFrame({
  * `onInteractive` follows a drag. `offset` is how much less than the keyboard
  * height to rise, as KeyboardStickyView's `offset.opened`.
  */
-export function useKeyboardLift(offset: number, owner?: RefObject<TextInput | null>) {
+export function useKeyboardLift(offset: number, owner?: RefObject<TextInputInstance | null>) {
   const height = useSharedValue(0);
   const progress = useSharedValue(0);
   // With an owner, only the keyboard raised for it. A Mono's chat popped

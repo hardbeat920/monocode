@@ -199,7 +199,7 @@ function UpdateDialog() {
             <View style={styles.notesCard}>
               <View style={styles.notesHeader}>
                 <Icon name="sparkle" size={14} color={colors.accent} />
-                <Text style={styles.notesTitle}>What's new</Text>
+                <Text style={styles.notesTitle}>What’s new</Text>
               </View>
               <ScrollView
                 style={styles.notesScroll}

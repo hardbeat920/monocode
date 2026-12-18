@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Pressable, TextInput } from "react-native";
+import { Pressable, TextInput, TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { useKeyboardLift, useSessionLayout } from "@/features/sessions/SessionScreen";
@@ -36,7 +36,7 @@ export function FileSearchBar({
   const styles = useStyles();
   const { dockBottom, keyboardOffset } = useSessionLayout();
   const lift = useKeyboardLift(keyboardOffset);
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const [focused, setFocused] = useState(false);
 
   const close = () => {

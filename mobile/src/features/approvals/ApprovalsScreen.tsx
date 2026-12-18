@@ -170,9 +170,15 @@ export function ApprovalsScreen({ params }: { params: ApprovalParams }) {
     params.intent === "allow" || params.intent === "deny" ? params.intent : undefined;
   useEffect(() => {
     if (!intent || triggeredIntent.current || !canAnswer) return;
-    triggeredIntent.current = true;
-    if (intent === "allow") void allow();
-    else void deny();
+    // The action prompts and sets state, so run it after the render commits
+    // rather than synchronously inside the effect.
+    const timer = setTimeout(() => {
+      if (triggeredIntent.current) return;
+      triggeredIntent.current = true;
+      if (intent === "allow") void allow();
+      else void deny();
+    }, 0);
+    return () => clearTimeout(timer);
     // The intent runs once, as soon as the approval is pending and valid.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent, canAnswer]);

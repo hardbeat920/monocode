@@ -1,7 +1,7 @@
-import MaskedView from "@react-native-masked-view/masked-view";
 import { Image, StyleSheet, View } from "react-native";
 
 import { MONOCODE_MARK, MONOCODE_MARK_INVERSE } from "@/ui/brand";
+import { MaskedView } from "@/ui/MaskedView";
 
 /**
  * The PulseCode prism cut into the background image, lit from above: a darker

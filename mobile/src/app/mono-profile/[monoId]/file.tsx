@@ -7,6 +7,7 @@ import {
   Pressable,
   Text,
   TextInput,
+  TextInputInstance,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -45,7 +46,7 @@ export default function MonoFileScreen() {
   const [error, setError] = useState<string | null>(null);
   // What was opened or last saved, and its hash: a save must match it on
   // the desktop. Mirrored in refs for the save on leaving.
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const [base, setBase] = useState<{ text: string; hash: string } | null>(null);
   const opened = useRef(base);
   const latest = useRef(text);

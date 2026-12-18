@@ -1,7 +1,11 @@
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
+import {
+  AndroidImportance,
+  IosAuthorizationStatus,
+} from "expo-notifications";
 import { router, type Href } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 
 import { showAlert } from "@/ui/alert";
@@ -193,14 +197,14 @@ export function SessionNotifications() {
       if (Platform.OS === "android") {
         await Notifications.setNotificationChannelAsync(SESSION_CHANNEL, {
           name: "Session alerts",
-          importance: Notifications.AndroidImportance.HIGH,
+          importance: AndroidImportance.HIGH,
         });
       }
       const settings = await Notifications.getPermissionsAsync();
       const shouldRequest =
         Platform.OS === "ios"
           ? settings.ios?.status ===
-            Notifications.IosAuthorizationStatus.NOT_DETERMINED
+            IosAuthorizationStatus.NOT_DETERMINED
           : settings.status !== "granted";
       if (shouldRequest && settings.canAskAgain) {
         await Notifications.requestPermissionsAsync();
@@ -338,7 +342,7 @@ export function SessionNotifications() {
     }
   }, [connection.connected, connection.catalog, push]);
 
-  const flushPendingApproval = async () => {
+  const flushPendingApproval = useCallback(async () => {
     const action = pendingAction.current;
     if (!action || !connection.connected) return;
     if (Date.now() > action.expiresAt) {
@@ -367,7 +371,7 @@ export function SessionNotifications() {
       );
     }
     navigateToTarget(action.target);
-  };
+  }, [connection.connected]);
 
   useEffect(() => {
     if (connection.connected && pendingAction.current) {
@@ -418,7 +422,7 @@ export function SessionNotifications() {
 
     if (actionId !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
     navigateToTarget(data);
-  }, [response]);
+  }, [response, connection.connected, flushPendingApproval]);
 
   return null;
 }

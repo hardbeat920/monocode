@@ -1,4 +1,3 @@
-import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useState } from "react";
 import {
@@ -16,6 +15,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { MaskedView } from "@/ui/MaskedView";
 import { withAlpha, useColors } from "@/ui/theme";
 
 /** Each character widens the light, as the desktop's `--spread` does. */

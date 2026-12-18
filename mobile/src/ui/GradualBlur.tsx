@@ -1,9 +1,9 @@
-import MaskedView from "@react-native-masked-view/masked-view";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { memo } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
+import { MaskedView } from "./MaskedView";
 import { useScheme, withAlpha } from "./theme";
 
 /**

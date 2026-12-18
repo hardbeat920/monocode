@@ -1,7 +1,7 @@
 import { Storage } from "@/platform/storage";
 import { useAppearancePreference } from "@/features/settings/appearance";
 import { createContext, use, useSyncExternalStore } from "react";
-import { StyleSheet, useColorScheme } from "react-native";
+import { ImageStyle, StyleSheet, TextStyle, ViewStyle, useColorScheme } from "react-native";
 
 export type Scheme = "light" | "dark";
 
@@ -299,12 +299,14 @@ export function useColors() {
 export const AccentOverride = createContext<string | null>(null);
 const overridden = new WeakMap<Palette, Map<string, Palette>>();
 
+type NamedStyles = { [key: string]: ViewStyle | TextStyle | ImageStyle };
+
 /**
  * A style sheet for each scheme and theme, built from its palette, as a hook
  * returning the one in use. Each is built the first time it is drawn and
  * kept, so switching back costs nothing.
  */
-export function themedStyles<T extends StyleSheet.NamedStyles<T>>(
+export function themedStyles<T extends NamedStyles>(
   build: (colors: Palette) => T,
 ) {
   const sheets = new Map<string, T>();

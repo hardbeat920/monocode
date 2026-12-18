@@ -1,4 +1,4 @@
-import { NativeEventEmitter, NativeModules, Platform, type NativeModule } from "react-native";
+import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 
 type AppleTranscription =
   typeof import("@react-native-ai/apple").AppleTranscription;
@@ -8,6 +8,11 @@ type PulseSpeechNative = {
   start(locale: string | null): Promise<void>;
   stop(): Promise<void>;
   cancel(): void;
+};
+
+type NativeEventEmitterModule = {
+  addListener(eventType: string): void;
+  removeListeners(count: number): void;
 };
 
 let transcription: AppleTranscription | null | undefined;
@@ -40,7 +45,7 @@ export function androidSpeechNative(): PulseSpeechNative | null {
 export function androidSpeechEmitter(): NativeEventEmitter | null {
   const mod = androidSpeechNative();
   if (!mod) return null;
-  return new NativeEventEmitter(mod as unknown as NativeModule);
+  return new NativeEventEmitter(mod as unknown as NativeEventEmitterModule);
 }
 
 export async function isAndroidSpeechAvailable(): Promise<boolean> {
