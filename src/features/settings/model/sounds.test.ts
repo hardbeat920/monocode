@@ -82,15 +82,15 @@ describe("sounds", () => {
     expect(setVolume).toHaveBeenCalledWith(SOUNDS_VOLUME);
     expect(play).toHaveBeenCalledWith("success");
     playCue("inboxUnseen", { projectId: "work", category: "issues" });
-    expect(play).toHaveBeenCalledWith("bloom");
+    expect(play).toHaveBeenCalledWith("open");
     playCue("linkedActivity", { projectId: "work", category: "pullRequests" });
-    expect(play).toHaveBeenCalledWith("chime");
+    expect(play).toHaveBeenCalledWith("success");
     playCue("updateAvailable");
-    expect(play).toHaveBeenCalledWith("arrival");
+    expect(play).toHaveBeenCalledWith("navigate");
     playCue("switch");
     expect(play).toHaveBeenCalledWith("toggle");
     playCue("copy");
-    expect(play).toHaveBeenCalledWith("scan");
+    expect(play).toHaveBeenCalledWith("select");
   });
 
   it("is silent when muted", () => {
@@ -109,7 +109,7 @@ describe("sounds", () => {
     expect(play).not.toHaveBeenCalled();
     playCue("inboxUnseen", { projectId: "work", category: "pullRequests" });
     playCue("updateAvailable");
-    expect(play.mock.calls).toEqual([["bloom"], ["arrival"]]);
+    expect(play.mock.calls).toEqual([["open"], ["navigate"]]);
   });
 
   it("does not catch up on project activity from before global sounds were re-enabled", () => {
@@ -130,7 +130,7 @@ describe("sounds", () => {
         category: "issues",
         occurredAt: 2050,
       });
-      expect(play).toHaveBeenCalledExactlyOnceWith("bloom");
+      expect(play).toHaveBeenCalledExactlyOnceWith("open");
     } finally {
       vi.useRealTimers();
     }
@@ -139,7 +139,7 @@ describe("sounds", () => {
   it("dings once per update version", () => {
     announceUpdateAvailable("0.2.0");
     expect(play).toHaveBeenCalledTimes(1);
-    expect(play).toHaveBeenCalledWith("arrival");
+    expect(play).toHaveBeenCalledWith("navigate");
     announceUpdateAvailable("0.2.0");
     expect(play).toHaveBeenCalledTimes(1);
     announceUpdateAvailable("0.2.1");

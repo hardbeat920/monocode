@@ -177,13 +177,16 @@ impl Client {
             let roots = ureq::rustls::RootCertStore {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
             };
-            let config = ureq::rustls::ClientConfig::builder_with_provider(
-                ureq::rustls::crypto::ring::default_provider().into(),
-            )
-            .with_protocol_versions(&[&ureq::rustls::version::TLS12, &ureq::rustls::version::TLS13])
-            .map_err(|e| format!("Could not configure OpenCode event TLS: {e}"))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+            #[allow(deprecated)]
+            let tls_provider = ureq::rustls::crypto::ring::default_provider();
+            let config = ureq::rustls::ClientConfig::builder_with_provider(tls_provider.into())
+                .with_protocol_versions(&[
+                    &ureq::rustls::version::TLS12,
+                    &ureq::rustls::version::TLS13,
+                ])
+                .map_err(|e| format!("Could not configure OpenCode event TLS: {e}"))?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
             let name = ureq::rustls::pki_types::ServerName::try_from(host.to_owned())
                 .map_err(|e| format!("Invalid OpenCode event TLS hostname: {e}"))?;
             let mut connection = ureq::rustls::ClientConnection::new(Arc::new(config), name)

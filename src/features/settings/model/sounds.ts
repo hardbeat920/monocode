@@ -27,12 +27,12 @@ export type SoundCue =
 
 const CUES: Record<SoundCue, SoundName> = {
   turnFinished: "success",
-  inputRequested: "arrival",
-  inboxUnseen: "bloom",
-  linkedActivity: "chime",
-  updateAvailable: "arrival",
+  inputRequested: "navigate",
+  inboxUnseen: "open",
+  linkedActivity: "success",
+  updateAvailable: "navigate",
   switch: "toggle",
-  copy: "scan",
+  copy: "select",
 };
 
 export function loadSoundsEnabled(): boolean {

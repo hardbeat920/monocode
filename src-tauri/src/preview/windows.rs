@@ -6,8 +6,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
 };
 use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, WebMessageReceivedEventHandler};
-use windows_com::Win32::System::Com::{IStream, STREAM_SEEK_SET};
-use windows_com::Win32::UI::Shell::SHCreateMemStream;
+use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 pub(crate) fn install_ipc_bridge(webview: &Webview, preview_id: String, app: AppHandle) {
     let _ = webview.with_webview(move |wv| unsafe {
@@ -21,7 +21,7 @@ pub(crate) fn install_ipc_bridge(webview: &Webview, preview_id: String, app: App
                 let Some(args) = args else {
                     return Ok(());
                 };
-                let mut pwstr = windows_com::core::PWSTR::null();
+                let mut pwstr = windows::core::PWSTR::null();
                 if args.TryGetWebMessageAsString(&mut pwstr).is_ok() {
                     let raw = take_pwstr(pwstr);
                     super::handle_raw_ipc_message(&app, &preview_id, &raw);

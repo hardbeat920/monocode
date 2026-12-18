@@ -90,11 +90,14 @@
     "shiki": "^3.23.0",
     "streamdown": "^2.5.0"
   },
+  "overrides": {
+    "@codemirror/view": "6.43.8"
+  },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4",
     "@tauri-apps/cli": "^2",
-    "@types/node": "26.5.0",
+    "@types/node": "26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
