@@ -56,6 +56,7 @@
       "./plugins/with-scene-lifecycle",
       "./plugins/with-release-signing",
       "./plugins/with-android-speech",
+      "./plugins/with-android-cmake-paths",
       "expo-router",
       [
         "expo-splash-screen",
