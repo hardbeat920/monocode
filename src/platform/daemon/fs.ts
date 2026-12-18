@@ -71,7 +71,7 @@ export async function readTextFile(path: string): Promise<string> {
   return doc.text;
 }
 
-export async function readBinaryFile(path: string): Promise<Uint8Array> {
+export async function readBinaryFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
   const doc = await requireDaemonClient().call<DaemonDocumentResponse>(
     "fs.readDocument",
     { path },
