@@ -118,7 +118,12 @@ describe("CRLF editor Git boundaries", () => {
     container.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   });
   async function render() {
     const cwd = directory.replaceAll("\\", "/");
