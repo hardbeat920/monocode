@@ -11,13 +11,13 @@ export function SiteLoader() {
   const [phase, setPhase] = useState<"visible" | "fading" | "done">("visible");
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setPhase("done");
-      return;
-    }
-
     let fadeTimer = 0;
     let unmountTimer = 0;
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      unmountTimer = window.setTimeout(() => setPhase("done"), 0);
+      return () => window.clearTimeout(unmountTimer);
+    }
 
     const restartFadeOut = () => {
       window.clearTimeout(fadeTimer);

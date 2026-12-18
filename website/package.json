@@ -17,13 +17,14 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.5",
+    "@typescript/native": "npm:typescript@~7.1.2",
     "@types/node": "26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "eslint": "^10.17.0",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.5",
-    "typescript": "~7.1.2"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "packageManager": "bun@1.4.2",
   "ignoreScripts": [
