@@ -12,12 +12,12 @@ rusqlite.workspace = true
 async-channel = "2"
 shlex = "2"
 url = "2"
-base64 = "0.22"
+base64 = "0.23.1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-sha2 = "0.10"
-rand = "0.9"
+sha2 = "0.11.3"
+rand = "0.10.5"
 regex = "1"
-zstd = "0.14.3"
+zstd = "0.14.5"
 toml = "0.8"
 ureq = "2.12"
 webpki-roots = "0.26.11"
@@ -27,14 +27,14 @@ pulsecode-mobile-link = { path = "../mobile-link" }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 uuid = { version = "1", features = ["v4"] }
-if-addrs = "0.15"
+if-addrs = "0.16.0"
 hostname = "0.4"
 igd-next = "0.18"
 natpmp = "0.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 rquickjs = "0.14.0"
 semver = { version = "1", features = ["serde"] }
-minisign-verify = "0.2.5"
+minisign-verify = "0.3.2"
 ring = "0.17"
 tempfile = "3"
 flate2 = "1"

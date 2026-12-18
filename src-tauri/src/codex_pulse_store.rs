@@ -377,10 +377,8 @@ fn link_entry(source: &Path, target: &Path) -> Result<(), String> {
 
 fn home_key(home: &Path) -> Result<String, String> {
     let canonical = home.canonicalize().map_err(|e| e.to_string())?;
-    let digest = format!(
-        "{:x}",
-        Sha256::digest(canonical.to_string_lossy().as_bytes())
-    );
+    let digest =
+        crate::worktree_hooks::hex_digest(&Sha256::digest(canonical.to_string_lossy().as_bytes()));
     Ok(digest[..16].to_owned())
 }
 

@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 pulsecode-core = { path = "../pulsecode-core" }
-base64 = "0.22"
+base64 = "0.23.1"
 portable-pty = { version = "0.9", path = "../../vendor/portable-pty" }
 ring = "0.17"
 serde.workspace = true

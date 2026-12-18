@@ -576,7 +576,7 @@ fn claude_keychain_service(config_dir: Option<&std::path::Path>) -> String {
     // the first eight lowercase hex characters as its Keychain service suffix.
     let selector: String = config_dir.to_string_lossy().nfc().collect();
     let digest = Sha256::digest(selector.as_bytes());
-    let suffix = format!("{digest:x}");
+    let suffix = crate::worktree_hooks::hex_digest(&digest);
     format!("{LEGACY_KEYCHAIN_SERVICE}-{}", &suffix[..8])
 }
 

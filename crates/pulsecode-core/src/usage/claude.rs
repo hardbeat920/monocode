@@ -140,7 +140,7 @@ fn keychain_service(config: Option<&std::path::Path>) -> String {
     config
         .map(|dir| {
             let selector: String = dir.to_string_lossy().nfc().collect();
-            let digest = format!("{:x}", Sha256::digest(selector.as_bytes()));
+            let digest = crate::worktree_hooks::hex_digest(&Sha256::digest(selector.as_bytes()));
             format!("Claude Code-credentials-{}", &digest[..8])
         })
         .unwrap_or_else(|| "Claude Code-credentials".into())

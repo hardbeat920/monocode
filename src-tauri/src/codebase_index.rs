@@ -70,7 +70,7 @@ fn db_path_for_cwd(app: &AppHandle, cwd: &str) -> Result<PathBuf, String> {
     let normalized = expand_home(cwd).to_string_lossy().to_lowercase();
     let mut hasher = Sha256::new();
     hasher.update(normalized.as_bytes());
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = crate::worktree_hooks::hex_digest(&hasher.finalize());
     Ok(index_dir.join(format!("{}.db", &digest[..24])))
 }
 
@@ -594,7 +594,7 @@ pub(crate) fn sync_index_at(
 
         let mut hasher = Sha256::new();
         hasher.update(text.as_bytes());
-        let sha256 = format!("{:x}", hasher.finalize());
+        let sha256 = crate::worktree_hooks::hex_digest(&hasher.finalize());
 
         if let Some((_, _, prev_hash)) = existing.get(&pf.relative) {
             if *prev_hash == sha256 {
