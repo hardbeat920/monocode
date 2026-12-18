@@ -19,8 +19,29 @@ type Release = {
 
 const RELEASES: Release[] = [
   {
-    version: "v0.2.7 — Public Roadmap, Pricing & Windows CLI on PATH",
+    version: "v0.2.8 — Prompt Optimizer & Dependency Refresh",
     tag: "Latest",
+    date: "2026-12-19",
+    highlights: [
+      "Optimize draft prompts from the composer with selectable modes, a shortcut, and settings integration while keeping the original prompt available for review.",
+      "Pi provider sessions recover more clearly from startup timeouts and thinking-level mismatches, with recent diagnostics surfaced when Pi does not respond over RPC.",
+      "Artifact card deletion now keeps artifact lists intact, and mobile pairing proofs use explicit P-256 identity keys.",
+      "Desktop, website, mobile, and Rust stacks move to current releases including Vite 8, TypeScript 7, Expo SDK 58, React Native 0.88, and refreshed networking and storage crates.",
+    ],
+    links: [
+      {
+        label: "Windows Installer",
+        href: "/api/download?platform=windows&version=0.2.8",
+      },
+      {
+        label: "Android Companion",
+        href: "/api/download?platform=android&version=0.2.8",
+      },
+    ],
+  },
+  {
+    version: "v0.2.7 — Public Roadmap, Pricing & Windows CLI on PATH",
+    tag: "Release",
     date: "2026-12-17",
     highlights: [
       "Explore the public roadmap at /roadmap with Now, Next, Later, and Not planned sections, plus a /pricing page that keeps PulseCode free during beta and opens a pilot waitlist.",

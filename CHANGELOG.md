@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.8] - 2026-12-19
+
+### Added
+
+- **Composer Prompt Optimizer**: Optimize a draft prompt from the composer with selectable modes, a shortcut, and settings integration, while keeping the original prompt available for review.
+
+### Fixed
+
+- **Pi Provider Startup and Thinking Recovery**: Surface recent startup diagnostics when Pi times out before RPC output, sync the real thinking level from `get_state`, and avoid retrying the failed reasoning level after a 400 error.
+- **Artifact Card Deletion**: Preserve the JSON array when deleting artifact cards.
+- **Mobile Device Identity**: Generate P-256 identity keys explicitly for mobile pairing proofs.
+
+### Improved
+
+- **Desktop and Website Toolchain**: Upgraded Vite 8, TypeScript 7, Vitest 5, happy-dom 21, Shiki 4, streamdown code 2, emojibase 18, and refreshed CodeMirror compatibility pins.
+- **Mobile SDK and Runtime**: Upgraded to Expo SDK 58, React Native 0.88, React 19.3, and Expo Router 58, and fixed Android CMake builds for long project paths.
+- **Rust Dependency Stack**: Upgraded networking/TLS, storage, parsing, native UI, and platform crates, including ureq 3.6, tokio-tungstenite 0.30, keyring 4.2, jni 0.22, rquickjs 0.15, and rusqlite 0.44.
+
 ## [0.2.7] - 2026-12-17
 
 ### Added
