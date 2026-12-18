@@ -594,7 +594,7 @@ impl Store {
     /// Stream saved message bodies without loading conversations into the UI.
     /// Rejoin native row fragments so phrase matches span storage boundaries.
     pub fn search_sessions(
-        &self,
+        &mut self,
         query: &str,
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<(Vec<crate::search::Hit>, bool), String> {
@@ -610,13 +610,14 @@ impl Store {
         self.conn
             .progress_handler(2000, Some(move || flag.load(Ordering::Acquire)))
             .map_err(|e| e.to_string())?;
-        let result = (|| {
-            let summaries = self.sessions()?;
+        let store: &Self = self;
+        let result = (|| -> Result<(Vec<crate::search::Hit>, bool), String> {
+            let summaries = store.sessions()?;
             // Walk each conversation's primary-key range in recency order.
             // Sorting a join containing every message body would copy the entire
             // transcript database into SQLite's sorter on every keystroke.
-            let mut statement=self.conn.prepare("SELECT row_ix,role,body,first FROM native_rows WHERE session_id=?1 ORDER BY row_ix").map_err(|e|e.to_string())?;
-            let mut user = self
+            let mut statement=store.conn.prepare("SELECT row_ix,role,body,first FROM native_rows WHERE session_id=?1 ORDER BY row_ix").map_err(|e|e.to_string())?;
+            let mut user = store
                 .conn
                 .prepare(
                     "SELECT EXISTS(SELECT 1 FROM native_rows WHERE session_id=?1 AND role='user')",
@@ -686,9 +687,9 @@ impl Store {
             hits.extend(crate::search::titles(&titles, query));
             Ok((hits, truncated))
         })();
-        self.conn
-            .progress_handler(0, None::<fn() -> bool>)
-            .map_err(|e| e.to_string())?;
+        if let Err(error) = self.conn.progress_handler(0, None::<fn() -> bool>) {
+            return Err(error.to_string());
+        }
         if cancel.load(Ordering::Acquire) {
             Ok((vec![], false))
         } else {

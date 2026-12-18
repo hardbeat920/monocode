@@ -336,7 +336,10 @@ fn read_zip(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         if entry.is_symlink() {
             return Err("pack symlinks are not supported".into());
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("could not read pack entry: {e}"))?
+            .into_owned();
         validate_zip_name(&name)?;
         if !normalized.insert(name.to_ascii_lowercase()) {
             return Err(format!("duplicate pack entry: {name}"));

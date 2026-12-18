@@ -27,11 +27,11 @@ libc = "0.2"
 rquickjs = "0.14.0"
 # The file editor's native syntax: incremental parses, highlights, folds and
 # syntax errors. Languages without a grammar here use the QuickJS fallback.
-tree-sitter = "0.26"
+tree-sitter = "0.27.3"
 tree-sitter-language = "0.1"
 streaming-iterator = "0.1"
-notify = "8.2"
-similar = "2.7"
+notify = "9.0.0"
+similar = "3.3.0"
 tree-sitter-javascript = "0.25"
 tree-sitter-typescript = "0.23"
 tree-sitter-json = "0.24"
@@ -49,7 +49,7 @@ tree-sitter-toml-ng = "0.7"
 tree-sitter-ruby = "0.23"
 tree-sitter-zig = "1.1"
 # Settings → Mobile draws the pairing code from the module matrix.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15.0", default-features = false }
 
 [build-dependencies]
 embed-resource = "3"

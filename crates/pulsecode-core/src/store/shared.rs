@@ -1576,7 +1576,7 @@ impl Store {
         Ok(out)
     }
     pub(super) fn shared_search(
-        &self,
+        &mut self,
         query: &str,
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<(Vec<crate::search::Hit>, bool), String> {
@@ -1588,15 +1588,16 @@ impl Store {
         sql(self
             .conn
             .progress_handler(2000, Some(move || flag.load(Ordering::Acquire))))?;
-        let result = (|| {
-            let summaries = self.shared_sessions()?;
+        let store: &Self = self;
+        let result = (|| -> Result<(Vec<crate::search::Hit>, bool), String> {
+            let summaries = store.shared_sessions()?;
             let mut hits = Vec::new();
             let mut truncated = false;
             'sessions: for summary in summaries.iter().filter(|s| !s.archived && s.has_messages) {
                 if cancel.load(Ordering::Acquire) {
                     return Ok((Vec::new(), false));
                 }
-                let rows = blocks::project(&self.shared_all_blocks(summary.id)?)?;
+                let rows = blocks::project(&store.shared_all_blocks(summary.id)?)?;
                 let mut ix = 0;
                 while ix < rows.len() {
                     if cancel.load(Ordering::Acquire) {
@@ -1641,7 +1642,9 @@ impl Store {
             hits.extend(crate::search::titles(&summaries, query));
             Ok((hits, truncated))
         })();
-        sql(self.conn.progress_handler(0, None::<fn() -> bool>))?;
+        if let Err(error) = self.conn.progress_handler(0, None::<fn() -> bool>) {
+            return Err(error.to_string());
+        }
         if cancel.load(Ordering::Acquire) {
             Ok((Vec::new(), false))
         } else {

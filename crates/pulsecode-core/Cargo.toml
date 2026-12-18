@@ -18,10 +18,10 @@ sha2 = "0.11.3"
 rand = "0.10.5"
 regex = "1"
 zstd = "0.14.5"
-toml = "0.8"
+toml = "1.2.3"
 ureq = "2.12"
 webpki-roots = "0.26.11"
-similar = "2"
+similar = "3.3.0"
 unicode-width = "0.2"
 pulsecode-mobile-link = { path = "../mobile-link" }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
@@ -46,12 +46,12 @@ unicode-normalization = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
-rusty-leveldb = "1"
+rusty-leveldb = "1.0.8"
 tempfile = "3"
 
 # Exercise WebView2 storage fixtures on Linux and macOS too.
 [target.'cfg(not(windows))'.dev-dependencies]
-rusty-leveldb = "1"
+rusty-leveldb = "1.0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust"] }
