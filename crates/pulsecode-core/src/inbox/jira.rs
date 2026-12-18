@@ -259,42 +259,50 @@ fn jira_authorization(config: &JiraConfig) -> String {
 }
 
 fn jira_get(config: &JiraConfig, path: &str) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+    crate::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(5)
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
     let result = agent
         .get(&format!("{}{path}", config.site))
-        .set("Authorization", &jira_authorization(config))
-        .set("Accept", "application/json")
+        .header_raw("Authorization", jira_authorization(config).as_bytes())
+        .header_raw("Accept", b"application/json")
         .call();
     read_jira_response(result)
 }
 
 fn jira_post(config: &JiraConfig, path: &str, body: &Value) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+    crate::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(5)
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
     let payload = serde_json::to_string(body).map_err(|error| error.to_string())?;
     let result = agent
         .post(&format!("{}{path}", config.site))
-        .set("Authorization", &jira_authorization(config))
-        .set("Accept", "application/json")
-        .set("Content-Type", "application/json")
-        .send_string(&payload);
+        .header_raw("Authorization", jira_authorization(config).as_bytes())
+        .header_raw("Accept", b"application/json")
+        .header_raw("Content-Type", b"application/json")
+        .send(payload.as_str());
     read_jira_response(result)
 }
 
-fn read_jira_response(result: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
-    let response = match result {
-        Ok(response) => response,
-        Err(ureq::Error::Status(401, _)) => {
-            return Err("Jira email or API token is invalid".into());
-        }
-        Err(ureq::Error::Status(status, response)) => {
-            let body = response.into_string().unwrap_or_default();
-            return Err(jira_http_error(status, &body));
-        }
-        Err(_) => return Err("Could not reach Jira".into()),
-    };
-    let status = response.status();
+fn read_jira_response(
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<Value, String> {
+    let response = result.map_err(|_| "Could not reach Jira".to_string())?;
+    let status = response.status().as_u16();
+    if status == 401 {
+        return Err("Jira email or API token is invalid".into());
+    }
     let body = response
-        .into_string()
+        .into_body()
+        .read_to_string()
         .map_err(|_| "Jira returned an unreadable response".to_string())?;
     if !(200..300).contains(&status) {
         return Err(jira_http_error(status, &body));

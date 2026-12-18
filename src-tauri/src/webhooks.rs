@@ -315,19 +315,21 @@ fn deliver_with(
 }
 
 fn post_with_ureq(url: &str, body: &[u8], signature: &str) -> Result<u16, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
-        .build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .build()
+        .new_agent();
     match agent
         .post(url)
-        .set("Content-Type", "application/json")
-        .set("User-Agent", "PulseCode-Webhooks/1")
-        .set("X-PulseCode-Signature", signature)
-        .send_bytes(body)
+        .header_raw("Content-Type", b"application/json")
+        .header_raw("User-Agent", b"PulseCode-Webhooks/1")
+        .header_raw("X-PulseCode-Signature", signature.as_bytes())
+        .send(body)
     {
-        Ok(response) => Ok(response.status()),
-        Err(ureq::Error::Status(status, _)) => Ok(status),
+        Ok(response) => Ok(response.status().as_u16()),
+        Err(ureq::Error::StatusCode(status)) => Ok(status),
         Err(error) => Err(error.to_string()),
     }
 }

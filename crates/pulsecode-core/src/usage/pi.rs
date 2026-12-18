@@ -205,33 +205,40 @@ fn read_usage(
     result
 }
 fn request_usage(provider: PiUsageProvider, credentials: &PiOAuth, url: &str) -> PiUsageResult {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
-        .redirects(0)
-        .build();
+    crate::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .max_redirects(0)
+        .build()
+        .new_agent();
     let mut request = agent
         .get(url)
-        .set("Authorization", &format!("Bearer {}", credentials.access))
-        .set("User-Agent", "monocode");
+        .header_raw(
+            "Authorization",
+            format!("Bearer {}", credentials.access).as_bytes(),
+        )
+        .header_raw("User-Agent", b"monocode");
     match provider {
-        PiUsageProvider::Anthropic => request = request.set("anthropic-beta", "oauth-2025-04-20"),
+        PiUsageProvider::Anthropic => {
+            request = request.header_raw("anthropic-beta", b"oauth-2025-04-20")
+        }
         PiUsageProvider::OpenaiCodex => {
             if let Some(id) = &credentials.account_id {
-                request = request.set("ChatGPT-Account-Id", id);
+                request = request.header_raw("ChatGPT-Account-Id", id.as_bytes());
             }
         }
     }
     let response = match request.call() {
-        Ok(response) if response.status() == 200 => response,
-        Err(ureq::Error::Status(401, _)) => {
+        Ok(response) if response.status().as_u16() == 200 => response,
+        Err(ureq::Error::StatusCode(401)) => {
             return unavailable("Pi sign-in expired. Sign in through Pi, then refresh usage.");
         }
-        Err(ureq::Error::Status(403, _)) => {
+        Err(ureq::Error::StatusCode(403)) => {
             return unavailable("Usage is unavailable for this Pi account.");
         }
         _ => return error("Could not fetch Pi usage. Try refreshing."),
     };
-    match bounded_text(response.into_reader()) {
+    match bounded_text(response.into_body().into_reader()) {
         Ok(body) => parse_usage(provider, &body),
         Err(_) => error("Pi usage response was too large or unreadable."),
     }

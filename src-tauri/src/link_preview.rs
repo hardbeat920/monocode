@@ -72,30 +72,33 @@ fn fetch_icon_data_url(url: Url) -> Option<String> {
 }
 
 fn fetch_resource(mut url: Url, accept: &str, max_bytes: usize) -> Result<FetchedResource, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
-        .build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .build()
+        .new_agent();
 
     for _ in 0..=MAX_REDIRECTS {
         validate_public_target(&url)?;
         let response = match agent
             .get(url.as_str())
-            .set("Accept", accept)
-            .set("User-Agent", USER_AGENT)
+            .header_raw("Accept", accept.as_bytes())
+            .header_raw("User-Agent", USER_AGENT.as_bytes())
             .call()
         {
             Ok(response) => response,
-            Err(ureq::Error::Status(status, response)) if is_redirect(status) => response,
-            Err(ureq::Error::Status(status, _)) => {
+            Err(ureq::Error::StatusCode(status)) => {
                 return Err(format!("Link preview request failed ({status})"));
             }
             Err(_) => return Err("Could not load link preview".into()),
         };
 
-        if is_redirect(response.status()) {
+        if is_redirect(response.status().as_u16()) {
             let location = response
-                .header("Location")
+                .headers()
+                .get("Location")
+                .and_then(|value| value.to_str().ok())
                 .ok_or_else(|| "Link preview redirect has no destination".to_string())?;
             url = url
                 .join(location)
@@ -106,22 +109,29 @@ fn fetch_resource(mut url: Url, accept: &str, max_bytes: usize) -> Result<Fetche
             continue;
         }
 
-        if !(200..300).contains(&response.status()) {
-            return Err(format!(
-                "Link preview request failed ({})",
-                response.status()
-            ));
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(format!("Link preview request failed ({status})"));
         }
         if let Some(length) = response
-            .header("Content-Length")
+            .headers()
+            .get("Content-Length")
+            .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<usize>().ok())
         {
             if length > max_bytes {
                 return Err("Link preview response is too large".into());
             }
         }
-        let content_type = response.header("Content-Type").map(str::to_string);
-        let mut reader = response.into_reader().take(max_bytes as u64 + 1);
+        let content_type = response
+            .headers()
+            .get("Content-Type")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let mut reader = response
+            .into_body()
+            .into_reader()
+            .take(max_bytes as u64 + 1);
         let mut bytes = Vec::new();
         reader
             .read_to_end(&mut bytes)

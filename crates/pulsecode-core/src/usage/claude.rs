@@ -23,26 +23,30 @@ pub(super) fn fetch_for(profile: &crate::accounts::Profile) -> Result<Snapshot, 
     if expiry.is_some_and(|at| at <= now_ms()) {
         return Err(expired());
     }
-    let response = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
+    crate::ensure_tls_provider();
+    let response = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .max_redirects(5)
         .build()
+        .new_agent()
         .get("https://api.anthropic.com/api/oauth/usage")
-        .set("Authorization", &format!("Bearer {token}"))
-        .set("anthropic-beta", "oauth-2025-04-20")
-        .set("User-Agent", "claude-code/2.1.0")
+        .header_raw("Authorization", format!("Bearer {token}").as_bytes())
+        .header_raw("anthropic-beta", b"oauth-2025-04-20")
+        .header_raw("User-Agent", b"claude-code/2.1.0")
         .call()
         .map_err(|error| match error {
-            ureq::Error::Status(401, _) => expired(),
-            ureq::Error::Status(403, _) => {
+            ureq::Error::StatusCode(401) => expired(),
+            ureq::Error::StatusCode(403) => {
                 FetchError::unavailable("Claude usage is unavailable for this account.")
             }
-            ureq::Error::Status(status, _) => {
+            ureq::Error::StatusCode(status) => {
                 FetchError::failed(format!("Claude usage request failed ({status})."))
             }
             _ => FetchError::failed("Could not reach Claude usage. Try refreshing again."),
         })?;
     let mut body = String::new();
     response
+        .into_body()
         .into_reader()
         .take(1024 * 1024)
         .read_to_string(&mut body)

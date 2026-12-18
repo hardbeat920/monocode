@@ -50,14 +50,20 @@ pub async fn harness_latest_version(provider: String) -> Result<String, String> 
     let package =
         npm_package(&provider).ok_or_else(|| format!("No update feed for harness: {provider}"))?;
     tauri::async_runtime::spawn_blocking(move || {
-        let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+        pulsecode_core::ensure_tls_provider();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(HTTP_TIMEOUT))
+            .max_redirects(5)
+            .build()
+            .new_agent();
         let text = agent
             .get(&format!("{REGISTRY_URL}/{package}/latest"))
-            .set("User-Agent", USER_AGENT)
-            .set("Accept", "application/json")
+            .header_raw("User-Agent", USER_AGENT.as_bytes())
+            .header_raw("Accept", b"application/json")
             .call()
             .map_err(|error| format!("npm registry request failed: {error}"))?
-            .into_string()
+            .into_body()
+            .read_to_string()
             .map_err(|error| format!("npm registry response unreadable: {error}"))?;
         let body: Value = serde_json::from_str(&text)
             .map_err(|error| format!("npm registry returned invalid JSON: {error}"))?;

@@ -39,7 +39,8 @@ uuid = { version = "1", features = ["v4"] }
 base64 = "0.23.1"
 tauri-plugin-dialog = "2"
 rusqlite = { version = "0.44.0", features = ["bundled", "hooks"], default-features = false }
-ureq = { version = "2.12.1", default-features = false, features = ["tls", "gzip"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 url = "2.5"
 time = { version = "0.3", features = ["parsing"] }
 tauri-plugin-process = "2"

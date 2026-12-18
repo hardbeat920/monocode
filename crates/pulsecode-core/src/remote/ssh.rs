@@ -786,13 +786,14 @@ mod tests {
         for _ in 0..2 {
             let tunnel = Tunnel::start_with_command(&target, None, None, make_command()).unwrap();
             let response = ureq::post(&format!("http://127.0.0.1:{}/rpc", tunnel.port))
-                .set(
+                .header_raw(
                     "Authorization",
-                    &format!("Bearer {}", required("PULSECODE_TEST_TOKEN")),
+                    format!("Bearer {}", required("PULSECODE_TEST_TOKEN")).as_bytes(),
                 )
-                .send_string(r#"{"version":1,"method":"environment.describe"}"#)
+                .send(r#"{"version":1,"method":"environment.describe"}"#)
                 .unwrap();
-            let value: serde_json::Value = serde_json::from_reader(response.into_reader()).unwrap();
+            let value: serde_json::Value =
+                serde_json::from_reader(response.into_body().into_reader()).unwrap();
             assert_eq!(value["result"]["environmentId"], environment);
             drop(tunnel);
             // A client disappearing must not kill the independently owned host.

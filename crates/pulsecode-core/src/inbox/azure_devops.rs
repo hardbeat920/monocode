@@ -1544,9 +1544,9 @@ fn azure_get(config: &AzureDevOpsConfig, path: &str) -> Result<AzureResponse, St
     read_azure_response(
         agent
             .get(&url)
-            .set("Authorization", &basic_auth(&config.token))
-            .set("Accept", "application/json")
-            .set("User-Agent", USER_AGENT)
+            .header_raw("Authorization", basic_auth(&config.token).as_bytes())
+            .header_raw("Accept", b"application/json")
+            .header_raw("User-Agent", USER_AGENT.as_bytes())
             .call(),
     )
 }
@@ -1562,11 +1562,11 @@ fn azure_post_json(
     read_azure_response(
         agent
             .post(&url)
-            .set("Authorization", &basic_auth(&config.token))
-            .set("Accept", "application/json")
-            .set("Content-Type", "application/json")
-            .set("User-Agent", USER_AGENT)
-            .send_string(&payload),
+            .header_raw("Authorization", basic_auth(&config.token).as_bytes())
+            .header_raw("Accept", b"application/json")
+            .header_raw("Content-Type", b"application/json")
+            .header_raw("User-Agent", USER_AGENT.as_bytes())
+            .send(payload.as_str()),
     )
 }
 
@@ -1594,14 +1594,17 @@ fn azure_current_user_id(config: &AzureDevOpsConfig) -> Result<String, String> {
 }
 
 fn azure_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
+    crate::ensure_tls_provider();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .http_status_as_error(false)
         .build()
+        .new_agent()
 }
 
 fn read_azure_response(
-    result: Result<ureq::Response, ureq::Error>,
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<AzureResponse, String> {
     let (bytes, status, truncated) = read_azure_bytes(result, None)?;
     let body = String::from_utf8(bytes)
@@ -1621,9 +1624,9 @@ fn azure_get_bytes(config: &AzureDevOpsConfig, path: &str) -> Result<(Vec<u8>, b
     let (bytes, status, truncated) = read_azure_bytes(
         agent
             .get(&url)
-            .set("Authorization", &basic_auth(&config.token))
-            .set("Accept", "application/json")
-            .set("User-Agent", USER_AGENT)
+            .header_raw("Authorization", basic_auth(&config.token).as_bytes())
+            .header_raw("Accept", b"application/json")
+            .header_raw("User-Agent", USER_AGENT.as_bytes())
             .call(),
         // One byte past the cap is enough to flag the content as too large
         // without buffering an unbounded blob.
@@ -1637,36 +1640,39 @@ fn azure_get_bytes(config: &AzureDevOpsConfig, path: &str) -> Result<(Vec<u8>, b
 }
 
 fn read_azure_bytes(
-    result: Result<ureq::Response, ureq::Error>,
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     max_bytes: Option<usize>,
 ) -> Result<(Vec<u8>, u16, bool), String> {
     let response = match result {
         Ok(response) => response,
-        Err(ureq::Error::Status(401, _) | ureq::Error::Status(403, _)) => {
-            return Err("Azure DevOps personal access token is invalid or lacks permission".into());
-        }
-        Err(ureq::Error::Status(404, _)) => {
-            return Err("Azure DevOps did not find that item".into());
-        }
-        Err(ureq::Error::Status(status, response)) => {
-            let body = response.into_string().unwrap_or_default();
-            return Err(azure_http_error(status, &body));
-        }
         Err(_) => return Err("Could not reach Azure DevOps".into()),
     };
-    let status = response.status();
+    let status = response.status().as_u16();
+    if status == 401 || status == 403 {
+        return Err("Azure DevOps personal access token is invalid or lacks permission".into());
+    }
+    if status == 404 {
+        return Err("Azure DevOps did not find that item".into());
+    }
+    if status >= 400 {
+        let body = response.into_body().read_to_string().unwrap_or_default();
+        return Err(azure_http_error(status, &body));
+    }
     let truncated = response
-        .header("x-ms-continuationtoken")
+        .headers()
+        .get("x-ms-continuationtoken")
+        .and_then(|value| value.to_str().ok())
         .map(str::trim)
         .is_some_and(|value| !value.is_empty());
     let mut bytes = Vec::new();
     let read_result = if let Some(max_bytes) = max_bytes {
         response
+            .into_body()
             .into_reader()
             .take((max_bytes as u64).saturating_add(1))
             .read_to_end(&mut bytes)
     } else {
-        response.into_reader().read_to_end(&mut bytes)
+        response.into_body().into_reader().read_to_end(&mut bytes)
     };
     read_result.map_err(|_| "Azure DevOps returned an unreadable response".to_string())?;
     Ok((bytes, status, truncated))

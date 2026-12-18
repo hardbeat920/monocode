@@ -83,19 +83,22 @@ pub(super) fn fetch_sync(app_version: &str, cli_version: &str) -> Result<DevinUs
         }
     });
     // The key rides in the body: refuse any redirect that drops to plain HTTP.
-    let agent = ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
+    crate::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
         .https_only(true)
-        .build();
+        .max_redirects(5)
+        .build()
+        .new_agent();
     let response = agent
         .post(&format!("{}{USER_STATUS_PATH}", credentials.api_server))
-        .set("Content-Type", "application/json")
-        .set("Connect-Protocol-Version", "1")
-        .send_string(&body.to_string());
+        .header_raw("Content-Type", b"application/json")
+        .header_raw("Connect-Protocol-Version", b"1")
+        .send(body.to_string());
     match response {
         Ok(response) => {
-            let http_status = response.status();
-            let text = response.into_string().unwrap_or_default();
+            let http_status = response.status().as_u16();
+            let text = response.into_body().read_to_string().unwrap_or_default();
             match serde_json::from_str::<Value>(&text)
                 .ok()
                 .and_then(|v| parse_user_status(&v))
@@ -109,8 +112,7 @@ pub(super) fn fetch_sync(app_version: &str, cli_version: &str) -> Result<DevinUs
                 )),
             }
         }
-        Err(ureq::Error::Status(status, response)) => {
-            let _ = response.into_string();
+        Err(ureq::Error::StatusCode(status)) => {
             let message = if status == 401 || status == 403 {
                 "Devin sign-in expired".to_string()
             } else {

@@ -417,18 +417,20 @@ pub fn send_test(config: &TeamsConfig) -> Result<Delivery, String> {
 }
 
 fn post_with_ureq(url: &str, body: &[u8]) -> Result<u16, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
-        .build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .build()
+        .new_agent();
     match agent
         .post(url)
-        .set("Content-Type", "application/json")
-        .set("User-Agent", "PulseCode-Teams/1")
-        .send_bytes(body)
+        .header_raw("Content-Type", b"application/json")
+        .header_raw("User-Agent", b"PulseCode-Teams/1")
+        .send(body)
     {
-        Ok(response) => Ok(response.status()),
-        Err(ureq::Error::Status(status, _)) => Ok(status),
+        Ok(response) => Ok(response.status().as_u16()),
+        Err(ureq::Error::StatusCode(status)) => Ok(status),
         Err(error) => Err(error.to_string()),
     }
 }

@@ -95,13 +95,18 @@ fn configured_updater_endpoint(app: &tauri::AppHandle) -> String {
 }
 
 fn fetch_manifest_blocking(endpoint: &str) -> Option<AndroidManifestInfo> {
-    let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(5)
+        .build()
+        .new_agent();
     let response = agent
         .get(endpoint)
-        .set("Accept", "application/json")
+        .header_raw("Accept", b"application/json")
         .call()
         .ok()?;
-    let body = response.into_string().ok()?;
+    let body = response.into_body().read_to_string().ok()?;
     parse_android_manifest(&body)
 }
 

@@ -37,15 +37,20 @@ pub(super) fn fetch() -> Result<OpencodeGoUsageFetch, String> {
             Some("OpenCode Go not connected".into()),
         ));
     };
-    let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+    crate::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(5)
+        .build()
+        .new_agent();
     let result = agent
         .get(OPENCODE_GO_USAGE_URL)
-        .set("Authorization", &format!("Bearer {api_key}"))
+        .header_raw("Authorization", format!("Bearer {api_key}").as_bytes())
         .call();
     match result {
         Ok(response) => {
-            let http_status = response.status();
-            let body = response.into_string().unwrap_or_default();
+            let http_status = response.status().as_u16();
+            let body = response.into_body().read_to_string().unwrap_or_default();
             if (200..300).contains(&http_status) {
                 Ok(opencode_go_result(
                     "ok",
@@ -57,10 +62,7 @@ pub(super) fn fetch() -> Result<OpencodeGoUsageFetch, String> {
                 Ok(opencode_go_error(http_status))
             }
         }
-        Err(ureq::Error::Status(status, response)) => {
-            let _ = response.into_string();
-            Ok(opencode_go_error(status))
-        }
+        Err(ureq::Error::StatusCode(status)) => Ok(opencode_go_error(status)),
         Err(error) => Ok(opencode_go_result(
             "error",
             None,

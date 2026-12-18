@@ -16,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use ureq::ResponseExt;
 
 pub const APP_ID: &str = "dev.usemono.gpui";
 pub const CHANNEL: &str = "native-preview";
@@ -289,28 +290,32 @@ pub fn verify_feed(bytes: &[u8], config: &Config, target: &str) -> Result<Option
     )
 }
 
-fn request(url: &str) -> Result<ureq::Response, String> {
+fn request(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
     https_url(url)?;
-    let response = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
+    crate::ensure_tls_provider();
+    let response = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .max_redirects(5)
         .build()
+        .new_agent()
         .get(url)
-        .set("User-Agent", "PulseCode-Native-Updater")
-        .set("Accept-Encoding", "identity")
+        .header_raw("User-Agent", b"PulseCode-Native-Updater")
+        .header_raw("Accept-Encoding", b"identity")
         .call()
         .map_err(|e| e.to_string())?;
-    https_url(response.get_url())?;
+    https_url(&response.get_uri().to_string())?;
     Ok(response)
 }
 
 pub fn check(config: &Config, installation: &Installation) -> Result<Option<Update>, String> {
     let response = request(&config.endpoint)?;
-    if response.status() == 204 {
+    if response.status().as_u16() == 204 {
         return Ok(None);
     }
     let mut bytes = Vec::new();
     response
+        .into_body()
         .into_reader()
         .take(MAX_FEED + 1)
         .read_to_end(&mut bytes)
@@ -325,7 +330,9 @@ impl Update {
     pub fn download(&self, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Download, String> {
         let response = request(&self.artifact.url)?;
         let total = response
-            .header("Content-Length")
+            .headers()
+            .get("Content-Length")
+            .and_then(|n| n.to_str().ok())
             .and_then(|n| n.parse::<u64>().ok());
         if total.is_some_and(|n| n > MAX_PACKAGE) {
             return Err("Update package exceeds its size limit".into());
@@ -336,7 +343,7 @@ impl Update {
             .map_err(|e| e.to_string())?;
         let path = directory.path().join("package");
         let mut file = File::create(&path).map_err(|e| e.to_string())?;
-        let mut reader = response.into_reader();
+        let mut reader = response.into_body().into_reader();
         let mut downloaded = 0;
         let mut buffer = [0u8; 64 * 1024];
         loop {

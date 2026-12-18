@@ -52,3 +52,12 @@ pub mod mcp;
 
 pub mod worktree_hooks;
 pub mod worktree_management;
+
+/// Installs rustls' ring crypto provider once for HTTP and WebSocket clients.
+pub fn ensure_tls_provider() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}

@@ -331,10 +331,9 @@ fn gitlab_mr_diff_for(
         "/projects/{}/merge_requests/{number}/diffs?per_page=100",
         encode_path_component(repo)
     );
-    match gitlab_get_request(config, &path).call() {
-        // Older self-hosted GitLab versions expose /changes but not /diffs.
-        // Match the HTTP status so permission and transport errors still surface.
-        Err(ureq::Error::Status(404, _)) => {
+    let result = gitlab_get_request(config, &path).call();
+    if let Ok(response) = &result {
+        if response.status().as_u16() == 404 {
             let path = format!("{}/changes", item_path(repo, "pr", number));
             let response = gitlab_get(config, &path)?;
             let changes = response
@@ -346,13 +345,11 @@ fn gitlab_mr_diff_for(
                 .get("overflow")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            parse_mr_diff(changes, response.has_next_page || overflow)
-        }
-        result => {
-            let response = read_gitlab_response(result)?;
-            parse_mr_diff(&response.value, response.has_next_page)
+            return parse_mr_diff(changes, response.has_next_page || overflow);
         }
     }
+    let response = read_gitlab_response(result)?;
+    parse_mr_diff(&response.value, response.has_next_page)
 }
 
 fn validate_kind(kind: &str) -> Result<(), String> {
@@ -769,14 +766,17 @@ fn gitlab_get(config: &GitlabConfig, path: &str) -> Result<GitlabResponse, Strin
     read_gitlab_response(gitlab_get_request(config, path).call())
 }
 
-fn gitlab_get_request(config: &GitlabConfig, path: &str) -> ureq::Request {
+fn gitlab_get_request(
+    config: &GitlabConfig,
+    path: &str,
+) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     let url = format!("{}/api/v4{}", config.url.trim_end_matches('/'), path);
     let agent = gitlab_agent();
     agent
         .get(&url)
-        .set("PRIVATE-TOKEN", &config.token)
-        .set("Accept", "application/json")
-        .set("User-Agent", USER_AGENT)
+        .header_raw("PRIVATE-TOKEN", config.token.as_bytes())
+        .header_raw("Accept", b"application/json")
+        .header_raw("User-Agent", USER_AGENT.as_bytes())
 }
 
 fn gitlab_post_form(
@@ -789,41 +789,40 @@ fn gitlab_post_form(
     read_gitlab_response(
         agent
             .post(&url)
-            .set("PRIVATE-TOKEN", &config.token)
-            .set("Accept", "application/json")
-            .set("User-Agent", USER_AGENT)
-            .send_form(fields),
+            .header_raw("PRIVATE-TOKEN", config.token.as_bytes())
+            .header_raw("Accept", b"application/json")
+            .header_raw("User-Agent", USER_AGENT.as_bytes())
+            .send_form(fields.iter().copied()),
     )
 }
 
 fn gitlab_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
+    crate::ensure_tls_provider();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .http_status_as_error(false)
         .build()
+        .new_agent()
 }
 
 fn read_gitlab_response(
-    result: Result<ureq::Response, ureq::Error>,
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<GitlabResponse, String> {
-    let response = match result {
-        Ok(response) => response,
-        Err(ureq::Error::Status(401, _)) | Err(ureq::Error::Status(403, _)) => {
-            return Err("GitLab access token is invalid or lacks permission".into());
-        }
-        Err(ureq::Error::Status(status, response)) => {
-            let body = response.into_string().unwrap_or_default();
-            return Err(gitlab_http_error(status, &body));
-        }
-        Err(_) => return Err("Could not reach GitLab".into()),
-    };
-    let status = response.status();
+    let response = result.map_err(|_| "Could not reach GitLab".to_string())?;
+    let status = response.status().as_u16();
+    if status == 401 || status == 403 {
+        return Err("GitLab access token is invalid or lacks permission".into());
+    }
     let has_next_page = response
-        .header("X-Next-Page")
+        .headers()
+        .get("X-Next-Page")
+        .and_then(|value| value.to_str().ok())
         .map(str::trim)
         .is_some_and(|value| !value.is_empty());
     let body = response
-        .into_string()
+        .into_body()
+        .read_to_string()
         .map_err(|_| "GitLab returned an unreadable response".to_string())?;
     if !(200..300).contains(&status) {
         return Err(gitlab_http_error(status, &body));

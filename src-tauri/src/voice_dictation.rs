@@ -360,30 +360,38 @@ pub async fn voice_dictation_transcribe_whisper(
             language.as_deref(),
         );
 
-        let mut req = ureq::post(&trimmed_endpoint).timeout(timeout).set(
-            "Content-Type",
-            &format!("multipart/form-data; boundary={boundary}"),
-        );
+        pulsecode_core::ensure_tls_provider();
+        let mut req = ureq::post(&trimmed_endpoint)
+            .config()
+            .timeout_global(Some(timeout))
+            .max_redirects(5)
+            .http_status_as_error(false)
+            .build()
+            .header_raw(
+                "Content-Type",
+                format!("multipart/form-data; boundary={boundary}").as_bytes(),
+            );
         if let Some(key) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            req = req.set("Authorization", &format!("Bearer {key}"));
+            req = req.header_raw("Authorization", format!("Bearer {key}").as_bytes());
         }
 
-        let response = match req.send_bytes(&body) {
-            Ok(resp) => resp,
-            Err(ureq::Error::Status(code, resp)) => {
-                let err_body = resp.into_string().unwrap_or_default();
-                let detail = err_body.trim();
-                return Err(if detail.is_empty() {
-                    format!("Whisper API returned HTTP {code}")
-                } else {
-                    format!("Whisper API error ({code}): {detail}")
-                });
-            }
-            Err(err) => return Err(format!("Whisper request failed: {err}")),
-        };
+        let response = req
+            .send(body.as_slice())
+            .map_err(|err| format!("Whisper request failed: {err}"))?;
+        let status = response.status().as_u16();
+        if status >= 400 {
+            let err_body = response.into_body().read_to_string().unwrap_or_default();
+            let detail = err_body.trim();
+            return Err(if detail.is_empty() {
+                format!("Whisper API returned HTTP {status}")
+            } else {
+                format!("Whisper API error ({status}): {detail}")
+            });
+        }
 
         let mut text = String::new();
         response
+            .into_body()
             .into_reader()
             .take(1024 * 1024)
             .read_to_string(&mut text)

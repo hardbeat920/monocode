@@ -1378,26 +1378,34 @@ pub async fn harness_http(
     tauri::async_runtime::spawn_blocking(move || {
         assert_loopback(&url)?;
         let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).max(1));
-        let agent = ureq::AgentBuilder::new()
-            .timeout(timeout)
-            .redirects(0)
-            .build();
-        let mut request = agent.request(&method, &url);
+        pulsecode_core::ensure_tls_provider();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .max_redirects(0)
+            .allow_non_standard_methods(true)
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let mut builder = ureq::http::Request::builder()
+            .method(method.as_str())
+            .uri(url.as_str());
         if let Some(headers) = &headers {
             for (key, value) in headers {
-                request = request.set(key, value);
+                builder = builder.header(key.as_str(), value.as_str());
             }
         }
         let result = match body {
-            Some(payload) => request.send_string(&payload),
-            None => request.call(),
+            Some(payload) => builder
+                .body(payload)
+                .map_err(|e| e.to_string())
+                .and_then(|request| agent.run(request).map_err(|e| e.to_string())),
+            None => builder
+                .body(())
+                .map_err(|e| e.to_string())
+                .and_then(|request| agent.run(request).map_err(|e| e.to_string())),
         };
         match result {
             Ok(response) => read_http_response(response),
-            Err(ureq::Error::Status(status, response)) => {
-                let body = response.into_string().unwrap_or_default();
-                Ok(HarnessHttpResponse { status, body })
-            }
             Err(error) => Err(format!("OpenCode HTTP failed: {error}")),
         }
     })
@@ -1424,16 +1432,18 @@ pub fn harness_sse_open(
     );
 
     thread::spawn(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(60 * 60 * 6))
-            .timeout_write(Duration::from_secs(30))
-            .redirects(0)
-            .build();
-        let mut request = agent.get(&url).set("Accept", "text/event-stream");
+        pulsecode_core::ensure_tls_provider();
+        let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_per_read(Some(Duration::from_secs(60 * 60 * 6)))
+            .timeout_per_write(Some(Duration::from_secs(30)))
+            .max_redirects(0)
+            .build()
+            .new_agent();
+        let mut request = agent.get(&url).header_raw("Accept", b"text/event-stream");
         if let Some(headers) = &headers {
             for (key, value) in headers {
-                request = request.set(key, value);
+                request = request.header_raw(key.as_str(), value.as_bytes());
             }
         }
         let result = request.call();
@@ -1443,7 +1453,7 @@ pub fn harness_sse_open(
         }
         match result {
             Ok(response) => {
-                let reader = BufReader::new(response.into_reader());
+                let reader = BufReader::new(response.into_body().into_reader());
                 let events_app = app.clone();
                 let events_id = session_id.clone();
                 let (tx, drained) = spawn_output_batcher(move |events| {
@@ -1481,10 +1491,13 @@ pub fn harness_sse_close(host: State<HarnessHost>, session_id: String) -> Result
     Ok(())
 }
 
-fn read_http_response(response: ureq::Response) -> Result<HarnessHttpResponse, String> {
-    let status = response.status();
+fn read_http_response(
+    response: ureq::http::Response<ureq::Body>,
+) -> Result<HarnessHttpResponse, String> {
+    let status = response.status().as_u16();
     let body = response
-        .into_string()
+        .into_body()
+        .read_to_string()
         .map_err(|e| format!("Failed to read OpenCode response: {e}"))?;
     Ok(HarnessHttpResponse { status, body })
 }

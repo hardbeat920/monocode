@@ -9,15 +9,19 @@ pub fn png(url: &str) -> Result<Vec<u8>, String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Invalid avatar URL".into());
     }
-    let response = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
+    crate::ensure_tls_provider();
+    let response = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .max_redirects(5)
         .build()
+        .new_agent()
         .get(url)
-        .set("User-Agent", "PulseCode")
+        .header_raw("User-Agent", b"PulseCode")
         .call()
         .map_err(|_| "Avatar unavailable".to_string())?;
     let mut bytes = vec![];
     response
+        .into_body()
         .into_reader()
         .take(2 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)

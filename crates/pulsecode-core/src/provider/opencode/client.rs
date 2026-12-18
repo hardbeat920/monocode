@@ -12,14 +12,19 @@ pub(super) struct Client {
 }
 impl Client {
     pub fn new(url: String, directory: String, v2: bool, password: Option<String>) -> Self {
+        crate::ensure_tls_provider();
         Self {
             url,
             directory,
             v2,
             password,
-            agent: ureq::AgentBuilder::new()
-                .timeout_connect(Duration::from_secs(15))
-                .build(),
+            agent: ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(15)))
+                .max_redirects(5)
+                .allow_non_standard_methods(true)
+                .http_status_as_error(false)
+                .build()
+                .new_agent(),
         }
     }
     pub fn path(&self, path: &str) -> String {
@@ -29,22 +34,25 @@ impl Client {
             path.into()
         }
     }
-    fn wire(&self, method: &str, path: &str) -> ureq::Request {
-        let mut request = self.agent.request(
-            method,
-            &format!("{}{}", self.url.trim_end_matches('/'), path),
-        );
+    fn wire(&self, method: &str, path: &str) -> Result<ureq::http::request::Builder, String> {
+        let mut url = url::Url::parse(&format!("{}{}", self.url.trim_end_matches('/'), path))
+            .map_err(|e| e.to_string())?;
         if !self.directory.is_empty() {
-            request = request
-                .query("directory", &self.directory)
-                .set("x-opencode-directory", &encode(&self.directory));
+            url.query_pairs_mut()
+                .append_pair("directory", &self.directory);
+        }
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(url.as_str());
+        if !self.directory.is_empty() {
+            request = request.header("x-opencode-directory", encode(&self.directory));
         }
         if let Some(password) = &self.password {
             let auth =
                 base64::engine::general_purpose::STANDARD.encode(format!("opencode:{password}"));
-            request = request.set("Authorization", &format!("Basic {auth}"));
+            request = request.header("Authorization", format!("Basic {auth}"));
         }
-        request
+        Ok(request)
     }
     pub fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
         self.request_timeout(method, path, body, Duration::from_secs(30))
@@ -56,22 +64,38 @@ impl Client {
         body: Option<Value>,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let wire = self.wire(method, path).timeout(timeout);
-        let response = if let Some(body) = body {
-            wire.set("Content-Type", "application/json")
-                .send_string(&body.to_string())
+        let wire = self.wire(method, path)?;
+        let result = if let Some(body) = body {
+            let request = wire
+                .header("Content-Type", "application/json")
+                .body(body.to_string())
+                .map_err(|e| e.to_string())?;
+            let request = self
+                .agent
+                .configure_request(request)
+                .timeout_global(Some(timeout))
+                .build();
+            self.agent.run(request)
         } else {
-            wire.call()
+            let request = wire.body(()).map_err(|e| e.to_string())?;
+            let request = self
+                .agent
+                .configure_request(request)
+                .timeout_global(Some(timeout))
+                .build();
+            self.agent.run(request)
         };
-        let response = match response {
-            Ok(response) => response,
-            Err(ureq::Error::Status(code, response)) => {
-                let body = response.into_string().unwrap_or_default();
-                return Err(format!("OpenCode HTTP {code}: {body}"));
-            }
-            Err(error) => return Err(format!("OpenCode HTTP request failed: {error}")),
+        let response = result.map_err(|error| format!("OpenCode HTTP request failed: {error}"))?;
+        let status = response.status().as_u16();
+        let failed = status >= 400;
+        let text = match response.into_body().read_to_string() {
+            Ok(text) => text,
+            Err(_) if failed => String::new(),
+            Err(error) => return Err(error.to_string()),
         };
-        let text = response.into_string().map_err(|e| e.to_string())?;
+        if failed {
+            return Err(format!("OpenCode HTTP {status}: {text}"));
+        }
         if text.trim().is_empty() {
             return Ok(Value::Null);
         }
@@ -174,27 +198,24 @@ impl Client {
         let mut socket = if url.scheme() == "https" {
             // Match ureq's default TLS backend and trust roots, keeping normal
             // certificate and hostname verification for the local service.
-            let roots = ureq::rustls::RootCertStore {
+            let roots = rustls::RootCertStore {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
             };
             #[allow(deprecated)]
-            let tls_provider = ureq::rustls::crypto::ring::default_provider();
-            let config = ureq::rustls::ClientConfig::builder_with_provider(tls_provider.into())
-                .with_protocol_versions(&[
-                    &ureq::rustls::version::TLS12,
-                    &ureq::rustls::version::TLS13,
-                ])
+            let tls_provider = rustls::crypto::ring::default_provider();
+            let config = rustls::ClientConfig::builder_with_provider(tls_provider.into())
+                .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
                 .map_err(|e| format!("Could not configure OpenCode event TLS: {e}"))?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
-            let name = ureq::rustls::pki_types::ServerName::try_from(host.to_owned())
+            let name = rustls::pki_types::ServerName::try_from(host.to_owned())
                 .map_err(|e| format!("Invalid OpenCode event TLS hostname: {e}"))?;
-            let mut connection = ureq::rustls::ClientConnection::new(Arc::new(config), name)
-                .map_err(|e| e.to_string())?;
+            let mut connection =
+                rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
             connection
                 .complete_io(&mut socket)
                 .map_err(|e| format!("OpenCode event TLS handshake failed: {e}"))?;
-            EventSocket::Tls(Box::new(ureq::rustls::StreamOwned::new(connection, socket)))
+            EventSocket::Tls(Box::new(rustls::StreamOwned::new(connection, socket)))
         } else {
             EventSocket::Plain(socket)
         };
@@ -607,7 +628,7 @@ fn parts(request: &Request) -> Result<Vec<Value>, String> {
 
 enum EventSocket {
     Plain(std::net::TcpStream),
-    Tls(Box<ureq::rustls::StreamOwned<ureq::rustls::ClientConnection, std::net::TcpStream>>),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>>),
 }
 impl EventSocket {
     fn socket(&self) -> &std::net::TcpStream {
