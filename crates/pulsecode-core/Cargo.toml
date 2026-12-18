@@ -33,7 +33,7 @@ hostname = "0.4"
 igd-next = "0.18"
 natpmp = "0.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
-rquickjs = "0.14.0"
+rquickjs = "0.15.0"
 semver = { version = "1", features = ["serde"] }
 minisign-verify = "0.3.2"
 ring = "0.17"
@@ -42,11 +42,11 @@ flate2 = "1"
 tar = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 unicode-normalization = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 rusty-leveldb = "1.0.8"
 tempfile = "3"
 
@@ -55,7 +55,7 @@ tempfile = "3"
 rusty-leveldb = "1.0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust"] }
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

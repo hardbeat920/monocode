@@ -304,18 +304,19 @@ pub unsafe extern "C" fn monocode_link_free(output: *mut c_char) {
 }
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_expo_modules_monocodelink_MonocodeLinkModule_nativeCall(
-    mut env: jni::JNIEnv,
-    _: jni::objects::JObject,
-    input: jni::objects::JString,
-) -> jni::sys::jstring {
-    let output = env
-        .get_string(&input)
-        .map(|v| call(&String::from(v)))
-        .unwrap_or_else(|_| call(""));
-    env.new_string(output)
-        .map(|s| s.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+pub extern "system" fn Java_expo_modules_monocodelink_MonocodeLinkModule_nativeCall<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _: jni::objects::JObject<'local>,
+    input: jni::objects::JString<'local>,
+) -> jni::objects::JString<'local> {
+    env.with_env(|env| -> jni::errors::Result<jni::objects::JString<'_>> {
+        let output = match input.try_to_string(env) {
+            Ok(value) => call(&value),
+            Err(_) => call(""),
+        };
+        jni::objects::JString::from_str(env, output)
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 #[cfg(test)]
