@@ -38,7 +38,8 @@ pub struct Identity {
 }
 impl Identity {
     pub fn generate() -> LinkResult<Self> {
-        let key = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|e| e.to_string())?;
         let cert = rcgen::CertificateParams::new(vec!["monocode.local".into()])
             .map_err(|e| e.to_string())?
             .self_signed(&key)
