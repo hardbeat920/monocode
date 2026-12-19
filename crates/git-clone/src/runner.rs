@@ -214,7 +214,114 @@ where
         return Err(friendly_git_error(&lines));
     }
 
-    Ok(std::fs::canonicalize(&request.destination).unwrap_or_else(|_| request.destination.clone()))
+    let resolved =
+        std::fs::canonicalize(&request.destination).unwrap_or_else(|_| request.destination.clone());
+    Ok(simplify_windows_path(resolved))
+}
+
+const WINDOWS_MAX_PATH: usize = 259;
+
+const WINDOWS_RESERVED_NAMES: [&str; 22] = [
+    "AUX", "NUL", "PRN", "CON", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_valid_win32_component(segment: &str) -> bool {
+    if segment.is_empty() || segment == "." || segment == ".." {
+        return false;
+    }
+    if segment.encode_utf16().count() > 255 {
+        return false;
+    }
+    if segment.bytes().any(|b| {
+        matches!(
+            b,
+            0..=31 | b'<' | b'>' | b':' | b'"' | b'/' | b'\\' | b'|' | b'?' | b'*'
+        )
+    }) {
+        return false;
+    }
+    if segment.ends_with([' ', '.']) {
+        return false;
+    }
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches([' ', '.']);
+    if stem.len() <= 4
+        && WINDOWS_RESERVED_NAMES
+            .iter()
+            .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        return false;
+    }
+    true
+}
+
+fn simplify_windows_verbatim_str(raw: &str) -> Option<String> {
+    let body = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))?;
+
+    let (prefix, tail, min_components) = if body.len() >= 4
+        && body.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+        && matches!(body.as_bytes()[3], b'\\' | b'/')
+    {
+        (r"\\".to_owned(), &body[4..], 2usize)
+    } else if body.len() >= 3
+        && body.as_bytes()[0].is_ascii_alphabetic()
+        && body.as_bytes()[1] == b':'
+        && matches!(body.as_bytes()[2], b'\\' | b'/')
+    {
+        (format!(r"{}:\", &body[..1]), &body[3..], 0usize)
+    } else {
+        return None;
+    };
+
+    if tail.starts_with(['\\', '/']) {
+        return None;
+    }
+    let trailing_sep = !tail.is_empty() && tail.ends_with(['\\', '/']);
+    let body_without_trailing = if trailing_sep {
+        &tail[..tail.len() - 1]
+    } else {
+        tail
+    };
+    let mut parts = Vec::new();
+    if !body_without_trailing.is_empty() {
+        for segment in body_without_trailing.split(['\\', '/']) {
+            if !is_valid_win32_component(segment) {
+                return None;
+            }
+            parts.push(segment);
+        }
+    }
+    if parts.len() < min_components {
+        return None;
+    }
+
+    let mut simplified = prefix;
+    if !parts.is_empty() {
+        simplified.push_str(&parts.join(r"\"));
+        if trailing_sep {
+            simplified.push('\\');
+        }
+    }
+    if simplified.encode_utf16().count() > WINDOWS_MAX_PATH {
+        return None;
+    }
+    Some(simplified)
+}
+
+fn simplify_windows_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(simplified) = path.to_str().and_then(simplify_windows_verbatim_str) {
+            return PathBuf::from(simplified);
+        }
+    }
+    path
 }
 
 fn cleanup_partial(destination: &PathBuf, existed_before: bool) {
@@ -411,6 +518,12 @@ mod tests {
         )
         .unwrap();
         assert!(cloned.join("README.md").is_file());
+        #[cfg(windows)]
+        assert!(
+            !cloned.to_string_lossy().starts_with(r"\\?\"),
+            "cloned path should not carry verbatim prefix: {}",
+            cloned.display()
+        );
         assert!(!updates.is_empty());
 
         // Failing branch cleans up destination directory.
@@ -430,5 +543,25 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("branch") || err.contains("not found"));
         assert!(!bad_dest.exists());
+    }
+
+    #[test]
+    fn simplifies_windows_verbatim_clone_paths_safely() {
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\dev\my-repo").as_deref(),
+            Some(r"C:\Users\dev\my-repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\UNC\server\share\my-repo").as_deref(),
+            Some(r"\\server\share\my-repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\dev\CON"),
+            None
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(&format!(r"\\?\C:\{}", "a".repeat(257))),
+            None
+        );
     }
 }

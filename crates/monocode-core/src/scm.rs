@@ -25,6 +25,10 @@ pub(crate) use shell::{expand_home, path_to_js};
 pub fn terminal_search_path() -> String {
     shell::gui_search_path()
 }
+/// Resolve the user's home directory across platforms (`USERPROFILE` first on Windows).
+pub fn home_dir() -> Option<String> {
+    shell::dirs_home()
+}
 /// Resolve a CLI using the login-shell PATH available to Finder-launched apps.
 pub fn resolve_gui_binary(name: &str) -> Option<std::path::PathBuf> {
     shell::resolve_gui_binary(name)

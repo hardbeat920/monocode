@@ -1377,17 +1377,29 @@ fn default_title(cwd: &str) -> String {
     }
 }
 fn home() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(std::path::PathBuf::from)
+    monocode_core::scm::home_dir().map(std::path::PathBuf::from)
 }
 fn working_dir(cwd: &str) -> std::path::PathBuf {
-    let path = match cwd.strip_prefix("~") {
-        Some(rest) => home().map_or_else(|| cwd.into(), |h| h.join(rest.trim_start_matches('/'))),
-        None => std::path::PathBuf::from(cwd),
+    let expanded = if cwd == "~" {
+        home().unwrap_or_else(|| std::path::PathBuf::from(cwd))
+    } else if let Some(rest) = cwd.strip_prefix("~/").or_else(|| {
+        if cfg!(windows) {
+            cwd.strip_prefix("~\\")
+        } else {
+            None
+        }
+    }) {
+        home().map_or_else(|| std::path::PathBuf::from(cwd), |h| h.join(rest))
+    } else {
+        std::path::PathBuf::from(cwd)
     };
+    let path = monocode_core::files::simplify_windows_path(expanded);
     if path.is_dir() {
         path
     } else {
-        home().unwrap_or(path)
+        home()
+            .map(monocode_core::files::simplify_windows_path)
+            .unwrap_or(path)
     }
 }
 /// pty.rs's foreground_label: the command holding the terminal, unless it
@@ -1711,5 +1723,25 @@ mod tests {
             }
         }
         assert!(exited);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn working_dir_strips_windows_verbatim_prefix() {
+        let canonical = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let verbatim = canonical.to_string_lossy().into_owned();
+        assert!(verbatim.starts_with(r"\\?\"), "expected verbatim path: {verbatim}");
+
+        let resolved = working_dir(&verbatim);
+        assert!(resolved.is_dir());
+        assert!(
+            !resolved.to_string_lossy().starts_with(r"\\?\"),
+            "working_dir must not pass verbatim prefix to shells: {}",
+            resolved.display()
+        );
+
+        let forward_verbatim = verbatim.replace('\\', "/");
+        let resolved_fwd = working_dir(&forward_verbatim);
+        assert_eq!(resolved_fwd, resolved);
     }
 }

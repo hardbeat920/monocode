@@ -73,10 +73,10 @@ mod worktrees;
 #[tauri::command]
 fn default_cwd() -> String {
     if let Ok(cwd) = std::env::current_dir() {
-        return fs::path_to_js(&cwd);
+        return fs::path_to_js(&fs::simplify_windows_path(cwd));
     }
     dirs_home()
-        .map(|home| fs::path_to_js(std::path::Path::new(&home)))
+        .map(|home| fs::path_to_js(&fs::simplify_windows_path(std::path::PathBuf::from(home))))
         .unwrap_or_else(|| "~".into())
 }
 

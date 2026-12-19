@@ -372,9 +372,7 @@ fn main() {
         );
         std::process::exit(2);
     }
-    let cwd = cwd
-        .canonicalize()
-        .unwrap_or(cwd)
+    let cwd = monocode_core::files::simplify_windows_path(cwd.canonicalize().unwrap_or(cwd))
         .to_string_lossy()
         .to_string();
     let database = if use_monocode {
