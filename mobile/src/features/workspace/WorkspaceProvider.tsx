@@ -1,5 +1,11 @@
 import { flushSessionChoice } from "@/features/models/sessionChoice";
 import {
+  checkInlineRequestLimit,
+  estimateRelayEnvelopeOverhead,
+  resolveAttachmentTransport,
+} from "@/features/connection/attachmentLimits";
+import {
+  canUseLan,
   closeWatch,
   hasNativeTranscript,
   makeCommandId,
@@ -421,7 +427,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [watching, desktop, read, showQuestion, showUsageLimit]);
   const mutationIds = useRef(new Map<string, string>());
-  const { command, refresh } = connection;
+  const { command, refresh, pairing, transport } = connection;
+  const assertInlineLimit = useCallback(
+    (method: string, params: Record<string, unknown>, attachments: Attachment[]) => {
+      const targetTransport = resolveAttachmentTransport(
+        transport,
+        Boolean(pairing && canUseLan(pairing)),
+      );
+      const attachmentRawBytes = attachments.reduce((sum, file) => sum + file.size, 0);
+      const attachmentBase64Bytes = attachments.reduce((sum, file) => sum + file.data.length, 0);
+      const envelopeOverheadBytes =
+        targetTransport === "relay"
+          ? estimateRelayEnvelopeOverhead(
+              pairing?.desktop.relay?.room,
+              pairing?.desktop.deviceId || "mobile-companion",
+            )
+          : undefined;
+      const check = checkInlineRequestLimit({
+        transport: targetTransport,
+        method,
+        id: "00000000-0000-0000-0000-000000000000",
+        params,
+        attachmentRawBytes,
+        attachmentCount: attachments.length,
+        attachmentBase64Bytes,
+        envelopeOverheadBytes,
+      });
+      if (!check.ok) {
+        throw new Error(check.message);
+      }
+    },
+    [pairing, transport],
+  );
   const mutate = useCallback(async <T,>(method: string, params: object): Promise<T> => {
     const signature = JSON.stringify([method, params]);
     const pending = mutationIds.current;
@@ -445,13 +482,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [command]);
   const startSession = useCallback(
     async (projectId: string, text: string, choice?: StartChoice, attachments: Attachment[] = []) => {
-      const at = Date.now();
-      const result = await mutate<{ sessionId: string }>("session.start", {
+      const params = {
         projectId,
         text,
         ...(attachments.length ? { attachments: toWire(attachments) } : {}),
         ...choice,
-      });
+      };
+      assertInlineLimit("session.start", params, attachments);
+      const at = Date.now();
+      const result = await mutate<{ sessionId: string }>("session.start", params);
       // The new route can show its first prompt immediately, before a watch's
       // first frame arrives. Keep it separate from turns so its local ID is
       // never used as a desktop watch cursor, and retire it only on confirmation.
@@ -470,11 +509,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       void refresh();
       return result.sessionId;
     },
-    [mutate, refresh],
+    [assertInlineLimit, mutate, refresh],
   );
   // The message shows at once, as its own turn, until the desktop's transcript
   // has one more user message than when it was sent.
   const sendMessage = useCallback(async (conversationId: string, text: string, attachments: Attachment[] = []) => {
+    const params = {
+      conversationId,
+      text,
+      ...(attachments.length ? { attachments: toWire(attachments) } : {}),
+    };
+    assertInlineLimit("conversation.send", params, attachments);
     const synced = await flushSessionChoice(conversationId);
     if (!synced) {
       throw new Error("Could not apply session settings before sending.");
@@ -504,11 +549,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       },
     }));
     try {
-      await mutate("conversation.send", {
-        conversationId,
-        text,
-        ...(attachments.length ? { attachments: toWire(attachments) } : {}),
-      });
+      await mutate("conversation.send", params);
     } catch (reason) {
       setPending((previous) => withoutKey(previous, conversationId));
       throw reason;
@@ -519,7 +560,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setPending((previous) =>
       previous[conversationId]?.turn.id === id ? withoutKey(previous, conversationId) : previous,
     );
-  }, [mutate, read]);
+  }, [assertInlineLimit, mutate, read]);
   // Pages in the turns before the earliest one here.
   const loadingOlder = useRef(new Set<string>());
   const loadOlder = useCallback(

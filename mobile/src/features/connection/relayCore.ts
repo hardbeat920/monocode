@@ -1,3 +1,11 @@
+import {
+  checkInlineRequestLimit,
+  estimateRelayEnvelopeOverhead,
+  formatRelayServerError,
+  isRelayFrameSizeError,
+  utf8ByteLength,
+} from "./attachmentLimits";
+
 export const RELAY_HKDF_INFO = "monocode-relay-e2ee-v1";
 export const RELAY_ENVELOPE_VERSION = 1;
 
@@ -114,6 +122,8 @@ export class RelaySession {
   private sendQueue: Promise<void> = Promise.resolve();
   private readonly replayGuard = new RelayReplayGuard();
   private readonly pending = new Map<string, PendingRpc>();
+  /** In-flight requests already written to the relay socket (`id -> estimated frameBytes`). */
+  private readonly sentInFlight = new Map<string, number>();
   private readonly watches = new Map<number, WatchEntry>();
   private nextWatchId = 1;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -229,11 +239,14 @@ export class RelaySession {
           return;
         }
         if (msg.type === "error") {
+          const rawMessage = msg.message || "Relay error";
           if (!settled) {
             settled = true;
             clearTimeout(timeout);
             this.emitState("error", 0);
-            reject(new Error(msg.message || "Relay error"));
+            reject(new Error(formatRelayServerError(rawMessage)));
+          } else {
+            this.handlePostRegisterError(rawMessage);
           }
           return;
         }
@@ -265,6 +278,7 @@ export class RelaySession {
           item.reject(new Error("Relay connection closed"));
           this.pending.delete(id);
         }
+        this.sentInFlight.clear();
         if (!settled) {
           settled = true;
           clearTimeout(timeout);
@@ -310,6 +324,42 @@ export class RelaySession {
     }
   }
 
+  /**
+   * Relay `type: "error"` frames carry no request id. Attribute a frame-size error
+   * to the largest in-flight request already written to the socket (falling back to
+   * all pending requests), and fail all pending requests immediately for other errors
+   * so callers never wait out the 20s RPC timeout.
+   */
+  private handlePostRegisterError(rawMessage: string): void {
+    const error = new Error(formatRelayServerError(rawMessage));
+    if (isRelayFrameSizeError(rawMessage) && this.sentInFlight.size > 0) {
+      let targetId: string | undefined;
+      let maxBytes = -1;
+      for (const [id, frameBytes] of this.sentInFlight) {
+        if (this.pending.has(id) && frameBytes >= maxBytes) {
+          maxBytes = frameBytes;
+          targetId = id;
+        }
+      }
+      if (targetId !== undefined) {
+        this.rejectPending(targetId, error);
+        return;
+      }
+    }
+    for (const id of [...this.pending.keys()]) {
+      this.rejectPending(id, error);
+    }
+  }
+
+  private rejectPending(id: string, error: Error): void {
+    this.sentInFlight.delete(id);
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+    pending.reject(error);
+  }
+
   private async handleEnvelope(envelope: RelayEnvelope): Promise<void> {
     if (envelope.roomId !== this.config.room) return;
     try {
@@ -351,6 +401,7 @@ export class RelaySession {
 
     if (payload.id !== undefined && payload.id !== null) {
       const id = String(payload.id);
+      this.sentInFlight.delete(id);
       const pending = this.pending.get(id);
       if (pending) {
         this.pending.delete(id);
@@ -387,15 +438,33 @@ export class RelaySession {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.activeKey) {
       throw new Error("Relay socket is not connected");
     }
+    const normalizedParams = params ?? {};
+    const envelopeOverheadBytes = estimateRelayEnvelopeOverhead(this.config.room, this.deviceId);
+    const attachmentMeta = summarizeAttachmentParams(normalizedParams);
+    const limitCheck = checkInlineRequestLimit({
+      transport: "relay",
+      method,
+      id,
+      params: normalizedParams,
+      attachmentRawBytes: attachmentMeta.rawBytes,
+      attachmentCount: attachmentMeta.count,
+      attachmentBase64Bytes: attachmentMeta.base64Bytes,
+      envelopeOverheadBytes,
+    });
+    if (!limitCheck.ok) {
+      throw new Error(limitCheck.message);
+    }
+
     const reqJson = JSON.stringify({
       jsonrpc: "2.0",
       id,
       method,
-      params: params ?? {},
+      params: normalizedParams,
     });
 
     const responsePromise = new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
+        this.sentInFlight.delete(id);
         this.pending.delete(id);
         reject(new Error(`Relay request ${method} timed out`));
       }, timeoutMs);
@@ -408,12 +477,7 @@ export class RelaySession {
 
     const sendTask = async () => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.activeKey) {
-        const pending = this.pending.get(id);
-        if (pending) {
-          this.pending.delete(id);
-          clearTimeout(pending.timer);
-          pending.reject(new Error("Relay socket is not connected"));
-        }
+        this.rejectPending(id, new Error("Relay socket is not connected"));
         return;
       }
       const key = this.activeKey;
@@ -429,16 +493,16 @@ export class RelaySession {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
           throw new Error("Relay socket is not connected");
         }
-        this.seq = seq + 1;
         const wire: RelayWireMessage = { type: "envelope", envelope };
-        this.ws.send(JSON.stringify(wire));
-      } catch (err) {
-        const pending = this.pending.get(id);
-        if (pending) {
-          this.pending.delete(id);
-          clearTimeout(pending.timer);
-          pending.reject(err instanceof Error ? err : new Error(String(err)));
+        const serializedWire = JSON.stringify(wire);
+        if (utf8ByteLength(serializedWire) > limitCheck.maxFrameBytes) {
+          throw new Error(formatRelayServerError("Relay frame exceeds size limit"));
         }
+        this.seq = seq + 1;
+        this.sentInFlight.set(id, utf8ByteLength(serializedWire));
+        this.ws.send(serializedWire);
+      } catch (err) {
+        this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
       }
     };
     this.sendQueue = this.sendQueue.then(sendTask, sendTask);
@@ -549,6 +613,7 @@ export class RelaySession {
       item.reject(new Error("Relay session closed"));
       this.pending.delete(id);
     }
+    this.sentInFlight.clear();
     try {
       this.ws?.close();
     } catch {
@@ -557,4 +622,31 @@ export class RelaySession {
     this.ws = null;
     this.emitState("idle", 0);
   }
+}
+
+function summarizeAttachmentParams(params: unknown): {
+  rawBytes: number;
+  base64Bytes: number;
+  count: number;
+} {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return { rawBytes: 0, base64Bytes: 0, count: 0 };
+  }
+  const attachments = (params as { attachments?: unknown }).attachments;
+  if (!Array.isArray(attachments) || attachments.length === 0) {
+    return { rawBytes: 0, base64Bytes: 0, count: 0 };
+  }
+  let rawBytes = 0;
+  let base64Bytes = 0;
+  let count = 0;
+  for (const item of attachments) {
+    if (!item || typeof item !== "object") continue;
+    const data = (item as { data?: unknown }).data;
+    if (typeof data !== "string") continue;
+    const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+    rawBytes += Math.max(0, Math.floor((data.length * 3) / 4) - padding);
+    base64Bytes += data.length;
+    count += 1;
+  }
+  return { rawBytes, base64Bytes, count };
 }

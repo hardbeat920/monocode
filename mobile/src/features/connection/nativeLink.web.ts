@@ -40,6 +40,10 @@ export async function nativeCall<T>(input: { operation?: string }): Promise<T> {
   );
 }
 
+export function canUseLan(_pairing: Pairing): boolean {
+  return false;
+}
+
 function requireRelay(pairing: Pairing): RelayConfig {
   const relay = pairing.desktop.relay;
   if (!relay || !relay.url || !relay.room || !relay.secret) {

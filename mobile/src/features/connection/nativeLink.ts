@@ -55,6 +55,10 @@ function hasLanRoute(pairing: Pairing): boolean {
   );
 }
 
+export function canUseLan(pairing: Pairing): boolean {
+  return hasLanRoute(pairing);
+}
+
 function hasRelayRoute(pairing: Pairing): pairing is Pairing & { desktop: Desktop & { relay: RelayConfig } } {
   return Boolean(
     pairing.desktop.relay?.url && pairing.desktop.relay?.room && pairing.desktop.relay?.secret,

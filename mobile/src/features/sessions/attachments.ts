@@ -8,6 +8,11 @@ import { File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { launchImageLibraryAsync, type ImagePickerAsset } from "expo-image-picker";
 import { AppState } from "react-native";
+import {
+  PRODUCT_MAX_ATTACHMENTS,
+  PRODUCT_MAX_FILE_BYTES,
+  PRODUCT_MAX_TOTAL_BASE64,
+} from "@/features/connection/attachmentLimits";
 
 /** A file or photo held in the composer until it's sent. */
 export type Attachment = {
@@ -24,11 +29,11 @@ export type Attachment = {
 /** What the desktop is sent for each: it stages them as its own composer does. */
 export type WireAttachment = Pick<Attachment, "name" | "mimeType" | "data">;
 
-export const MAX_ATTACHMENTS = 10;
+export const MAX_ATTACHMENTS = PRODUCT_MAX_ATTACHMENTS;
 /** Per file, before it travels as base64. */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_FILE_BYTES = PRODUCT_MAX_FILE_BYTES;
 /** The whole message's, under the link's request limit with room for the text. */
-const MAX_TOTAL_BASE64 = 24 * 1024 * 1024;
+const MAX_TOTAL_BASE64 = PRODUCT_MAX_TOTAL_BASE64;
 /** A photo's longer side; larger ones are scaled down, as vision models do anyway. */
 const MAX_IMAGE_SIDE = 2048;
 /** Sent as picked when already small and in a format every provider reads. */
