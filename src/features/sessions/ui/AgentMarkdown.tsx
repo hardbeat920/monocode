@@ -80,6 +80,8 @@ import {
   useStreamPresentation,
   type StreamMeasurement,
 } from "../model/streamingPerformance";
+import { OpenUiBlock } from "../../openui/OpenUiBlock";
+import { OpenUiHostContext, useOpenUiHost } from "../../openui/openuiContext";
 
 const MERMAID_BASE_CONFIG = {
   startOnLoad: false,
@@ -405,9 +407,15 @@ function MarkdownCode({
 
   const meta = codeMeta(node);
   const fence = parseCodeFence(className, meta);
-  if (fence.language.toLowerCase() === "mermaid") {
+  const lang = fence.language.toLowerCase();
+  if (lang === "mermaid") {
     return (
       <MermaidBlock code={textContent(children)} incomplete={incomplete} />
+    );
+  }
+  if (lang === "openui" || lang === "openui-lang") {
+    return (
+      <OpenUiBlock code={textContent(children)} incomplete={incomplete} />
     );
   }
   const iconName =
@@ -803,10 +811,21 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     });
   };
 
+  const outerOpenUi = useOpenUiHost();
+  const openUiHost = useMemo(
+    () => ({
+      ...outerOpenUi,
+      cwd: outerOpenUi.cwd ?? cwd,
+      onOpenFile: outerOpenUi.onOpenFile ?? onOpenFile,
+    }),
+    [outerOpenUi, cwd, onOpenFile],
+  );
+
   return (
-    <RemoteMediaContext.Provider value={remoteMedia}>
-      <LocalMediaContext.Provider value={!!localMedia}>
-        <FileOpenContext.Provider value={fileOpen}>
+    <OpenUiHostContext.Provider value={openUiHost}>
+      <RemoteMediaContext.Provider value={remoteMedia}>
+        <LocalMediaContext.Provider value={!!localMedia}>
+          <FileOpenContext.Provider value={fileOpen}>
           <>
             {/* Streamdown takes no style; a contents box passes the fade timing down. */}
             <div className="contents" style={fadeStyle}>
@@ -845,9 +864,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({
               />
             ) : null}
           </>
-        </FileOpenContext.Provider>
-      </LocalMediaContext.Provider>
-    </RemoteMediaContext.Provider>
+          </FileOpenContext.Provider>
+        </LocalMediaContext.Provider>
+      </RemoteMediaContext.Provider>
+    </OpenUiHostContext.Provider>
   );
 });
 

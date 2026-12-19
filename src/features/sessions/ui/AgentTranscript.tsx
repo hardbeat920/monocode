@@ -179,6 +179,14 @@ import {
   operatorUserPrompt,
 } from "../model/operatorCommand";
 import {
+  isUiUserTurn,
+  uiUserPrompt,
+} from "../../openui/openuiCommand";
+import {
+  OpenUiHostContext,
+  type OpenUiActionHandler,
+} from "../../openui/openuiContext";
+import {
   clearTranscriptHighlights,
   paintTranscriptHighlights,
   transcriptMutationNeedsRepaint,
@@ -258,6 +266,7 @@ type Props = {
   backgroundTasks?: string[];
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onAddToChat?: (text: string) => void;
+  onOpenUiAction?: OpenUiActionHandler;
   onSaveNote?: (text: string) => void | Promise<void>;
   onSendDraft?: (block: Block) => boolean | void;
   onRemoveDraft?: (block: Block) => boolean | void;
@@ -1833,11 +1842,22 @@ function TranscriptContent({
 // Keep hidden panes' local state, and catch up with current props on activation.
 export const AgentTranscript = memo(
   function VisibleTranscript(props: Props) {
+    const openUiHost = useMemo(
+      () => ({
+        cwd: props.cwd,
+        busy: props.busy,
+        onOpenFile: props.onOpenFile,
+        onAction: props.onOpenUiAction,
+      }),
+      [props.cwd, props.busy, props.onOpenFile, props.onOpenUiAction],
+    );
     return (
       <TranscriptVisibility.Provider value={props.visible ?? true}>
         <TranscriptPacing.Provider value={!props.bottomAligned}>
           <ToolDetailSession.Provider value={props.sessionId}>
-            <AgentTranscriptComponent {...props} />
+            <OpenUiHostContext.Provider value={openUiHost}>
+              <AgentTranscriptComponent {...props} />
+            </OpenUiHostContext.Provider>
           </ToolDetailSession.Provider>
         </TranscriptPacing.Provider>
       </TranscriptVisibility.Provider>
@@ -2711,10 +2731,16 @@ function UserMessageBlock({
   const card = block.secondOpinion;
   const note = block.noteCard;
   const pulsecode = isOperatorUserTurn(block);
+  const uiTurn = isUiUserTurn(block);
+  const rawPrompt = pulsecode
+    ? operatorUserPrompt(block)
+    : uiTurn
+      ? uiUserPrompt(block)
+      : block.text;
   const text =
     card && card.kind !== "handoff"
       ? ""
-      : visibleUserPrompt(pulsecode ? operatorUserPrompt(block) : block.text);
+      : visibleUserPrompt(rawPrompt);
   const messageLink = text ? parseUserMessageLink(text) : null;
   const displayText = messageLink
     ? `${messageLink.beforeText}${messageLink.afterText}`

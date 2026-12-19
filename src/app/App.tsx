@@ -207,6 +207,10 @@ import {
   hasPendingApproval,
 } from "../features/sessions/model/session";
 import { reminderAppContext } from "../features/sessions/model/reminderCapability";
+import {
+  consumeUiCommand,
+  openUiPromptContext,
+} from "../features/openui/openuiCommand";
 import { appCliPath } from "../features/sessions/model/appCliPath";
 import {
   clearReminders,
@@ -8421,6 +8425,9 @@ function Workspace({
       }
       const submittedText = intent === "build" ? "Build approved plan" : text;
       const operatorCommand = consumeOperatorCommand(submittedText);
+      const uiCommand = consumeUiCommand(
+        operatorCommand.matched ? operatorCommand.text : submittedText,
+      );
       if (
         operatorCommand.matched &&
         (intent !== "default" ||
@@ -8451,11 +8458,18 @@ function Workspace({
         pulseAgent &&
         !current.blocks.some((block) => block.role === "user" && !block.draft);
       const promptText = operatorCommand.matched
-        ? operatorCommand.text.trim() ||
-          "Explain what you can do in PulseCode with the app CLI."
-        : submittedText;
+        ? uiCommand.matched
+          ? uiCommand.text.trim() ||
+            "Explain what you can do in PulseCode with the app CLI and reply using OpenUI blocks."
+          : operatorCommand.text.trim() ||
+            "Explain what you can do in PulseCode with the app CLI."
+        : uiCommand.matched
+          ? uiCommand.text.trim() ||
+            "Respond using interactive OpenUI blocks inside a ```openui fence."
+          : submittedText;
       const rawCommand =
         !operatorCommand.matched &&
+        !uiCommand.matched &&
         isNativeCommandPrompt(submittedText, current.harness);
       const ciContext = options?.ciRepair?.prompt ?? options?.ciContext;
       const harnessText =
@@ -8660,19 +8674,33 @@ function Workspace({
           if (options?.queuedMessageId) {
             next = dequeueQueuedMessage(next, options.queuedMessageId);
           }
-          return appendSteerUser(next, submittedText, visible, {
-            ...cards,
-            ...(options?.appRequestId
-              ? { appRequestId: options.appRequestId }
-              : {}),
-          });
+          return appendSteerUser(
+            next,
+            uiCommand.matched || operatorCommand.matched
+              ? promptText
+              : submittedText,
+            visible,
+            {
+              ...cards,
+              ...(uiCommand.matched || options?.openUi
+                ? { openUi: true }
+                : {}),
+              ...(options?.appRequestId
+                ? { appRequestId: options.appRequestId }
+                : {}),
+            },
+          );
         });
         sessionsRef.current = nextSessions;
         setSessions(nextSessions);
         void (async () => {
           try {
             const prepared = await prepareAttachments(attachments);
-            const prompt = await preparePrompt(harnessText, {
+            const steerText =
+              uiCommand.matched || options?.openUi
+                ? `${harnessText}\n\n${openUiPromptContext()}`
+                : harnessText;
+            const prompt = await preparePrompt(steerText, {
               harness: current.harness,
               sessionId,
               cwd: initialWorkCwd,
@@ -8813,7 +8841,9 @@ function Workspace({
         !current.noteCard &&
         placeholderTitle
           ? titleFromPrompt(
-              operatorCommand.matched ? promptText : submittedText,
+              operatorCommand.matched || uiCommand.matched
+                ? promptText
+                : submittedText,
               current.harness,
               attachments,
             )
@@ -8822,17 +8852,19 @@ function Workspace({
       const card =
         options?.secondOpinion ??
         (handoffCard ? handoffTurnCard(handoffCard) : undefined);
-      const visibleText = operatorCommand.matched
-        ? promptText
-        : card?.kind === "handoff"
-          ? submittedText
-          : card
-            ? SECOND_OPINION_TITLE
-            : submittedText;
+      const visibleText =
+        operatorCommand.matched || uiCommand.matched
+          ? promptText
+          : card?.kind === "handoff"
+            ? submittedText
+            : card
+              ? SECOND_OPINION_TITLE
+              : submittedText;
       const cards = {
         ...(rawCommand ? undefined : userTurnCards(noteCard, card)),
         ...(ciContext ? { ciContext } : {}),
         ...(operatorCommand.matched ? { pulsecode: true } : {}),
+        ...(uiCommand.matched || options?.openUi ? { openUi: true } : {}),
         ...(intent === "plan" || intent === "orchestrate" ? { intent } : {}),
         ...(options?.appRequestId
           ? { appRequestId: options.appRequestId }
@@ -9514,6 +9546,9 @@ function Workspace({
           if (operatorCommand.matched || handAgent) {
             const cli = `${shellPath(await appCliPath())} app`;
             appContext.push(appAccessContext({ cli, always: handAgent }));
+          }
+          if (uiCommand.matched || options?.openUi) {
+            appContext.push(openUiPromptContext());
           }
           // Every human turn can schedule a reminder. Without the app CLI
           // (browser or dev window) the capability is skipped, never the send.

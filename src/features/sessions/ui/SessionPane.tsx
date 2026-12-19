@@ -50,6 +50,7 @@ import {
 import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
+import type { OpenUiActionHandler } from "../../openui/openuiContext";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -688,6 +689,27 @@ const LocalSessionPane = memo(function LocalSessionPane({
         : { recentTurns: summarizeRecentTurns(session.blocks, workCwd) },
     [remoteSession, session.blocks, workCwd],
   );
+  const handleOpenUiAction = useCallback<OpenUiActionHandler>(
+    (request) => {
+      if (session.inboxAsk || session.worktreeRemoved) return "unavailable";
+      if (!session.busy) {
+        const accepted = onSubmit(session.id, request.prompt, [], {
+          openUi: true,
+        });
+        if (accepted !== false) return "sent";
+      }
+      addSelectionToChat(request.prompt, "plain");
+      return "drafted";
+    },
+    [
+      addSelectionToChat,
+      onSubmit,
+      session.busy,
+      session.id,
+      session.inboxAsk,
+      session.worktreeRemoved,
+    ],
+  );
   const reviewHidden =
     remote ||
     !!session.inboxAsk ||
@@ -1075,6 +1097,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     backgroundTasks={session.backgroundTasks}
                     onApproval={session.worktreeRemoved ? undefined : approve}
                     onAddToChat={addSelectionToChat}
+                    onOpenUiAction={handleOpenUiAction}
                     onSaveNote={notesEnabled ? saveNote : undefined}
                     onSendDraft={
                       draftBlock

@@ -127,6 +127,8 @@ export type ComposerTurnOptions = {
   onResendRejected?: (recovery: EditedResendRejection) => void;
   /** Promote an existing unsent transcript block instead of appending a turn. */
   draftBlockId?: string;
+  /** Keep OpenUI instructions active for interactive follow-up turns. */
+  openUi?: boolean;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";
@@ -368,6 +370,8 @@ export type Block = {
   pulsecode?: boolean;
   /** Persisted before the rename; kept so existing turns retain app access. */
   monocode?: boolean;
+  /** This user turn requested interactive OpenUI blocks. */
+  openUi?: boolean;
   /** The Plan or Orchestrator mode this user turn was sent in. */
   intent?: Extract<TurnIntent, "plan" | "orchestrate">;
   /** Stable CLI request that submitted this turn, for safe retries. */

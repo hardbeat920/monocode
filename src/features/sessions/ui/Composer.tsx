@@ -4,6 +4,7 @@ import {
   Check,
   CircleDashed,
   CursorMagicSelection,
+  DashboardSquare,
   FilePlus,
   Plus,
   Share,
@@ -210,6 +211,7 @@ import {
   ORCHESTRATOR_COMMAND,
 } from "../model/orchestratorCommand";
 import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand";
+import { consumeUiCommand, UI_COMMAND } from "../../openui/openuiCommand";
 import {
   leadingModeCommand,
   MODE_COMMAND_INDENT,
@@ -574,6 +576,7 @@ export function Composer({
   const [operatorSelected, setOperatorSelected] = useState(false);
   const [orchestrationSelected, setOrchestrationSelected] = useState(false);
   const [draftSelected, setDraftSelected] = useState(false);
+  const [uiSelected, setUiSelected] = useState(false);
   const [slash, setSlash] = useState<SlashToken | null>(null);
   const [skillActive, setSkillActive] = useState(0);
   const [creatingSkill, setCreatingSkill] = useState(false);
@@ -710,6 +713,7 @@ export function Composer({
             SESSION_FOLDER_COMMAND,
             MCP_COMMAND,
             OPERATOR_COMMAND,
+            UI_COMMAND,
             ...(hideTopBar ? [] : [ORCHESTRATOR_COMMAND]),
             PLAN_COMMAND,
             ...(canSaveDraft && onSaveDraft ? [DRAFT_COMMAND] : []),
@@ -727,6 +731,7 @@ export function Composer({
                     skill.name !== MCP_COMMAND.name &&
                     skill.name !== ORCHESTRATOR_COMMAND.name &&
                     skill.name !== DRAFT_COMMAND.name &&
+                    skill.name !== UI_COMMAND.name &&
                     skill.name !== BTW_COMMAND.name)),
             ),
           ],
@@ -824,6 +829,7 @@ export function Composer({
     orchestrationSelected || leadingMode?.name === ORCHESTRATOR_COMMAND.name;
   const draftActive = draftSelected || leadingMode?.name === DRAFT_COMMAND.name;
   const planActive = planSelected || leadingMode?.name === PLAN_COMMAND.name;
+  const uiActive = uiSelected || leadingMode?.name === UI_COMMAND.name;
 
   /** Turning a mode off also drops its leading command from the text. */
   const clearLeadingMode = (name: string) => {
@@ -1797,10 +1803,20 @@ export function Composer({
     const text = isNativeCommandPrompt(orchestratorCommand.text, harness)
       ? orchestratorCommand.text
       : composeInboxMessage(inboxCard, orchestratorCommand.text);
-    const submittedText =
+    const baseText =
       operatorSelected && !consumeOperatorCommand(text).matched
         ? `/operator ${text}`
         : text;
+    const opInBase = consumeOperatorCommand(baseText);
+    const hasUiInBase = consumeUiCommand(
+      opInBase.matched ? opInBase.text : baseText,
+    ).matched;
+    const submittedText =
+      uiSelected && !hasUiInBase
+        ? opInBase.matched
+          ? `/operator /ui ${opInBase.text}`
+          : `/ui ${baseText}`
+        : baseText;
     const files = attachmentsRef.current;
     const pickedElements = elementContextsRef.current;
     if (
@@ -1842,6 +1858,9 @@ export function Composer({
             : orchestrationSelected || orchestratorCommand.matched
               ? "orchestrate"
               : "default",
+        ...(uiSelected || consumeUiCommand(submittedText).matched
+          ? { openUi: true }
+          : {}),
         ...(resendEdited
           ? {
               resendEdited: true,
@@ -1883,6 +1902,8 @@ export function Composer({
     setPlanSelected(false);
     setOperatorSelected(false);
     setOrchestrationSelected(false);
+    setDraftSelected(false);
+    setUiSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
     setPlusOpen(false);
@@ -2795,6 +2816,33 @@ export function Composer({
                       )}
                     </button>
                   )}
+                  {!remote ? (
+                    <button
+                      type="button"
+                      aria-pressed={uiActive}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setUiSelected(!uiActive);
+                        if (uiActive) {
+                          clearLeadingMode(UI_COMMAND.name);
+                        }
+                        setPlusOpen(false);
+                        ref.current?.focus();
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
+                    >
+                      <DashboardSquare className="mt-0.5 size-4 shrink-0 text-cyan-300/80" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px]">Interactive UI</span>
+                        <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+                          Reply with interactive OpenUI blocks
+                        </span>
+                      </span>
+                      {uiActive ? (
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-cyan-300/80" />
+                      ) : null}
+                    </button>
+                  ) : null}
                   {canSaveDraft && onSaveDraft ? (
                     <button
                       type="button"
@@ -2862,6 +2910,16 @@ export function Composer({
                 onClear={() => {
                   setDraftSelected(false);
                   clearLeadingMode(DRAFT_COMMAND.name);
+                  ref.current?.focus();
+                }}
+              />
+            ) : null}
+            {!compact && uiActive ? (
+              <ModeCommandPill
+                name={UI_COMMAND.name}
+                onClear={() => {
+                  setUiSelected(false);
+                  clearLeadingMode(UI_COMMAND.name);
                   ref.current?.focus();
                 }}
               />
