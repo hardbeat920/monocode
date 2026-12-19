@@ -1,6 +1,6 @@
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 import { useSyncExternalStore } from "react";
-import { Appearance } from "react-native";
+import { Appearance, Platform } from "react-native";
 
 /** Light or dark, or whichever the phone is in. */
 export type AppearancePreference = "system" | "light" | "dark";
@@ -19,6 +19,9 @@ function load(): AppearancePreference {
 // Held at the window, so native chrome (headers, menus, glass) follows it too,
 // and useColorScheme reports it everywhere.
 function apply(preference: AppearancePreference) {
+  // The browser exposes no appearance to override — and it throws when asked
+  // to — so web reads the choice in useScheme instead.
+  if (Platform.OS === "web") return;
   Appearance.setColorScheme(preference === "system" ? "unspecified" : preference);
 }
 

@@ -18,6 +18,8 @@ export type PiFlavor = {
   isolateFlags: readonly string[];
   /** Read-only tools exposed while the shared composer is in Plan mode. */
   planTools: readonly string[];
+  /** RPC command that lists the user entries available for edit and resend. */
+  forkMessagesCommand: "get_fork_messages" | "get_branch_messages";
   /** Child id for the shared catalog probe. */
   probeChildId: string;
   /** Child id for the shared one-shot text generator. */
@@ -31,6 +33,7 @@ export const PI_FLAVOR: PiFlavor = {
   resumeFlag: "--session",
   isolateFlags: ["--no-tools", "--no-skills", "--no-context-files"],
   planTools: ["read", "grep", "find", "ls"],
+  forkMessagesCommand: "get_fork_messages",
   probeChildId: "monocode-pi-probe",
   textChildId: "monocode-pi-text",
 };
@@ -39,6 +42,9 @@ export const PI_FLAVOR: PiFlavor = {
  * omp renamed two of Pi's flags: sessions resume through `--resume` (Pi uses
  * `--session`), and project context is stripped with `--no-rules` (Pi uses
  * `--no-context-files`). Verified against omp 18.0.6 `--help`.
+ *
+ * omp also predates Pi's `get_branch_messages` -> `get_fork_messages` RPC
+ * rename, so rewind must keep using the old command name.
  */
 export const OMP_FLAVOR: PiFlavor = {
   id: "omp",
@@ -47,6 +53,7 @@ export const OMP_FLAVOR: PiFlavor = {
   resumeFlag: "--resume",
   isolateFlags: ["--no-tools", "--no-skills", "--no-rules"],
   planTools: ["read", "grep", "glob", "lsp"],
+  forkMessagesCommand: "get_branch_messages",
   probeChildId: "monocode-omp-probe",
   textChildId: "monocode-omp-text",
 };

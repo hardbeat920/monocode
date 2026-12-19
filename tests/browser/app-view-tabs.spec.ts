@@ -1,17 +1,19 @@
 import { expect, test } from "@playwright/test";
 
-test.use({ viewport: { width: 1300, height: 900 } });
+// The fixture is one large module, so the first navigation in a run compiles it
+// and can take most of a minute on a cold cache.
+test.use({ viewport: { width: 1300, height: 900 }, navigationTimeout: 90_000 });
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem("monocode.insetLayout", "1");
+    localStorage.setItem("pulsecode.insetLayout", "1");
   });
 });
 
 test("app tabs retain their state and keep usage and resource pressure in the footer", async ({
   page,
 }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   await page.goto("/tests/browser/workspace-performance.html");
   await page.locator(".inset-shell").waitFor();
   await page.evaluate(() => {
@@ -119,7 +121,7 @@ test("app tabs retain their state and keep usage and resource pressure in the fo
 test("closing a tab selects its neighbor across app and session tabs", async ({
   page,
 }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   // Linux also shows a window title beside the strip. Keep all eight tabs
   // visible so dragging Notes starts on the tab, not outside the scroll clip.
   await page.setViewportSize({ width: 2400, height: 900 });
@@ -231,7 +233,7 @@ test("closing a tab selects its neighbor across app and session tabs", async ({
 test("sidebar session selection switches away from app tabs", async ({
   page,
 }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   await page.goto("/tests/browser/workspace-performance.html");
   await page.locator(".inset-shell").waitFor();
   await page.evaluate(() => {

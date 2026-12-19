@@ -15,13 +15,13 @@ let missingResume = false;
 const spawnChild = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => undefined),
 );
-const prepareCodexMonoContext = vi.hoisted(() =>
+const prepareCodexPulseAgentContext = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => ({
     config: { sqlite_home: "/private/mono" },
     hasThread: true,
   })),
 );
-vi.mock("./codexStore", () => ({ prepareCodexMonoContext }));
+vi.mock("./codexStore", () => ({ prepareCodexPulseAgentContext }));
 
 function receive(message: unknown) {
   onLine?.(JSON.stringify(message));
@@ -30,7 +30,7 @@ function receive(message: unknown) {
 vi.mock("../../core/child", () => ({
   resolveCodexBinary: async () => ({ path: "/fake/codex" }),
   spawnChild,
-  restoreMonoCodexAgentState: async () => undefined,
+  restorePulseAgentCodexAgentState: async () => undefined,
   killChild: async () => undefined,
   unwatchChild: () => undefined,
   watchChild: (_id: string, line: (value: string) => void) => {
@@ -114,7 +114,7 @@ beforeEach(() => {
   failTurn = false;
   missingResume = false;
   spawnChild.mockClear();
-  prepareCodexMonoContext.mockClear();
+  prepareCodexPulseAgentContext.mockClear();
 });
 
 afterEach(async () => {
@@ -262,7 +262,7 @@ it("isolates Mono side questions from regular Codex threads and resumes them aft
     prompt: "Regular side question",
   });
   expect(spawnChild.mock.calls[0][6]).toBeUndefined();
-  expect(prepareCodexMonoContext).not.toHaveBeenCalled();
+  expect(prepareCodexPulseAgentContext).not.toHaveBeenCalled();
   await runCodexTextPrompt({
     cwd: "/repo",
     ephemeral: false,

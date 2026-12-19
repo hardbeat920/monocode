@@ -85,7 +85,7 @@ describe("parseQuickLaunch", () => {
     const base = { prompt: "hi", cwd: "/Users/me/code/app", harness: "claude" };
     expect(parseQuickLaunch({ ...base, prompt: "   " })).toBeNull();
     expect(parseQuickLaunch({ ...base, cwd: "" })).toBeNull();
-    expect(parseQuickLaunch({ ...base, harness: "gemini" })).toBeNull();
+    expect(parseQuickLaunch({ ...base, harness: "unknown-harness" })).toBeNull();
     expect(parseQuickLaunch(null)).toBeNull();
   });
 });

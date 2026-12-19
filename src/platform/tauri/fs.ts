@@ -3,6 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { joinPath, slash } from "../../shared/lib/paths";
 import { REMOTE_PATH_PREFIX } from "../../shared/lib/remotePaths";
 import type { InterjectionMeta } from "../../features/sessions/model/session";
+import * as daemonFs from "../daemon/fs";
+import { isDaemonTransportActive } from "../daemon/transport";
 
 export { REMOTE_PATH_PREFIX } from "../../shared/lib/remotePaths";
 
@@ -135,6 +137,7 @@ export type ProjectFile = {
 };
 
 export function listDir(path: string): Promise<FsEntry[]> {
+  if (isDaemonTransportActive()) return daemonFs.listDir(path);
   return invoke<FsEntry[]>("list_dir", { path });
 }
 
@@ -209,19 +212,56 @@ export type GitDiffIndex = {
 };
 
 const pendingGitReads = new Map<string, Promise<unknown>>();
-let gitReadEpoch = 0;
+let gitMutationSeq = 0;
+let globalGitReadEpoch = 0;
+const scopedGitReadEpochs = new Map<string, number>();
+
+function normalizeGitScope(cwd?: string): string | undefined {
+  if (!cwd) return undefined;
+  const normalized = slash(cwd).replace(/\/+$/, "");
+  return normalized || "/";
+}
+
+function foldGitScope(path: string): string {
+  return /^[A-Za-z]:(?:\/|$)/.test(path) ? path.toLowerCase() : path;
+}
+
+export function gitScopeMatches(
+  changedCwd: string | undefined,
+  targetCwd: string | undefined,
+): boolean {
+  if (!changedCwd || !targetCwd) return true;
+  const a = normalizeGitScope(changedCwd);
+  const b = normalizeGitScope(targetCwd);
+  if (!a || !b) return true;
+  const fa = foldGitScope(a);
+  const fb = foldGitScope(b);
+  if (fa === fb || fa === "/" || fb === "/") return true;
+  return fa.startsWith(`${fb}/`) || fb.startsWith(`${fa}/`);
+}
+
+function gitReadEpochFor(cwd: string): number {
+  let latest = globalGitReadEpoch;
+  for (const [scope, seq] of scopedGitReadEpochs) {
+    if (seq > latest && gitScopeMatches(scope, cwd)) {
+      latest = seq;
+    }
+  }
+  return latest;
+}
 
 /** Share concurrent reads, and never resolve with a pre-mutation snapshot. */
 function readGit<T>(command: string, cwd: string): Promise<T> {
   const key = `${command}\0${cwd}`;
   const pending = pendingGitReads.get(key);
   if (pending) return pending as Promise<T>;
-  const epoch = gitReadEpoch;
+  const epoch = gitReadEpochFor(cwd);
   const request = invoke<T>(command, { cwd })
     .then(
-      (result) => (epoch === gitReadEpoch ? result : readGit<T>(command, cwd)),
+      (result) =>
+        epoch === gitReadEpochFor(cwd) ? result : readGit<T>(command, cwd),
       (error) => {
-        if (epoch !== gitReadEpoch) return readGit<T>(command, cwd);
+        if (epoch !== gitReadEpochFor(cwd)) return readGit<T>(command, cwd);
         throw error;
       },
     )
@@ -323,6 +363,14 @@ export function gitUnstageFile(cwd: string, relative: string): Promise<void> {
 
 export function gitDiscardFile(cwd: string, relative: string): Promise<void> {
   return invoke<void>("git_discard_file", { cwd, relative });
+}
+
+export function gitWriteWorktreeFile(
+  cwd: string,
+  relative: string,
+  contents: string,
+): Promise<void> {
+  return invoke<void>("git_write_worktree_file", { cwd, relative, contents });
 }
 
 export function gitDiscardAll(cwd: string): Promise<void> {
@@ -463,20 +511,54 @@ export function isCheckoutBlockedByChanges(message: string): boolean {
 
 const GIT_CHANGED = "monocode-git-changed";
 
+export type GitChangedDetail = { cwd?: string };
+
 /** Tell git UIs (diff pane, branch picker) to reload after a local git mutation. */
-export function notifyGitChanged({ invalidatePending = true } = {}) {
+export function notifyGitChanged({
+  invalidatePending = true,
+  cwd,
+}: { invalidatePending?: boolean; cwd?: string } = {}) {
+  const scope = normalizeGitScope(cwd);
   // Publishing an already-read index is not a mutation. All actual mutations
   // invalidate both new readers and original callers still awaiting old data.
   if (invalidatePending) {
-    gitReadEpoch++;
-    pendingGitReads.clear();
+    gitMutationSeq += 1;
+    if (scope) {
+      scopedGitReadEpochs.set(scope, gitMutationSeq);
+      if (scopedGitReadEpochs.size > 200) {
+        const oldest = scopedGitReadEpochs.keys().next().value;
+        if (oldest !== undefined) scopedGitReadEpochs.delete(oldest);
+      }
+      for (const key of [...pendingGitReads.keys()]) {
+        const sepIndex = key.indexOf("\0");
+        const keyCwd = sepIndex >= 0 ? key.slice(sepIndex + 1) : "";
+        if (gitScopeMatches(scope, keyCwd)) pendingGitReads.delete(key);
+      }
+    } else {
+      globalGitReadEpoch = gitMutationSeq;
+      scopedGitReadEpochs.clear();
+      pendingGitReads.clear();
+    }
   }
-  window.dispatchEvent(new Event(GIT_CHANGED));
+  const detail: GitChangedDetail = scope ? { cwd: scope } : {};
+  const event =
+    typeof CustomEvent === "function"
+      ? new CustomEvent<GitChangedDetail>(GIT_CHANGED, { detail })
+      : Object.assign(new Event(GIT_CHANGED), { detail });
+  window.dispatchEvent(event);
 }
 
-export function subscribeGitChanged(listener: () => void): () => void {
-  window.addEventListener(GIT_CHANGED, listener);
-  return () => window.removeEventListener(GIT_CHANGED, listener);
+export function subscribeGitChanged(
+  listener: (detail: GitChangedDetail) => void,
+  cwd?: string,
+): () => void {
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<GitChangedDetail | undefined>).detail ?? {};
+    if (cwd && !gitScopeMatches(detail.cwd, cwd)) return;
+    listener(detail);
+  };
+  window.addEventListener(GIT_CHANGED, handler);
+  return () => window.removeEventListener(GIT_CHANGED, handler);
 }
 
 export function createPath(
@@ -484,14 +566,17 @@ export function createPath(
   name: string,
   isDir: boolean,
 ): Promise<string> {
+  if (isDaemonTransportActive()) return daemonFs.createPath(parent, name, isDir);
   return invoke<string>("create_path", { parent, name, isDir }).then(slash);
 }
 
 export function renamePath(path: string, name: string): Promise<string> {
+  if (isDaemonTransportActive()) return daemonFs.renamePath(path, name);
   return invoke<string>("rename_path", { path, name }).then(slash);
 }
 
 export function deletePath(path: string): Promise<void> {
+  if (isDaemonTransportActive()) return daemonFs.deletePath(path);
   return invoke<void>("delete_path", { path });
 }
 
@@ -546,6 +631,22 @@ export async function pickFolders(title = "Open projects"): Promise<string[]> {
     return selected.filter((path) => !!path).map(slash);
   }
   return typeof selected === "string" && selected ? [slash(selected)] : [];
+}
+
+/** Single-folder system picker (e.g. relinking a moved project folder). */
+export async function pickFolder(
+  title = "Choose project folder",
+): Promise<string | null> {
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  if (Array.isArray(selected)) {
+    const first = selected.find((path) => !!path);
+    return first ? slash(first) : null;
+  }
+  return typeof selected === "string" && selected ? slash(selected) : null;
 }
 
 export async function pickFiles(title = "Attach files"): Promise<string[] | null> {
@@ -605,11 +706,13 @@ export function statFiles(paths: string[]): Promise<FileMtime[]> {
 }
 
 export function readTextFile(path: string): Promise<string> {
+  if (isDaemonTransportActive()) return daemonFs.readTextFile(path);
   return invoke<string>("read_text_file", { path });
 }
 
 /** Raw bytes for media previews. Arrives as an ArrayBuffer, not base64. */
-export async function readBinaryFile(path: string): Promise<Uint8Array> {
+export async function readBinaryFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
+  if (isDaemonTransportActive()) return daemonFs.readBinaryFile(path);
   const buffer = await invoke<ArrayBuffer | string>("read_binary_file", {
     path,
   });
@@ -624,7 +727,10 @@ export async function readBinaryFile(path: string): Promise<Uint8Array> {
  * `root`, and the file is read only if it resolves inside `root`, symlinks
  * included. A connected machine already keeps every read inside its projects.
  */
-export function readProjectImage(root: string, path: string): Promise<Uint8Array> {
+export function readProjectImage(
+  root: string,
+  path: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   if (root.startsWith(REMOTE_PATH_PREFIX))
     return readBinaryFile(joinPath(root, path));
   return invokeLocal<ArrayBuffer>("read_project_image", { root, path }).then(
@@ -649,7 +755,136 @@ export function deleteGeneratedImages(paths: string[]): Promise<void> {
   return invoke<void>("delete_generated_images", { paths });
 }
 
+export type RaceCandidateFile = {
+  relative: string;
+  status: "added" | "deleted" | "modified" | string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+};
+
+export type RaceCandidateSummary = {
+  baseSha: string;
+  files: RaceCandidateFile[];
+  totalAdditions: number;
+  totalDeletions: number;
+};
+
+export type RaceMergeOverride = {
+  relative: string;
+  worktreeCwd: string;
+  label: string;
+};
+
+export type RaceApplyMode = "working_tree" | "stage" | "commit";
+
+export type RaceMergeInput = {
+  raceId: string;
+  baseCwd: string;
+  baseSha: string;
+  winnerWorktreeCwd: string;
+  winnerLabel: string;
+  overrides: RaceMergeOverride[];
+  mode: RaceApplyMode;
+  commitMessage?: string;
+};
+
+export type RaceMergeConflict = {
+  relative: string;
+  kind: "content" | "delete_modify" | "binary" | string;
+  sourceLabel: string;
+  conflictCount: number;
+  oursPreview: string;
+  basePreview: string;
+  theirsPreview: string;
+};
+
+export type RaceMergePreview = {
+  cleanFiles: string[];
+  conflictedFiles: RaceMergeConflict[];
+  unchangedCount: number;
+};
+
+export type RaceMergeApplyResult = {
+  appliedFiles: string[];
+  conflictedFiles: RaceMergeConflict[];
+  unchangedCount: number;
+  rollbackRef: string;
+  stagedOrCommitted: boolean;
+};
+
+export type RaceCheckResult = {
+  exitCode: number;
+  passed: boolean;
+  durationMs: number;
+  output: string;
+  timedOut: boolean;
+};
+
+export function gitRaceCandidateSummary(
+  baseCwd: string,
+  worktreeCwd: string,
+  baseSha: string,
+): Promise<RaceCandidateSummary> {
+  return invoke<RaceCandidateSummary>("git_race_candidate_summary", {
+    baseCwd,
+    worktreeCwd,
+    baseSha,
+  });
+}
+
+export function gitRaceCandidateFileDiff(
+  worktreeCwd: string,
+  baseSha: string,
+  relative: string,
+): Promise<GitFileDiff> {
+  return invoke<GitFileDiff>("git_race_candidate_file_diff", {
+    worktreeCwd,
+    baseSha,
+    relative,
+  });
+}
+
+export function gitRacePreviewMerge(
+  input: RaceMergeInput,
+): Promise<RaceMergePreview> {
+  return invoke<RaceMergePreview>("git_race_preview_merge", { input });
+}
+
+export async function gitRaceApplyMerge(
+  input: RaceMergeInput,
+): Promise<RaceMergeApplyResult> {
+  const result = await invoke<RaceMergeApplyResult>("git_race_apply_merge", {
+    input,
+  });
+  notifyGitChanged({ cwd: input.baseCwd });
+  return result;
+}
+
+export async function gitRaceRollback(
+  baseCwd: string,
+  raceId: string,
+): Promise<void> {
+  await invoke<void>("git_race_rollback", { baseCwd, raceId });
+  notifyGitChanged({ cwd: baseCwd });
+}
+
+export function gitRaceForgetRollback(
+  baseCwd: string,
+  raceId: string,
+): Promise<void> {
+  return invoke<void>("git_race_forget_rollback", { baseCwd, raceId });
+}
+
+export function gitRaceRunCheck(
+  cwd: string,
+  command: string,
+): Promise<RaceCheckResult> {
+  return invoke<RaceCheckResult>("git_race_run_check", { cwd, command });
+}
+
 export function writeTextFile(path: string, content: string): Promise<void> {
+  if (isDaemonTransportActive()) return daemonFs.writeTextFile(path, content);
   return invoke<void>("write_text_file", { path, content });
 }
 

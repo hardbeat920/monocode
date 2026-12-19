@@ -14,6 +14,7 @@ import ComputerTerminal01Icon from "@hugeicons/core-free-icons/ComputerTerminal0
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import DarkModeIcon from "@hugeicons/core-free-icons/DarkModeIcon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
+import Download01Icon from "@hugeicons/core-free-icons/Download01Icon";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import FilterHorizontalIcon from "@hugeicons/core-free-icons/FilterHorizontalIcon";
 import FileScriptIcon from "@hugeicons/core-free-icons/FileScriptIcon";
@@ -89,6 +90,7 @@ const icons = {
   minus: MinusSignIcon,
   copy: Copy01Icon,
   trash: Delete02Icon,
+  download: Download01Icon,
   check: Tick02Icon,
   refresh: Refresh01Icon,
   metrics: ChartBreakoutSquareIcon,

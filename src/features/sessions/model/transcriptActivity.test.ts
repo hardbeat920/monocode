@@ -9,16 +9,16 @@ import {
   firstFoldableIndex,
   foldableWork,
   foldedBlocks,
-  groupMonoChatTurns,
-  groupMonoTurnItems,
-  groupMonoTurns,
+  groupPulseAgentChatTurns,
+  groupPulseAgentTurnItems,
+  groupPulseAgentTurns,
   groupTurnItems,
   groupTurns,
   hasRunningSubagent,
   joinedTurnStart,
   initialThinkingIndex,
   lastActivityIndex,
-  monoTurnRuns,
+  pulseAgentTurnRuns,
   nestedScrollAbsorbsWheel,
   proseSummary,
   resolveToolCallDisplay,
@@ -135,12 +135,12 @@ describe("groupMonoChatTurns", () => {
       completion("tests", at + 5 * minute),
       note("tests-done", "Tests passed."),
     ];
-    const turns = groupMonoChatTurns(blocks);
+    const turns = groupPulseAgentChatTurns(blocks);
     expect(turns.map((turn) => turn.map((block) => block.id))).toEqual([
       ["thanks", "welcome", "review", "cancelled", "tests", "tests-done"],
     ]);
     expect(
-      monoTurnRuns(turns[0]).map((run) => run.map((block) => block.id)),
+      pulseAgentTurnRuns(turns[0]).map((run) => run.map((block) => block.id)),
     ).toEqual([
       ["thanks", "welcome"],
       ["review", "cancelled"],
@@ -155,7 +155,7 @@ describe("groupMonoChatTurns", () => {
       completion("review", at + 90 * minute),
       note("cancelled", "The review was cancelled."),
     ];
-    expect(groupMonoChatTurns(blocks)).toHaveLength(2);
+    expect(groupPulseAgentChatTurns(blocks)).toHaveLength(2);
   });
 
   it("keeps the user's own messages and habit reports as their own turns", () => {
@@ -173,7 +173,7 @@ describe("groupMonoChatTurns", () => {
       completion("review", at + 3 * minute),
       note("cancelled", "The review was cancelled."),
     ];
-    expect(groupMonoChatTurns(blocks).map((turn) => turn[0].id)).toEqual([
+    expect(groupPulseAgentChatTurns(blocks).map((turn) => turn[0].id)).toEqual([
       "first",
       "second",
       "habit",
@@ -197,9 +197,9 @@ describe("groupMonoTurnItems", () => {
       note("intro", "Checking the next request."),
       shell("next-work", "in_progress"),
     ];
-    const turns = groupMonoTurns(blocks);
+    const turns = groupPulseAgentTurns(blocks);
     expect(turns).toHaveLength(2);
-    expect(groupMonoTurnItems(turns[1], { live: true })).toMatchObject([
+    expect(groupPulseAgentTurnItems(turns[1], { live: true })).toMatchObject([
       { type: "block", block: { id: "queued" } },
       {
         type: "activity",
@@ -221,7 +221,7 @@ describe("groupMonoTurnItems", () => {
       shell("cancel", "in_progress"),
     ];
     for (const live of [true, false]) {
-      const items = groupMonoTurnItems(blocks, { live });
+      const items = groupPulseAgentTurnItems(blocks, { live });
       expect(
         items.flatMap((item) =>
           item.type === "block" && item.block.role === "assistant"
@@ -241,20 +241,20 @@ describe("groupMonoTurnItems", () => {
       shell("first"),
       note("reply", "The result."),
     ];
-    expect(groupMonoTurnItems(blocks, { live: true })).toMatchObject([
+    expect(groupPulseAgentTurnItems(blocks, { live: true })).toMatchObject([
       {
         type: "activity",
         blocks: [{ id: "intro" }, { id: "first" }, { id: "reply" }],
       },
     ]);
-    expect(groupMonoTurnItems(blocks).at(-1)).toMatchObject({
+    expect(groupPulseAgentTurnItems(blocks).at(-1)).toMatchObject({
       type: "block",
       block: { id: "reply" },
     });
   });
 
   it("keeps the opening in the chronological work group and reveals only the trailing reply", () => {
-    const items = groupMonoTurnItems([
+    const items = groupPulseAgentTurnItems([
       { id: "user", role: "user", text: "Inspect" },
       note("intro", "I will inspect the files."),
       shell("first"),
@@ -281,7 +281,7 @@ describe("groupMonoTurnItems", () => {
 
   it("groups a tool-first turn without promoting its first progress note to an opening", () => {
     expect(
-      groupMonoTurnItems([
+      groupPulseAgentTurnItems([
         shell("first"),
         note("progress", "Trying another approach."),
         shell("second"),
@@ -302,12 +302,12 @@ describe("groupMonoTurnItems", () => {
       shell("first"),
       note("progress", "Checking more."),
     ];
-    expect(groupMonoTurnItems(blocks).at(-1)).toMatchObject({
+    expect(groupPulseAgentTurnItems(blocks).at(-1)).toMatchObject({
       type: "block",
       block: { id: "progress" },
     });
     expect(
-      groupMonoTurnItems([...blocks, shell("second", "in_progress")]).at(-1),
+      groupPulseAgentTurnItems([...blocks, shell("second", "in_progress")]).at(-1),
     ).toMatchObject({
       type: "activity",
       blocks: [
@@ -328,7 +328,7 @@ describe("groupMonoTurnItems", () => {
     };
     const card: Block = { id: "plan", role: "plan", text: "The plan" };
     const incoming = irc("incoming");
-    const items = groupMonoTurnItems([
+    const items = groupPulseAgentTurnItems([
       shell("first"),
       notice,
       card,
@@ -352,7 +352,7 @@ describe("groupMonoTurnItems", () => {
       tool: { kind: "shell", status: "completed", background: true },
     };
     expect(
-      groupMonoTurnItems([
+      groupPulseAgentTurnItems([
         shell("first"),
         note("yielded", "The task is still running."),
         background,
@@ -367,18 +367,18 @@ describe("groupMonoTurnItems", () => {
   });
 
   it("keeps direct replies and empty turns intact", () => {
-    expect(groupMonoTurnItems([])).toEqual([]);
-    expect(groupMonoTurnItems([note("answer", "Hello.")])).toMatchObject([
+    expect(groupPulseAgentTurnItems([])).toEqual([]);
+    expect(groupPulseAgentTurnItems([note("answer", "Hello.")])).toMatchObject([
       { type: "block", block: { id: "answer" } },
     ]);
     expect(
-      groupMonoTurnItems([note("answer", "Hello.")], { live: true }),
+      groupPulseAgentTurnItems([note("answer", "Hello.")], { live: true }),
     ).toMatchObject([{ type: "activity", blocks: [{ id: "answer" }] }]);
   });
 
   it("keeps a final answer visible when a status ping arrives after it", () => {
     expect(
-      groupMonoTurnItems([
+      groupPulseAgentTurnItems([
         note("intro", "Checking."),
         shell("first"),
         note("answer", "Everything passed."),
@@ -397,7 +397,7 @@ describe("groupMonoTurnItems", () => {
       tool: { kind: "shell", status: "completed", background: true },
     };
     expect(
-      groupMonoTurnItems(
+      groupPulseAgentTurnItems(
         [
           shell("first"),
           note("yielded", "The task is still running."),
@@ -657,13 +657,13 @@ describe("turnCopyText", () => {
 
 describe("groupTurns", () => {
   it("keeps habit reports and relayed approvals outside conversation turns", () => {
-    const monoHabit = { id: "habit", name: "Morning check", at: 1_000 };
+    const pulseAgentHabit = { id: "habit", name: "Morning check", at: 1_000 };
     const turns = groupTurns([
       { id: "user", role: "user", text: "Review" },
       { id: "answer", role: "assistant", text: "Reviewed." },
-      { id: "report", role: "assistant", text: "CI failed.", monoHabit },
-      { id: "approval", role: "approval", text: "Allow command", monoHabit },
-      { id: "next-report", role: "assistant", text: "CI passed.", monoHabit },
+      { id: "report", role: "assistant", text: "CI failed.", monoHabit: pulseAgentHabit },
+      { id: "approval", role: "approval", text: "Allow command", monoHabit: pulseAgentHabit },
+      { id: "next-report", role: "assistant", text: "CI passed.", monoHabit: pulseAgentHabit },
       { id: "next-user", role: "user", text: "Thanks" },
     ]);
     expect(turns.map((turn) => turn.map((block) => block.id))).toEqual([
@@ -1458,6 +1458,23 @@ describe("the settled work trail", () => {
     expect(workKind(statuses)).toBe("note");
     // A thought among the statuses still reads as thinking, not a status line.
     expect(workSummaryLine([status("s1"), thought("r1")])).toBe("Thought");
+  });
+
+  it("hides legacy persisted keyed extension status blocks from work history", () => {
+    const items = groupTurnItems([
+      { id: "u", role: "user", text: "hi" },
+      {
+        id: "st-keyed",
+        role: "system",
+        text: "ponytail: FULL",
+        statusKey: "ponytail",
+      },
+      { id: "a", role: "assistant", text: "Hello!" },
+    ]);
+    expect(items.map((item) => item.type)).toEqual(["block", "block"]);
+    expect(
+      items.map((item) => (item.type === "block" ? item.block.id : "")),
+    ).toEqual(["u", "a"]);
   });
 });
 

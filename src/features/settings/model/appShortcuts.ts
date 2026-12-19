@@ -15,11 +15,12 @@ const APP_SHORTCUTS: [string, string, boolean][] = [
   ["App: Open Project", "o", false],
   ["App: Toggle Sidebar", "b", false],
   ["App: Toggle Session Sidebar", "b", true],
-  ["App: Toggle Mono", "i", false],
+  ["App: Toggle Pulse", "i", false],
   ["App: Go to File", "p", false],
   ["App: Command Palette", "p", true],
   ["View: Reload", "r", true],
   ["App: Search", "k", false],
+  ["App: Attention Queue", "u", true],
   ["App: Settings", ",", false],
   ["App: Find in Files", "f", true],
 ];

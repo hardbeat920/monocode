@@ -1,7 +1,8 @@
 import { pathKey } from "../../../shared/lib/paths";
 import { loadSidebarTabOrder, type SidebarTabId } from "./appearance";
+import { schedulePreferencesMirror } from "./kvPreferences";
 
-const KEY = "monocode.projectSidebarTabs.v1";
+const KEY = "pulsecode.projectSidebarTabs.v1";
 
 type ProjectSidebarTab = Exclude<SidebarTabId, "inbox">;
 type StoredTabs = Record<string, ProjectSidebarTab>;
@@ -28,6 +29,7 @@ function readAll(): StoredTabs {
 function writeAll(tabs: StoredTabs): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(tabs));
+    schedulePreferencesMirror();
   } catch {
     // private mode / quota
   }

@@ -1,8 +1,8 @@
 // TEMPORARY: traces what scrolls the Mono chat. Remove once found.
-const CHAT = "[data-mono-view] .agent-transcript";
+const CHAT = "[data-pulse-view] .agent-transcript";
 const inChat = (el: unknown) => el instanceof Element && !!el.closest(CHAT);
 const trace = (what: string, el?: Element) =>
-  console.log(`[mono-scroll] ${what}`, el, new Error().stack);
+  console.log(`[pulse-scroll] ${what}`, el, new Error().stack);
 
 const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
 Object.defineProperty(Element.prototype, "scrollTop", {
@@ -37,7 +37,7 @@ document.addEventListener(
     if (!(el instanceof Element) || !el.matches(CHAT)) return;
     const previous = last.get(el) ?? el.scrollTop;
     if (Math.abs(el.scrollTop - previous) > 40)
-      console.log(`[mono-scroll] scrolled ${Math.round(previous)} -> ${Math.round(el.scrollTop)}`, document.activeElement);
+      console.log(`[pulse-scroll] scrolled ${Math.round(previous)} -> ${Math.round(el.scrollTop)}`, document.activeElement);
     last.set(el, el.scrollTop);
   },
   true,

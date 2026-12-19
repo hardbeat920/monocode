@@ -16,7 +16,9 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import ArrowTurnForwardIcon from "@hugeicons/core-free-icons/ArrowTurnForwardIcon";
 import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import BotIcon from "@hugeicons/core-free-icons/BotIcon";
-import GhostIcon from "@hugeicons/core-free-icons/GhostIcon";
+import Camera01Icon from "@hugeicons/core-free-icons/Camera01Icon";
+import CursorAddSelection01Icon from "@hugeicons/core-free-icons/CursorAddSelection01Icon";
+import { SPARK_BLADES } from "./PulseCodeLogo";
 import AiIdeaIcon from "@hugeicons/core-free-icons/AiIdeaIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import CaseSensitiveIcon from "@hugeicons/core-free-icons/CaseSensitiveIcon";
@@ -73,6 +75,7 @@ import LinkSquare02Icon from "@hugeicons/core-free-icons/LinkSquare02Icon";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
 import MagicWand01Icon from "@hugeicons/core-free-icons/MagicWand01Icon";
 import MessageMultiple01Icon from "@hugeicons/core-free-icons/MessageMultiple01Icon";
+import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import MinusSignIcon from "@hugeicons/core-free-icons/MinusSignIcon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Note01Icon from "@hugeicons/core-free-icons/Note01Icon";
@@ -100,6 +103,7 @@ import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import SquareIcon from "@hugeicons/core-free-icons/SquareIcon";
 import SquareLock02Icon from "@hugeicons/core-free-icons/SquareLock02Icon";
 import StarIcon from "@hugeicons/core-free-icons/StarIcon";
+import Tablet01Icon from "@hugeicons/core-free-icons/Tablet01Icon";
 import UnfoldMoreIcon from "@hugeicons/core-free-icons/UnfoldMoreIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import TickDouble02Icon from "@hugeicons/core-free-icons/TickDouble02Icon";
@@ -167,7 +171,27 @@ export const ArrowDownCircle = wrap(CircleArrowDown01Icon, "ArrowDownCircle");
 export const ArrowLeft = wrap(ArrowLeft01Icon, "ArrowLeft");
 export const ArrowUp = wrap(ArrowUp01Icon, "ArrowUp");
 export const Bot = wrap(BotIcon, "Bot");
-export const Ghost = wrap(GhostIcon, "Ghost");
+export const Camera = wrap(Camera01Icon, "Camera");
+export const Crosshair = wrap(CursorAddSelection01Icon, "Crosshair");
+export const Pulse = forwardRef(function Pulse(
+  { strokeWidth: _strokeWidth, ...props }: IconProps,
+  ref: Ref<SVGSVGElement>,
+) {
+  return (
+    <svg
+      ref={ref}
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="96 72 73 73"
+      fill="currentColor"
+      aria-hidden="true"
+      {...props}
+    >
+      {SPARK_BLADES.map((d, index) => (
+        <path key={d} d={d} fillOpacity={index % 2 === 0 ? 1 : 0.78} />
+      ))}
+    </svg>
+  );
+}) as IconComponent;
 export const AiIdea = wrap(AiIdeaIcon, "AiIdea");
 export const CaseSensitive = wrap(CaseSensitiveIcon, "CaseSensitive");
 export const Chatting = wrap(Chatting01Icon, "Chatting");
@@ -240,6 +264,7 @@ export const Maximize2 = wrap(ArrowExpand01Icon, "Maximize2");
 export const MessageMultiple = wrap(MessageMultiple01Icon, "MessageMultiple");
 export const MessageSquare = wrap(Comment01Icon, "MessageSquare");
 export const MessageSquarePlus = wrap(CommentAdd01Icon, "MessageSquarePlus");
+export const Mic = wrap(Mic01Icon, "Mic");
 export const Minus = wrap(MinusSignIcon, "Minus");
 export const MoreHorizontal = wrap(MoreHorizontalIcon, "MoreHorizontal");
 export const Palette = wrap(PaintBoardIcon, "Palette");
@@ -276,6 +301,7 @@ export const Square = wrap(SquareIcon, "Square");
 export const SquarePlus = wrap(AddSquareIcon, "SquarePlus");
 export const Star = wrap(StarIcon, "Star");
 export const StickyNote = wrap(Note01Icon, "StickyNote");
+export const Tablet = wrap(Tablet01Icon, "Tablet");
 export const Terminal = wrap(ComputerTerminal01Icon, "Terminal");
 export const Trash2 = wrap(Delete02Icon, "Trash2");
 export const Undo2 = wrap(UndoIcon, "Undo2");

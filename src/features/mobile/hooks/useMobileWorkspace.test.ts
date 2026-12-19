@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { newSession } from "../../sessions/model/session";
+import { setWindowFocused } from "../../notifications/model/notifications";
 import { useMobileWorkspace } from "./useMobileWorkspace";
 
 const desktop = vi.hoisted(() => ({
@@ -10,10 +12,16 @@ const desktop = vi.hoisted(() => ({
   listen: vi.fn(),
   catalog: vi.fn(),
   usage: vi.fn(),
+  transcribe: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: desktop.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: desktop.listen }));
-vi.mock("../model/mobileWorkspace", () => ({ mobileCatalog: desktop.catalog }));
+vi.mock("../model/mobileWorkspace", () => ({
+  APPROVAL_NOTIFICATION_TTL_MS: 5 * 60 * 1000,
+  mobileCatalog: desktop.catalog,
+  mobileProjectId: (path: string) => encodeURIComponent(path),
+  mobileTranscribeVoice: desktop.transcribe,
+}));
 vi.mock("../model/mobileAccountUsage", () => ({
   mobileAccountUsage: desktop.usage,
 }));
@@ -31,7 +39,7 @@ function deferred<T>() {
 }
 const catalog = (id: string) => ({
   projects: [],
-  monos: [],
+  pulseAgents: [],
   sessions: [{ id }],
 });
 
@@ -171,5 +179,157 @@ describe("new mobile session publication", () => {
       id: "retry",
       response: { ok: true, result: { sessionId: "new" } },
     });
+  });
+
+  it("routes voice.transcribe RPCs and pushes approval notifications on transitions", async () => {
+    desktop.transcribe.mockResolvedValue({ text: "fix the build" });
+    desktop.invoke.mockImplementation(async (method: string) =>
+      method === "mobile_status" ? { enabled: true } : undefined,
+    );
+
+    const { newSession } = await import("../../sessions/model/session");
+    const { setWindowFocused } = await import("../../notifications/model/notifications");
+    setWindowFocused(false);
+
+    const initial = { ...newSession("/code/app"), id: "s-push", title: "Build API", busy: true };
+    function NotifyProbe({ sessions }: { sessions: (typeof initial)[] }) {
+      useMobileWorkspace({ sessions, activeSessionId: "s-push", command });
+      return null;
+    }
+
+    act(() => root.render(createElement(NotifyProbe, { sessions: [initial] })));
+    await flush();
+
+    request({
+      payload: {
+        id: "v1",
+        commandId: "v1",
+        method: "voice.transcribe",
+        params: { audioBase64: "YQ==", mimeType: "audio/mp4" },
+      },
+    });
+    await flush();
+    expect(desktop.transcribe).toHaveBeenCalledWith({
+      audioBase64: "YQ==",
+      mimeType: "audio/mp4",
+    });
+    expect(desktop.invoke).toHaveBeenCalledWith("mobile_reply", {
+      id: "v1",
+      response: { ok: true, result: { text: "fix the build" } },
+    });
+
+    const waiting = {
+      ...initial,
+      blocks: [
+        {
+          id: "tool-1",
+          role: "tool" as const,
+          text: "Run tests",
+          tool: { title: "Run tests", kind: "execute" as const },
+          approval: { requestId: 42 },
+        },
+      ],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [waiting] })));
+    await flush();
+    expect(desktop.invoke).toHaveBeenCalledWith(
+      "mobile_notify",
+      expect.objectContaining({
+        category: "agentInput",
+        data: expect.objectContaining({
+          sessionId: "s-push",
+          conversationId: "s-push",
+          requestId: 42,
+          categoryId: "approval",
+          taskId: "tool-1",
+          command: "Run tests",
+          expiresAt: expect.any(Number),
+        }),
+      }),
+    );
+    const approvalNotice = desktop.invoke.mock.calls.find(
+      ([method]) => method === "mobile_notify",
+    );
+    expect(approvalNotice?.[1].data.expiresAt).toBeGreaterThanOrEqual(Date.now());
+    expect(approvalNotice?.[1].data.expiresAt).toBeLessThanOrEqual(
+      Date.now() + 5 * 60 * 1000,
+    );
+    setWindowFocused(true);
+  });
+
+  it("pushes each newly appeared approval with its own request id", async () => {
+    desktop.invoke.mockImplementation(async (method: string) =>
+      method === "mobile_status" ? { enabled: true } : undefined,
+    );
+    setWindowFocused(false);
+
+    const initial = {
+      ...newSession("/code/app"),
+      id: "s-push",
+      title: "Build API",
+      busy: true,
+    };
+    function NotifyProbe({ sessions }: { sessions: (typeof initial)[] }) {
+      useMobileWorkspace({ sessions, activeSessionId: "s-push", command });
+      return null;
+    }
+    const approvalBlock = (requestId: number, title: string) => ({
+      id: `tool-${requestId}`,
+      role: "tool" as const,
+      text: title,
+      tool: { title, kind: "execute" as const },
+      approval: { requestId },
+    });
+    const approvalNotices = () =>
+      desktop.invoke.mock.calls
+        .filter(([method]) => method === "mobile_notify")
+        .map(([, params]) => params.data)
+        .filter((data) => data.categoryId === "approval");
+
+    act(() => root.render(createElement(NotifyProbe, { sessions: [initial] })));
+    await flush();
+    const both = {
+      ...initial,
+      blocks: [
+        approvalBlock(41, "First run"),
+        approvalBlock(42, "Second run"),
+      ],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [both] })));
+    await flush();
+    expect(approvalNotices().map((data) => data.requestId).sort()).toEqual([
+      41, 42,
+    ]);
+    expect(
+      approvalNotices().find((data) => data.requestId === 41),
+    ).toMatchObject({ taskId: "tool-41", command: "First run" });
+    expect(
+      approvalNotices().find((data) => data.requestId === 42),
+    ).toMatchObject({ taskId: "tool-42", command: "Second run" });
+
+    const resolved = {
+      ...both,
+      blocks: [
+        approvalBlock(41, "First run"),
+        {
+          ...approvalBlock(42, "Second run"),
+          approval: { requestId: 42, decided: "allow" as const },
+        },
+      ],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [resolved] })));
+    await flush();
+    expect(approvalNotices()).toHaveLength(2);
+
+    const third = {
+      ...resolved,
+      blocks: [...resolved.blocks, approvalBlock(43, "Third run")],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [third] })));
+    await flush();
+    expect(approvalNotices().map((data) => data.requestId).sort()).toEqual([
+      41, 42, 43,
+    ]);
+    setWindowFocused(true);
   });
 });

@@ -237,7 +237,7 @@ export function ConnectionsSettings() {
     }
   };
   return (
-    <div data-setting-id="remote-machines" className="flex flex-col gap-5">
+    <div id="setting-remote-machines" data-setting-id="remote-machines" className="flex flex-col gap-5">
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold text-content">
@@ -245,7 +245,7 @@ export function ConnectionsSettings() {
           </h2>
           <p className="mt-1 text-[12px] leading-relaxed text-content/45">
             Run agents on another computer and return to them from your laptop.
-            The host keeps working when you close MonoCode here.
+            The host keeps working when you close PulseCode here.
           </p>
         </div>
         {!adding && (
@@ -444,7 +444,7 @@ export function ConnectionsSettings() {
             </label>
           </details>
           <p className="text-[12px] leading-relaxed text-content/45">
-            MonoCode installs and starts its background host, then connects
+            PulseCode installs and starts its background host, then connects
             securely. Your SSH keys and config are used automatically. Enable
             SSH on the host and sign in to Codex or Claude Code there. On
             Windows and Mac, keep the host’s desktop account signed in and the

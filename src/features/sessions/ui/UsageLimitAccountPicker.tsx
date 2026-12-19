@@ -83,7 +83,7 @@ export function UsageLimitAccountPicker({
         aria-label="Choose another account"
         aria-haspopup="menu"
         aria-expanded={open}
-        data-mono-account-picker
+        data-pulse-account-picker
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           if (open) dismiss(true);
@@ -114,7 +114,7 @@ export function UsageLimitAccountPicker({
           maxHeight={260}
           autoFocus
           onDismiss={(reason) => dismiss(reason === "escape")}
-          ignore="[data-mono-account-picker]"
+          ignore="[data-pulse-account-picker]"
           role="menu"
           aria-label="Choose another account"
           aria-activedescendant={`${menuId}-${active}`}

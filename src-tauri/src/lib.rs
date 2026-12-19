@@ -2,27 +2,36 @@ use tauri::Manager;
 
 mod account_identity;
 mod artifacts;
+mod audit;
 mod automations;
 mod azure_devops;
 mod background_work;
 mod chat_background;
 mod checkpoint;
-mod codex_mono_store;
+mod codebase_index;
+mod codex_pulse_store;
 mod control;
 pub mod control_cli;
 mod cursor_store;
+mod daemon;
 mod devin_config;
 mod devin_usage;
+mod diagnostics;
 mod external_editor;
+mod external_sessions;
 mod fs;
 mod gitlab;
+#[cfg(target_os = "windows")]
+mod hang_watchdog;
 mod harness;
 mod harness_updates;
 mod inbox_media;
 mod jira;
 mod jsonc;
+mod license;
 mod linear;
 mod link_preview;
+mod lsp;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -30,27 +39,32 @@ mod macos_background;
 mod mcp;
 mod menu;
 mod mobile_access;
+mod mobile_attachments;
 mod mobile_router;
-mod mono;
-#[cfg(target_os = "macos")]
-mod mono_chat;
-mod mono_transcript;
 mod notes;
 mod notifications;
 mod pasteboard;
 mod pi_usage;
+pub mod preview;
 mod project_logo;
 mod provider_session_transfer;
 mod pty;
+mod pulse_agent;
+#[cfg(target_os = "macos")]
+mod pulse_agent_chat;
+mod pulse_agent_transcript;
 #[cfg(target_os = "macos")]
 mod quick_composer;
+mod race_merge;
 mod rate_limits;
 mod reminders;
 mod remote;
 mod remote_ssh;
 mod resources;
+mod sandbox;
 mod search;
 mod session_store;
+mod skill_packs;
 mod skills;
 pub mod ssh_askpass;
 mod tool_detail;
@@ -58,25 +72,63 @@ mod tool_detail;
 mod trackpad_zoom;
 #[cfg(target_os = "windows")]
 mod tray;
+mod updater_manifest;
+mod voice_dictation;
+mod webhooks;
 mod window;
 mod window_transfer;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_permissions;
+mod worktree_hooks;
 mod worktree_lifecycle;
 mod worktrees;
 
 // Phase 1 seam: spawn / kill harness children per MonoCode thread.
 // Adapters own the protocol; this host only supervises processes.
 
+/// Directories this app owns. They are never projects: the installed binary
+/// starts with its install folder as cwd, which used to leak in as a project
+/// and reopen there on every launch.
+#[tauri::command]
+fn app_install_dirs() -> Vec<String> {
+    install_dir()
+        .map(|dir| vec![fs::path_to_js(&dir)])
+        .unwrap_or_default()
+}
+
+fn install_dir() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()))
+}
+
+/// A cwd inside the install tree is the app's own folder, not a project;
+/// anything else (a checkout launched with `cargo run`) is kept.
+fn usable_default_cwd(cwd: &std::path::Path, install: Option<&std::path::Path>) -> bool {
+    match install {
+        Some(dir) => !cwd.starts_with(dir),
+        None => true,
+    }
+}
+
 /// Project directory for new sessions — prefer cwd, else home.
 #[tauri::command]
 fn default_cwd() -> String {
-    if let Ok(cwd) = std::env::current_dir() {
-        return fs::path_to_js(&cwd);
+    let home = || {
+        dirs_home()
+            .map(|home| fs::path_to_js(std::path::Path::new(&home)))
+            .unwrap_or_else(|| "~".into())
+    };
+    let Ok(cwd) = std::env::current_dir() else {
+        return home();
+    };
+    if usable_default_cwd(&cwd, install_dir().as_deref()) {
+        fs::path_to_js(&cwd)
+    } else {
+        home()
     }
-    dirs_home()
-        .map(|home| fs::path_to_js(std::path::Path::new(&home)))
-        .unwrap_or_else(|| "~".into())
 }
 
 #[tauri::command]
@@ -277,11 +329,19 @@ pub fn run() {
         })
         .manage(harness::HarnessHost::new())
         .manage(pty::PtyHost::new())
+        .manage(worktree_hooks::WorktreeHookHost::new())
+        .manage(daemon::DaemonHost::new())
         .manage(remote::RemoteConnections::default())
         .manage(window_transfer::WindowTransferState::new())
+        .manage(voice_dictation::VoiceDictationState::default())
+        .manage(preview::PreviewHost::default())
+        .manage(lsp::LspHost::default())
+        .manage(webhooks::WebhookState::default())
         .setup(|app| {
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
+            daemon::init(app.handle())?;
+            webhooks::init(app.handle())?;
             control::init(app.handle())?;
             mobile_access::init(app.handle())?;
             reminders::init(app.handle());
@@ -292,7 +352,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 quick_composer::init(app.handle())?;
-                mono_chat::init(app.handle())?;
+                pulse_agent_chat::init(app.handle())?;
                 macos::install_dock_menu(app.handle());
                 if let Some(window) = app.get_webview_window("main") {
                     macos::install(&window);
@@ -303,6 +363,12 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.set_decorations(false);
                     let _ = window.set_shadow(true);
+                    #[cfg(target_os = "windows")]
+                    windows_permissions::install_mic_permission(&window);
+                    #[cfg(target_os = "windows")]
+                    if let (Ok(hwnd), Ok(data_dir)) = (window.hwnd(), app.path().app_data_dir()) {
+                        hang_watchdog::start(hwnd.0, data_dir);
+                    }
                 }
             }
             Ok(())
@@ -319,6 +385,7 @@ pub fn run() {
             mobile_access::mobile_publish,
             mobile_access::mobile_reply,
             mobile_access::mobile_push,
+            mobile_access::mobile_notify,
             remote::remote_machines,
             remote::remote_connect,
             remote::remote_disconnect,
@@ -339,12 +406,19 @@ pub fn run() {
             control::control_authorize_turn,
             control::control_turn_finished,
             control::app_cli_path,
+            app_install_dirs,
             default_cwd,
             home_dir,
             notifications::notification_permission,
             notifications::request_notification_permission,
             notifications::show_notification,
             notifications::open_notification_settings,
+            webhooks::webhooks_get,
+            webhooks::webhooks_save,
+            webhooks::webhooks_generate_secret,
+            webhooks::webhooks_log,
+            webhooks::webhooks_test,
+            webhooks::webhooks_dispatch,
             reminders::reminder_list,
             reminders::reminder_set,
             reminders::reminder_clear,
@@ -392,8 +466,6 @@ pub fn run() {
             fs::git_pr_status,
             fs::git_pr_create,
             fs::git_github_status,
-            fs::github_monocode_star_status,
-            fs::github_star_monocode,
             fs::git_github_repo,
             fs::git_github_repositories,
             fs::git_github_work_item,
@@ -439,6 +511,11 @@ pub fn run() {
             jira::jira_issue_thread,
             jira::jira_issue_comment,
             link_preview::fetch_link_preview,
+            updater_manifest::fetch_latest_android_manifest,
+            voice_dictation::voice_dictation_start,
+            voice_dictation::voice_dictation_stop,
+            voice_dictation::voice_dictation_transcribe_whisper,
+            fs::git_write_worktree_file,
             fs::git_branches,
             fs::git_checkout,
             fs::git_create_branch,
@@ -451,6 +528,25 @@ pub fn run() {
             worktrees::git_worktree_remove,
             worktrees::git_orchestration_worktree_remove,
             worktrees::git_orchestration_branch_remove,
+            race_merge::git_race_candidate_summary,
+            race_merge::git_race_candidate_file_diff,
+            race_merge::git_race_preview_merge,
+            race_merge::git_race_apply_merge,
+            race_merge::git_race_rollback,
+            race_merge::git_race_forget_rollback,
+            race_merge::git_race_run_check,
+            worktree_hooks::worktree_hooks_inspect,
+            worktree_hooks::worktree_hooks_trust,
+            worktree_hooks::worktree_hooks_revoke,
+            worktree_hooks::worktree_hooks_run_setup,
+            worktree_hooks::worktree_hooks_cancel,
+            daemon::daemon_status,
+            daemon::daemon_set_service_mode,
+            daemon::daemon_stop,
+            daemon::daemon_remote_attach,
+            daemon::daemon_remote_list,
+            daemon::daemon_remote_detach,
+            daemon::daemon_remote_map_path,
             fs::create_path,
             fs::rename_path,
             fs::delete_path,
@@ -479,14 +575,38 @@ pub fn run() {
             fs::claude_shell_commands,
             fs::write_text_file,
             skills::list_skills,
+            skill_packs::skill_pack_preview,
+            skill_packs::skill_pack_import,
+            skill_packs::skill_pack_export,
+            audit::audit_append,
+            audit::audit_list,
+            audit::audit_verify,
+            audit::audit_export,
+            diagnostics::diagnostics_log,
+            diagnostics::diagnostics_summary,
+            diagnostics::diagnostics_export,
+            license::license_status,
+            license::license_activate,
+            license::license_deactivate,
+            license::license_founder_claim,
             search::search_project,
             search::cancel_project_search,
+            codebase_index::index_codebase,
+            codebase_index::search_codebase,
+            codebase_index::codebase_index_status,
+            codebase_index::clear_codebase_index,
+            lsp::lsp_sync_document,
+            lsp::lsp_get_diagnostics,
+            lsp::lsp_server_statuses,
+            lsp::lsp_run_workspace_check,
+            lsp::lsp_stop_workspace,
             cursor_store::cursor_tool_calls,
             cursor_store::cursor_subagent_runs,
             harness::harness_resolve_cursor,
             harness::harness_resolve_codex,
             harness::harness_resolve_opencode,
             harness::harness_resolve_configured,
+            harness::harness_resolve_provider,
             harness::harness_runtime_binary_paths,
             harness::harness_resolve_claude,
             harness::claude_mcp_list,
@@ -504,9 +624,9 @@ pub fn run() {
             harness::harness_resolve_antigravity,
             harness::harness_free_port,
             harness::harness_spawn,
-            codex_mono_store::codex_mono_store_prepare,
-            codex_mono_store::codex_mono_store_copy,
-            codex_mono_store::codex_mono_store_restore_agent_state,
+            codex_pulse_store::codex_mono_store_prepare,
+            codex_pulse_store::codex_mono_store_copy,
+            codex_pulse_store::codex_mono_store_restore_agent_state,
             provider_session_transfer::provider_session_transfer,
             harness::harness_write,
             harness::harness_kill,
@@ -525,6 +645,7 @@ pub fn run() {
             rate_limits::fetch_opencode_go_usage,
             devin_usage::fetch_devin_usage,
             pty::pty_spawn,
+            pty::pty_attach_or_spawn,
             pty::pty_write,
             pty::pty_resize,
             pty::pty_status,
@@ -532,16 +653,22 @@ pub fn run() {
             pty::pty_kill_all,
             session_store::session_upsert,
             session_store::session_list_by_project,
+            external_sessions::external_sessions_list,
+            external_sessions::external_session_read,
             session_store::session_rebase_project,
             session_store::session_list_linked,
             session_store::session_search,
             session_store::cancel_session_search,
             session_store::session_get,
             session_store::session_tool_detail,
-            mono_transcript::mono_session_get,
-            mono_transcript::mono_session_page,
-            mono_transcript::mono_session_upsert,
-            mono_transcript::mono_session_find,
+            session_store::session_token_analytics,
+            sandbox::sandbox_status,
+            sandbox::sandbox_test_image,
+            sandbox::sandbox_kill_container,
+            pulse_agent_transcript::pulse_agent_session_get,
+            pulse_agent_transcript::pulse_agent_session_page,
+            pulse_agent_transcript::pulse_agent_session_upsert,
+            pulse_agent_transcript::pulse_agent_session_find,
             session_store::session_delete,
             session_store::session_set_archived,
             session_store::session_set_pinned,
@@ -551,6 +678,13 @@ pub fn run() {
             session_store::session_take_in_flight,
             session_store::workspace_set_snapshot,
             session_store::workspace_get_snapshot,
+            session_store::preferences_get_all,
+            session_store::preferences_set_batch,
+            session_store::preferences_delete,
+            session_store::board_state_list,
+            session_store::board_state_set_column,
+            session_store::board_state_link_session,
+            session_store::board_state_delete,
             notes::notes_list,
             notes::notes_get,
             notes::notes_upsert,
@@ -561,9 +695,9 @@ pub fn run() {
             notes::notes_delete,
             notes::notes_save_image,
             notes::notes_image_path,
-            mono::mono_load,
-            mono::mono_read,
-            mono::mono_save,
+            pulse_agent::pulse_agent_load,
+            pulse_agent::pulse_agent_read,
+            pulse_agent::pulse_agent_save,
             checkpoint::session_checkpoint_ensure,
             checkpoint::session_checkpoint_begin_turn,
             checkpoint::session_checkpoint_finish_turn,
@@ -618,27 +752,27 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             quick_composer::git_popup::quick_composer_dismiss,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_sync,
+            pulse_agent_chat::pulse_agent_chat_sync,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_publish,
+            pulse_agent_chat::pulse_agent_chat_publish,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_state,
+            pulse_agent_chat::pulse_agent_chat_state,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_ready,
+            pulse_agent_chat::pulse_agent_chat_ready,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_action,
+            pulse_agent_chat::pulse_agent_chat_action,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_take,
+            pulse_agent_chat::pulse_agent_chat_take,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_accept,
+            pulse_agent_chat::pulse_agent_chat_accept,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_reply,
+            pulse_agent_chat::pulse_agent_chat_reply,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_keep_alive,
+            pulse_agent_chat::pulse_agent_chat_keep_alive,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_switch,
+            pulse_agent_chat::pulse_agent_chat_switch,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_menu_bar_set_visible,
+            pulse_agent_chat::pulse_agent_menu_bar_set_visible,
             window_transfer::stage_window_transfer,
             window_transfer::take_window_transfer,
             chat_background::save_chat_background,
@@ -651,13 +785,20 @@ pub fn run() {
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,
+            preview::preview_open,
+            preview::preview_sync_bounds,
+            preview::preview_navigate,
+            preview::preview_set_inspect,
+            preview::preview_capture,
+            preview::preview_close,
         ])
         .build(context)
-        .expect("error while building MonoCode");
+        .expect("error while building PulseCode");
 
     app.run(|handle, event| match event {
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
+            let _ = daemon::ensure_running(handle);
             // A visible floating panel must not make a hidden workspace
             // unreachable from the Dock.
             if !window::workspace_windows(handle)
@@ -687,8 +828,9 @@ pub fn run() {
                 .iter()
                 .any(|window| window.label() != label);
             control::window_closed(handle, &label);
+            preview::window_closed(handle, &label);
             #[cfg(target_os = "macos")]
-            mono_chat::window_closed(handle, &label);
+            pulse_agent_chat::window_closed(handle, &label);
             if !other_window {
                 reap_harness_children(handle);
             }
@@ -715,17 +857,41 @@ pub fn run() {
 }
 
 fn reap_harness_children(handle: &tauri::AppHandle) {
+    preview::close_all(handle);
+    voice_dictation::shutdown(handle);
     if let Some(host) = handle.try_state::<harness::HarnessHost>() {
         host.kill_all();
     }
     if let Some(host) = handle.try_state::<pty::PtyHost>() {
         host.kill_all();
     }
+    if let Some(host) = handle.try_state::<worktree_hooks::WorktreeHookHost>() {
+        host.kill_all();
+    }
+    if let Some(host) = handle.try_state::<lsp::LspHost>() {
+        host.stop_all();
+    }
+    daemon::shutdown(handle);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::should_request_quit;
+    use super::{should_request_quit, usable_default_cwd};
+
+    #[test]
+    fn default_cwd_never_points_into_the_install_tree() {
+        let install = std::path::Path::new("/opt/PulseCode");
+        assert!(!usable_default_cwd(install, Some(install)));
+        assert!(!usable_default_cwd(
+            &install.join("resources"),
+            Some(install)
+        ));
+        assert!(usable_default_cwd(
+            std::path::Path::new("/work/repo"),
+            Some(install)
+        ));
+        assert!(usable_default_cwd(std::path::Path::new("/work/repo"), None));
+    }
 
     #[test]
     fn explicit_exit_requests_quit() {

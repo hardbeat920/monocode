@@ -1,0 +1,16 @@
+{
+  "push-release-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../scripts/agent-push-guard.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

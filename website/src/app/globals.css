@@ -1,0 +1,358 @@
+@import "tailwindcss";
+
+:root {
+  /* Matches PulseCode Desktop Light+ palette (src/styles/index.css & workspaceThemes.ts) */
+  --color-background: #f7f7f7;
+  --color-foreground: #2e2e2e;
+  --color-primary: #efefef;
+  --color-on-primary: #2e2e2e;
+  --color-secondary: #e4e4e7;
+  --color-on-secondary: #2e2e2e;
+  --color-accent: #0866c6;
+  --color-accent-hover: #0754a5;
+  --color-accent-bright: #4da3f5;
+  --color-on-accent: #ffffff;
+  --color-live: #10b981;
+  --color-card: #ffffff;
+  --color-card-foreground: #2e2e2e;
+  --color-muted: #e4e4e7;
+  --color-muted-foreground: #52525b;
+  --color-subtle-foreground: #3f3f46;
+  --color-border: #d4d4d8;
+  --color-border-strong: #a1a1aa;
+  --color-code-bg: #f4f4f5;
+  --color-code-fg: #18181b;
+  --color-ring: #0866c6;
+  color-scheme: light;
+}
+
+html.dark {
+  /* Matches PulseCode Desktop Dark+ palette (src/styles/index.css & workspaceThemes.ts) */
+  --color-background: #0d0d0d;
+  --color-foreground: #ebebeb;
+  --color-primary: #1a1a1a;
+  --color-on-primary: #ffffff;
+  --color-secondary: #262626;
+  --color-on-secondary: #ebebeb;
+  --color-accent: #4da3f5;
+  --color-accent-hover: #3b8ee3;
+  --color-accent-bright: #4da3f5;
+  --color-on-accent: #060606;
+  --color-live: #10b981;
+  --color-card: #141414;
+  --color-card-foreground: #ebebeb;
+  --color-muted: #1f1f1f;
+  --color-muted-foreground: #a1a1aa;
+  --color-subtle-foreground: #d4d4d8;
+  --color-border: #262626;
+  --color-border-strong: #3f3f46;
+  --color-code-bg: #0a0a0a;
+  --color-code-fg: #e4e4e7;
+  --color-ring: #4da3f5;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: var(--color-background);
+  --color-foreground: var(--color-foreground);
+  --color-card: var(--color-card);
+  --color-accent: var(--color-accent);
+  --color-muted: var(--color-muted);
+  --color-muted-foreground: var(--color-muted-foreground);
+  --color-border: var(--color-border);
+  --font-sans: var(--font-ibm-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+@keyframes pulse-live {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.animate-pulse-live {
+  animation: pulse-live 2.4s ease-in-out infinite;
+}
+
+@keyframes pulsecode-prism-settle {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pulsecode-spark-drift {
+  0% {
+    transform: rotate(0deg);
+  }
+  82%, 100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulsecode-ray-breathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.13);
+  }
+  75% {
+    opacity: 0.78;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes pulsecode-core-glow {
+  0%, 100% {
+    opacity: 0.18;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes pulsecode-core-ambient {
+  0%, 100% {
+    opacity: 0.16;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.38;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes pulsecode-stem-pulse {
+  0%, 100% {
+    opacity: 0.86;
+    transform: scale(0.985);
+    filter: drop-shadow(0 0 0px rgba(34, 197, 94, 0));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.035);
+    filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.55));
+  }
+}
+
+@keyframes pulsecode-stem-ambient {
+  0%, 100% {
+    opacity: 0.88;
+    transform: scale(1);
+    filter: drop-shadow(0 0 0px rgba(34, 197, 94, 0));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+    filter: drop-shadow(0 0 5px rgba(34, 197, 94, 0.38));
+  }
+}
+
+@keyframes pulsecode-prism-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(0px) rotate(22deg);
+  }
+  12% {
+    opacity: 0.9;
+  }
+  36% {
+    opacity: 0.9;
+  }
+  46%, 100% {
+    opacity: 0;
+    transform: translateX(420px) rotate(22deg);
+  }
+}
+
+@keyframes pulsecode-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pulsecode-hairline {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.pulsecode-loader-card {
+  animation: pulsecode-card-enter 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pulsecode-logo--loader .pulsecode-prism-frame {
+  transform-box: view-box;
+  transform-origin: 128px 128px;
+  animation: pulsecode-prism-settle 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pulsecode-logo--loader .pulsecode-prism-sheen {
+  transform-box: view-box;
+  transform-origin: center;
+  animation: pulsecode-prism-sheen 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.2s infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-prism-stem {
+  transform-box: view-box;
+  transform-origin: 96.8px 183.1px;
+  animation:
+    pulsecode-prism-settle 650ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    pulsecode-stem-pulse 2.2s ease-in-out 0.35s infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-spark-spin {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-spark-drift 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-spark-blade {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-ray-breathe 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-spark-core {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-core-glow 2.4s ease-in-out infinite;
+}
+
+/* Subtle ambient heartbeat for persistent Navbar/Footer marks; bursts smoothly on hover */
+.pulsecode-logo--mark .pulsecode-prism-sheen {
+  transform-box: view-box;
+  transform-origin: center;
+  animation: pulsecode-prism-sheen 5.2s cubic-bezier(0.4, 0, 0.2, 1) 0.8s infinite;
+}
+
+.pulsecode-logo--mark .pulsecode-prism-stem {
+  transform-box: view-box;
+  transform-origin: 96.8px 183.1px;
+  animation: pulsecode-stem-ambient 4.5s ease-in-out 0.35s infinite;
+}
+
+.pulsecode-logo--mark .pulsecode-spark-spin {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pulsecode-logo--mark .pulsecode-spark-blade {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease;
+}
+
+.pulsecode-logo--mark .pulsecode-spark-core {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-core-ambient 4.5s ease-in-out infinite;
+}
+
+.pulsecode-logo--mark:hover .pulsecode-spark-spin,
+.group:hover .pulsecode-logo--mark .pulsecode-spark-spin {
+  transform: rotate(45deg);
+}
+
+.pulsecode-logo--mark:hover .pulsecode-spark-blade,
+.group:hover .pulsecode-logo--mark .pulsecode-spark-blade {
+  animation: pulsecode-ray-breathe 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.pulsecode-logo--mark:hover .pulsecode-spark-core,
+.group:hover .pulsecode-logo--mark .pulsecode-spark-core {
+  animation: pulsecode-core-glow 1.8s ease-in-out infinite;
+}
+
+.pulsecode-logo--mark:hover .pulsecode-prism-stem,
+.group:hover .pulsecode-logo--mark .pulsecode-prism-stem {
+  animation: pulsecode-stem-pulse 1.8s ease-in-out 0.3s infinite;
+}
+
+.pulsecode-logo--mark:hover .pulsecode-prism-sheen,
+.group:hover .pulsecode-logo--mark .pulsecode-prism-sheen {
+  animation: pulsecode-prism-sheen 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.pulsecode-badge {
+  box-shadow:
+    inset 0 1px 0 rgba(248, 250, 252, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease;
+}
+
+.group:hover .pulsecode-badge {
+  box-shadow:
+    inset 0 1px 0 rgba(248, 250, 252, 0.24),
+    0 0 12px rgba(77, 163, 245, 0.16);
+}
+
+.group:active .pulsecode-badge {
+  transform: scale(0.96);
+}
+
+.pulsecode-hairline {
+  animation: pulsecode-hairline 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-pulse-live {
+    animation: none;
+  }
+  .pulsecode-site-loader {
+    display: none;
+  }
+  .pulsecode-loader-card,
+  .pulsecode-logo--loader .pulsecode-prism-frame,
+  .pulsecode-logo--loader .pulsecode-prism-stem,
+  .pulsecode-logo--loader .pulsecode-prism-sheen,
+  .pulsecode-logo--loader .pulsecode-spark-spin,
+  .pulsecode-hairline {
+    animation: none;
+  }
+  *:not(.pulsecode-prism-frame):not(.pulsecode-prism-stem):not(.pulsecode-prism-sheen):not(.pulsecode-spark-spin):not(.pulsecode-spark-blade):not(.pulsecode-spark-core):not(.pulsecode-loader-card):not(.pulsecode-hairline),
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

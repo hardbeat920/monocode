@@ -6,6 +6,7 @@ import type { InboxAskContext } from "../../inbox/model/inboxAsk";
 import type { NoteCardMeta, NoteComposerCard } from "../../notes";
 import type { OrchestrationProposal } from "../../orchestration/model/orchestrationPlan";
 import type { LinkedWorkItemUpdateCard } from "../../inbox/model/linkedWorkItemActivity";
+import type { PulseAgentCard } from "../../pulses/model/monoCards";
 import {
   defaultSessionChoice,
   firstEnabledHarness,
@@ -26,7 +27,23 @@ export type HarnessId =
   | "fx"
   | "hermes"
   | "antigravity"
-  | "devin";
+  | "devin"
+  | "gemini"
+  | "copilot"
+  | "aider"
+  | "goose"
+  | "qwen"
+  | "amp"
+  | "cline"
+  | "kiro"
+  | "roo"
+  | "crush"
+  | "vibe"
+  | "kimi"
+  | "junie"
+  | "auggie"
+  | "qoder"
+  | "custom";
 
 export const HARNESSES: HarnessId[] = [
   "claude",
@@ -40,6 +57,21 @@ export const HARNESSES: HarnessId[] = [
   "hermes",
   "antigravity",
   "devin",
+  "gemini",
+  "copilot",
+  "aider",
+  "goose",
+  "qwen",
+  "amp",
+  "cline",
+  "kiro",
+  "roo",
+  "crush",
+  "vibe",
+  "kimi",
+  "junie",
+  "auggie",
+  "qoder",
 ];
 
 export type BlockRole =
@@ -55,7 +87,7 @@ export type BlockRole =
   | "handoff";
 
 /** A session created by a Mono during this conversation turn. */
-export type MonoSpawnedSession = {
+export type PulseAgentSpawnedSession = {
   sessionId: string;
   cwd: string;
   title: string;
@@ -95,6 +127,8 @@ export type ComposerTurnOptions = {
   onResendRejected?: (recovery: EditedResendRejection) => void;
   /** Promote an existing unsent transcript block instead of appending a turn. */
   draftBlockId?: string;
+  /** Keep OpenUI instructions active for interactive follow-up turns. */
+  openUi?: boolean;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";
@@ -263,7 +297,7 @@ export type Attachment = {
   previewUrl?: string;
 };
 
-export type MonoSessionCompletion = {
+export type PulseAgentSessionCompletion = {
   sessionId: string;
   title: string;
   status: "completed" | "failed" | "cancelled";
@@ -280,8 +314,10 @@ export type QueuedMessage = {
   noteCard?: NoteComposerCard;
   handoffCard?: HandoffComposerCard;
   intent?: TurnIntent;
+  /** Preserve OpenUI mode when a message is queued while a turn is running. */
+  openUi?: boolean;
   /** An app notification that must wait for an idle Mono, never steer its work. */
-  monoSessionCompletion?: MonoSessionCompletion;
+  monoSessionCompletion?: PulseAgentSessionCompletion;
   /** Delivery failed; the message remains available to retry or edit. */
   error?: string;
 };
@@ -333,7 +369,11 @@ export type Block = {
   /** User turn saved to the session but not submitted to the harness yet. */
   draft?: boolean;
   /** This user turn activated MonoCode app access for its thread. */
+  pulsecode?: boolean;
+  /** Persisted before the rename; kept so existing turns retain app access. */
   monocode?: boolean;
+  /** This user turn requested interactive OpenUI blocks. */
+  openUi?: boolean;
   /** The Plan or Orchestrator mode this user turn was sent in. */
   intent?: Extract<TurnIntent, "plan" | "orchestrate">;
   /** Stable CLI request that submitted this turn, for safe retries. */
@@ -372,9 +412,9 @@ export type Block = {
    */
   internal?: boolean;
   /** Hidden app prompt that starts a separate completion report in a Mono chat. */
-  monoSessionCompletion?: MonoSessionCompletion;
+  monoSessionCompletion?: PulseAgentSessionCompletion;
   /** Accepted session launches, kept on the originating user turn. */
-  monoSpawnedSessions?: MonoSpawnedSession[];
+  monoSpawnedSessions?: PulseAgentSpawnedSession[];
   handoff?: HandoffMeta;
   secondOpinion?: SecondOpinionMeta;
   /** Independent read-only side conversations anchored to this user turn. */
@@ -394,11 +434,11 @@ export type Block = {
   statusKey?: string;
   /** Posted to a Mono's chat by one of its habits, outside any turn. */
   monoHabit?: { id: string; name: string; at: number };
-  /** A card a Mono put in its chat; see `features/monos/model/monoCards`. */
-  monoCard?: import("../../monos/model/monoCards").MonoCard;
+  /** A card a Mono put in its chat; see `features/pulses/model/monoCards`. */
+  monoCard?: PulseAgentCard;
   /**
    * The emoji a Mono answered this user message with. Drawn from its reply
-   * when the chat renders; see `features/monos/model/monoReaction`.
+   * when the chat renders; see `features/pulses/model/monoReaction`.
    */
   monoReaction?: string;
 };
@@ -420,6 +460,35 @@ export const RUNTIME_MODES: RuntimeMode[] = [
   "auto",
   "full-access",
 ];
+
+/**
+ * Only these CLIs advertise a native AI-review permission mode. The others
+ * either ignore the request or turn it into blanket auto-approval, which is
+ * not what "Auto" promises.
+ */
+const NATIVE_AI_REVIEW_HARNESSES: Partial<Record<HarnessId, true>> = {
+  claude: true,
+  codex: true,
+  grok: true,
+};
+
+export function runtimeModesForHarness(
+  harness: HarnessId,
+): readonly RuntimeMode[] {
+  return NATIVE_AI_REVIEW_HARNESSES[harness] === true
+    ? RUNTIME_MODES
+    : RUNTIME_MODES.filter((mode) => mode !== "auto");
+}
+
+/** A saved unsupported mode follows the closest supported behavior. */
+export function effectiveRuntimeMode(
+  harness: HarnessId,
+  mode: RuntimeMode,
+): RuntimeMode {
+  return runtimeModesForHarness(harness).includes(mode)
+    ? mode
+    : "auto-accept-edits";
+}
 
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "supervised";
 
@@ -459,7 +528,7 @@ export type Session = {
   cwd: string;
   blocks: Block[];
   /** Mono-only database window. Older blocks are fetched separately by the viewer. */
-  monoTranscript?: { before: number | null; firstBlockId: string | null };
+  pulseAgentTranscript?: { before: number | null; firstBlockId: string | null };
   /** True while a harness turn is in flight. */
   busy?: boolean;
   /** The provider has accepted this turn and can take live follow-ups. */
@@ -469,6 +538,12 @@ export type Session = {
    * running in the background. In-memory only.
    */
   backgroundTasks?: string[];
+  /**
+   * Ephemeral keyed status slots reported by harness extensions (e.g. Pi
+   * `setStatus`). Kept out of transcript history and cleared when the child
+   * starts or exits. In-memory only.
+   */
+  extensionStatuses?: Record<string, string>;
   /** Follow-ups retained until they have been delivered. */
   queuedMessages?: QueuedMessage[];
   /** Paused after user stops current turn; resuming waits for continued turn. */
@@ -522,10 +597,10 @@ export type Session = {
   /** Handoff chip shown above the composer. In-memory, one-shot. */
   handoffCard?: HandoffComposerCard;
   /**
-   * Live clarifying questions from AskUserQuestion / ask_question / etc.
-   * In-memory; request ids do not survive restarts.
+   * Live clarifying questions from AskUserQuestion / ask_question / etc.,
+   * in arrival order. In-memory; request ids do not survive restarts.
    */
-  pendingQuestion?: UserQuestionPrompt;
+  pendingQuestions?: UserQuestionPrompt[];
 };
 
 export type PendingHarnessSwitch = {
@@ -550,6 +625,22 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   hermes: "hermes",
   antigravity: "antigravity",
   devin: "devin",
+  gemini: "gemini",
+  copilot: "copilot",
+  aider: "aider",
+  goose: "goose",
+  qwen: "qwen",
+  amp: "amp",
+  cline: "cline",
+  kiro: "kiro",
+  roo: "roo",
+  crush: "crush",
+  vibe: "vibe",
+  kimi: "kimi",
+  junie: "junie",
+  auggie: "auggie",
+  qoder: "qoder",
+  custom: "custom",
 };
 
 export const HARNESS_TITLE: Record<HarnessId, string> = {
@@ -564,6 +655,22 @@ export const HARNESS_TITLE: Record<HarnessId, string> = {
   hermes: "Hermes Agent",
   antigravity: "Antigravity",
   devin: "Devin",
+  gemini: "Gemini CLI",
+  copilot: "GitHub Copilot",
+  aider: "Aider",
+  goose: "Goose",
+  qwen: "Qwen Code",
+  amp: "Amp",
+  cline: "Cline",
+  kiro: "Kiro",
+  roo: "Roo Code",
+  crush: "Crush",
+  vibe: "Mistral Vibe",
+  kimi: "Kimi CLI",
+  junie: "Junie",
+  auggie: "Auggie",
+  qoder: "Qoder",
+  custom: "Custom CLIs",
 };
 
 /** fx ACP rejects attachment prompt blocks. */
@@ -736,6 +843,28 @@ export function canReplaceSessionTitle(
   );
 }
 
+const NO_PENDING_QUESTIONS: UserQuestionPrompt[] = [];
+
+export function pendingQuestionsOf(
+  session: Pick<Session, "pendingQuestions">,
+): readonly UserQuestionPrompt[] {
+  return session.pendingQuestions?.length
+    ? session.pendingQuestions
+    : NO_PENDING_QUESTIONS;
+}
+
+export function firstPendingQuestion(
+  session: Pick<Session, "pendingQuestions">,
+): UserQuestionPrompt | undefined {
+  return session.pendingQuestions?.[0];
+}
+
+export function hasPendingQuestions(
+  session: Pick<Session, "pendingQuestions">,
+): boolean {
+  return (session.pendingQuestions?.length ?? 0) > 0;
+}
+
 export function hasPendingApproval(blocks: Block[]): boolean {
   return blocks.some((block) => block.approval && !block.approval.decided);
 }
@@ -743,7 +872,7 @@ export function hasPendingApproval(blocks: Block[]): boolean {
 export function sessionNeedsInput(session: Session): boolean {
   return (
     !session.worktreeRemoved &&
-    (hasPendingApproval(session.blocks) || session.pendingQuestion != null)
+    (hasPendingApproval(session.blocks) || hasPendingQuestions(session))
   );
 }
 

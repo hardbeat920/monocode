@@ -44,21 +44,42 @@ export type OpenCodeAgent = {
   hidden: boolean;
 };
 
-let inflight: Promise<void> | null = null;
+export interface OpenCodeCatalogRefreshResult {
+  ok: boolean;
+  count: number;
+  error?: string;
+}
 
-export function refreshOpenCodeCatalog(): Promise<void> {
+let inflight: Promise<OpenCodeCatalogRefreshResult> | null = null;
+
+export function refreshOpenCodeCatalogDetailed(): Promise<OpenCodeCatalogRefreshResult> {
   if (inflight) return inflight;
   inflight = discoverOpenCodeModels()
     .then((models) => {
-      if (models.length > 0) setHarnessModels("opencode", models);
+      if (models.length > 0) {
+        setHarnessModels("opencode", models);
+        return { ok: true, count: models.length };
+      }
+      return {
+        ok: false,
+        count: 0,
+        error: "OpenCode returned no models. Existing models were kept.",
+      };
     })
     .catch((error: unknown) => {
       console.debug("[monocode] opencode catalog", error);
+      const message =
+        error instanceof Error ? error.message : String(error ?? "Refresh failed");
+      return { ok: false, count: 0, error: message };
     })
     .finally(() => {
       inflight = null;
     });
   return inflight;
+}
+
+export function refreshOpenCodeCatalog(): Promise<void> {
+  return refreshOpenCodeCatalogDetailed().then(() => undefined);
 }
 
 export async function discoverOpenCodeModels(

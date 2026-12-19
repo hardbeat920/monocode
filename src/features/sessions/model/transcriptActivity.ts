@@ -16,7 +16,7 @@ import {
 import { INTERRUPT_MESSAGE } from "./inFlight";
 import type { Block, ToolPreview } from "./session";
 import { allModels } from "./models";
-import { monoCodeWorkSummary } from "./monocodeToolCall";
+import { pulseAgentCodeWorkSummary } from "./monocodeToolCall";
 
 export type ToolCallState = "pending" | "accepted" | "rejected";
 
@@ -345,7 +345,7 @@ function groupTranscriptTurns(
     // message. Dropping it here folds the reply into the turn above, so a
     // supervised run reads as one conversation.
     if (block.internal && !managed) {
-      if (isMonoCompletionPrompt(block)) {
+      if (isPulseAgentCompletionPrompt(block)) {
         if (current.length > 0) turns.push(current);
         // Mono replies need a stable turn before their first output arrives.
         // Keep the hidden prompt as its identity and timing, not visible text.
@@ -387,7 +387,7 @@ export function joinedTurnStart(
 }
 
 /** The hidden turn the app writes when a session a Mono launched finishes. */
-export function isMonoCompletionPrompt(block: Block): boolean {
+export function isPulseAgentCompletionPrompt(block: Block): boolean {
   // Older completion deliveries lost their marker but kept the receipt ID.
   return (
     !!block.internal &&
@@ -410,7 +410,7 @@ export function opensNewStretch(at: number, previousAt?: number): boolean {
 }
 
 /** When the latest run in a Mono turn started, for measuring the gap after it. */
-export function monoTurnLatestStart(turn: Block[]): number | undefined {
+export function pulseAgentTurnLatestStart(turn: Block[]): number | undefined {
   let latest = turn[0].monoHabit?.at ?? turn[0].startedAt;
   for (const block of turn) {
     if (
@@ -429,20 +429,20 @@ export function monoTurnLatestStart(turn: Block[]): number | undefined {
  * one set of actions. Only a new stretch, which gets its own day and time,
  * starts a fresh message.
  */
-export function groupMonoChatTurns(
+export function groupPulseAgentChatTurns(
   blocks: Block[],
   managed = false,
 ): Block[][] {
   const groups: Block[][] = [];
-  for (const turn of groupMonoTurns(blocks, managed)) {
+  for (const turn of groupPulseAgentTurns(blocks, managed)) {
     const previous = groups[groups.length - 1];
     const at = turn[0].startedAt;
     if (
       previous &&
       !previous[0].monoHabit &&
       previous[0].role !== "handoff" &&
-      isMonoCompletionPrompt(turn[0]) &&
-      (at == null || !opensNewStretch(at, monoTurnLatestStart(previous)))
+      isPulseAgentCompletionPrompt(turn[0]) &&
+      (at == null || !opensNewStretch(at, pulseAgentTurnLatestStart(previous)))
     ) {
       previous.push(...turn);
     } else groups.push(turn);
@@ -451,12 +451,12 @@ export function groupMonoChatTurns(
 }
 
 /** The runs a merged Mono turn holds, each opened by its own prompt. */
-export function monoTurnRuns(turn: Block[]): Block[][] {
+export function pulseAgentTurnRuns(turn: Block[]): Block[][] {
   const runs: Block[][] = [];
   turn.forEach((block, index) => {
     if (
       index === 0 ||
-      (isMonoCompletionPrompt(block) && block.startedAt != null)
+      (isPulseAgentCompletionPrompt(block) && block.startedAt != null)
     )
       runs.push([block]);
     else runs[runs.length - 1].push(block);
@@ -465,7 +465,7 @@ export function monoTurnRuns(turn: Block[]): Block[][] {
 }
 
 /** Follow-ups belong to one conversation burst even when work lands between them. */
-export function groupMonoTurns(blocks: Block[], managed = false): Block[][] {
+export function groupPulseAgentTurns(blocks: Block[], managed = false): Block[][] {
   const groups: Block[][] = [];
   for (const turn of groupTranscriptTurns(blocks, managed, true)) {
     const previous = groups[groups.length - 1];
@@ -545,7 +545,7 @@ export function groupTurnItems(
  * Cards, notices and interjections keep their
  * own rows, and work resumed after a yielded reply does not absorb that reply.
  */
-export function groupMonoTurnItems(
+export function groupPulseAgentTurnItems(
   blocks: Block[],
   options?: { live?: boolean; undeliveredMessageIds?: ReadonlySet<string> },
 ): TurnItem[] {
@@ -668,6 +668,8 @@ export function initialThinkingIndex(items: TurnItem[]): number {
 }
 
 function isIgnoredTurnBlock(block: Block): boolean {
+  // Legacy persisted Pi extension setStatus rows do not belong in work history.
+  if (block.role === "system" && block.statusKey) return true;
   // Keep thinking as a step in the group, so a long think does not read as
   // the agent having stalled.
   if (block.role === "reasoning") return !block.text.trim();
@@ -832,7 +834,9 @@ export function toolCategory(block: Block): ActivityWorkKind {
   const title = block.text || block.tool?.title;
   const preview = block.tool?.preview;
   const label = toolCallLabel(block);
-  if (isAgentTool(kind, title)) return "agent";
+  if (isAgentTool(kind, title) || /^delegate subagents?$/i.test(title?.trim() ?? "")) {
+    return "agent";
+  }
   if (isEditTool(kind, title, preview)) return "edit";
   if (isSearchTool(kind, title, preview)) return "research";
   if (isReadTool(kind, title, preview)) return "research";
@@ -1067,7 +1071,7 @@ function currentWorkKind(steps: Block[]): ActivityWorkKind | undefined {
  * "N notes" clause; a group holding nothing but notes is just that clause.
  */
 export function workSummaryLine(steps: Block[], live = false): string {
-  const appSummary = monoCodeWorkSummary(steps, live);
+  const appSummary = pulseAgentCodeWorkSummary(steps, live);
   if (appSummary) return appSummary;
   const tally = tallySteps(steps);
   const notes =

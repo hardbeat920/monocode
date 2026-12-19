@@ -33,10 +33,10 @@ export function SettingsPage({
   const styles = useStyles();
   const colors = useColors();
   const { bottom } = useSafeAreaInsets();
-  // The native height includes the top safe area. Android doesn't apply
+  // The native height includes the top safe area. Android and web don't apply
   // ScrollView's iOS-only automatic content insets under transparent headers.
   const headerHeight = useHeaderHeight();
-  const contentTop = top ?? (Platform.OS === "android" ? headerHeight + 12 : undefined);
+  const contentTop = top ?? (Platform.OS !== "ios" ? headerHeight + 12 : undefined);
   return (
     <ScrollView
       refreshControl={

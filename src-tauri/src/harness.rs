@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -144,8 +144,12 @@ pub struct AntigravityBinary {
     pub args: Vec<String>,
 }
 
-fn antigravity_args() -> Vec<String> {
-    if cfg!(target_os = "linux") {
+fn antigravity_args_for(path: Option<&Path>) -> Vec<String> {
+    let is_agy_cli =
+        path.is_some_and(|p| binary_name_eq(p, "agy")) || (path.is_none() && cfg!(windows));
+    if is_agy_cli {
+        vec!["acp".into(), "--stdio".into()]
+    } else if cfg!(target_os = "linux") {
         vec!["--uid=".into()]
     } else {
         Vec::new()
@@ -158,6 +162,14 @@ struct LiveChild {
     pid: u32,
     identity: Option<String>,
     account: Option<HarnessAccount>,
+    sandbox_container: Option<String>,
+}
+
+fn terminate_live(live: &LiveChild) {
+    terminate(live.pid);
+    if let Some(container) = &live.sandbox_container {
+        crate::sandbox::force_remove_container(container);
+    }
 }
 
 struct LiveSse {
@@ -262,7 +274,7 @@ impl HarnessHost {
             return Some(live);
         }
         if let Some(prev) = inner.children.insert(session_id, live) {
-            terminate(prev.pid);
+            terminate_live(&prev);
         }
         None
     }
@@ -383,6 +395,39 @@ pub fn harness_resolve_codex() -> Result<CursorBinary, String> {
         })
 }
 
+/// Resolve any configured provider or custom CLI command by provider id or explicit command/path.
+#[tauri::command(async)]
+pub fn harness_resolve_provider(
+    provider: String,
+    command: Option<String>,
+) -> Result<CursorBinary, String> {
+    let provider = provider.trim();
+    if is_custom_provider_id(provider) {
+        let cmd = command
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "Custom CLI command cannot be empty.".to_string())?;
+        return resolve_custom_binary(cmd).map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    if let Some(cmd) = command
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return resolve_harness_binary_override(provider, cmd).map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    resolve_harness_binary_default(provider)
+        .map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .ok_or_else(|| format!("{provider} CLI not found on PATH."))
+}
+
 /// Resolve the OpenCode CLI (`opencode`).
 #[tauri::command(async)]
 pub fn harness_resolve_opencode() -> Result<CursorBinary, String> {
@@ -402,8 +447,8 @@ pub fn harness_resolve_configured(
     binary_path: String,
 ) -> Result<ConfiguredBinary, String> {
     resolve_harness_binary_override(&provider, &binary_path).map(|path| ConfiguredBinary {
+        args: (provider == "antigravity").then(|| antigravity_args_for(Some(&path))),
         path: path.to_string_lossy().into_owned(),
-        args: (provider == "antigravity").then(antigravity_args),
     })
 }
 
@@ -877,16 +922,22 @@ pub fn harness_resolve_devin() -> Result<CursorBinary, String> {
         })
 }
 
-/// Antigravity's ACP server is separate from the interactive agy CLI.
+/// Antigravity runs via `agy_acp_server.par` on Unix and `agy acp --stdio` on Windows.
 #[tauri::command(async)]
 pub fn harness_resolve_antigravity() -> Result<AntigravityBinary, String> {
     resolve_antigravity()
         .map(|path| AntigravityBinary {
+            args: antigravity_args_for(Some(&path)),
             path: path.to_string_lossy().into_owned(),
-            args: antigravity_args(),
         })
         .ok_or_else(|| {
-            "Antigravity ACP server (agy_acp_server.par) not found. Install Antigravity and run `agy` once in Terminal.".into()
+            if cfg!(windows) {
+                "Antigravity CLI (agy) not found. Install Antigravity and sign in, then retry."
+                    .into()
+            } else {
+                "Antigravity ACP server (agy_acp_server.par) not found. Install Antigravity and run `agy` once in Terminal."
+                    .into()
+            }
         })
 }
 
@@ -916,6 +967,7 @@ pub fn harness_spawn(
     binary_path: Option<String>,
     codex_store: Option<String>,
     devin_ask_edits: Option<bool>,
+    sandbox: Option<crate::sandbox::SandboxConfig>,
 ) -> Result<u32, String> {
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
@@ -931,7 +983,10 @@ pub fn harness_spawn(
     // `--config` is a global option, so it precedes the `acp` subcommand.
     let devin_config = match devin_ask_edits {
         None | Some(false) => Vec::new(),
-        Some(true) if binary_provider.as_deref() == Some("devin") && args == ["acp"] => {
+        Some(true)
+            if binary_provider.as_deref() == Some("devin")
+                && args.first().map(String::as_str) == Some("acp") =>
+        {
             crate::devin_config::supervised_args(&app)?
         }
         Some(true) => return Err("Edit approvals are only supported for `devin acp`".into()),
@@ -940,41 +995,77 @@ pub fn harness_spawn(
     let _reservation = crate::worktree_lifecycle::reserve_spawn(&workdir)?;
     let (epoch, kill_all, prev) = host.begin_spawn(&session_id);
     if let Some(prev) = prev {
-        terminate(prev.pid);
+        terminate_live(&prev);
     }
 
-    let mut cmd = Command::new(&command);
-    cmd.args(&devin_config)
-        .args(&args)
-        .current_dir(&workdir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    prepare_child(&mut cmd, &command);
-    apply_provider_account(&app, &mut cmd, account.as_ref())?;
-    let codex_store = match codex_store.as_deref() {
-        None => None,
-        Some("mono")
-            if binary_provider.as_deref() == Some("codex")
-                && account.as_ref().is_some_and(|a| a.provider == "codex")
-                && args.first().is_some_and(|a| a == "app-server") =>
-        {
-            let store =
-                crate::codex_mono_store::prepare(&app, account.as_ref().map(|a| a.id.as_str()))?;
-            let private_path = serde_json::to_string(&store.home).map_err(|e| e.to_string())?;
-            // Explicit config takes precedence over CODEX_SQLITE_HOME. Override
-            // both so a user's sqlite_home cannot index Monos in the Codex app.
-            cmd.env("CODEX_HOME", &store.home)
-                .env("CODEX_SQLITE_HOME", &store.home)
-                .args(["-c", &format!("sqlite_home={private_path}")]);
-            Some(Arc::new(store))
+    let mut lease_env: Vec<(String, String)> = Vec::new();
+    if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
+        if let Ok(conn) = store.lock_conn() {
+            if let Ok(Some(lease)) =
+                pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
+            {
+                lease_env = lease.env.into_iter().collect();
+            }
         }
-        Some(_) => {
-            return Err("Private Mono storage is only supported for Codex app-server".into())
-        }
-    };
+    }
 
-    crate::control::configure_child(&app, &session_id, &mut cmd);
+    let (mut cmd, codex_store, sandbox_container) = if let Some(sandbox_cfg) =
+        sandbox.filter(|cfg| cfg.enabled)
+    {
+        crate::sandbox::validate_sandbox_config(&sandbox_cfg)?;
+        crate::sandbox::check_docker_daemon()?;
+        let mut inner_args = devin_config;
+        inner_args.extend(args);
+        let container_name = crate::sandbox::container_name_for_session(&session_id);
+        let cmd = crate::sandbox::build_docker_command(
+            &sandbox_cfg,
+            &session_id,
+            &workdir,
+            &command,
+            &inner_args,
+            &lease_env,
+        )?;
+        (cmd, None, Some(container_name))
+    } else {
+        let mut cmd = pulsecode_core::process::command_for_binary(Path::new(&command));
+        cmd.args(&devin_config)
+            .args(&args)
+            .current_dir(&workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        prepare_child(&mut cmd, &command);
+        apply_provider_account(&app, &mut cmd, account.as_ref())?;
+        let codex_store = match codex_store.as_deref() {
+            None => None,
+            Some("mono")
+                if binary_provider.as_deref() == Some("codex")
+                    && account.as_ref().is_some_and(|a| a.provider == "codex")
+                    && args.first().is_some_and(|a| a == "app-server") =>
+            {
+                let store = crate::codex_pulse_store::prepare(
+                    &app,
+                    account.as_ref().map(|a| a.id.as_str()),
+                )?;
+                let private_path = serde_json::to_string(&store.home).map_err(|e| e.to_string())?;
+                // Explicit config takes precedence over CODEX_SQLITE_HOME. Override
+                // both so a user's sqlite_home cannot index Pulses in the Codex app.
+                cmd.env("CODEX_HOME", &store.home)
+                    .env("CODEX_SQLITE_HOME", &store.home)
+                    .args(["-c", &format!("sqlite_home={private_path}")]);
+                Some(Arc::new(store))
+            }
+            Some(_) => {
+                return Err("Private Pulse storage is only supported for Codex app-server".into())
+            }
+        };
+
+        crate::control::configure_child(&app, &session_id, &mut cmd);
+        for (key, value) in lease_env {
+            cmd.env(key, value);
+        }
+        (cmd, codex_store, None)
+    };
 
     let mut child =
         spawn_managed(&mut cmd).map_err(|e| format!("Failed to start {command}: {e}"))?;
@@ -999,13 +1090,14 @@ pub fn harness_spawn(
         pid,
         identity: crate::resources::identity(pid),
         account,
+        sandbox_container,
     });
     if let Some(rejected) = host.install_spawn(session_id.clone(), epoch, kill_all, live) {
         // A kill, or a newer spawn, won the race while this one was forking.
         // Returning `Ok` here would hand the caller a dead pid to store as the
         // session's live child, and this child's stdout would be parsed as the
         // stream that replaced it. Reap it without emitting anything.
-        terminate(rejected.pid);
+        terminate_live(&rejected);
         thread::spawn(move || {
             let _ = child.wait();
         });
@@ -1026,8 +1118,23 @@ pub fn harness_spawn(
     let wait_store = codex_store.clone();
     let stdout_store = codex_store;
     thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            if buf.ends_with(b"\n") {
+                buf.pop();
+                if buf.ends_with(b"\r") {
+                    buf.pop();
+                }
+            }
+            let line = String::from_utf8_lossy(&buf).into_owned();
             if let Some(store) = &stdout_store {
                 if line.contains("\"turn/completed\"")
                     || line.contains("\"item/started\"")
@@ -1045,8 +1152,23 @@ pub fn harness_spawn(
     let stderr_app = app.clone();
     let stderr_id = session_id.clone();
     thread::spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            let Ok(line) = line else { break };
+        let mut reader = BufReader::new(stderr);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            if buf.ends_with(b"\n") {
+                buf.pop();
+                if buf.ends_with(b"\r") {
+                    buf.pop();
+                }
+            }
+            let line = String::from_utf8_lossy(&buf).into_owned();
             let _ = stderr_app.emit(
                 STDERR_EVENT,
                 HarnessLine {
@@ -1232,7 +1354,7 @@ pub async fn harness_write(
 pub fn harness_kill(host: State<'_, HarnessHost>, session_id: String) -> Result<(), String> {
     host.stop_sse(&session_id);
     if let Some(live) = host.kill_session(&session_id) {
-        terminate(live.pid);
+        terminate_live(&live);
     }
     Ok(())
 }
@@ -1256,23 +1378,34 @@ pub async fn harness_http(
     tauri::async_runtime::spawn_blocking(move || {
         assert_loopback(&url)?;
         let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).max(1));
-        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-        let mut request = agent.request(&method, &url);
+        pulsecode_core::ensure_tls_provider();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .max_redirects(0)
+            .allow_non_standard_methods(true)
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let mut builder = ureq::http::Request::builder()
+            .method(method.as_str())
+            .uri(url.as_str());
         if let Some(headers) = &headers {
             for (key, value) in headers {
-                request = request.set(key, value);
+                builder = builder.header(key.as_str(), value.as_str());
             }
         }
         let result = match body {
-            Some(payload) => request.send_string(&payload),
-            None => request.call(),
+            Some(payload) => builder
+                .body(payload)
+                .map_err(|e| e.to_string())
+                .and_then(|request| agent.run(request).map_err(|e| e.to_string())),
+            None => builder
+                .body(())
+                .map_err(|e| e.to_string())
+                .and_then(|request| agent.run(request).map_err(|e| e.to_string())),
         };
         match result {
             Ok(response) => read_http_response(response),
-            Err(ureq::Error::Status(status, response)) => {
-                let body = response.into_string().unwrap_or_default();
-                Ok(HarnessHttpResponse { status, body })
-            }
             Err(error) => Err(format!("OpenCode HTTP failed: {error}")),
         }
     })
@@ -1299,15 +1432,18 @@ pub fn harness_sse_open(
     );
 
     thread::spawn(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(60 * 60 * 6))
-            .timeout_write(Duration::from_secs(30))
-            .build();
-        let mut request = agent.get(&url).set("Accept", "text/event-stream");
+        pulsecode_core::ensure_tls_provider();
+        let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_per_read(Some(Duration::from_secs(60 * 60 * 6)))
+            .timeout_per_write(Some(Duration::from_secs(30)))
+            .max_redirects(0)
+            .build()
+            .new_agent();
+        let mut request = agent.get(&url).header_raw("Accept", b"text/event-stream");
         if let Some(headers) = &headers {
             for (key, value) in headers {
-                request = request.set(key, value);
+                request = request.header_raw(key.as_str(), value.as_bytes());
             }
         }
         let result = request.call();
@@ -1317,7 +1453,7 @@ pub fn harness_sse_open(
         }
         match result {
             Ok(response) => {
-                let reader = BufReader::new(response.into_reader());
+                let reader = BufReader::new(response.into_body().into_reader());
                 let events_app = app.clone();
                 let events_id = session_id.clone();
                 let (tx, drained) = spawn_output_batcher(move |events| {
@@ -1355,10 +1491,13 @@ pub fn harness_sse_close(host: State<HarnessHost>, session_id: String) -> Result
     Ok(())
 }
 
-fn read_http_response(response: ureq::Response) -> Result<HarnessHttpResponse, String> {
-    let status = response.status();
+fn read_http_response(
+    response: ureq::http::Response<ureq::Body>,
+) -> Result<HarnessHttpResponse, String> {
+    let status = response.status().as_u16();
     let body = response
-        .into_string()
+        .into_body()
+        .read_to_string()
         .map_err(|e| format!("Failed to read OpenCode response: {e}"))?;
     Ok(HarnessHttpResponse { status, body })
 }
@@ -1400,16 +1539,16 @@ fn emit_sse_end(app: &AppHandle, session_id: &str, error: Option<String>) {
     );
 }
 
-fn assert_loopback(url: &str) -> Result<(), String> {
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("http://127.0.0.1:")
-        || lower.starts_with("http://127.0.0.1/")
-        || lower.starts_with("http://localhost:")
-        || lower.starts_with("http://localhost/")
-    {
-        return Ok(());
+fn assert_loopback(raw: &str) -> Result<(), String> {
+    let parsed =
+        url::Url::parse(raw).map_err(|_| "OpenCode HTTP is limited to localhost".to_string())?;
+    if parsed.scheme() != "http" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("OpenCode HTTP is limited to localhost".into());
     }
-    Err("OpenCode HTTP is limited to localhost".into())
+    match parsed.host_str() {
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]") => Ok(()),
+        _ => Err("OpenCode HTTP is limited to localhost".into()),
+    }
 }
 
 const EXEC_ALLOWED_ARGS: &[&[&str]] = &[
@@ -1455,6 +1594,10 @@ pub(crate) fn is_resolved_harness_binary(
     let Some(provider) = binary_provider else {
         return false;
     };
+    if is_custom_provider_id(provider) {
+        let target = binary_path.unwrap_or(command);
+        return resolve_custom_binary(target).is_ok_and(|path| path == Path::new(command));
+    }
     let resolved = match binary_path {
         Some(binary_path) => resolve_harness_binary_override(provider, binary_path),
         None => resolve_harness_binary_default(provider)
@@ -1504,7 +1647,7 @@ pub(crate) fn exec_output(
     cwd: Option<&str>,
     timeout: Duration,
 ) -> Result<std::process::Output, String> {
-    let mut cmd = Command::new(command);
+    let mut cmd = pulsecode_core::process::command_for_binary(Path::new(command));
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1541,7 +1684,7 @@ const KILL_ESCALATE: Duration = Duration::from_secs(2);
 const KILL_ALL_GRACE: Duration = Duration::from_millis(300);
 #[cfg(not(windows))]
 const KILL_ALL_KILL_WAIT: Duration = Duration::from_millis(150);
-const HARNESS_PARENT_ENV: &str = "MONOCODE_HARNESS_PARENT";
+const HARNESS_PARENT_ENV: &str = "PULSECODE_HARNESS_PARENT";
 
 /// An interactive shell has to source the user's whole rc file; nvm alone can
 /// take a second.
@@ -1556,7 +1699,7 @@ const SPAWN_CANCELLED: &str = "Harness start was cancelled";
 /// marker a later launch reads to recognise what this run left behind. Every
 /// harness spawn goes through here, probes included: a `--help` probe that
 /// hangs is a `node` process too, and an unmarked one is unreapable.
-fn isolate_child(cmd: &mut Command) {
+pub(crate) fn isolate_child(cmd: &mut Command) {
     crate::background_work::configure_child(cmd);
     cmd.env(HARNESS_PARENT_ENV, std::process::id().to_string());
     #[cfg(unix)]
@@ -1577,7 +1720,7 @@ fn isolate_child(cmd: &mut Command) {
     }
 }
 
-fn spawn_managed(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn_managed(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     #[cfg(windows)]
     {
         crate::windows::spawn_managed(cmd)
@@ -1615,7 +1758,7 @@ fn is_text_file_busy(error: &std::io::Error) -> bool {
     error.raw_os_error() == Some(libc::ETXTBSY)
 }
 
-fn terminate(pid: u32) {
+pub(crate) fn terminate(pid: u32) {
     terminate_after(pid, KILL_ESCALATE);
 }
 
@@ -1842,6 +1985,23 @@ fn is_harness_argv_token(part: &str) -> bool {
             | "devin"
             | "agy_acp_server.par"
             | "pi"
+            | "gemini"
+            | "copilot"
+            | "aider"
+            | "goose"
+            | "qwen"
+            | "amp"
+            | "cline"
+            | "kiro-cli"
+            | "kiro"
+            | "roo"
+            | "crush"
+            | "vibe-acp"
+            | "vibe"
+            | "kimi"
+            | "junie"
+            | "auggie"
+            | "qoder"
             | "worker-server"
             | "app-server"
     )
@@ -2068,6 +2228,78 @@ fn resolve_cursor_agent() -> Option<PathBuf> {
     first_binary_matching(candidates, is_cursor_agent)
 }
 
+fn is_custom_provider_id(provider: &str) -> bool {
+    provider == "custom" || provider.starts_with("custom:")
+}
+
+fn simple_provider_binary_names(provider: &str) -> Option<&'static [&'static str]> {
+    match provider {
+        "gemini" => Some(&["gemini"]),
+        "copilot" => Some(&["copilot"]),
+        "aider" => Some(&["aider"]),
+        "goose" => Some(&["goose"]),
+        "qwen" => Some(&["qwen"]),
+        "amp" => Some(&["amp"]),
+        "cline" => Some(&["cline"]),
+        "kiro" => Some(&["kiro-cli", "kiro"]),
+        "roo" => Some(&["roo"]),
+        "crush" => Some(&["crush"]),
+        "vibe" => Some(&["vibe-acp", "vibe"]),
+        "kimi" => Some(&["kimi"]),
+        "junie" => Some(&["junie"]),
+        "auggie" => Some(&["auggie"]),
+        "qoder" => Some(&["qoder"]),
+        _ => None,
+    }
+}
+
+fn resolve_simple_cli(names: &[&str]) -> Option<PathBuf> {
+    let home = dirs_home().map(PathBuf::from);
+    for name in names {
+        if let Some(found) = which_via_login_shell(name) {
+            return Some(found);
+        }
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(home) = &home {
+            candidates.push(home.join(".local/bin").join(name));
+            candidates.push(home.join(".bun/bin").join(name));
+            candidates.push(home.join(".npm-global/bin").join(name));
+            candidates.push(home.join(".cargo/bin").join(name));
+            candidates.push(home.join("n/bin").join(name));
+        }
+        #[cfg(target_os = "macos")]
+        candidates.push(PathBuf::from("/opt/homebrew/bin").join(name));
+        candidates.push(PathBuf::from("/usr/local/bin").join(name));
+        candidates.push(PathBuf::from("/usr/bin").join(name));
+        candidates.push(PathBuf::from("/snap/bin").join(name));
+        if let Some(found) = first_binary(candidates) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn resolve_custom_binary(command: &str) -> Result<PathBuf, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("Custom CLI command cannot be empty.".into());
+    }
+    if trimmed.contains('\0') {
+        return Err("Invalid custom CLI command.".into());
+    }
+    let expanded = expand_home(trimmed);
+    if expanded.is_absolute() {
+        return existing_binary(expanded)
+            .ok_or_else(|| format!("Custom CLI binary is not executable: {trimmed}"));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.chars().any(char::is_whitespace) {
+        return Err(
+            "Custom CLI command must be an executable name on PATH or an absolute path.".into(),
+        );
+    }
+    resolve_gui_binary(trimmed).ok_or_else(|| format!("Custom CLI `{trimmed}` not found on PATH."))
+}
+
 fn resolve_harness_binary_default(provider: &str) -> Option<PathBuf> {
     match provider {
         "claude" => resolve_claude(),
@@ -2081,7 +2313,7 @@ fn resolve_harness_binary_default(provider: &str) -> Option<PathBuf> {
         "hermes" => resolve_hermes(),
         "antigravity" => resolve_antigravity(),
         "devin" => resolve_devin(),
-        _ => None,
+        _ => simple_provider_binary_names(provider).and_then(resolve_simple_cli),
     }
 }
 
@@ -2112,8 +2344,8 @@ fn configured_binary_fingerprint(path: &Path) -> Option<String> {
 }
 
 fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<PathBuf, String> {
-    if provider == "antigravity" && cfg!(windows) {
-        return Err("Antigravity ACP server overrides are not supported on Windows.".into());
+    if is_custom_provider_id(provider) {
+        return resolve_custom_binary(binary_path);
     }
     let names: &[&str] = match provider {
         "claude" => &["claude"],
@@ -2125,15 +2357,21 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
         "omp" => &["omp"],
         "fx" => &["fx"],
         "hermes" => &["hermes"],
-        "antigravity" => &["agy_acp_server.par"],
-        "devin" => &["devin"],
-        _ => {
-            return Err(format!(
-                "Unsupported configured harness provider: {provider}"
-            ))
+        "antigravity" => {
+            if cfg!(windows) {
+                &["agy", "agy_acp_server.par"]
+            } else {
+                &["agy_acp_server.par", "agy"]
+            }
         }
+        "devin" => &["devin"],
+        _ => simple_provider_binary_names(provider)
+            .ok_or_else(|| format!("Unsupported configured harness provider: {provider}"))?,
     };
     let path = resolve_configured_harness_binary(binary_path, provider, names)?;
+    if simple_provider_binary_names(provider).is_some() {
+        return Ok(path);
+    }
     let fingerprint = configured_binary_fingerprint(&path);
     let key = (provider.to_string(), binary_path.to_string());
     let cache = CONFIGURED_BINARY_VALIDATIONS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -2223,12 +2461,13 @@ fn resolve_configured_harness_binary(
     if binary_path.contains('\0') {
         return Err(format!("Invalid configured {provider} binary path."));
     }
-    if !Path::new(binary_path).is_absolute() {
+    let expanded = expand_home(binary_path);
+    if !expanded.is_absolute() {
         return Err(format!(
             "Configured {provider} binary path must be absolute."
         ));
     }
-    let path = existing_binary(expand_home(binary_path))
+    let path = existing_binary(expanded)
         .ok_or_else(|| format!("Configured {provider} binary is not executable: {binary_path}"))?;
     if !names
         .iter()
@@ -2252,6 +2491,7 @@ fn validate_configured_harness_binary_identity(
         "omp" => is_omp_agent(path),
         "fx" => is_fx_agent(path),
         "grok" => is_grok_agent(path),
+        "antigravity" if binary_name_eq(path, "agy") => is_antigravity_cli(path),
         _ => true,
     };
     if identity_valid {
@@ -2357,9 +2597,12 @@ fn resolve_pi() -> Option<PathBuf> {
     if let Some(home) = &home {
         for name in ["pi-coding-agent", "pi"] {
             candidates.push(home.join(".local/bin").join(name));
+            candidates.push(home.join(".bun/bin").join(name));
             candidates.push(home.join(".npm-global/bin").join(name));
             candidates.push(home.join(".cargo/bin").join(name));
             candidates.push(home.join("n/bin").join(name));
+            #[cfg(windows)]
+            candidates.push(home.join("AppData/Roaming/npm").join(name));
         }
     }
     for name in ["pi-coding-agent", "pi"] {
@@ -2520,11 +2763,19 @@ fn resolve_devin() -> Option<PathBuf> {
 }
 
 fn resolve_antigravity() -> Option<PathBuf> {
-    // The .par wrapper is a POSIX self-extracting archive — Antigravity ships
-    // no Windows ACP binary, so report the provider unavailable there instead
-    // of probing paths that can never be executable.
     if cfg!(windows) {
-        return None;
+        let mut candidates = Vec::new();
+        if let Some(from_shell) = which_via_login_shell("agy") {
+            candidates.push(from_shell);
+        }
+        #[cfg(windows)]
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            candidates.push(local_app_data.join("agy/bin/agy"));
+        }
+        if let Some(home) = dirs_home().map(PathBuf::from) {
+            candidates.push(home.join(".local/bin/agy"));
+        }
+        return first_binary_matching(candidates, is_antigravity_cli);
     }
     let mut candidates = Vec::new();
     if let Some(home) = dirs_home().map(PathBuf::from) {
@@ -2536,6 +2787,14 @@ fn resolve_antigravity() -> Option<PathBuf> {
         candidates.push(from_shell);
     }
     first_binary(candidates)
+}
+
+fn is_antigravity_cli(path: &Path) -> bool {
+    if !path.is_file() || !binary_name_eq(path, "agy") {
+        return false;
+    }
+    help_output_for_args(path, &["acp", "--help"], Duration::from_secs(5))
+        .is_some_and(|text| text.contains("acp") && text.contains("stdio"))
 }
 
 fn is_pi_coding_agent(path: &Path) -> bool {
@@ -2551,7 +2810,14 @@ fn is_pi_coding_agent(path: &Path) -> bool {
     file_mentions_pi_coding_agent(path) || help_mentions_rpc_mode(path)
 }
 
-fn file_mentions_pi_coding_agent(path: &Path) -> bool {
+fn text_mentions_pi_coding_agent(text: &str) -> bool {
+    text.contains("pi-coding-agent")
+        || text.contains("@earendil-works/pi")
+        || text.contains("@mariozechner/pi-coding-agent")
+        || text.contains("PI_CODING_AGENT")
+}
+
+fn read_mentions_pi_coding_agent(path: &Path) -> bool {
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
@@ -2559,46 +2825,98 @@ fn file_mentions_pi_coding_agent(path: &Path) -> bool {
     let Ok(n) = file.read(&mut buf) else {
         return false;
     };
-    let text = String::from_utf8_lossy(&buf[..n]);
-    text.contains("pi-coding-agent")
-        || text.contains("@earendil-works/pi")
-        || text.contains("@mariozechner/pi-coding-agent")
-        || text.contains("PI_CODING_AGENT")
+    let slice = &buf[..n];
+    if text_mentions_pi_coding_agent(&String::from_utf8_lossy(slice)) {
+        return true;
+    }
+    // Windows Bun shims write the target package path as UTF-16LE in `<bin>.bunx`.
+    if slice.contains(&0) && slice.len() >= 2 {
+        let utf16: Vec<u16> = slice
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        if text_mentions_pi_coding_agent(&String::from_utf16_lossy(&utf16)) {
+            return true;
+        }
+    }
+    false
 }
 
-fn help_mentions_rpc_mode(path: &Path) -> bool {
-    let mut cmd = Command::new(path);
-    cmd.arg("--help")
+fn file_mentions_pi_coding_agent(path: &Path) -> bool {
+    if let Ok(target) = std::fs::read_link(path) {
+        if text_mentions_pi_coding_agent(&target.to_string_lossy()) {
+            return true;
+        }
+    }
+    if read_mentions_pi_coding_agent(path) {
+        return true;
+    }
+    #[cfg(windows)]
+    for ext in ["bunx", "cmd", "bat"] {
+        let sibling = path.with_extension(ext);
+        if sibling != path && sibling.is_file() && read_mentions_pi_coding_agent(&sibling) {
+            return true;
+        }
+    }
+    false
+}
+
+fn help_output_for_args(path: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut cmd = pulsecode_core::process::command_for_binary(path);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // npm-installed harnesses are `#!/usr/bin/env node` scripts, so this probe
-    // fails outright without a PATH that has node on it.
+    // npm/Bun-installed harnesses wrap JS scripts, so this probe needs node/bun on PATH.
     apply_gui_env(&mut cmd);
     isolate_child(&mut cmd);
-    let Ok(child) = spawn_managed(&mut cmd) else {
-        return false;
-    };
+    let child = spawn_managed(&mut cmd).ok()?;
     let pid = child.id();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
     });
-    match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(Ok(output)) => {
-            let text = format!(
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(output)) => Some(
+            format!(
                 "{}{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             )
-            .to_ascii_lowercase();
-            text.contains("--mode") && text.contains("rpc")
-        }
+            .to_ascii_lowercase(),
+        ),
         _ => {
             terminate(pid);
-            false
+            None
         }
     }
+}
+
+type VerifiedBinaryKey = (PathBuf, Option<SystemTime>);
+
+static VERIFIED_RPC_BINARIES: OnceLock<Mutex<HashSet<VerifiedBinaryKey>>> = OnceLock::new();
+
+fn help_mentions_rpc_mode(path: &Path) -> bool {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let key = (path.to_path_buf(), modified);
+    let cache = VERIFIED_RPC_BINARIES.get_or_init(|| Mutex::new(HashSet::new()));
+    if cache.lock().is_ok_and(|set| set.contains(&key)) {
+        return true;
+    }
+    let has_rpc = |args: &[&str]| {
+        help_output_for_args(path, args, Duration::from_secs(10))
+            .is_some_and(|text| text.contains("--mode") && text.contains("rpc"))
+    };
+    // Skip plugin discovery during probe when supported; extensions can add ~6s to startup.
+    let verified = has_rpc(&["--no-extensions", "--help"]) || has_rpc(&["--help"]);
+    if verified {
+        if let Ok(mut set) = cache.lock() {
+            set.insert(key);
+        }
+    }
+    verified
 }
 
 fn is_fx_agent(path: &Path) -> bool {
@@ -2658,38 +2976,9 @@ fn file_mentions_fx_agent(path: &Path) -> bool {
 }
 
 fn fx_help_mentions_acp(path: &Path) -> bool {
-    let mut cmd = Command::new(path);
-    cmd.arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // npm-installed harnesses are `#!/usr/bin/env node` scripts, so this probe
-    // fails outright without a PATH that has node on it.
-    apply_gui_env(&mut cmd);
-    isolate_child(&mut cmd);
-    let Ok(child) = spawn_managed(&mut cmd) else {
-        return false;
-    };
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(Ok(output)) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .to_ascii_lowercase();
-            text.contains("acp") && (text.contains("ask") || text.contains("gateway"))
-        }
-        _ => {
-            terminate(pid);
-            false
-        }
-    }
+    help_output_for_args(path, &["--help"], Duration::from_secs(10)).is_some_and(|text| {
+        text.contains("acp") && (text.contains("ask") || text.contains("gateway"))
+    })
 }
 
 fn file_mentions_grok_agent(path: &Path) -> bool {
@@ -2721,36 +3010,9 @@ fn file_mentions_grok_agent(path: &Path) -> bool {
 }
 
 fn grok_help_mentions_agent(path: &Path) -> bool {
-    let mut cmd = Command::new(path);
-    cmd.arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_gui_env(&mut cmd);
-    isolate_child(&mut cmd);
-    let Ok(child) = spawn_managed(&mut cmd) else {
-        return false;
-    };
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(Ok(output)) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .to_ascii_lowercase();
-            text.contains("grok build") || (text.contains("agent") && text.contains("stdio"))
-        }
-        _ => {
-            terminate(pid);
-            false
-        }
-    }
+    help_output_for_args(path, &["--help"], Duration::from_secs(10)).is_some_and(|text| {
+        text.contains("grok build") || (text.contains("agent") && text.contains("stdio"))
+    })
 }
 
 fn is_cursor_agent(path: &Path) -> bool {
@@ -2764,20 +3026,9 @@ fn is_cursor_agent(path: &Path) -> bool {
         return true;
     }
     if binary_name_eq(path, "agent") {
-        // One symlink hop. canonicalize() can walk into another .app
-        // and trip macOS "data from other apps" TCC.
-        if let Ok(target) = std::fs::read_link(path) {
-            let resolved = if target.is_absolute() {
-                target
-            } else {
-                path.parent().unwrap_or(path).join(target)
-            };
-            return path_has_component(&resolved, "cursor-agent")
-                || resolved
-                    .to_string_lossy()
-                    .to_ascii_lowercase()
-                    .contains("cursor-agent");
-        }
+        // One hop only: canonicalize() can walk into another .app and trip
+        // macOS "data from other apps" TCC. Windows ships a regular `.cmd`.
+        return pulsecode_core::process::shim_references(path, "cursor-agent");
     }
     false
 }
@@ -2843,6 +3094,32 @@ mod windows_launcher_tests {
         assert_eq!(existing_binary(bare.clone()), None);
         std::fs::remove_file(bare).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn bun_bunx_shim_identifies_pi_coding_agent() {
+        let dir = std::env::temp_dir().join(format!("monocode-bunx-pi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("pi.exe");
+        let bunx = dir.join("pi.bunx");
+        std::fs::write(&exe, b"MZ-stub").unwrap();
+        let utf16: Vec<u8> = "node @earendil-works\\pi-coding-agent\\cli.js"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        std::fs::write(&bunx, utf16).unwrap();
+        assert!(file_mentions_pi_coding_agent(&exe));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_launch_args_on_windows_use_acp_stdio() {
+        assert_eq!(antigravity_args_for(None), vec!["acp", "--stdio"]);
+        assert_eq!(
+            antigravity_args_for(Some(Path::new("C:\\Users\\test\\agy.EXE"))),
+            vec!["acp", "--stdio"]
+        );
     }
 }
 
@@ -3990,11 +4267,17 @@ mod tests {
 
     #[test]
     fn antigravity_launch_args_match_the_platform_registry() {
-        if cfg!(target_os = "linux") {
-            assert_eq!(antigravity_args(), vec!["--uid="]);
+        if cfg!(windows) {
+            assert_eq!(antigravity_args_for(None), vec!["acp", "--stdio"]);
+        } else if cfg!(target_os = "linux") {
+            assert_eq!(antigravity_args_for(None), vec!["--uid="]);
         } else {
-            assert!(antigravity_args().is_empty());
+            assert!(antigravity_args_for(None).is_empty());
         }
+        assert_eq!(
+            antigravity_args_for(Some(Path::new("C:\\Users\\test\\agy.EXE"))),
+            vec!["acp", "--stdio"]
+        );
     }
 
     #[test]
@@ -4213,7 +4496,7 @@ mod reap_logic_tests {
     #[test]
     fn parse_ps_row_reads_harness_parent_from_env_tail() {
         let parsed = parse_ps_row(
-            " 27129 21504 /Users/n/cursor-agent acp PATH=/usr/bin MONOCODE_HARNESS_PARENT=21504 HOME=/tmp",
+            " 27129 21504 /Users/n/cursor-agent acp PATH=/usr/bin PULSECODE_HARNESS_PARENT=21504 HOME=/tmp",
         )
         .unwrap();
         assert_eq!(parsed.pid, 27129);
@@ -4300,7 +4583,7 @@ mod reap_logic_tests {
     #[test]
     fn parse_ps_pid_command_does_not_treat_the_binary_as_ppid() {
         let (pid, command) = parse_ps_pid_command(
-            " 27129 /Users/n/cursor-agent acp PATH=/usr/bin MONOCODE_HARNESS_PARENT=21504 HOME=/tmp",
+            " 27129 /Users/n/cursor-agent acp PATH=/usr/bin PULSECODE_HARNESS_PARENT=21504 HOME=/tmp",
         )
         .unwrap();
         assert_eq!(pid, 27129);

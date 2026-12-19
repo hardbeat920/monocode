@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import {
+  APPROVAL_NOTIFICATION_TTL_MS,
   mobileCatalog,
   mobileConversation,
   mobileModels,
@@ -13,6 +14,8 @@ import {
   mobileProjectGitAction,
   mobileProjectSearch,
   mobileFileHighlight,
+  mobileProjectId,
+  mobileTranscribeVoice,
 } from "../model/mobileWorkspace";
 import {
   turnsBefore,
@@ -20,8 +23,19 @@ import {
   watchWindow,
   type WatchBaseline,
 } from "../model/mobileWatch";
-import type { RuntimeMode, Session } from "../../sessions/model/session";
+import {
+  sessionDisplayTitle,
+  type Block,
+  type RuntimeMode,
+  type Session,
+} from "../../sessions/model/session";
 import { mobileAccountUsage } from "../model/mobileAccountUsage";
+import { pendingApprovalNoticesForSession } from "../../notifications/model/approvalToast";
+import { isNotificationWindowFocused } from "../../notifications/model/notifications";
+import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
+import { knownNotificationProject } from "../../notifications/model/notificationProjects";
+import { listPulseAgents, pulseAgentLook } from "../../pulses/model/mono";
+import { projectName } from "../../../shared/lib/paths";
 
 type Request = {
   id: string;
@@ -51,6 +65,8 @@ const MAX_PAGE = 100;
 const GIT_ACTION_WAIT_MS = 20_000;
 type Options = {
   sessions: readonly Session[];
+  /** Currently focused session or Pulse ID on desktop so visible tabs don't push. */
+  activeSessionId?: string | null;
   /** The permission mode a new desktop tab would start with. */
   defaultRuntimeMode?: RuntimeMode;
   command: (
@@ -59,10 +75,75 @@ type Options = {
     commandId: string,
   ) => Promise<unknown>;
 };
+type SessionNotifySnapshot = {
+  busy: boolean;
+  approvalRequestIds: number[];
+  questionRequestIds: number[];
+  lastAssistantId: string | null;
+};
+
+function clipPushBody(text: string, fallback: string): string {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (!compact) return fallback;
+  return compact.length > 180 ? `${compact.slice(0, 177)}...` : compact;
+}
+
+function approvalPayloadFields(
+  block: Block | undefined,
+  label: string,
+  requestId: number,
+) {
+  const taskId = block?.tool?.callId || block?.id || String(requestId);
+  const command = (
+    block?.tool?.detail ||
+    block?.tool?.title ||
+    block?.text ||
+    label ||
+    "Approval request"
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+  return {
+    taskId,
+    command: command || "Approval request",
+    expiresAt: Date.now() + APPROVAL_NOTIFICATION_TTL_MS,
+  };
+}
+
+function lastAssistantReply(session: Session): { id: string; text: string } | null {
+  for (let i = session.blocks.length - 1; i >= 0; i -= 1) {
+    const block = session.blocks[i];
+    if (block.role === "assistant" && !block.internal && !block.draft) {
+      return { id: block.id, text: block.text };
+    }
+  }
+  return null;
+}
+
+function allowPushForProject(
+  cwd: string,
+  category: "agentInput" | "agentFinished",
+  pulseProjects?: readonly string[],
+): boolean {
+  if (pulseProjects !== undefined) {
+    if (pulseProjects.length === 0) return true;
+    return pulseProjects.some((projectPath) => {
+      const known = knownNotificationProject(projectPath);
+      return !known || allowsProjectNotification({ projectId: known.id, category });
+    });
+  }
+  const known = knownNotificationProject(cwd);
+  if (!known) return true;
+  return allowsProjectNotification({ projectId: known.id, category });
+}
+
 export function useMobileWorkspace(options: Options) {
   const current = useRef(options);
   current.current = options;
   const wake = useRef<(() => void) | null>(null);
+  const pushBridgeActive = useRef(false);
+  const notifyBaseline = useRef<Map<string, SessionNotifySnapshot> | null>(null);
   /** The sessions a watch on a conversation has read from disk, if one is open. */
   const savedFor = useRef<(conversationId: string) => Map<string, Session> | undefined>(
     () => undefined,
@@ -220,8 +301,18 @@ export function useMobileWorkspace(options: Options) {
     };
     const publish = async () => {
       try {
-        const status = await invoke<{ enabled: boolean }>("mobile_status");
-        if (status.enabled && !disposed) await publishCatalog();
+        const status = await invoke<{
+          enabled: boolean;
+          relayEnabled?: boolean;
+          webCompanionEnabled?: boolean;
+        }>("mobile_status");
+        pushBridgeActive.current = Boolean(status.enabled || status.relayEnabled);
+        if (
+          (status.enabled || status.relayEnabled || status.webCompanionEnabled) &&
+          !disposed
+        ) {
+          await publishCatalog();
+        }
       } catch (error) {
         if (!disposed) console.error("Mobile workspace publish failed", error);
       }
@@ -352,6 +443,8 @@ export function useMobileWorkspace(options: Options) {
               result = await mobileProjectWorktrees(
                 String(payload.params.projectId ?? ""),
               );
+            } else if (payload.method === "voice.transcribe") {
+              result = await mobileTranscribeVoice(payload.params);
             } else {
               const signature = JSON.stringify([
                 payload.method,
@@ -383,8 +476,13 @@ export function useMobileWorkspace(options: Options) {
               }
             }
             // Conversation reads and watches are routed through the published
-            // catalog. Make this session visible there before acknowledging it.
-            if (payload.method === "session.start") await publishCatalog();
+            // catalog. Make this session visible (or updated) there before acknowledging it.
+            if (
+              payload.method === "session.start" ||
+              payload.method === "session.configure"
+            ) {
+              await publishCatalog();
+            }
             response = { ok: true, result };
           } catch (error) {
             response = {
@@ -407,4 +505,172 @@ export function useMobileWorkspace(options: Options) {
       void listening.then((unlisten) => unlisten());
     };
   }, []);
+
+  useEffect(() => {
+    const roster = listPulseAgents();
+    const pulseBySessionId = new Map(
+      roster
+        .filter((agent) => typeof agent.sessionId === "string" && agent.sessionId)
+        .map((agent) => [agent.sessionId as string, agent]),
+    );
+    const habitMonoBySessionId = new Map<string, string>();
+    for (const session of options.sessions) {
+      const owner = pulseBySessionId.get(session.id);
+      if (!owner) continue;
+      for (const block of session.blocks) {
+        for (const launched of block.monoSpawnedSessions ?? []) {
+          if (launched.sessionId) habitMonoBySessionId.set(launched.sessionId, owner.id);
+        }
+      }
+    }
+
+    const nextSnapshots = new Map<string, SessionNotifySnapshot>();
+    const prevSnapshots = notifyBaseline.current;
+    const focused = isNotificationWindowFocused();
+
+    for (const session of options.sessions) {
+      if (
+        session.ephemeral ||
+        session.sidebarHidden ||
+        session.inboxAsk ||
+        session.orchestrationLeadId
+      ) {
+        continue;
+      }
+      const notices = pendingApprovalNoticesForSession(session);
+      const approvals = notices.filter((notice) => notice.kind === "approval");
+      const questions = notices.filter((notice) => notice.kind === "question");
+      const approvalRequestIds = approvals.map((notice) => notice.requestId);
+      const questionRequestIds = questions.map((notice) => notice.requestId);
+      const assistant = lastAssistantReply(session);
+      const snapshot: SessionNotifySnapshot = {
+        busy: Boolean(session.busy),
+        approvalRequestIds,
+        questionRequestIds,
+        lastAssistantId: assistant?.id ?? null,
+      };
+      nextSnapshots.set(session.id, snapshot);
+
+      if (!prevSnapshots || !pushBridgeActive.current) continue;
+      const prev = prevSnapshots.get(session.id);
+      if (!prev) continue;
+
+      const pulseAgent = pulseBySessionId.get(session.id);
+      const visibleOnDesktop =
+        focused &&
+        (pulseAgent
+          ? options.activeSessionId === pulseAgent.id
+          : options.activeSessionId === session.id);
+      if (visibleOnDesktop) continue;
+
+      const habitMonoId = habitMonoBySessionId.get(session.id);
+      const routeProjectId = mobileProjectId(session.cwd);
+      const projectLabel = projectName(session.cwd);
+      const baseTitle = pulseAgent
+        ? pulseAgentLook(pulseAgent).name
+        : sessionDisplayTitle(session.title, session.harness);
+
+      const notify = (
+        category: "agentInput" | "agentFinished" | "pulseMessages",
+        body: string,
+        data: Record<string, unknown>,
+      ) => {
+        const muteCategory =
+          category === "pulseMessages" ? "agentFinished" : category;
+        if (!allowPushForProject(session.cwd, muteCategory, pulseAgent?.projects)) {
+          return;
+        }
+        void invoke("mobile_notify", {
+          category,
+          title: baseTitle,
+          subtitle: pulseAgent ? null : projectLabel,
+          body,
+          data,
+        }).catch((error) => {
+          console.warn("Mobile push dispatch failed", error);
+        });
+      };
+
+      const seenApprovals = new Set(prev.approvalRequestIds);
+      for (const notice of approvals) {
+        if (seenApprovals.has(notice.requestId)) continue;
+        const approval = approvalPayloadFields(
+          notice.block,
+          notice.label,
+          notice.requestId,
+        );
+        notify(
+          "agentInput",
+          notice.label
+            ? `Needs approval: ${notice.label}`
+            : "Needs your approval",
+          pulseAgent
+            ? {
+                monoId: pulseAgent.id,
+                sessionId: session.id,
+                conversationId: `mono:${pulseAgent.id}`,
+                requestId: notice.requestId,
+                categoryId: "approval",
+                ...approval,
+              }
+            : {
+                projectId: routeProjectId,
+                sessionId: session.id,
+                conversationId: session.id,
+                requestId: notice.requestId,
+                categoryId: "approval",
+                ...approval,
+                ...(habitMonoId ? { monoId: habitMonoId } : {}),
+              },
+        );
+      }
+
+      if (questions.length > 0 && prev.questionRequestIds.length === 0) {
+        notify(
+          "agentInput",
+          "Has a question for you",
+          pulseAgent
+            ? { monoId: pulseAgent.id }
+            : {
+                projectId: routeProjectId,
+                sessionId: session.id,
+                ...(habitMonoId ? { monoId: habitMonoId } : {}),
+              },
+        );
+      }
+
+      if (
+        prev.busy &&
+        !snapshot.busy &&
+        approvalRequestIds.length === 0 &&
+        questionRequestIds.length === 0
+      ) {
+        const hasNewAssistant =
+          assistant !== null && assistant.id !== prev.lastAssistantId;
+        if (pulseAgent) {
+          notify(
+            hasNewAssistant ? "pulseMessages" : "agentFinished",
+            hasNewAssistant
+              ? clipPushBody(assistant.text, "Sent you a message")
+              : "Finished",
+            { monoId: pulseAgent.id },
+          );
+        } else {
+          notify(
+            "agentFinished",
+            hasNewAssistant
+              ? clipPushBody(assistant.text, "Finished")
+              : "Finished",
+            {
+              projectId: routeProjectId,
+              sessionId: session.id,
+              ...(habitMonoId ? { monoId: habitMonoId } : {}),
+            },
+          );
+        }
+      }
+    }
+
+    notifyBaseline.current = nextSnapshots;
+  }, [options.sessions, options.activeSessionId]);
 }

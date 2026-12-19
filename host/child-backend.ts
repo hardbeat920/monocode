@@ -98,6 +98,14 @@ function loopbackUrl(value: unknown): string {
   return url.href;
 }
 
+function antigravityResolveArgs(resolvedPath: string): string[] {
+  const lower = resolvedPath.toLowerCase();
+  if (/[\\/]agy(?:\.(?:exe|cmd|bat))?$/.test(lower)) {
+    return ["acp", "--stdio"];
+  }
+  return process.platform === "linux" ? ["--uid="] : [];
+}
+
 /** Native process implementation for the headless execution proof. */
 export class HostChildBackend implements ChildBackend {
   private events = new EventEmitter();
@@ -135,14 +143,45 @@ export class HostChildBackend implements ChildBackend {
     args: Record<string, unknown> = {},
   ): Promise<T> {
     const id = String(args.sessionId ?? "");
+    if (command === "harness_resolve_provider") {
+      const provider = String(args.provider ?? "").trim();
+      if (!isRemoteProvider(provider))
+        throw new Error(`Unsupported provider: ${provider}`);
+      const resolvedPath = await this.resolve(provider);
+      return {
+        path: resolvedPath,
+        ...(provider === "antigravity"
+          ? { args: antigravityResolveArgs(resolvedPath) }
+          : {}),
+      } as T;
+    }
+    if (command === "harness_resolve_configured") {
+      const provider = String(args.provider ?? "").trim();
+      if (!isRemoteProvider(provider))
+        throw new Error(`Unsupported configured harness provider: ${provider}`);
+      const override =
+        typeof args.binaryPath === "string" && args.binaryPath.trim()
+          ? args.binaryPath.trim()
+          : typeof args.command === "string" && args.command.trim()
+            ? args.command.trim()
+            : null;
+      const resolvedPath = override ?? (await this.resolve(provider));
+      return {
+        path: resolvedPath,
+        ...(provider === "antigravity"
+          ? { args: antigravityResolveArgs(resolvedPath) }
+          : {}),
+      } as T;
+    }
     if (command.startsWith("harness_resolve_")) {
       const provider = command.slice("harness_resolve_".length);
       if (!isRemoteProvider(provider))
         throw new Error(`Unsupported provider: ${provider}`);
+      const resolvedPath = await this.resolve(provider);
       return {
-        path: await this.resolve(provider),
+        path: resolvedPath,
         ...(provider === "antigravity"
-          ? { args: process.platform === "linux" ? ["--uid="] : [] }
+          ? { args: antigravityResolveArgs(resolvedPath) }
           : {}),
       } as T;
     }

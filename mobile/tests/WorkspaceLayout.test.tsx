@@ -21,7 +21,7 @@ vi.mock("react-native", () => {
   };
   return {
     useWindowDimensions: () => ({ width: 1000, height: 800 }),
-    View, ScrollView: View, Text: View,
+    View, ScrollView: View, Text: View, Image: View,
     Pressable: ({ children, onPress, accessibilityLabel, accessibilityState }: {
       children: ReactNode; onPress: () => void; accessibilityLabel: string; accessibilityState?: { selected: boolean };
     }) => <button onClick={onPress} aria-label={accessibilityLabel} aria-current={accessibilityState?.selected}>{children}</button>,

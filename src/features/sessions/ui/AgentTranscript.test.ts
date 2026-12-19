@@ -64,7 +64,7 @@ describe("AgentTranscript collapsed work", () => {
 
   it("shows a /operator request without the command in its amber bubble", () => {
     const markup = render([
-      { id: "user", role: "user", text: "list my notes", monocode: true },
+      { id: "user", role: "user", text: "list my notes", pulsecode: true },
     ]);
     expect(markup).toContain('data-monocode="true"');
     expect(markup).toContain("list my notes");
@@ -77,7 +77,7 @@ describe("AgentTranscript collapsed work", () => {
     expect(legacy).not.toContain("/monocode");
   });
 
-  it("shows MonoCode CLI actions instead of their long shell commands", () => {
+  it("shows PulseCode CLI actions instead of their long shell commands", () => {
     const command =
       "/repo/target/debug/MonoCode.app/Contents/MacOS/monocode";
     const markup = render(
@@ -98,18 +98,18 @@ describe("AgentTranscript collapsed work", () => {
       ],
       true,
     );
-    expect(markup).toContain("Using MonoCode");
+    expect(markup).toContain("Using PulseCode");
     expect(markup).toContain('data-monocode-tool-call="--help"');
     expect(markup).toContain('data-monocode-tool-call="notes.list"');
-    expect(markup).toContain("monocode app --help");
-    expect(markup).toContain("monocode app notes.list");
+    expect(markup).toContain("pulsecode app --help");
+    expect(markup).toContain("pulsecode app notes.list");
     expect(markup).toContain("Ran");
     expect(markup).toContain("Running");
     expect(markup).not.toContain("Contents/MacOS/monocode");
-    expect(markup).not.toContain("Show error details for MonoCode");
+    expect(markup).not.toContain("Show error details for PulseCode");
   });
 
-  it("shows the full command before approving a MonoCode CLI call", () => {
+  it("shows the full command before approving a PulseCode CLI call", () => {
     const command = "monocode app sessions.send --json '{\"prompt\":\"private-marker\"}'";
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
@@ -152,7 +152,7 @@ describe("AgentTranscript collapsed work", () => {
     expect(compound).toContain("Allow</button>");
   });
 
-  it("keeps a failed MonoCode call compact until its error is opened", () => {
+  it("keeps a failed PulseCode call compact until its error is opened", () => {
     const markup = render([
       { id: "user", role: "user", text: "/monocode list notes" },
       {
@@ -164,8 +164,8 @@ describe("AgentTranscript collapsed work", () => {
     ]);
     expect(markup).toContain('data-monocode-tool-call="notes.list"');
     expect(markup).toContain("Ran");
-    expect(markup).toContain("monocode app notes.list");
-    expect(markup).toContain("Show error details for MonoCode: List notes");
+    expect(markup).toContain("pulsecode app notes.list");
+    expect(markup).toContain("Show error details for PulseCode: List notes");
     expect(markup).not.toContain("Connection refused");
   });
 
@@ -855,7 +855,7 @@ describe("AgentTranscript collapsed work", () => {
 });
 
 describe("Mono inline work", () => {
-  function renderMono(blocks: Block[], busy = false) {
+  function renderPulseAgent(blocks: Block[], busy = false) {
     return renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks,
@@ -898,7 +898,7 @@ describe("Mono inline work", () => {
             ]
           : []),
       ];
-      const markup = renderMono(blocks, busy);
+      const markup = renderPulseAgent(blocks, busy);
       const header = markup.indexOf(
         busy ? "Running command…" : "MonoCat worked for 9s",
       );
@@ -907,7 +907,7 @@ describe("Mono inline work", () => {
       expect(markup).not.toContain(
         "The first part passed. Checking the next part.",
       );
-      expect(markup.match(/data-mono-work/g)).toHaveLength(1);
+      expect(markup.match(/data-pulse-work/g)).toHaveLength(1);
       if (!busy)
         expect(markup.indexOf("Everything passed.")).toBeGreaterThan(header);
       expect(markup).not.toContain("hidden-detail-");
@@ -920,7 +920,7 @@ describe("Mono inline work", () => {
   it.each([true, false])(
     "keeps a single tool call in the activity trail (busy=%s)",
     (busy) => {
-      const markup = renderMono(
+      const markup = renderPulseAgent(
         [
           { id: "user", role: "user", text: "Run this", durationMs: 1_000 },
           {
@@ -946,13 +946,13 @@ describe("Mono inline work", () => {
       durationMs: 1_000,
     };
     const approval = tool("approval", { requestId: 1 });
-    const waiting = renderMono([user, approval], true);
+    const waiting = renderPulseAgent([user, approval], true);
     expect(waiting).toContain("hidden-detail-approval");
     expect(waiting).toContain("Allow</button>");
     expect(waiting).toContain("Deny</button>");
     expect(waiting).toContain("Waiting for approval…");
     expect(waiting).not.toContain('aria-label="Show the steps');
-    const approved = renderMono([
+    const approved = renderPulseAgent([
       user,
       {
         ...approval,
@@ -966,7 +966,7 @@ describe("Mono inline work", () => {
   });
 
   it("keeps delegated tool work compact, including failed runs", () => {
-    const markup = renderMono([
+    const markup = renderPulseAgent([
       { id: "user", role: "user", text: "Delegate this", durationMs: 1_000 },
       { id: "intro", role: "assistant", text: "I will ask for a review." },
       {
@@ -1016,5 +1016,70 @@ describe("worker assignment prompts", () => {
     expect(markup).toContain("Looking now");
     expect(markup).not.toContain("monocode_assignment");
     expect(markup).not.toContain("You are a worker managed by a MonoCode lead");
+  });
+});
+
+describe("activity UX and subagent tab controls", () => {
+  it("adds Run verb and expandable command disclosure for long shell calls, and sans styling for Delegate subagents", () => {
+    const longCommand =
+      'node -e "const fs=require(\'fs\'),cp=require(\'child_process\'); console.log(cp.execSync(\'rg -l verifyScopedAdmin\'))"';
+    const markup = renderToStaticMarkup(
+      createElement(AgentTranscript, {
+        busy: true,
+        blocks: [
+          { id: "user", role: "user", text: "Batch check", startedAt: 1_000 },
+          {
+            id: "cmd",
+            role: "tool",
+            text: longCommand,
+            tool: { kind: "execute", status: "completed" },
+          },
+          {
+            id: "del",
+            role: "tool",
+            text: "Delegate subagents",
+            tool: { kind: "other", status: "in_progress" },
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain(">Run<");
+    expect(markup).toContain("Show command details for");
+    expect(markup).toContain("Delegate subagents");
+  });
+
+  it("renders open-in-tab controls on subagent rows", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AgentTranscript, {
+        busy: true,
+        onOpenSubagent: () => {},
+        blocks: [
+          { id: "user", role: "user", text: "Run review", startedAt: 1_000 },
+          {
+            id: "a1",
+            role: "tool",
+            text: "Security audit",
+            tool: { kind: "agent", status: "completed" },
+            agentRun: {
+              name: "Security audit",
+              steps: [
+                { id: "s1", kind: "tool", text: "Read src/auth.ts" },
+              ],
+            },
+          },
+          {
+            id: "a2",
+            role: "tool",
+            text: "Pending scout",
+            tool: { kind: "agent", status: "in_progress" },
+            agentRun: { name: "Pending scout", steps: [] },
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain("Open Security audit in tab");
+    expect(markup).toContain("Open Pending scout in tab");
   });
 });

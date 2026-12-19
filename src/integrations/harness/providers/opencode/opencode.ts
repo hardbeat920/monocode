@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import {
   modelContextWindow,
   nativeModelId,
@@ -7,6 +8,11 @@ import type {
   RuntimeMode,
   TurnMetrics,
 } from "../../../../features/sessions/model/session";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+  policyActionForTool,
+} from "../../../../features/settings/model/agentPolicy";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import {
   closeHarnessSse,
@@ -446,7 +452,12 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     await spawnChild(
       input.sessionId,
       path,
-      ["serve", `--hostname=127.0.0.1`, `--port=${port}`],
+      [
+        "serve",
+        `--hostname=127.0.0.1`,
+        `--port=${port}`,
+        ...resolveProviderLaunchArgs("opencode"),
+      ],
       input.cwd,
       undefined,
       "opencode",
@@ -737,8 +748,7 @@ function gateAwaitedInbox(
     (type === "session.status" &&
       stringField(asRecord(properties.status), "type") === "idle");
   const compactionEnd =
-    type === "session.compaction.ended" ||
-    type === "session.compaction.failed";
+    type === "session.compaction.ended" || type === "session.compaction.failed";
   if (!terminal && !compactionEnd) return false;
   if (!awaited.id) {
     if (awaited.uncorrelated) {
@@ -772,7 +782,8 @@ function inboxFallbackOutcome(
       : undefined;
   }
   const execution = stringField(properties, "execution");
-  if (execution === "failed") return { kind: "failed", error: properties.error };
+  if (execution === "failed")
+    return { kind: "failed", error: properties.error };
   return { kind: execution === "interrupted" ? "interrupted" : "succeeded" };
 }
 
@@ -781,8 +792,7 @@ function finishAwaitedInbox(
   fallback?: OpenCodeV2InboxOutcome,
 ): void {
   const awaited = live.awaitedInbox;
-  const outcome =
-    (awaited?.id && live.inbox.outcome(awaited.id)) || fallback;
+  const outcome = (awaited?.id && live.inbox.outcome(awaited.id)) || fallback;
   if (!awaited || !outcome) return;
   live.awaitedInbox = null;
   if (awaited.kind === "compaction") {
@@ -960,13 +970,44 @@ async function handleEvent(
       if (live.planning) {
         const decision =
           kind === "read" || kind === "search" ? "allow" : "deny";
+        auditPermissionDecision({
+          harness: "opencode",
+          runtimeMode: live.runtimeMode,
+          decision,
+          source: "plan",
+          kind,
+          title,
+          callId,
+        });
         await live.client.replyPermission(
           id,
           toOpenCodePermissionReply(decision),
         );
         break;
       }
-      if (live.runtimeMode === "full-access") {
+      const policyDecision = evaluateAgentPolicyForRuntime(
+        "opencode",
+        live.runtimeMode,
+        { kind, title, path: preview?.path, cwd: live.cwd },
+      );
+      const action = policyActionForTool(kind ?? permission, title);
+      const autoAllow =
+        policyDecision === "allow" &&
+        (action === "read" ||
+          live.runtimeMode === "full-access" ||
+          ((live.runtimeMode === "auto-accept-edits" ||
+            live.runtimeMode === "auto") &&
+            action === "write"));
+      if (autoAllow) {
+        auditPermissionDecision({
+          harness: "opencode",
+          runtimeMode: live.runtimeMode,
+          decision: "allow",
+          source: "auto",
+          kind,
+          title,
+          callId,
+        });
         await live.client.replyPermission(id, "once");
         break;
       }

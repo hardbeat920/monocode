@@ -15,7 +15,23 @@ export type Harness =
   | "fx"
   | "hermes"
   | "antigravity"
-  | "devin";
+  | "devin"
+  | "gemini"
+  | "copilot"
+  | "aider"
+  | "goose"
+  | "qwen"
+  | "amp"
+  | "cline"
+  | "kiro"
+  | "roo"
+  | "crush"
+  | "vibe"
+  | "kimi"
+  | "junie"
+  | "auggie"
+  | "qoder"
+  | "custom";
 
 export type Project = {
   id: string;
@@ -49,6 +65,8 @@ export type DiffLine = {
   text: string;
   oldNumber: number | null;
   newNumber: number | null;
+  /** Document offset used by desktop `stageChunkText`/`revertChunkText` for per-hunk git actions. */
+  pos?: number;
   /** Its syntax colours as runs of [text, index into the file's palette]. */
   runs?: [string, number][];
 };
@@ -62,10 +80,13 @@ export type ChangedFile = {
   /** Whether some or all of it is staged, and whether some is not; absent from an older desktop. */
   staged?: boolean;
   unstaged?: boolean;
-  /** Unified diff, hunk headers included. */
+  /** Primary unified diff (`unstaged` when both staged & unstaged exist, else `staged`). */
   lines: DiffLine[];
   /** The colours its lines' runs index, when the desktop could highlight it. */
   palette?: string[];
+  /** Staged diff when a file has both staged and unstaged changes. */
+  stagedLines?: DiffLine[];
+  stagedPalette?: string[];
 };
 
 /** An entry in one of a project's folders, as the Files page lists it. */
@@ -135,6 +156,18 @@ export type SessionSummary = {
   busy?: boolean;
   /** What it waits on the user for; absent from an older desktop. */
   waiting?: "approval" | "question";
+  /** The newest tool call the desktop asks the user to approve, when it waits on one. */
+  approval?: Approval;
+  /** Every tool call waiting for approval, newest first; absent on an older desktop. */
+  approvals?: Approval[];
+};
+
+export type Approval = {
+  requestId: number;
+  title?: string;
+  taskId?: string;
+  command?: string;
+  expiresAt?: number;
 };
 
 // The desktop's UserQuestionPrompt (src/features/sessions/model/userQuestion.ts):

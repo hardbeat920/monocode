@@ -1,4 +1,4 @@
-# Monocode mobile
+# PulseCode mobile
 
 The Expo app lives in this directory and has its own npm dependencies and lockfile. The app pairs with the desktop over QUIC and shows its real workspace. Use a Node.js LTS release for development.
 
@@ -21,7 +21,7 @@ The routes are in `src/app/`:
 - `_layout.tsx` gates the workspace behind pairing and keeps one navigation stack inside `WorkspaceLayout`. A projects/recent-sessions sidebar appears when the container has at least 740 points of usable width; narrower containers keep compact navigation. This width-based behavior also applies to tablets and wide Android windows.
 - `project/[projectId]/index.tsx` is the new session screen for a project.
 - `project/[projectId]/session/[sessionId].tsx` is a session transcript.
-- `mono/[monoId].tsx` is a mono's conversation.
+- `mono/[monoId].tsx` is a pulse's conversation.
 
 On iPhone Duo running iOS 27.1 or newer, folding in portrait to an opening of about 120° or less focuses the visible chat composer. A slight bend does not trigger it; opening past 150° rearms it. Dismissing the keyboard keeps it dismissed until you leave and re-enter that posture. Folding while the composer is unavailable or a sheet/menu is presented does not defer focus until later. Other devices keep manual keyboard focus. In Device Hub, disable **Device → Keyboard → Simulate Hardware Keyboard** to test the onscreen keyboard.
 
@@ -29,7 +29,7 @@ The sidebar and pane resizing preserve the mounted conversation and draft. Nativ
 
 ## Pair with desktop
 
-Run the desktop app from the repository root, open **Settings → Mobile**, enable mobile access and choose **Pair device**. Scan the code in the mobile app, then choose the projects and monos to include. You can select nothing and choose later. **Mobile Settings → Projects and monos** changes the selection at any time; choices are remembered per desktop, including after reconnecting.
+Run the desktop app from the repository root, open **Settings → Mobile**, enable mobile access and choose **Pair device**. Scan the code in the mobile app, then choose the projects and pulses to include. You can select nothing and choose later. **Mobile Settings → Projects and pulses** changes the selection at any time; choices are remembered per desktop, including after reconnecting.
 
 Pairing codes expire after 15 minutes and work once. The shared Rust module uses QUIC and mutually authenticated TLS 1.3, with the desktop identity pinned by the code. Long-lived private keys are stored in the desktop OS keyring and the phone’s SecureStore. Desktop settings list paired devices and let you revoke them. Selection controls what appears on the phone; a paired device has workspace access.
 

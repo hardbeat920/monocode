@@ -3,10 +3,13 @@ import {
   ChevronDown,
   ChevronRight,
   Gauge,
+  RefreshCw,
   Search,
   Star,
   Zap,
 } from "../../../shared/ui/icons";
+import { refreshOpenCodeCatalogDetailed } from "../../../integrations/harness/providers/opencode/opencodeCatalog";
+import { EffortSlider } from "./EffortSlider";
 import {
   Fragment,
   useEffect,
@@ -107,9 +110,11 @@ const SELF = "[data-model-picker]";
 const PROVIDER_TAB_SIZE = 32;
 const PROVIDER_TAB_GAP = 4;
 const PROVIDER_RAIL_PADDING = 12;
+const MAX_VISIBLE_PROVIDER_TABS = 11;
+const VISIBLE_PROVIDER_TABS = Math.min(HARNESSES.length, MAX_VISIBLE_PROVIDER_TABS);
 const MODEL_MENU_HEIGHT =
-  (HARNESSES.length + 1) * PROVIDER_TAB_SIZE +
-  HARNESSES.length * PROVIDER_TAB_GAP +
+  (VISIBLE_PROVIDER_TABS + 1) * PROVIDER_TAB_SIZE +
+  VISIBLE_PROVIDER_TABS * PROVIDER_TAB_GAP +
   PROVIDER_RAIL_PADDING;
 const MODEL_MENU_FRAME_HEIGHT = MODEL_MENU_HEIGHT + 2;
 
@@ -409,7 +414,11 @@ export function ModelPicker({
     void availabilityVersion;
     void visibilityVersion;
     void projectVersion;
-    return HARNESSES.filter(
+    const candidates: HarnessId[] =
+      source.available("custom") && source.modelsFor("custom").length > 0
+        ? [...HARNESSES, "custom"]
+        : HARNESSES;
+    return candidates.filter(
       (id) =>
         (!allowedHarnesses || allowedHarnesses.includes(id)) &&
         !isProviderHidden(project, id) &&
@@ -948,8 +957,14 @@ export function ModelPicker({
               key={submenu.setting.id}
               anchor={activeRow}
               side="right"
+              align={side === "top" ? "end" : "start"}
               gap={SUBMENU_OVERLAP}
-              width={SETTING_MENU_WIDTH}
+              width={
+                isEffortSetting(submenu.setting) &&
+                submenu.setting.options.length > 1
+                  ? 256
+                  : SETTING_MENU_WIDTH
+              }
               layer={LAYER.submenu}
               role="menu"
               aria-label={settingLabel(submenu.setting)}
@@ -957,46 +972,70 @@ export function ModelPicker({
               data-model-picker
               className="p-1 font-sans"
             >
-              {submenu.setting.options.map((option, index) => {
-                const selected =
-                  option.value === settingValue(submenu.setting, values);
-                const highlighted = index === activeSetting;
-                const tileTone = effortTileTone(submenu.setting, option.value);
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setActiveSetting(index)}
-                    onClick={() => pickSetting(submenu.setting, option.value)}
-                    className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] ${
-                      highlighted
-                        ? "bg-selection text-content"
-                        : "text-content hover:bg-content/5"
-                    } ${tileTone ? "codex-effort-option" : ""}`}
-                    data-effort-tone={tileTone}
-                  >
-                    {tileTone ? <EffortTileShimmer /> : null}
-                    <span className="min-w-0 flex-1 truncate">
-                      {option.label}
-                    </span>
-                    {selected ? (
-                      <Check
-                        className="size-3.5 shrink-0 text-content/50"
-                        strokeWidth={2}
-                      />
-                    ) : null}
-                  </button>
+              {(() => {
+                const activeSubmenuSetting =
+                  settings.find((item) => item.id === submenu.setting.id) ??
+                  submenu.setting;
+                return isEffortSetting(activeSubmenuSetting) &&
+                  activeSubmenuSetting.options.length > 1 ? (
+                  <EffortSlider
+                    title={settingLabel(activeSubmenuSetting)}
+                    options={activeSubmenuSetting.options}
+                    value={settingValue(activeSubmenuSetting, values)}
+                    onChange={(nextVal) =>
+                      setSetting(activeSubmenuSetting, nextVal)
+                    }
+                  />
+                ) : (
+                  activeSubmenuSetting.options.map((option, index) => {
+                    const selected =
+                      option.value ===
+                      settingValue(activeSubmenuSetting, values);
+                    const highlighted = index === activeSetting;
+                    const tileTone = effortTileTone(
+                      activeSubmenuSetting,
+                      option.value,
+                    );
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setActiveSetting(index)}
+                        onClick={() =>
+                          pickSetting(activeSubmenuSetting, option.value)
+                        }
+                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] ${
+                          highlighted
+                            ? "bg-selection text-content"
+                            : "text-content hover:bg-content/5"
+                        } ${tileTone ? "codex-effort-option" : ""}`}
+                        data-effort-tone={tileTone}
+                      >
+                        {tileTone ? <EffortTileShimmer /> : null}
+                        <span className="min-w-0 flex-1 truncate">
+                          {option.label}
+                        </span>
+                        {selected ? (
+                          <Check
+                            className="size-3.5 shrink-0 text-content/50"
+                            strokeWidth={2}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })
                 );
-              })}
+              })()}
             </Popover>
           ) : null}
 
           {showSubmenu && submenu.kind === "models" ? (
             <ModelFlyout
               anchor={activeRow}
+              align={side === "top" ? "end" : "start"}
               autoFocusSearch
               harnesses={pickerHarnesses}
               tab={visibleTab}
@@ -1383,7 +1422,13 @@ function SelectPill({
         <Popover
           anchor={button}
           side={side}
-          width={SETTING_MENU_WIDTH}
+          width={
+            menuSettings.some(
+              (item) => isEffortSetting(item) && item.options.length > 1,
+            )
+              ? 256
+              : SETTING_MENU_WIDTH
+          }
           autoFocus
           onDismiss={(reason) => dismiss(reason === "escape")}
           role="menu"
@@ -1422,44 +1467,56 @@ function SelectPill({
                     {settingLabel(menuSetting)}
                   </div>
                 ) : null}
-                {menuSetting.options.map((option) => {
-                  const index = menuOptions.findIndex(
-                    (item) =>
-                      item.setting.id === menuSetting.id &&
-                      item.option.value === option.value,
-                  );
-                  const selected =
-                    option.value === settingValue(menuSetting, values);
-                  const highlighted = index === active;
-                  const tileTone = effortTileTone(menuSetting, option.value);
-                  return (
-                    <button
-                      key={option.value}
-                      id={`${menuId}-${index}`}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setActive(index)}
-                      onClick={() => pick(menuSetting, option.value)}
-                      className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-content ${
-                        highlighted ? "bg-selection" : "hover:bg-content/5"
-                      } ${tileTone ? "codex-effort-option" : ""}`}
-                      data-effort-tone={tileTone}
-                    >
-                      {tileTone ? <EffortTileShimmer /> : null}
-                      <span className="min-w-0 flex-1 truncate">
-                        {option.label}
-                      </span>
-                      {selected ? (
-                        <Check
-                          className="size-3.5 shrink-0 text-content/50"
-                          strokeWidth={2}
-                        />
-                      ) : null}
-                    </button>
-                  );
-                })}
+                {isEffortSetting(menuSetting) &&
+                menuSetting.options.length > 1 ? (
+                  <EffortSlider
+                    title={settingLabel(menuSetting)}
+                    options={menuSetting.options}
+                    value={settingValue(menuSetting, values)}
+                    onChange={(nextVal) =>
+                      onSettingsChange({ ...values, [menuSetting.id]: nextVal })
+                    }
+                  />
+                ) : (
+                  menuSetting.options.map((option) => {
+                    const index = menuOptions.findIndex(
+                      (item) =>
+                        item.setting.id === menuSetting.id &&
+                        item.option.value === option.value,
+                    );
+                    const selected =
+                      option.value === settingValue(menuSetting, values);
+                    const highlighted = index === active;
+                    const tileTone = effortTileTone(menuSetting, option.value);
+                    return (
+                      <button
+                        key={option.value}
+                        id={`${menuId}-${index}`}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setActive(index)}
+                        onClick={() => pick(menuSetting, option.value)}
+                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-content ${
+                          highlighted ? "bg-selection" : "hover:bg-content/5"
+                        } ${tileTone ? "codex-effort-option" : ""}`}
+                        data-effort-tone={tileTone}
+                      >
+                        {tileTone ? <EffortTileShimmer /> : null}
+                        <span className="min-w-0 flex-1 truncate">
+                          {option.label}
+                        </span>
+                        {selected ? (
+                          <Check
+                            className="size-3.5 shrink-0 text-content/50"
+                            strokeWidth={2}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
               </div>
             </Fragment>
           ))}
@@ -1472,6 +1529,7 @@ function SelectPill({
 function ModelFlyout({
   anchor,
   side = "right",
+  align = "start",
   autoFocusSearch = false,
   onDismiss,
   harnesses,
@@ -1490,6 +1548,7 @@ function ModelFlyout({
 }: {
   anchor: HTMLButtonElement | { current: HTMLButtonElement | null };
   side?: "right" | "top" | "bottom";
+  align?: "start" | "end";
   autoFocusSearch?: boolean;
   onDismiss?: (reason: "outside" | "escape") => void;
   harnesses: HarnessId[];
@@ -1509,6 +1568,58 @@ function ModelFlyout({
   const source = useModelSource();
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const activeRef = useRef<HTMLButtonElement>(null);
+  const [refreshingOpenCode, setRefreshingOpenCode] = useState(false);
+  const [openCodeRefreshStatus, setOpenCodeRefreshStatus] = useState<
+    { kind: "ok"; text: string } | { kind: "error"; text: string } | null
+  >(null);
+
+  const handleRefreshOpenCode = async () => {
+    if (refreshingOpenCode) return;
+    setRefreshingOpenCode(true);
+    setOpenCodeRefreshStatus(null);
+    try {
+      if (!source.id) {
+        const result = await refreshOpenCodeCatalogDetailed();
+        if (result.ok) {
+          setOpenCodeRefreshStatus({
+            kind: "ok",
+            text: `Updated ${result.count} OpenCode ${result.count === 1 ? "model" : "models"}`,
+          });
+        } else {
+          setOpenCodeRefreshStatus({
+            kind: "error",
+            text: result.error ?? "Failed to refresh OpenCode models.",
+          });
+        }
+      } else {
+        await source.refresh(["opencode"], { force: true });
+        setOpenCodeRefreshStatus({
+          kind: "ok",
+          text: "Refreshed OpenCode models",
+        });
+      }
+    } catch (error) {
+      setOpenCodeRefreshStatus({
+        kind: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Failed to refresh OpenCode models.",
+      });
+    } finally {
+      setRefreshingOpenCode(false);
+    }
+  };
+
+  // If the currently selected OpenCode model disappeared after a refresh,
+  // keep it visible as an unavailable row when not filtering so the user
+  // still sees what is selected (and it returns to normal if it reappears).
+  const missingSelectedOpenCode =
+    tab === "opencode" &&
+    !query.trim() &&
+    currentId.startsWith("opencode/") &&
+    !models.some((m) => m.id === currentId);
+
   const groups = modelGroups(tab, models);
 
   useEffect(() => {
@@ -1556,6 +1667,7 @@ function ModelFlyout({
     <Popover
       anchor={anchor}
       side={side}
+      align={align}
       gap={side === "right" ? SUBMENU_OVERLAP : undefined}
       width={MODEL_MENU_WIDTH}
       minHeight={MODEL_MENU_FRAME_HEIGHT}
@@ -1630,19 +1742,58 @@ function ModelFlyout({
       </nav>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2.5 text-content/50">
-          <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
-          <input
-            ref={searchRef}
-            type="text"
-            value={query}
-            placeholder="Search models"
-            aria-label="Search models"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
-            onChange={(event) => onQuery(event.target.value)}
-            onKeyDown={onSearchKey}
-          />
-        </label>
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-stroke px-3 py-2.5 text-content/50">
+          <label className="flex min-w-0 flex-1 items-center gap-2">
+            <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <input
+              ref={searchRef}
+              type="text"
+              value={query}
+              placeholder="Search models"
+              aria-label="Search models"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
+              onChange={(event) => onQuery(event.target.value)}
+              onKeyDown={onSearchKey}
+            />
+          </label>
+          {tab === "opencode" ? (
+            <button
+              type="button"
+              disabled={refreshingOpenCode}
+              aria-label="Refresh OpenCode models"
+              title="Refresh OpenCode models"
+              onClick={() => void handleRefreshOpenCode()}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-content/50 transition-colors hover:bg-content/[0.08] hover:text-content disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`size-3.5 ${refreshingOpenCode ? "animate-spin" : ""}`}
+                strokeWidth={1.75}
+              />
+            </button>
+          ) : null}
+        </div>
+        {tab === "opencode" && openCodeRefreshStatus ? (
+          <div
+            role={openCodeRefreshStatus.kind === "error" ? "alert" : "status"}
+            className={`flex shrink-0 items-center justify-between gap-2 border-b border-stroke px-3 py-1.5 text-[11px] ${
+              openCodeRefreshStatus.kind === "error"
+                ? "text-red-400"
+                : "text-content/55"
+            }`}
+          >
+            <span className="min-w-0 truncate">{openCodeRefreshStatus.text}</span>
+            {openCodeRefreshStatus.kind === "error" ? (
+              <button
+                type="button"
+                disabled={refreshingOpenCode}
+                onClick={() => void handleRefreshOpenCode()}
+                className="shrink-0 font-medium text-content/75 underline hover:text-content disabled:opacity-50"
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         <div
           ref={lockOverscroll}
@@ -1650,6 +1801,21 @@ function ModelFlyout({
           aria-label="Models"
           className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1"
         >
+          {missingSelectedOpenCode ? (
+            <div
+              role="option"
+              aria-selected="true"
+              aria-disabled="true"
+              className="mb-1 flex items-center justify-between gap-2 rounded-md border border-content/10 bg-content/[0.04] px-2.5 py-1.5 text-[12px] text-content/55"
+            >
+              <span className="min-w-0 truncate font-medium">
+                {currentId.slice("opencode/".length)}
+              </span>
+              <span className="shrink-0 rounded bg-content/10 px-1.5 py-0.5 text-[10px] text-content/50">
+                Unavailable
+              </span>
+            </div>
+          ) : null}
           {models.length === 0 ? (
             <div className="px-2 py-3 text-[12px] text-content/50">
               {tab === "favorites" && !query.trim()

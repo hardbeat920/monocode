@@ -7,7 +7,14 @@ import {
   type ReactNode,
 } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Copy, Eye, FolderOpen, RefreshCw, Search, X } from "../../../shared/ui/icons";
+import {
+  Copy,
+  Eye,
+  FolderOpen,
+  RefreshCw,
+  Search,
+  X,
+} from "../../../shared/ui/icons";
 import { CreateSkillForm } from "./SkillPicker";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import {
@@ -17,7 +24,11 @@ import {
 import { MarkdownSource } from "../../sessions/ui/AgentMarkdown";
 import { SkillDocumentPreview } from "./SkillDocumentPreview";
 import { copyText } from "../../../platform/tauri/clipboard";
-import { listSkills, readTextFile, type DiscoveredSkill } from "../../../platform/tauri/fs";
+import {
+  listSkills,
+  readTextFile,
+  type DiscoveredSkill,
+} from "../../../platform/tauri/fs";
 import {
   createBlankSkill,
   invalidateSkills,
@@ -25,6 +36,15 @@ import {
   saveDisabledSkillPaths,
   SKILLS_CHANGE_EVENT,
 } from "../model/skills";
+import {
+  exportSkillPack,
+  importSkillPack,
+  pickSkillPack,
+  pickSkillPackDestination,
+  previewSkillPack,
+  type SkillPackPreview,
+  type SkillPackScope,
+} from "../model/skillPacks";
 
 /** Inspect and manage file skills without modifying provider-owned catalogs. */
 export function SkillsPage({
@@ -46,6 +66,18 @@ export function SkillsPage({
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [packPath, setPackPath] = useState<string | null>(null);
+  const [pack, setPack] = useState<SkillPackPreview | null>(null);
+  const [packScope, setPackScope] = useState<SkillPackScope>("user");
+  const [packReplace, setPackReplace] = useState<string[]>([]);
+  const [packBusy, setPackBusy] = useState(false);
+  const [packError, setPackError] = useState<string | null>(null);
+  const [packResult, setPackResult] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportSelection, setExportSelection] = useState<string[]>([]);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [disabledPaths, setDisabledPaths] = useState<string[]>(() =>
@@ -160,6 +192,11 @@ export function SkillsPage({
       ),
     [needle, skills],
   );
+  const packCollisions = pack
+    ? packScope === "user"
+      ? pack.userCollisions
+      : pack.projectCollisions
+    : [];
 
   const onToggle = (path: string, enabled: boolean): void => {
     const next = enabled
@@ -203,6 +240,111 @@ export function SkillsPage({
         setCreateError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => setBusy(false));
+  };
+
+  const onImportPack = async (): Promise<void> => {
+    setPackError(null);
+    setPackResult(null);
+    setExportError(null);
+    setExportResult(null);
+    try {
+      const path = await pickSkillPack();
+      if (!path) return;
+      setPackBusy(true);
+      const next = await previewSkillPack(path, cwd);
+      setPackPath(path);
+      setPack(next);
+      setPackScope("user");
+      setPackReplace([]);
+    } catch (err) {
+      setPackError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPackBusy(false);
+    }
+  };
+
+  const closePack = (): void => {
+    setPack(null);
+    setPackPath(null);
+    setPackReplace([]);
+    setPackError(null);
+  };
+
+  const confirmImport = async (): Promise<void> => {
+    if (!packPath) return;
+    setPackBusy(true);
+    setPackError(null);
+    try {
+      const result = await importSkillPack(
+        packPath,
+        cwd,
+        packScope,
+        packReplace,
+      );
+      invalidateSkills();
+      window.dispatchEvent(new Event(SKILLS_CHANGE_EVENT));
+      setReload((value) => value + 1);
+      const parts = [`Imported ${result.imported.length} skill(s).`];
+      if (result.replaced.length > 0) {
+        parts.push(`Replaced ${result.replaced.join(", ")}.`);
+      }
+      if (result.skipped.length > 0) {
+        parts.push(`Skipped ${result.skipped.join(", ")}.`);
+      }
+      setPackResult(parts.join(" "));
+      closePack();
+    } catch (err) {
+      setPackError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPackBusy(false);
+    }
+  };
+
+  const toggleExport = (): void => {
+    setExportError(null);
+    setExportResult(null);
+    if (exporting) {
+      setExporting(false);
+      setExportSelection([]);
+      return;
+    }
+    setExporting(true);
+    setExportSelection(
+      (skills ?? [])
+        .filter((skill) => skill.source === "agents")
+        .map((skill) => skill.path),
+    );
+  };
+
+  const exportSelected = async (): Promise<void> => {
+    if (exportSelection.length === 0) {
+      setExportError("Select at least one skill to export.");
+      return;
+    }
+    setExportError(null);
+    try {
+      const out = await pickSkillPackDestination("pulse-skills.zip");
+      if (!out) return;
+      setExportBusy(true);
+      const result = await exportSkillPack(
+        exportSelection,
+        out,
+        undefined,
+        cwd,
+      );
+      const excluded = result.excluded.length
+        ? ` Excluded ${result.excluded.length} file(s) containing secrets, symlinks, or unsupported types.`
+        : "";
+      setExportResult(
+        `Exported ${result.skills} skill(s) to ${result.path}.${excluded}`,
+      );
+      setExporting(false);
+      setExportSelection([]);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   return (
@@ -254,6 +396,39 @@ export function SkillsPage({
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
+                  aria-label="Import skill pack"
+                  disabled={packBusy}
+                  className="rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 hover:bg-content/10 disabled:opacity-40"
+                  onClick={() => void onImportPack()}
+                  title="Import a ZIP skill pack"
+                >
+                  {packBusy ? "Reading…" : "Import"}
+                </button>
+                <button
+                  type="button"
+                  aria-label={exporting ? "Cancel export" : "Export skills"}
+                  disabled={exportBusy || skills === null}
+                  className="rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 hover:bg-content/10 disabled:opacity-40"
+                  onClick={toggleExport}
+                  title="Export selected skills as a ZIP pack"
+                >
+                  {exporting ? "Cancel" : "Export"}
+                </button>
+                {exporting ? (
+                  <button
+                    type="button"
+                    aria-label="Export selected skills"
+                    disabled={exportBusy || exportSelection.length === 0}
+                    className="rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-[12px] text-content hover:bg-accent/25 disabled:opacity-40"
+                    onClick={() => void exportSelected()}
+                  >
+                    {exportBusy
+                      ? "Exporting…"
+                      : `Export ${exportSelection.length}`}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
                   aria-label={adding ? "Close skill form" : "Add skill"}
                   ref={addSkillButton}
                   disabled={busy}
@@ -288,6 +463,178 @@ export function SkillsPage({
               </div>
             ) : null}
 
+            {pack ? (
+              <section
+                aria-label="Skill pack preview"
+                className="mb-4 overflow-hidden rounded-lg border border-content/10 bg-content/[0.03]"
+              >
+                <header className="flex items-start gap-3 border-b border-content/10 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-content">
+                      {pack.name}{" "}
+                      <span className="font-sans text-[11px] text-content/40">
+                        {pack.version}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-content/55">
+                      {pack.description || "No description."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close skill pack preview"
+                    onClick={closePack}
+                    className="rounded-md px-2 py-1 text-[12px] text-content/55 hover:bg-content/10 hover:text-content"
+                  >
+                    Close
+                  </button>
+                </header>
+                <div className="space-y-3 px-3 py-3">
+                  <fieldset>
+                    <legend className="mb-1 text-[11px] font-medium uppercase tracking-wide text-content/45">
+                      Install for
+                    </legend>
+                    <div className="flex flex-wrap gap-4 text-[12px] text-content/75">
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="radio"
+                          name="pack-scope"
+                          checked={packScope === "user"}
+                          onChange={() => {
+                            setPackScope("user");
+                            setPackReplace([]);
+                          }}
+                        />
+                        Personal
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="radio"
+                          name="pack-scope"
+                          checked={packScope === "project"}
+                          onChange={() => {
+                            setPackScope("project");
+                            setPackReplace([]);
+                          }}
+                        />
+                        Project
+                      </label>
+                    </div>
+                  </fieldset>
+
+                  {pack.invalid.length > 0 ? (
+                    <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-2">
+                      <p className="text-[12px] font-medium text-amber-300">
+                        {pack.invalid.length} skill(s) will not be imported
+                      </p>
+                      <ul className="mt-1 space-y-0.5">
+                        {pack.invalid.map((issue) => (
+                          <li
+                            key={issue.path}
+                            className="break-words font-sans text-[11px] text-content/55"
+                          >
+                            {issue.path}: {issue.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  <ul className="divide-y divide-content/5 overflow-hidden rounded-md border border-content/10">
+                    {pack.skills.map((skill) => {
+                      const collision = packCollisions.includes(skill.name);
+                      return (
+                        <li
+                          key={skill.name}
+                          className="flex items-start gap-3 px-2.5 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[12px] text-content">
+                              {skill.name}
+                            </p>
+                            <p className="mt-0.5 truncate text-[11px] text-content/50">
+                              {skill.description || "No description."}
+                            </p>
+                          </div>
+                          {collision ? (
+                            <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-content/65">
+                              <input
+                                type="checkbox"
+                                aria-label={`Replace ${skill.name}`}
+                                checked={packReplace.includes(skill.name)}
+                                onChange={() =>
+                                  setPackReplace((current) =>
+                                    current.includes(skill.name)
+                                      ? current.filter(
+                                          (name) => name !== skill.name,
+                                        )
+                                      : [...current, skill.name],
+                                  )
+                                }
+                              />
+                              Replace
+                            </label>
+                          ) : (
+                            <span className="shrink-0 text-[11px] text-content/40">
+                              New
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {packError ? (
+                    <p role="alert" className="text-[12px] text-red-400">
+                      {packError}
+                    </p>
+                  ) : null}
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={closePack}
+                      className="rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 hover:bg-content/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={packBusy || pack.skills.length === 0}
+                      onClick={() => void confirmImport()}
+                      className="rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-[12px] text-content hover:bg-accent/25 disabled:opacity-40"
+                    >
+                      {packBusy ? "Importing…" : `Import ${pack.skills.length}`}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {!pack && packError ? (
+              <p role="alert" className="pb-3 text-[12px] text-red-400">
+                {packError}
+              </p>
+            ) : null}
+
+            {packResult ? (
+              <p role="status" className="pb-3 text-[12px] text-emerald-400">
+                {packResult}
+              </p>
+            ) : null}
+
+            {exportResult ? (
+              <p role="status" className="pb-3 text-[12px] text-emerald-400">
+                {exportResult}
+              </p>
+            ) : null}
+
+            {exportError ? (
+              <p role="alert" className="pb-3 text-[12px] text-red-400">
+                {exportError}
+              </p>
+            ) : null}
+
             {actionError ? (
               <p role="alert" className="pb-3 text-[12px] text-red-400">
                 {actionError}
@@ -319,6 +666,29 @@ export function SkillsPage({
                         }`}
                       >
                         <div className="flex items-center gap-2">
+                          {exporting ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${skill.name} for export`}
+                              title={
+                                skill.source === "agents"
+                                  ? `Export ${skill.name}`
+                                  : "Only .agents/skills can be exported"
+                              }
+                              disabled={skill.source !== "agents"}
+                              checked={exportSelection.includes(skill.path)}
+                              onChange={() =>
+                                setExportSelection((current) =>
+                                  current.includes(skill.path)
+                                    ? current.filter(
+                                        (path) => path !== skill.path,
+                                      )
+                                    : [...current, skill.path],
+                                )
+                              }
+                              className="size-3.5 shrink-0 accent-[var(--color-accent)] disabled:opacity-30"
+                            />
+                          ) : null}
                           <button
                             type="button"
                             className="mr-auto min-w-0 truncate rounded text-left font-sans text-[12px] text-content hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -334,16 +704,18 @@ export function SkillsPage({
                             {skill.scope === "user"
                               ? "Personal"
                               : skill.scope === "builtin"
-                                ? "MonoCode"
+                                ? "PulseCode"
                                 : "Project"}
                           </span>
                           <span className="w-20 shrink-0 truncate text-right font-sans text-[11px] text-content/40">
-                            {skill.source}
+                            {skill.scope === "builtin"
+                              ? "PulseCode"
+                              : skill.source}
                           </span>
                           <button
                             type="button"
                             role="switch"
-                            aria-label={`Include ${skill.name} in MonoCode catalog`}
+                            aria-label={`Include ${skill.name} in PulseCode catalog`}
                             aria-checked={!disabled}
                             onClick={() => onToggle(skill.path, disabled)}
                             className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${disabled ? "bg-content/20" : "bg-accent"}`}
@@ -411,7 +783,7 @@ export function SkillsPage({
             )}
 
             <p className="pt-3 text-[12px] text-content/40">
-              Hidden skills stay on disk and are excluded from MonoCode's
+              Hidden skills stay on disk and are excluded from PulseCode's
               file-skill catalog. Provider-managed skills and native commands
               are unaffected. Skills live in{" "}
               <span className="font-sans">.agents/skills</span> for this project

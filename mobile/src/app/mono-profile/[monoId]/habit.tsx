@@ -5,6 +5,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { Markdown } from "@/features/sessions/Markdown";
 import { SettingsPage } from "@/features/settings/SettingsUI";
 import { useMonoProfile } from "@/features/workspace/monoProfile";
+import { androidBackHeader } from "@/ui/AndroidHeader";
 import { radii, themedStyles, useColors } from "@/ui/theme";
 
 // A habit, pushed inside a Mono's profile as the desktop opens it beside the
@@ -18,7 +19,12 @@ export default function HabitScreen() {
   const habit = profile?.habits.find((h) => h.id === habitId);
   return (
     <SettingsPage onRefresh={refresh} refreshing={refreshing}>
-      <Stack.Screen options={{ title: habit?.name ?? "Habit" }} />
+      <Stack.Screen
+        options={{
+          title: habit?.name ?? "Habit",
+          ...androidBackHeader(habit?.name ?? "Habit"),
+        }}
+      />
       {!profile ? (
         error ? (
           <Text style={styles.note}>{error}</Text>

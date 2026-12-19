@@ -60,7 +60,7 @@ function fixture(badChecksum = false) {
             MONOCODE_TEST_CHECKSUM: join(dir, "checksum"),
             MONOCODE_TEST_EVENTS: join(dir, "events"),
             MONOCODE_TEST_DOWNLOADS: join(dir, "downloads"),
-            MONOCODE_HOST_FORCE_UPGRADE: forceUpgrade ? "1" : "0",
+            PULSECODE_HOST_FORCE_UPGRADE: forceUpgrade ? "1" : "0",
           },
           signal: AbortSignal.timeout(10_000),
         });

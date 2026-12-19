@@ -1,4 +1,4 @@
-import { modelsFor } from "../../../../features/sessions/model/models";
+import { modelsFor, nativeModelId } from "../../../../features/sessions/model/models";
 import {
   killChild,
   resolveClaudeBinary,
@@ -100,7 +100,7 @@ function textSettings(
 
 function pickTextModel(requested?: string): string {
   const selected = requested?.trim();
-  if (selected) return selected;
+  if (selected) return nativeModelId(selected);
   const models = modelsFor("claude");
   const haiku = models.find((model) =>
     /haiku/i.test(`${model.nativeId ?? ""} ${model.name} ${model.id}`),

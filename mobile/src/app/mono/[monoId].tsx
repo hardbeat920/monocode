@@ -8,7 +8,8 @@ import {
 } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Text } from "react-native";
+import { Platform, Text } from "react-native";
+import { showAlert } from "@/ui/alert";
 import { ConnectionNotice } from "@/features/connection/ConnectionNotice";
 import { hasNativeTranscript } from "@/features/connection/nativeLink";
 
@@ -24,6 +25,8 @@ import { MonoChoose, MonoMessageActions } from "@/features/sessions/MonoCards";
 import { MonoMenu } from "@/features/sessions/MonoMenu";
 import { useMonoAccent } from "@/features/workspace/monoAccent";
 import { AccentOverride, ACCENTS, mix, themedStyles, useAccent, useScheme } from "@/ui/theme";
+import { androidBackHeader } from "@/ui/AndroidHeader";
+import { CircleButton } from "@/ui/CircleButton";
 import { LiquidView } from "@/ui/LiquidView";
 import { useNativeHeaderHeight } from "@/ui/useNativeHeaderHeight";
 import type { Mono } from "@/features/workspace/types";
@@ -139,7 +142,7 @@ function MonoScreen({ monoOnly }: { monoOnly: boolean }) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await refresh();
     } catch (reason) {
-      Alert.alert("Couldn’t do that", reason instanceof Error ? reason.message : String(reason));
+      showAlert("Couldn’t do that", reason instanceof Error ? reason.message : String(reason));
     }
   };
   if (!mono || !conversationId) return <Redirect href="/" />;
@@ -148,7 +151,7 @@ function MonoScreen({ monoOnly }: { monoOnly: boolean }) {
     router.push({ pathname: "/mono-profile/[monoId]", params: { monoId: mono.id } });
   // Both clear what can't come back, so each asks first, as the desktop does.
   const confirmReset = () =>
-    Alert.alert(
+    showAlert(
       "Reset conversation?",
       `The chat with ${mono.name} will be cleared. Its soul, memory and habits stay.`,
       [
@@ -161,7 +164,7 @@ function MonoScreen({ monoOnly }: { monoOnly: boolean }) {
       ],
     );
   const confirmDelete = () =>
-    Alert.alert(
+    showAlert(
       `Delete ${mono.name}?`,
       "Its scheduled habits stop. Sessions and notes it created stay saved.",
       [
@@ -253,33 +256,59 @@ function MonoScreen({ monoOnly }: { monoOnly: boolean }) {
           {/* The stack's native header: back from the stack, the Mono's
               pill for a title, and its ⋯ as a native menu. */}
           <Stack.Screen
-            options={{
-              headerTitle: () => (
-                <MonoTitle mono={mono} onPress={tools ? openDetails : undefined} />
-              ),
-            }}
+            options={
+              Platform.OS !== "ios"
+                ? {
+                    ...androidBackHeader(
+                      <MonoTitle mono={mono} onPress={tools ? openDetails : undefined} />,
+                    ),
+                    headerTitleAlign: "left",
+                    headerRight: () =>
+                      tools ? (
+                        <MonoMenu
+                          onDetails={openDetails}
+                          onReset={confirmReset}
+                          onDelete={confirmDelete}
+                        />
+                      ) : (
+                        <CircleButton
+                          icon="settings"
+                          label="Settings"
+                          onPress={() => router.push("/settings")}
+                          size={40}
+                        />
+                      ),
+                  }
+                : {
+                    headerTitle: () => (
+                      <MonoTitle mono={mono} onPress={tools ? openDetails : undefined} />
+                    ),
+                  }
+            }
           />
-          <Stack.Toolbar placement="right">
-            {tools ? (
-              <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
-                <Stack.Toolbar.MenuAction icon="info.circle" onPress={openDetails}>
-                  View details
-                </Stack.Toolbar.MenuAction>
-                <Stack.Toolbar.MenuAction icon="arrow.counterclockwise" onPress={confirmReset}>
-                  Reset conversation
-                </Stack.Toolbar.MenuAction>
-                <Stack.Toolbar.MenuAction icon="trash" destructive onPress={confirmDelete}>
-                  Delete Mono
-                </Stack.Toolbar.MenuAction>
-              </Stack.Toolbar.Menu>
-            ) : (
-              <Stack.Toolbar.Button
-                icon="gearshape"
-                accessibilityLabel="Settings"
-                onPress={() => router.push("/settings")}
-              />
-            )}
-          </Stack.Toolbar>
+          {Platform.OS === "ios" ? (
+            <Stack.Toolbar placement="right">
+              {tools ? (
+                <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
+                  <Stack.Toolbar.MenuAction icon="info.circle" onPress={openDetails}>
+                    View details
+                  </Stack.Toolbar.MenuAction>
+                  <Stack.Toolbar.MenuAction icon="arrow.counterclockwise" onPress={confirmReset}>
+                    Reset conversation
+                  </Stack.Toolbar.MenuAction>
+                  <Stack.Toolbar.MenuAction icon="trash" destructive onPress={confirmDelete}>
+                    Delete Pulse
+                  </Stack.Toolbar.MenuAction>
+                </Stack.Toolbar.Menu>
+              ) : (
+                <Stack.Toolbar.Button
+                  icon="gearshape"
+                  accessibilityLabel="Settings"
+                  onPress={() => router.push("/settings")}
+                />
+              )}
+            </Stack.Toolbar>
+          ) : null}
           <SessionContent>{transcript}</SessionContent>
         </>
       ) : (

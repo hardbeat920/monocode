@@ -1,15 +1,17 @@
 import * as Haptics from "expo-haptics";
 import { router, Stack } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
+  Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { showAlert } from "@/ui/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "@/features/connection/ConnectionProvider";
@@ -21,8 +23,6 @@ import { HeaderBlur, HeaderButton } from "@/features/files/codeScreen";
 import { GradualBlur } from "@/ui/GradualBlur";
 import { radii, themedStyles, useColors, useScheme } from "@/ui/theme";
 
-const COLUMNS = 5;
-const TILE_GAP = 8;
 const BUTTON_HEIGHT = 54;
 /** How far the blur under the Create button keeps fading above it. */
 const FOOT_FADE = 24;
@@ -35,17 +35,16 @@ const pick = <T,>(items: readonly T[]) => items[Math.floor(Math.random() * items
 export default function NewMonoScreen() {
   const { command, refresh, selection, select } = useConnection();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 12 : undefined;
   const styles = useStyles();
   const colors = useColors();
   const scheme = useScheme();
   const [name, setName] = useState("");
   // A fresh look each time, for the user to keep or change.
-  const [mascot, setMascot] = useState(() => pick(PIXEL_MASCOT_NAMES));
+  const [mascot] = useState(() => pick(PIXEL_MASCOT_NAMES));
   const [color, setColor] = useState(() => pick(SWATCHES));
   const [creating, setCreating] = useState(false);
-  // Five square tiles to a row, sized to the grid's width.
-  const [gridWidth, setGridWidth] = useState(0);
-  const tile = gridWidth > 0 ? Math.floor((gridWidth - TILE_GAP * (COLUMNS - 1)) / COLUMNS) : 0;
   const ready = name.trim().length > 0 && !creating;
 
   const create = async () => {
@@ -63,8 +62,8 @@ export default function NewMonoScreen() {
       monoCreated(monoId);
     } catch (reason) {
       setCreating(false);
-      Alert.alert(
-        "Couldn’t create a Mono",
+      showAlert(
+        "Couldn’t create a Pulse",
         reason instanceof Error ? reason.message : String(reason),
       );
     }
@@ -73,10 +72,12 @@ export default function NewMonoScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
-        // Clear of the native header, which it scrolls under.
-        contentInsetAdjustmentBehavior="automatic"
+        // Clear of the native header, which it scrolls under. Android doesn't
+        // apply iOS's automatic content insets under transparent headers.
+        contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
         contentContainerStyle={[
           styles.content,
+          contentTop === undefined ? null : { paddingTop: contentTop },
           { paddingBottom: BUTTON_HEIGHT + Math.max(insets.bottom, 16) + 32 },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -91,7 +92,7 @@ export default function NewMonoScreen() {
           value={name}
           onChangeText={setName}
           maxLength={40}
-          placeholder="Name your Mono"
+          placeholder="Name your Pulse"
           placeholderTextColor={colors.muted}
           keyboardAppearance={scheme}
           returnKeyType="done"
@@ -99,36 +100,6 @@ export default function NewMonoScreen() {
           editable={!creating}
           style={styles.input}
         />
-
-        <View
-          style={styles.grid}
-          onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}
-        >
-          {tile > 0 &&
-            PIXEL_MASCOT_NAMES.map((option) => {
-              const selected = option === mascot;
-              return (
-                <Pressable
-                  key={option}
-                  accessibilityRole="radio"
-                  accessibilityLabel={option}
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    if (selected) return;
-                    void Haptics.selectionAsync();
-                    setMascot(option);
-                  }}
-                  style={[
-                    styles.tile,
-                    { width: tile, height: tile },
-                    selected && { borderColor: colors.muted },
-                  ]}
-                >
-                  <PixelMascot name={option} color={color} size={Math.round(tile * 0.6)} centered />
-                </Pressable>
-              );
-            })}
-        </View>
 
         <View style={styles.swatches}>
           {SWATCHES.map((swatch) => {
@@ -158,7 +129,7 @@ export default function NewMonoScreen() {
           with close on the left. */}
       <Stack.Screen
         options={{
-          title: "New Mono",
+          title: "New Pulse",
           headerLeft: () => (
             <HeaderButton icon="close" label="Close" onPress={() => router.back()} />
           ),
@@ -222,19 +193,6 @@ const useStyles = themedStyles((colors) => ({
     fontSize: 20,
     textAlign: "center",
     paddingHorizontal: 16,
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: TILE_GAP,
-  },
-  tile: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 16,
-    borderCurve: "continuous",
-    borderWidth: 2,
-    borderColor: "transparent",
   },
   swatches: {
     flexDirection: "row",

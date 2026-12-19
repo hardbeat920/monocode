@@ -1,3 +1,4 @@
+import { readStorageWithLegacy } from "../../../shared/lib/storageMigration";
 import {
   CHAT_BACKGROUND_OPACITY_MAX,
   CHAT_BACKGROUND_OPACITY_MIN,
@@ -11,10 +12,10 @@ import {
   type NewThreadBackgroundEffect,
 } from "../../settings/model/appearance";
 
-const KEY = "monocode:project-chat-backgrounds";
+const KEY = "pulsecode:project-chat-backgrounds";
 
 export const PROJECT_CHAT_BACKGROUND_CHANGED =
-  "monocode:project-chat-background-changed";
+  "pulsecode:project-chat-background-changed";
 
 export type ProjectChatBackground = {
   path: string;
@@ -48,7 +49,7 @@ function clampOpacity(value: number): number {
 
 function read(): Record<string, StoredProjectChatBackground> {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readStorageWithLegacy(KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === "object"

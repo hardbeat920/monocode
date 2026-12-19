@@ -12,6 +12,7 @@ import {
   devinCredentialsPathFromStatus,
   devinEventsFromUpdate,
   devinModeId,
+  devinSessionModeIds,
   devinModelFamilies,
   devinModelValue,
   devinNearestEffort,
@@ -188,9 +189,76 @@ describe("devin modes", () => {
   it("maps MonoCode access levels onto Devin session modes", () => {
     expect(devinModeId("supervised")).toBe("accept-edits");
     expect(devinModeId("auto-accept-edits")).toBe("accept-edits");
-    expect(devinModeId("auto")).toBe("smart");
+    // Devin's current ACP server does not advertise its AI reviewer mode.
+    expect(devinModeId("auto")).toBe("accept-edits");
     expect(devinModeId("full-access")).toBe("bypass");
     expect(devinModeId("full-access", true)).toBe("plan");
+    expect(devinModeId("auto", true)).toBe("plan");
+  });
+
+  it("uses the AI reviewer only when the session advertises it", () => {
+    const withReviewer = [
+      "accept-edits",
+      "ask",
+      "plan",
+      "bypass",
+      "smart",
+    ] as const;
+    expect(devinModeId("auto", false, withReviewer)).toBe("smart");
+    expect(devinModeId("full-access", false, withReviewer)).toBe("bypass");
+    expect(devinModeId("supervised", false, withReviewer)).toBe("accept-edits");
+    expect(devinModeId("auto-accept-edits", false, withReviewer)).toBe(
+      "accept-edits",
+    );
+  });
+
+  it("never sends a mode the session does not advertise", () => {
+    const offered = ["accept-edits", "ask", "plan"] as const;
+    for (const mode of [
+      "supervised",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ] as const)
+      expect(offered).toContain(devinModeId(mode, false, offered));
+    // Without Bypass, full access still degrades to a coding mode, not Ask.
+    expect(devinModeId("full-access", false, offered)).toBe("accept-edits");
+    expect(devinModeId("auto", false, offered)).toBe("accept-edits");
+  });
+
+  it("reads the modes a Devin session advertises", () => {
+    expect(
+      devinSessionModeIds({
+        sessionId: "devin-1",
+        modes: {
+          currentModeId: "accept-edits",
+          availableModes: [
+            { id: "accept-edits", name: "Code" },
+            { id: "ask", name: "Ask" },
+            { id: "plan", name: "Plan" },
+            { id: "bypass", name: "Bypass Permissions" },
+          ],
+        },
+      }),
+    ).toEqual(["accept-edits", "ask", "plan", "bypass"]);
+    // Servers that only expose the modes as the `mode` config select.
+    expect(
+      devinSessionModeIds({
+        configOptions: [
+          {
+            id: "mode",
+            category: "mode",
+            type: "select",
+            currentValue: "accept-edits",
+            options: [
+              { value: "accept-edits", name: "Code" },
+              { value: "plan", name: "Plan" },
+            ],
+          },
+        ],
+      }),
+    ).toEqual(["accept-edits", "plan"]);
+    expect(devinSessionModeIds({})).toEqual([]);
   });
 });
 

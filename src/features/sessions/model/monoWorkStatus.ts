@@ -19,7 +19,7 @@ const THINKING_LABELS = [
   "Working it through…",
 ];
 
-export type MonoWorkStatus = {
+export type PulseAgentWorkStatus = {
   key: string;
   label: string;
   kind: ActivityPhaseKind;
@@ -27,10 +27,10 @@ export type MonoWorkStatus = {
 };
 
 /** A short status for the latest activity, stable across its streamed chunks. */
-export function monoWorkStatus(
+export function pulseAgentWorkStatus(
   blocks: Block[],
   active: boolean,
-): MonoWorkStatus {
+): PulseAgentWorkStatus {
   if (!active) {
     return {
       key: "summary",

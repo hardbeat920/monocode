@@ -1,10 +1,12 @@
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-const root = fileURLToPath(new URL(".", import.meta.url));
+const root = `${dirname(fileURLToPath(import.meta.url))}/`;
 
 export default defineConfig({
   root,
+  server: { fs: { allow: [".."] } },
   // Metro supplies this React Native global when bundling the app.
   define: { __DEV__: false },
   resolve: {
@@ -24,6 +26,5 @@ export default defineConfig({
       "../tests/mobile/**/*.test.ts",
     ],
     maxWorkers: 1,
-    minWorkers: 1,
   },
 });

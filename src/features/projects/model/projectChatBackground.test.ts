@@ -8,7 +8,7 @@ import {
   saveProjectChatBackgroundSettings,
 } from "./projectChatBackground";
 
-const KEY = "monocode:project-chat-backgrounds";
+const KEY = "pulsecode:project-chat-backgrounds";
 
 function mockBrowserStorage() {
   const data = new Map<string, string>();
@@ -114,7 +114,7 @@ describe("project chat background settings", () => {
   });
 
   it("stores effects independently and preserves older project images", () => {
-    localStorage.setItem("monocode.newThreadBackgroundEffect", "ascii");
+    localStorage.setItem("pulsecode.newThreadBackgroundEffect", "ascii");
     saveProjectChatBackgroundSettings("/work/alpha", {
       path: "/backgrounds/alpha.webp",
       emptyOpacity: 0.2,

@@ -4,9 +4,12 @@ import {
   Check,
   CircleDashed,
   CursorMagicSelection,
+  DashboardSquare,
   FilePlus,
   Plus,
   Share,
+  Shield,
+  Sparkles,
   Square,
   StickyNote,
   X,
@@ -43,6 +46,7 @@ import {
   peekProjectFiles,
   recentOpenedFiles,
   subscribeProjectFiles,
+  type RankedFile,
 } from "../../files/model/fileIndex";
 import {
   fileMentionParts,
@@ -74,7 +78,12 @@ import type {
   WorkspaceMode,
   ComposerTurnOptions,
 } from "../model/session";
-import { HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
+import {
+  HARNESS_TITLE,
+  effectiveRuntimeMode,
+  harnessSupportsAttachments,
+  runtimeModesForHarness,
+} from "../model/session";
 import type {
   UserQuestionPrompt,
   UserQuestionReply,
@@ -97,9 +106,20 @@ import {
   type SlashToken,
 } from "../../skills/model/skills";
 import { AccessPicker } from "./AccessPicker";
+import {
+  isSessionSandboxEnabled,
+  loadSandboxConfig,
+  saveSandboxConfig,
+  setSessionSandboxEnabled,
+} from "../../sandbox/model/sandbox";
 import { ComposerRunner } from "./ComposerRunner";
 import { ContextMeter } from "./ContextMeter";
 import { AttachmentChip } from "./AttachmentChip";
+import { ElementContextPill } from "./ElementContextPill";
+import {
+  formatElementPromptBlock,
+  type UiElementContext,
+} from "../../preview/model/elementContext";
 import { BranchPicker } from "../../source-control/ui/BranchPicker";
 import { WorktreePicker } from "../../source-control/ui/WorktreePicker";
 import {
@@ -116,6 +136,31 @@ import { InboxMiniCard } from "../../inbox/ui/InboxMiniCard";
 import { NoteMiniCard } from "../../notes/ui/NoteMiniCard";
 import { HandoffMiniCard } from "./HandoffMiniCard";
 import { ModelControlPills, ModelPicker } from "./ModelPicker";
+import { OptimizePromptButton } from "./OptimizePromptButton";
+import { RaceModelsButton } from "./RaceModelsButton";
+import { resolveModel } from "../model/models";
+import {
+  extractOptimizableDraft,
+  optimizeComposerPrompt,
+  type OptimizeTurnSummary,
+} from "../model/promptOptimizer";
+import {
+  usePromptOptimizerEnabled,
+  type PromptOptimizerModelMode,
+} from "../model/promptOptimizerPrefs";
+import { IS_MAC, MOD, SHIFT } from "../../../platform/tauri/platform";
+import { VoicePill, type VoicePillHandle } from "../../../shared/ui/VoicePill";
+import { useVoiceDictation } from "../model/useVoiceDictation";
+import {
+  MicPermissionModal,
+  type MicPermissionModalMode,
+} from "./MicPermissionModal";
+import {
+  ComposerSparks,
+  isMaxEffortSelected,
+  type TypingEnergy,
+} from "./ComposerSparks";
+import type { RaceCandidateTarget } from "../model/abRace";
 import { QuestionForm } from "./QuestionForm";
 import { MessageQueue } from "./MessageQueue";
 import { SkillPicker } from "../../skills/ui/SkillPicker";
@@ -125,12 +170,23 @@ import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
 import {
   COMPOSER_RUNNER_CHANGE_EVENT,
+  keybindingPressed,
+  keybindingShortcutLabel,
   loadComposerRunner,
   loadModelControls,
   loadNotesEnabled,
+  loadVoiceDictation,
+  subscribeKeybindings,
   subscribeModelControls,
   subscribeNotesEnabled,
+  subscribeVoiceDictation,
 } from "../../settings/model/settings";
+import {
+  CODEBASE_MENTION_LABEL,
+  codebaseAsProjectFile,
+  isCodebaseMentionPath,
+} from "../../codebase/codebaseMentions";
+import { indexCodebase } from "../../../platform/tauri/codebaseIndex";
 import {
   isNoteMentionPath,
   loadNotes,
@@ -155,6 +211,7 @@ import {
   ORCHESTRATOR_COMMAND,
 } from "../model/orchestratorCommand";
 import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand";
+import { consumeUiCommand, UI_COMMAND } from "../../openui/openuiCommand";
 import {
   leadingModeCommand,
   MODE_COMMAND_INDENT,
@@ -234,6 +291,7 @@ type Props = {
   context?: ContextUsage;
   compactSupported?: boolean;
   quoteRequest?: QuoteRequest;
+  elementContextRequest?: { id: number; element: UiElementContext };
   initialDraft?: string;
   draftResetToken?: number;
   inboxCard?: InboxComposerCard;
@@ -265,6 +323,7 @@ type Props = {
   onModelSettingsChange?: (settings: Record<string, string>) => void;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   onQuoteRequestConsumed?: (id: number) => void;
+  onElementContextConsumed?: (id: number) => void;
   onInboxCardDismiss?: () => void;
   onNoteCardDismiss?: () => void;
   onHandoffCardDismiss?: () => void;
@@ -275,6 +334,11 @@ type Props = {
     attachments: Attachment[],
     options?: ComposerTurnOptions,
   ) => boolean | void;
+  onStartRace?: (
+    prompt: string,
+    targets: RaceCandidateTarget[],
+    attachments?: Attachment[],
+  ) => void;
   /** `draft` opens the side question with the text unsent, for a typed `/btw `. */
   onBtwCommand?: (
     text: string,
@@ -300,6 +364,11 @@ type Props = {
   onDraftChange?: (text: string) => void;
   onRecallLastTurnReady?: (recall: () => void) => void;
   onEditingLastTurnChange?: (editing: boolean) => void;
+  optimizeContext?: {
+    branch?: string;
+    recentTurns: OptimizeTurnSummary[];
+  };
+  onOpenOptimizerSettings?: () => void;
   children?: ReactNode;
 };
 
@@ -362,6 +431,7 @@ export function Composer({
   context,
   compactSupported = false,
   quoteRequest,
+  elementContextRequest,
   initialDraft,
   draftResetToken,
   inboxCard,
@@ -391,6 +461,7 @@ export function Composer({
   onModelSettingsChange,
   onRuntimeModeChange,
   onQuoteRequestConsumed,
+  onElementContextConsumed,
   onInboxCardDismiss,
   onBtwCommand,
   onNoteCardDismiss,
@@ -398,6 +469,7 @@ export function Composer({
   onQuestionReply,
   onQuestionInteraction,
   onSubmit,
+  onStartRace,
   canSaveDraft = false,
   onSaveDraft,
   onStop,
@@ -417,6 +489,8 @@ export function Composer({
   onDraftChange,
   onRecallLastTurnReady,
   onEditingLastTurnChange,
+  optimizeContext,
+  onOpenOptimizerSettings,
   children,
 }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -437,6 +511,23 @@ export function Composer({
   const positionedInitialDraft = useRef(false);
   const slashRef = useRef<SlashToken | null>(null);
   const mentionRef = useRef<MentionToken | null>(null);
+  const [sandboxEnabled, setSandboxEnabled] = useState(() =>
+    isSessionSandboxEnabled(sessionId),
+  );
+  useEffect(() => {
+    setSandboxEnabled(isSessionSandboxEnabled(sessionId));
+  }, [sessionId]);
+  const toggleSandbox = useCallback(() => {
+    setSandboxEnabled((prev) => {
+      const next = !prev;
+      if (sessionId) {
+        setSessionSandboxEnabled(sessionId, next);
+      } else {
+        saveSandboxConfig({ ...loadSandboxConfig(), enabled: next });
+      }
+      return next;
+    });
+  }, [sessionId]);
   const [draft, setDraft] = useState(initialDraft ?? "");
   // React rewrites a textarea's text node whenever defaultValue changes, and
   // WebKit then resets the field, committing any IME composition. Parents
@@ -475,12 +566,17 @@ export function Composer({
       !!handoffCard,
   );
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [elementContexts, setElementContexts] = useState<UiElementContext[]>([]);
+  const elementContextsRef = useRef<UiElementContext[]>([]);
+  elementContextsRef.current = elementContexts;
+  const consumedElementIdRef = useRef<number | null>(null);
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [planSelected, setPlanSelected] = useState(false);
   const [operatorSelected, setOperatorSelected] = useState(false);
   const [orchestrationSelected, setOrchestrationSelected] = useState(false);
   const [draftSelected, setDraftSelected] = useState(false);
+  const [uiSelected, setUiSelected] = useState(false);
   const [slash, setSlash] = useState<SlashToken | null>(null);
   const [skillActive, setSkillActive] = useState(0);
   const [creatingSkill, setCreatingSkill] = useState(false);
@@ -517,6 +613,27 @@ export function Composer({
     loadNotesEnabled,
     () => true,
   );
+  const voiceDictationEnabled = useSyncExternalStore(
+    subscribeVoiceDictation,
+    loadVoiceDictation,
+    () => true,
+  );
+  const promptOptimizerEnabled = usePromptOptimizerEnabled();
+  const optimizeShortcutLabel = useSyncExternalStore(
+    subscribeKeybindings,
+    () =>
+      keybindingShortcutLabel("Composer: Optimize Input", `${MOD}${SHIFT}O`),
+    () => `${MOD}${SHIFT}O`,
+  );
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizeError, setOptimizeError] = useState<string | null>(null);
+  const [optimizeUndo, setOptimizeUndo] = useState<{
+    beforeText: string;
+    beforeStart: number;
+    beforeEnd: number;
+    lastOptimizedText: string;
+  } | null>(null);
+  const optimizeAbortRef = useRef<AbortController | null>(null);
   const modelControls = useSyncExternalStore(
     subscribeModelControls,
     loadModelControls,
@@ -528,7 +645,37 @@ export function Composer({
   const [mentionActive, setMentionActive] = useState(0);
   const [resendEdited, setResendEdited] = useState(false);
   const [runnerEnabled, setRunnerEnabled] = useState(loadComposerRunner);
+  const [micModalMode, setMicModalMode] = useState<MicPermissionModalMode | null>(
+    null,
+  );
+  const voicePillRef = useRef<VoicePillHandle | null>(null);
+  const typingEnergyRef = useRef<TypingEnergy>({ energy: 0, strokes: 0 });
+  const maxEffortActive = isMaxEffortSelected(harness, model, modelSettings);
   const autocorrect = useComposerAutocorrect();
+  const voice = useVoiceDictation({
+    getText: () => ref.current?.value ?? "",
+    getSelection: () => ({
+      start: ref.current?.selectionStart ?? (ref.current?.value.length ?? 0),
+      end: ref.current?.selectionEnd ?? (ref.current?.value.length ?? 0),
+    }),
+    setText: (nextText, caret) => {
+      const textarea = ref.current;
+      if (textarea) {
+        textarea.value = nextText;
+        textarea.style.height = "auto";
+        textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`;
+        try {
+          textarea.setSelectionRange(caret, caret);
+        } catch {
+          // ignore
+        }
+      }
+      setDraft(nextText);
+      onDraftChange?.(nextText);
+      syncHasValue(nextText, attachmentsRef.current);
+    },
+    onAbort: () => voicePillRef.current?.stop(),
+  });
   const [runnerLive, setRunnerLive] = useState(
     () => busy && loadComposerRunner(),
   );
@@ -545,6 +692,7 @@ export function Composer({
   const navigationEmpty =
     draft.length === 0 &&
     attachments.length === 0 &&
+    elementContexts.length === 0 &&
     !inboxCard &&
     !noteCard &&
     !handoffCard;
@@ -565,6 +713,7 @@ export function Composer({
             SESSION_FOLDER_COMMAND,
             MCP_COMMAND,
             OPERATOR_COMMAND,
+            UI_COMMAND,
             ...(hideTopBar ? [] : [ORCHESTRATOR_COMMAND]),
             PLAN_COMMAND,
             ...(canSaveDraft && onSaveDraft ? [DRAFT_COMMAND] : []),
@@ -582,6 +731,7 @@ export function Composer({
                     skill.name !== MCP_COMMAND.name &&
                     skill.name !== ORCHESTRATOR_COMMAND.name &&
                     skill.name !== DRAFT_COMMAND.name &&
+                    skill.name !== UI_COMMAND.name &&
                     skill.name !== BTW_COMMAND.name)),
             ),
           ],
@@ -607,21 +757,33 @@ export function Composer({
     [slashItems],
   );
   const leadingMode = leadingModeCommand(draft, skillNames);
+  const optimizableDraft = useMemo(
+    () => extractOptimizableDraft(draft, skillNames),
+    [draft, skillNames],
+  );
   const modeIndent = leadingMode ? MODE_COMMAND_INDENT : undefined;
   useLayoutEffect(() => {
     // The indent can rewrap the first line after the input already resized.
     if (ref.current) resizeComposer(ref.current);
   }, [modeIndent]);
-  const mentionIndex = useMemo(
-    () =>
-      sharedMentionIndex(files, notesEnabled ? notesAsProjectFiles(notes) : []),
-    [files, notes, notesEnabled],
-  );
+  const mentionIndex = useMemo(() => {
+    const extras = [
+      ...(looksLikeProject(executionCwd) ? [codebaseAsProjectFile()] : []),
+      ...(notesEnabled ? notesAsProjectFiles(notes) : []),
+    ];
+    return sharedMentionIndex(files, extras);
+  }, [executionCwd, files, notes, notesEnabled]);
   const mentionIndexRef = useRef<MentionIndex>(mentionIndex);
   mentionIndexRef.current = mentionIndex;
   const rankedFiles = useMemo(() => {
     if (!mentionOpen) return [];
-    const fileHits = looksLikeProject(executionCwd)
+    const rawQuery = (mention?.query ?? "").trim().toLowerCase();
+    const isLocal = looksLikeProject(executionCwd);
+    const codebaseHit: RankedFile[] =
+      isLocal && (!rawQuery || CODEBASE_MENTION_LABEL.includes(rawQuery))
+        ? [{ ...codebaseAsProjectFile(), positions: [], score: 1 }]
+        : [];
+    const fileHits = isLocal
       ? rankMentionFiles(
           files,
           mention?.query ?? "",
@@ -631,15 +793,27 @@ export function Composer({
     const noteHits = notesEnabled
       ? rankNoteFiles(notes, mention?.query ?? "")
       : [];
-    const seen = new Set(noteHits.map((file) => file.path));
-    return [...noteHits, ...fileHits.filter((file) => !seen.has(file.path))];
+    const seen = new Set([
+      ...codebaseHit.map((file) => file.path),
+      ...noteHits.map((file) => file.path),
+    ]);
+    return [
+      ...codebaseHit,
+      ...noteHits,
+      ...fileHits.filter((file) => !seen.has(file.path)),
+    ];
   }, [executionCwd, files, mention?.query, mentionOpen, notes, notesEnabled]);
 
   const syncHasValue = useCallback(
-    (text: string, files: Attachment[]) => {
+    (
+      text: string,
+      files: Attachment[],
+      elements: UiElementContext[] = elementContextsRef.current,
+    ) => {
       setHasValue(
         text.trim().length > 0 ||
           files.length > 0 ||
+          elements.length > 0 ||
           !!inboxCard ||
           !!noteCard ||
           !!handoffCard,
@@ -655,6 +829,7 @@ export function Composer({
     orchestrationSelected || leadingMode?.name === ORCHESTRATOR_COMMAND.name;
   const draftActive = draftSelected || leadingMode?.name === DRAFT_COMMAND.name;
   const planActive = planSelected || leadingMode?.name === PLAN_COMMAND.name;
+  const uiActive = uiSelected || leadingMode?.name === UI_COMMAND.name;
 
   /** Turning a mode off also drops its leading command from the text. */
   const clearLeadingMode = (name: string) => {
@@ -902,13 +1077,18 @@ export function Composer({
   useEffect(() => {
     const el = ref.current;
     if (!el || !initialDraft) return;
-    if (el.value !== initialDraft) el.value = initialDraft;
+    let changed = false;
+    if (el.value !== initialDraft) {
+      el.value = initialDraft;
+      changed = true;
+    }
     if (!positionedInitialDraft.current) {
       const end = el.value.length;
       el.setSelectionRange(end, end);
       positionedInitialDraft.current = true;
+      changed = true;
     }
-    resizeComposer(el);
+    if (changed) resizeComposer(el);
   }, [initialDraft]);
 
   // Measure once the browser has laid out the activated pane. A synchronous
@@ -947,7 +1127,9 @@ export function Composer({
     onDraftChange?.("");
     setDraftSelected(false);
     setPlanSelected(false);
+    setOperatorSelected(false);
     setOrchestrationSelected(false);
+    setUiSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
     setMcpPickerOpen(false);
@@ -957,6 +1139,11 @@ export function Composer({
     setMention(null);
     setCreatingSkill(false);
     setCreateError(null);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
     syncHasValue("", attachmentsRef.current);
   }, [draftResetToken, onDraftChange, syncHasValue]);
 
@@ -1018,6 +1205,28 @@ export function Composer({
     }
     onQuoteRequestConsumed?.(quoteRequest.id);
   }, [onQuoteRequestConsumed, quoteRequest, syncHasValue]);
+
+  useEffect(() => {
+    if (!elementContextRequest) return;
+    if (consumedElementIdRef.current === elementContextRequest.id) return;
+    consumedElementIdRef.current = elementContextRequest.id;
+    const { element } = elementContextRequest;
+    const nextElements = [...elementContextsRef.current.slice(-7), element];
+    elementContextsRef.current = nextElements;
+    setElementContexts(nextElements);
+    if (element.screenshot && attachmentsSupported) {
+      addAttachments([element.screenshot]);
+    }
+    syncHasValue(ref.current?.value ?? "", attachmentsRef.current, nextElements);
+    onElementContextConsumed?.(elementContextRequest.id);
+    ref.current?.focus();
+  }, [
+    addAttachments,
+    attachmentsSupported,
+    elementContextRequest,
+    onElementContextConsumed,
+    syncHasValue,
+  ]);
 
   // `/btw ` opens the side conversation as soon as it is typed, carrying any
   // text after it over as the unsent side question.
@@ -1126,9 +1335,14 @@ export function Composer({
         setMention(null);
         return;
       }
-      const label = isNoteMentionPath(file.path)
-        ? file.relative
-        : mentionLabel(file, mentionIndexRef.current);
+      const label = isCodebaseMentionPath(file.path)
+        ? CODEBASE_MENTION_LABEL
+        : isNoteMentionPath(file.path)
+          ? file.relative
+          : mentionLabel(file, mentionIndexRef.current);
+      if (isCodebaseMentionPath(file.path) && executionCwd) {
+        void indexCodebase(executionCwd).catch(() => undefined);
+      }
       const next = replaceMentionToken(el.value, token, label);
       el.value = next;
       resizeComposer(el);
@@ -1143,7 +1357,13 @@ export function Composer({
     [syncHasValue],
   );
 
+  const prevFocusRef = useRef({ focused: false, focusToken });
+
   useEffect(() => {
+    const focusActivated =
+      (focused && !prevFocusRef.current.focused) ||
+      (focused && focusToken !== prevFocusRef.current.focusToken);
+    prevFocusRef.current = { focused, focusToken };
     if (!focused || disabled) return;
 
     const composer = ref.current?.closest("[data-composer]");
@@ -1151,10 +1371,19 @@ export function Composer({
     const activeComposerHidden = activeComposer?.closest(
       '[aria-hidden="true"], [inert]',
     );
-    // Inactive workspace tabs stay mounted, so focus can still be sitting in
-    // their composer when a new session becomes active. Only preserve focus
-    // for another composer that is still visible (for example, a split pane).
-    if (activeComposer && activeComposer !== composer && !activeComposerHidden)
+    const activeComposerDeactivated =
+      activeComposer?.getAttribute("data-composer-focused") === "false";
+    // Inactive workspace tabs stay mounted, and in a split layout the previous
+    // pane's composer stays visible with data-composer-focused="false". Take
+    // focus when this pane was just activated (e.g. keyboard pane switch), but
+    // do not steal focus on background busy/question updates while the user is
+    // typing in another visible composer.
+    if (
+      activeComposer &&
+      activeComposer !== composer &&
+      !activeComposerHidden &&
+      !(focusActivated && activeComposerDeactivated)
+    )
       return;
 
     if (
@@ -1240,11 +1469,23 @@ export function Composer({
     setAttachments([]);
     setResendEdited(false);
     onEditingLastTurnChange?.(false);
+    setPlanSelected(false);
+    setOperatorSelected(false);
+    setOrchestrationSelected(false);
+    setDraftSelected(false);
+    setUiSelected(false);
+    setSessionFolderSelected(false);
+    setSessionFolderOpen(false);
     setPlusOpen(false);
     setSlash(null);
     setMention(null);
     setMcpPickerOpen(false);
     setSelectedMcp([]);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
     syncHasValue("", []);
     ref.current?.focus();
   }, [onDraftChange, onEditingLastTurnChange, syncHasValue]);
@@ -1275,7 +1516,170 @@ export function Composer({
     draftRevisionRef.current += 1;
     setResendEdited(false);
     onEditingLastTurnChange?.(false);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
   }, [sessionId, onEditingLastTurnChange]);
+
+  useEffect(() => {
+    return () => {
+      optimizeAbortRef.current?.abort();
+      optimizeAbortRef.current = null;
+    };
+  }, []);
+
+  const cancelOptimize = useCallback(() => {
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+  }, []);
+
+  const undoOptimize = useCallback(() => {
+    if (!optimizeUndo) return;
+    const el = ref.current;
+    draftRevisionRef.current += 1;
+    if (el) {
+      el.value = optimizeUndo.beforeText;
+      resizeComposer(el);
+      const start = Math.min(
+        optimizeUndo.beforeStart,
+        optimizeUndo.beforeText.length,
+      );
+      const end = Math.min(
+        optimizeUndo.beforeEnd,
+        optimizeUndo.beforeText.length,
+      );
+      try {
+        el.setSelectionRange(start, end);
+      } catch {
+        // ignore selection failures in unmounted or readonly states
+      }
+      el.focus();
+    }
+    setDraft(optimizeUndo.beforeText);
+    onDraftChange?.(optimizeUndo.beforeText);
+    setOptimizeUndo(null);
+    setOptimizeError(null);
+    setSlash(null);
+    setMention(null);
+    syncHasValue(optimizeUndo.beforeText, attachmentsRef.current);
+  }, [onDraftChange, optimizeUndo, syncHasValue]);
+
+  const runOptimize = useCallback(
+    async (modeOverride?: PromptOptimizerModelMode) => {
+      if (
+        remote ||
+        compact ||
+        !promptOptimizerEnabled ||
+        disabled ||
+        worktreeRemoved
+      ) {
+        return;
+      }
+      const el = ref.current;
+      const currentText = el?.value ?? draft;
+      const extracted = extractOptimizableDraft(currentText, skillNames);
+      if (!extracted.canOptimize) return;
+
+      optimizeAbortRef.current?.abort();
+      const controller = new AbortController();
+      optimizeAbortRef.current = controller;
+      const startedRevision = draftRevisionRef.current;
+      const beforeStart = el?.selectionStart ?? currentText.length;
+      const beforeEnd = el?.selectionEnd ?? currentText.length;
+      setOptimizeError(null);
+      setOptimizing(true);
+
+      try {
+        const mentionExtras = [
+          ...(looksLikeProject(executionCwd) ? [codebaseAsProjectFile()] : []),
+          ...(notesEnabled ? notesAsProjectFiles(notes) : []),
+        ];
+        const result = await optimizeComposerPrompt({
+          draft: currentText,
+          skillNames,
+          cwd: localCwd || executionCwd,
+          providerAccountId,
+          branch: optimizeContext?.branch ?? branch ?? draftBranches?.current ?? undefined,
+          recentTurns: optimizeContext?.recentTurns,
+          attachments: attachmentsRef.current,
+          elementContexts: elementContextsRef.current,
+          files,
+          mentionExtras,
+          mcpTags: selectedMcp,
+          harness,
+          model,
+          modelSettings,
+          modeOverride,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || optimizeAbortRef.current !== controller) {
+          return;
+        }
+        if (draftRevisionRef.current !== startedRevision) {
+          return;
+        }
+        const targetEl = ref.current;
+        if (targetEl) {
+          targetEl.value = result.text;
+          resizeComposer(targetEl);
+          const end = result.text.length;
+          try {
+            targetEl.setSelectionRange(end, end);
+          } catch {
+            // ignore
+          }
+          targetEl.focus();
+        }
+        draftRevisionRef.current += 1;
+        setDraft(result.text);
+        onDraftChange?.(result.text);
+        setOptimizeUndo({
+          beforeText: currentText,
+          beforeStart,
+          beforeEnd,
+          lastOptimizedText: result.text,
+        });
+        setSlash(null);
+        setMention(null);
+        syncHasValue(result.text, attachmentsRef.current);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setOptimizeError(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (optimizeAbortRef.current === controller) {
+          optimizeAbortRef.current = null;
+          setOptimizing(false);
+        }
+      }
+    },
+    [
+      branch,
+      compact,
+      disabled,
+      draft,
+      draftBranches?.current,
+      executionCwd,
+      files,
+      harness,
+      localCwd,
+      model,
+      modelSettings,
+      notes,
+      notesEnabled,
+      onDraftChange,
+      optimizeContext,
+      promptOptimizerEnabled,
+      providerAccountId,
+      remote,
+      selectedMcp,
+      skillNames,
+      syncHasValue,
+      worktreeRemoved,
+    ],
+  );
 
   useEffect(() => {
     if (editLastTurnSupported) return;
@@ -1408,12 +1812,59 @@ export function Composer({
     const text = isNativeCommandPrompt(orchestratorCommand.text, harness)
       ? orchestratorCommand.text
       : composeInboxMessage(inboxCard, orchestratorCommand.text);
-    const submittedText =
+    const baseText =
       operatorSelected && !consumeOperatorCommand(text).matched
         ? `/operator ${text}`
         : text;
+    const opInBase = consumeOperatorCommand(baseText);
+    const hasUiInBase = consumeUiCommand(
+      opInBase.matched ? opInBase.text : baseText,
+    ).matched;
+    const submittedText =
+      uiSelected && !hasUiInBase
+        ? opInBase.matched
+          ? `/operator /ui ${opInBase.text}`
+          : `/ui ${baseText}`
+        : baseText;
     const files = attachmentsRef.current;
-    if (!text && files.length === 0 && !noteCard && !handoffCard) return;
+    const pickedElements = elementContextsRef.current;
+    if (
+      !text &&
+      files.length === 0 &&
+      pickedElements.length === 0 &&
+      !noteCard &&
+      !handoffCard
+    )
+      return;
+    const elementPrefix = pickedElements
+      .map(formatElementPromptBlock)
+      .join("\n\n");
+    const submitBody = (() => {
+      if (!elementPrefix) return submittedText;
+      if (!submittedText) return elementPrefix;
+      // Keep leading /operator and /ui prefixes before element context so
+      // App.tsx's anchored slash parsers still recognize them.
+      let rest = submittedText;
+      const prefixes: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const op = consumeOperatorCommand(rest);
+        if (op.matched) {
+          prefixes.push("/operator");
+          rest = op.text;
+          continue;
+        }
+        const ui = consumeUiCommand(rest);
+        if (ui.matched) {
+          prefixes.push("/ui");
+          rest = ui.text;
+          continue;
+        }
+        break;
+      }
+      if (prefixes.length === 0) return `${elementPrefix}\n\n${submittedText}`;
+      const head = prefixes.join(" ");
+      return rest ? `${head} ${elementPrefix}\n\n${rest}` : `${head} ${elementPrefix}`;
+    })();
     // Clear the parent draft before onSubmit. The app can synchronously remount
     // the composer when the first message leaves an empty session (EmptySession →
     // docked layout). If draftRef still holds the sent text, the new instance
@@ -1426,8 +1877,8 @@ export function Composer({
     onDraftChange?.("");
     const accepted = onSubmit(
       mcpContextText(
-        taggedMcpServers(submittedText, selectedMcp),
-        submittedText,
+        taggedMcpServers(submitBody, selectedMcp),
+        submitBody,
       ),
       files,
       {
@@ -1437,12 +1888,17 @@ export function Composer({
             : orchestrationSelected || orchestratorCommand.matched
               ? "orchestrate"
               : "default",
+        ...(uiSelected || consumeUiCommand(submittedText).matched
+          ? { openUi: true }
+          : {}),
         ...(resendEdited
           ? {
               resendEdited: true,
               onResendRejected: ({ providerRewound }) => {
                 if (draftRevisionRef.current !== resendDraftRevision) return;
-                restoreDraft(text, files, resendBorrowedAttachmentIds);
+                restoreDraft(value, files, resendBorrowedAttachmentIds);
+                elementContextsRef.current = pickedElements;
+                setElementContexts(pickedElements);
                 setSelectedMcp(resendSelectedMcp);
                 setResendEdited(!providerRewound);
                 onEditingLastTurnChange?.(!providerRewound);
@@ -1455,7 +1911,7 @@ export function Composer({
     // orchestration is paused). Keep the user's text, files and selected mode
     // intact so resolving the blocker never destroys their work.
     if (accepted === false) {
-      restoreDraft(text, files);
+      restoreDraft(value, files);
       return;
     }
     pasteGenerationRef.current += 1;
@@ -1468,12 +1924,16 @@ export function Composer({
     borrowedAttachmentIdsRef.current.clear();
     attachmentsRef.current = [];
     setAttachments([]);
+    elementContextsRef.current = [];
+    setElementContexts([]);
     setSelectedMcp([]);
     setResendEdited(false);
     onEditingLastTurnChange?.(false);
     setPlanSelected(false);
     setOperatorSelected(false);
     setOrchestrationSelected(false);
+    setDraftSelected(false);
+    setUiSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
     setPlusOpen(false);
@@ -1482,11 +1942,53 @@ export function Composer({
     setCreatingSkill(false);
     setCreateError(null);
     setPasteError(null);
+    optimizeAbortRef.current?.abort();
+    optimizeAbortRef.current = null;
+    setOptimizing(false);
+    setOptimizeError(null);
+    setOptimizeUndo(null);
     syncHasValue("", []);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (disabled) return;
     if (isImeComposition(e.nativeEvent)) return;
+    if (optimizing && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelOptimize();
+      return;
+    }
+    if (
+      optimizeUndo &&
+      e.currentTarget.value === optimizeUndo.lastOptimizedText &&
+      (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.code === "KeyZ"
+    ) {
+      e.preventDefault();
+      undoOptimize();
+      return;
+    }
+    if (
+      !remote &&
+      !compact &&
+      promptOptimizerEnabled &&
+      !optimizing &&
+      !worktreeRemoved &&
+      keybindingPressed(
+        "Composer: Optimize Input",
+        e,
+        (e.metaKey || e.ctrlKey) &&
+          e.shiftKey &&
+          !e.altKey &&
+          (e.code === "KeyO" || e.key.toLowerCase() === "o"),
+      )
+    ) {
+      e.preventDefault();
+      void runOptimize();
+      return;
+    }
     if (creatingSkill) return;
     if (
       e.key === "Enter" &&
@@ -1831,6 +2333,7 @@ export function Composer({
   return (
     <div
       data-composer
+      data-composer-focused={focused ? "true" : "false"}
       className={`relative shrink-0 ${shell || compact ? "" : "p-1.5 pt-0"}`}
       onMouseDown={disabled ? undefined : onFocus}
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
@@ -1920,7 +2423,7 @@ export function Composer({
               onManage={() => {
                 mcpInsertAt.current = null;
                 setMcpPickerOpen(false);
-                window.dispatchEvent(new Event("monocode:open-mcp-settings"));
+                window.dispatchEvent(new Event("pulsecode:open-mcp-settings"));
               }}
               onDismiss={(reason) => {
                 mcpInsertAt.current = null;
@@ -2035,7 +2538,8 @@ export function Composer({
           ref={boxRef}
           data-composer-box
           data-composer-editing={resendEdited ? "" : undefined}
-          className={`relative z-10 border ${
+          data-effort-max={maxEffortActive ? "" : undefined}
+          className={`relative isolate z-10 border ${
             resendEdited
               ? "edit-last-turn-composer rounded-lg"
               : "rounded-lg border-content/10 has-focus:border-content/20"
@@ -2047,15 +2551,37 @@ export function Composer({
                 : "border-content/10 has-focus:border-content/20"
           }`}
         >
+          <ComposerSparks
+            active={maxEffortActive}
+            typingRef={typingEnergyRef}
+          />
           {fileDrag ? (
             <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] bg-accent/8 text-[12px] text-content/70">
-              Drop files to attach
+              Drop files or folders to attach
             </div>
           ) : null}
           {workspaceBarOutside ? null : workspaceBar}
 
-          {attachments.length > 0 ? (
+          {attachments.length > 0 || elementContexts.length > 0 ? (
             <div className="flex flex-wrap gap-1.5 px-3 pt-2">
+              {elementContexts.map((element) => (
+                <ElementContextPill
+                  key={element.id}
+                  element={element}
+                  onRemove={() => {
+                    const next = elementContextsRef.current.filter(
+                      (item) => item.id !== element.id,
+                    );
+                    elementContextsRef.current = next;
+                    setElementContexts(next);
+                    syncHasValue(
+                      ref.current?.value ?? "",
+                      attachmentsRef.current,
+                      next,
+                    );
+                  }}
+                />
+              ))}
               {attachments.map((file) => (
                 <AttachmentChip
                   key={file.id}
@@ -2140,6 +2666,14 @@ export function Composer({
               onSelect={(e) => syncTokensFromTextarea(e.currentTarget)}
               onInput={(e) => {
                 const el = e.currentTarget;
+                typingEnergyRef.current.energy = Math.min(
+                  1.6,
+                  typingEnergyRef.current.energy + 0.22,
+                );
+                typingEnergyRef.current.strokes = Math.min(
+                  4,
+                  typingEnergyRef.current.strokes + 1,
+                );
                 if (enterBtwFromPrefix(el)) return;
                 resizeComposer(el);
                 draftRevisionRef.current += 1;
@@ -2153,6 +2687,9 @@ export function Composer({
                     : retained;
                 });
                 setPasteError(null);
+                setOptimizeError(null);
+                if (optimizing) cancelOptimize();
+                if (optimizeUndo && !el.value.trim()) setOptimizeUndo(null);
                 if (
                   sessionFolderSelected &&
                   !consumeSessionFolderCommand(el.value).matched
@@ -2266,7 +2803,7 @@ export function Composer({
                       <span className="min-w-0 flex-1">
                         <span className="block text-[13px]">Operator</span>
                         <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                          Give this thread access to MonoCode
+                          Give this thread access to PulseCode
                         </span>
                       </span>
                       {operatorActive ? (
@@ -2309,6 +2846,33 @@ export function Composer({
                       )}
                     </button>
                   )}
+                  {!remote ? (
+                    <button
+                      type="button"
+                      aria-pressed={uiActive}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setUiSelected(!uiActive);
+                        if (uiActive) {
+                          clearLeadingMode(UI_COMMAND.name);
+                        }
+                        setPlusOpen(false);
+                        ref.current?.focus();
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
+                    >
+                      <DashboardSquare className="mt-0.5 size-4 shrink-0 text-cyan-300/80" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px]">Interactive UI</span>
+                        <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+                          Reply with interactive OpenUI blocks
+                        </span>
+                      </span>
+                      {uiActive ? (
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-cyan-300/80" />
+                      ) : null}
+                    </button>
+                  ) : null}
                   {canSaveDraft && onSaveDraft ? (
                     <button
                       type="button"
@@ -2380,6 +2944,16 @@ export function Composer({
                 }}
               />
             ) : null}
+            {!compact && uiActive ? (
+              <ModeCommandPill
+                name={UI_COMMAND.name}
+                onClear={() => {
+                  setUiSelected(false);
+                  clearLeadingMode(UI_COMMAND.name);
+                  ref.current?.focus();
+                }}
+              />
+            ) : null}
             <div
               className="composer-toolbar flex min-w-0 flex-1 items-center"
               onWheel={(e) => {
@@ -2424,11 +2998,39 @@ export function Composer({
                 ) : null}
                 {!compact && harness !== "fx" ? (
                   <AccessPicker
-                    value={runtimeMode}
+                    value={effectiveRuntimeMode(harness, runtimeMode)}
+                    modes={runtimeModesForHarness(harness)}
+                    harness={harness}
                     busy={busy}
                     onChange={onRuntimeModeChange}
                     onClose={() => ref.current?.focus()}
                   />
+                ) : null}
+                {!compact && harness !== "fx" && !remoteSession ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={toggleSandbox}
+                    title={
+                      sandboxEnabled
+                        ? "Docker sandbox enabled for this session (click to run on Host)"
+                        : "Running on Host (click to isolate in Docker sandbox)"
+                    }
+                    aria-label={
+                      sandboxEnabled
+                        ? "Docker sandbox enabled"
+                        : "Docker sandbox disabled"
+                    }
+                    className={`flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition disabled:opacity-50 ${
+                      sandboxEnabled
+                        ? "border-accent/45 bg-accent/15 text-accent"
+                        : "border-transparent text-content/55 hover:bg-content/8 hover:text-content"
+                    }`}
+                  >
+                    <Shield className="size-3" strokeWidth={1.8} />
+                    <span>{sandboxEnabled ? "Docker" : "Host"}</span>
+                  </button>
                 ) : null}
               </div>
             </div>
@@ -2447,6 +3049,84 @@ export function Composer({
               </button>
             ) : null}
             <div className="flex shrink-0 items-center gap-1">
+              {!remote && !compact && promptOptimizerEnabled ? (
+                <OptimizePromptButton
+                  optimizing={optimizing}
+                  canOptimize={optimizableDraft.canOptimize}
+                  canUndo={!!optimizeUndo}
+                  disabled={disabled || worktreeRemoved}
+                  currentModelName={resolveModel(harness, model).name || model}
+                  shortcutLabel={optimizeShortcutLabel}
+                  onOptimize={(modeOverride) => void runOptimize(modeOverride)}
+                  onCancel={cancelOptimize}
+                  onUndo={undoOptimize}
+                  onOpenSettings={onOpenOptimizerSettings}
+                />
+              ) : null}
+              {onStartRace && !remote && !shell ? (
+                <RaceModelsButton
+                  currentHarness={harness}
+                  currentModel={model}
+                  hasPrompt={hasValue && !worktreeRemoved}
+                  disabled={disabled || busy}
+                  onStartRace={(targets) => {
+                    const text = (ref.current?.value ?? "").trim();
+                    const draftAttachments = attachmentsRef.current;
+                    if (!text && draftAttachments.length === 0) return;
+                    if (ref.current) {
+                      ref.current.value = "";
+                      ref.current.style.height = "auto";
+                    }
+                    setDraft("");
+                    onDraftChange?.("");
+                    attachmentsRef.current = [];
+                    setAttachments([]);
+                    syncHasValue("", []);
+                    onStartRace(text, targets, draftAttachments);
+                  }}
+                />
+              ) : null}
+              {voiceDictationEnabled ? (
+                <VoicePill
+                  pillRef={voicePillRef}
+                  accentColor="var(--color-accent, #22C55E)"
+                  iconColor="currentColor"
+                  background="color-mix(in srgb, currentColor 10%, var(--color-surface, #18181b))"
+                  size={28}
+                  shape="rounded"
+                  reach={8}
+                  showTime
+                  waveform
+                  slideToCancel
+                  cancelDistance={64}
+                  mode="auto"
+                  holdAfter={300}
+                  reactive="mic"
+                  disabled={disabled || worktreeRemoved}
+                  ariaLabel="Voice dictation"
+                  beforeStart={() => {
+                    try {
+                      if (
+                        localStorage.getItem("pulsecode.voiceMicPermission") ===
+                        "granted"
+                      ) {
+                        return true;
+                      }
+                    } catch {
+                      // ignore storage errors
+                    }
+                    setMicModalMode("prompt");
+                    return false;
+                  }}
+                  onStart={({ stream }) => voice.start(stream)}
+                  onStop={({ reason }) => {
+                    voice.stop(reason);
+                    if (reason === "mic-denied") {
+                      setMicModalMode("blocked");
+                    }
+                  }}
+                />
+              ) : null}
               <ComposerAction
                 busy={busy}
                 disabled={disabled}
@@ -2459,6 +3139,38 @@ export function Composer({
             </div>
           </div>
         </div>
+        {voice.error ? (
+          <div
+            role="status"
+            className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-[11.5px] text-red-400"
+          >
+            <span className="truncate">{voice.error}</span>
+            <button
+              type="button"
+              onClick={voice.clearError}
+              aria-label="Dismiss voice error"
+              className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-red-500/15 hover:text-red-300"
+            >
+              <X className="size-3" strokeWidth={1.8} />
+            </button>
+          </div>
+        ) : null}
+        {optimizeError ? (
+          <div
+            role="status"
+            className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-[11.5px] text-red-400"
+          >
+            <span className="truncate">{optimizeError}</span>
+            <button
+              type="button"
+              onClick={() => setOptimizeError(null)}
+              aria-label="Dismiss optimizer error"
+              className="shrink-0 rounded p-0.5 text-red-400/80 hover:bg-red-500/15 hover:text-red-300"
+            >
+              <X className="size-3" strokeWidth={1.8} />
+            </button>
+          </div>
+        ) : null}
         {workspaceBarOutside ? workspaceBar : null}
         {runnerLive && runnerEnabled && !remote ? (
           <ComposerRunner
@@ -2470,6 +3182,21 @@ export function Composer({
           />
         ) : null}
       </div>
+      {micModalMode ? (
+        <MicPermissionModal
+          mode={micModalMode}
+          onAllow={() => {
+            try {
+              localStorage.setItem("pulsecode.voiceMicPermission", "granted");
+            } catch {
+              // ignore storage errors
+            }
+            setMicModalMode(null);
+            queueMicrotask(() => voicePillRef.current?.start());
+          }}
+          onDeny={() => setMicModalMode(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -2561,7 +3288,9 @@ function FileMentionRuns({
               {/* `indent-0`: a leading mode command indents the first line,
                   and this box would otherwise inherit that indent. */}
               <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 indent-0">
-                {part.file && isNoteMentionPath(part.file.path) ? (
+                {part.file && isCodebaseMentionPath(part.file.path) ? (
+                  <Sparkles className="size-3.5" strokeWidth={1.75} />
+                ) : part.file && isNoteMentionPath(part.file.path) ? (
                   <StickyNote className="size-3.5" strokeWidth={1.75} />
                 ) : (
                   <FileTypeIcon

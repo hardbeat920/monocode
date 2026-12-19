@@ -15,7 +15,7 @@ import {
 const prefs = [
   {
     name: "show remaining usage",
-    key: "monocode.showRemainingUsage",
+    key: "pulsecode.showRemainingUsage",
     defaultValue: false,
     load: loadShowRemainingUsage,
     save: saveShowRemainingUsage,
@@ -23,7 +23,7 @@ const prefs = [
   },
   {
     name: "mask emails",
-    key: "monocode.maskEmails",
+    key: "pulsecode.maskEmails",
     defaultValue: true,
     load: loadMaskEmails,
     save: saveMaskEmails,
@@ -31,7 +31,7 @@ const prefs = [
   },
   {
     name: "composer autocorrect",
-    key: "monocode.composerAutocorrect",
+    key: "pulsecode.composerAutocorrect",
     defaultValue: true,
     load: loadComposerAutocorrect,
     save: saveComposerAutocorrect,
@@ -61,20 +61,37 @@ describe.each(prefs)("$name preference", (pref) => {
   });
 
   it("keeps the saved value in memory when storage rejects the write", () => {
-    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new Error("quota");
+    // happy-dom 21's Storage is a Proxy whose `deleteProperty` trap ignores
+    // properties on the target, so `vi.restoreAllMocks()` cannot remove a
+    // `vi.spyOn(localStorage, "setItem")` spy. Swap the method explicitly and
+    // restore it even if the assertions fail, so the spy cannot leak.
+    const setItem = localStorage.setItem;
+    Object.defineProperty(localStorage, "setItem", {
+      configurable: true,
+      writable: true,
+      value: () => {
+        throw new Error("quota");
+      },
     });
-    const listener = vi.fn();
-    const unsubscribe = pref.subscribe(listener);
-    listener.mockImplementation(() => expect(pref.load()).toBe(true));
+    try {
+      const listener = vi.fn();
+      const unsubscribe = pref.subscribe(listener);
+      listener.mockImplementation(() => expect(pref.load()).toBe(true));
 
-    pref.save(true);
+      pref.save(true);
 
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(pref.load()).toBe(true);
-    unsubscribe();
-    pref.save(false);
-    expect(pref.load()).toBe(false);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(pref.load()).toBe(true);
+      unsubscribe();
+      pref.save(false);
+      expect(pref.load()).toBe(false);
+    } finally {
+      Object.defineProperty(localStorage, "setItem", {
+        configurable: true,
+        writable: true,
+        value: setItem,
+      });
+    }
   });
 
   it("follows a change saved in another window", () => {

@@ -1,0 +1,4 @@
+# Hyperframes writes its caches, check reports, snapshots and renders here.
+.hyperframes/
+renders/
+node_modules/

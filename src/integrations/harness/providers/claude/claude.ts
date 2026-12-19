@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
 import type {
@@ -6,6 +7,7 @@ import type {
   TaskListItem,
   TaskListMeta,
 } from "../../../../features/sessions/model/session";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import { loadClaudeHooks } from "../../../../features/settings/model/settings";
 import {
   killChild,
@@ -24,6 +26,7 @@ import {
   assistantToolUses,
   contextFromResult,
   contextUsedFromAssistant,
+  contextUsedFromCompactBoundary,
   turnMetricsFromResult,
   buildClaudeSpawnArgs,
   buildClaudeUserMessage,
@@ -176,6 +179,7 @@ type Live = {
   pendingAssistantBoundary: boolean;
   manualCompaction: boolean;
   compactionConfirmed: boolean;
+  compactedInTurn: boolean;
 };
 
 type Resume = {
@@ -513,6 +517,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     pendingAssistantBoundary: false,
     manualCompaction: false,
     compactionConfirmed: false,
+    compactedInTurn: false,
   };
   liveRef.current = live;
 
@@ -542,7 +547,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    buildClaudeSpawnArgs(launch),
+    [...buildClaudeSpawnArgs(launch), ...resolveProviderLaunchArgs("claude")],
     input.cwd,
     { provider: "claude", id: input.providerAccountId ?? "default" },
     "claude",
@@ -595,6 +600,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   live.backgroundKey = "";
   live.taskNotes = [];
   live.turnResultSeen = false;
+  live.compactedInTurn = false;
 
   const turnPromise = new Promise<void>((resolve, reject) => {
     live.turnDone = resolve;
@@ -731,11 +737,16 @@ function handleLine(sessionId: string, live: Live, line: string): void {
     return;
   }
   if (type === "system") {
+    const compactUsed = contextUsedFromCompactBoundary(rec);
+    if (compactUsed !== undefined) {
+      live.compactedInTurn = true;
+      live.onEvent({ type: "context", used: compactUsed });
+    }
+    if ((stringField(rec, "subtype") ?? "").startsWith("compact")) {
+      live.compactionConfirmed = true;
+    }
     const text = statusTextFromSystem(rec);
     if (text) {
-      if ((stringField(rec, "subtype") ?? "").startsWith("compact")) {
-        live.compactionConfirmed = true;
-      }
       live.onEvent({ type: "status", text });
     }
   }
@@ -824,7 +835,10 @@ function handleAssistant(live: Live, rec: Record<string, unknown>): void {
   }
 
   const used = contextUsedFromAssistant(rec);
-  if (used !== undefined) live.onEvent({ type: "context", used });
+  if (used !== undefined) {
+    live.compactedInTurn = false;
+    live.onEvent({ type: "context", used });
+  }
 
   const snapshot = assistantTextBlocks(rec).join("");
   if (snapshot) closePendingAssistantMessage(live);
@@ -975,11 +989,16 @@ function handleResult(live: Live, rec: Record<string, unknown>): void {
     live.usageLimit = null;
     return;
   }
-  // A /compact result reports the summarizer call's usage, not the rebuilt
-  // conversation level. The next real turn will provide the fresh reading.
-  if (!live.manualCompaction) {
-    const context = contextFromResult(rec);
-    if (context) live.onEvent({ type: "context", ...context });
+  // A compaction result reports the summarizer call's usage, not the rebuilt
+  // conversation level. Keep the compact_boundary post_tokens reading while
+  // still updating the reported context window.
+  const context = contextFromResult(rec);
+  if (live.manualCompaction || live.compactedInTurn) {
+    if (context?.window !== undefined) {
+      live.onEvent({ type: "context", window: context.window });
+    }
+  } else if (context) {
+    live.onEvent({ type: "context", ...context });
   }
   const metrics = turnMetricsFromResult(rec);
   if (metrics) live.onEvent({ type: "turn.metrics", ...metrics });
@@ -1084,6 +1103,15 @@ async function handleControlRequest(
   if (live.planning) {
     const kind = toolKindFromName(toolName);
     const decision = kind === "read" || kind === "search" ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "claude",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind,
+      title: toolTitle(toolName, input),
+      callId: control.toolUseId,
+    });
     await writeJson(
       sessionId,
       buildControlResponse(
@@ -1095,6 +1123,15 @@ async function handleControlRequest(
   }
 
   if (live.runtimeMode === "full-access") {
+    auditPermissionDecision({
+      harness: "claude",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: toolKindFromName(toolName),
+      title: toolTitle(toolName, input),
+      callId: control.toolUseId,
+    });
     await writeJson(
       sessionId,
       buildControlResponse(

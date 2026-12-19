@@ -3,7 +3,8 @@ import {
   resetHarnessModelOverlays,
   setHarnessModels,
 } from "../../../features/sessions/model/models";
-import type { HarnessId } from "../../../features/sessions/model/session";
+import type { HarnessId, Session } from "../../../features/sessions/model/session";
+import { setSessionBudget } from "../../../features/usage/model/budget";
 import {
   HARNESS_IDLE_PARK_MS,
   bindHarnessSession,
@@ -23,6 +24,10 @@ import {
   type HarnessAdapter,
 } from "./registry";
 import type { SendTurnInput, SteerTurnInput } from "./types";
+import {
+  subscribeAgentPolicyAudit,
+  type AgentPolicyAuditEvent,
+} from "../../../features/settings/model/agentPolicy";
 import { registerBuiltinHarnesses } from "./register";
 
 function stub(
@@ -97,6 +102,96 @@ describe("harness registry", () => {
     expect(onAccepted).toHaveBeenCalledOnce();
     finish();
     await sending;
+  });
+
+  it("caps runtime mode at the provider policy and audits approval decisions", async () => {
+    let receivedMode: string | undefined;
+    registerHarness(
+      stub("codex", {
+        async sendTurn(input) {
+          receivedMode = input.runtimeMode;
+          input.onEvent({
+            type: "approval.requested",
+            requestId: 1,
+            title: "Run npm test",
+            kind: "execute",
+          });
+          input.onEvent({
+            type: "approval.resolved",
+            requestId: 1,
+            decision: "allow",
+          });
+        },
+      }),
+    );
+    const audits: AgentPolicyAuditEvent[] = [];
+    const unsubscribe = subscribeAgentPolicyAudit((event) =>
+      audits.push(event),
+    );
+    try {
+      await sendHarnessTurn({
+        harness: "codex",
+        sessionId: "policy-ceiling",
+        cwd: "/tmp",
+        model: "codex:gpt-5.4",
+        runtimeMode: "full-access",
+        text: "Run the tests",
+        onEvent: () => undefined,
+      });
+    } finally {
+      unsubscribe();
+    }
+    expect(receivedMode).toBe("auto-accept-edits");
+    expect(audits.map((event) => [event.decision, event.source])).toEqual([
+      ["requires_approval", "policy"],
+      ["allow", "user"],
+    ]);
+  });
+
+  it("stops a turn before the adapter when the session budget is exhausted", async () => {
+    const storage = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      },
+    });
+    const sendTurn = vi.fn(async () => undefined);
+    registerHarness(stub("codex", { sendTurn }));
+    const budgetSession = {
+      id: "budgeted-session",
+      harness: "codex",
+      model: "codex:gpt-5.4",
+      blocks: [
+        {
+          id: "turn-1",
+          role: "user",
+          text: "work",
+          turnMetrics: { inputTokens: 80, outputTokens: 20 },
+        },
+      ],
+    } as Session;
+    setSessionBudget("budgeted-session", { unit: "tokens", limit: 100 });
+    try {
+      await expect(
+        sendHarnessTurn({
+          harness: "codex",
+          sessionId: "budgeted-session",
+          cwd: "/tmp",
+          model: "codex:gpt-5.4",
+          runtimeMode: "supervised",
+          text: "next turn",
+          budgetSession,
+          onEvent: () => undefined,
+        }),
+      ).rejects.toThrow("Budget exceeded");
+      expect(sendTurn).not.toHaveBeenCalled();
+    } finally {
+      setSessionBudget("budgeted-session", null);
+      Reflect.deleteProperty(globalThis, "localStorage");
+    }
   });
 
   it("advertises isolated text prompt support by harness", () => {

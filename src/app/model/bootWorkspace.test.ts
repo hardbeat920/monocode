@@ -1,4 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string) =>
+    command === "app_install_dirs" ? ["/install/PulseCode"] : null,
+  ),
+}));
 import { newSession } from "../../features/sessions/model/session";
 import { newTab } from "../../features/workspace/model/layout";
 import { collectWorkspaceSnapshot } from "../../features/workspace/model/workspaceSnapshot";
@@ -25,15 +31,15 @@ beforeEach(() => {
   store.upsertSession.mockResolvedValue(null);
 });
 
-function savedWorkspace() {
+function savedWorkspace(cwd = "/repo") {
   const sessions = Array.from({ length: 10 }, (_, index) => ({
-    ...newSession("codex", "/repo"),
+    ...newSession("codex", cwd),
     id: `session-${index}`,
     blocks: [{ id: `user-${index}`, role: "user" as const, text: "Hello" }],
   }));
   const tabs = sessions.map((session) => newTab(session.id));
   store.loadWorkspaceSnapshot.mockResolvedValue(
-    collectWorkspaceSnapshot(tabs, sessions, tabs[0].id, "/repo", new Map()),
+    collectWorkspaceSnapshot(tabs, sessions, tabs[0].id, cwd, new Map()),
   );
   store.getSession.mockImplementation(
     async (id: string) => sessions.find((session) => session.id === id) ?? null,
@@ -50,6 +56,13 @@ it("restores ten idle tabs without rewriting their transcripts before first pain
   );
   expect(restored?.tabs).toHaveLength(10);
   expect(store.upsertSession).not.toHaveBeenCalled();
+});
+
+it("reopens home instead of the app's install folder", async () => {
+  savedWorkspace("/install/PulseCode");
+  const { loadBootWorkspace } = await import("./appLifecycle");
+  const boot = await loadBootWorkspace();
+  expect(boot.resumed?.projectCwd).toBe("~");
 });
 
 it("still persists the interruption marker for a recovered running turn", async () => {

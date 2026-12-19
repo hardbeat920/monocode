@@ -12,7 +12,9 @@ import {
   resolveOmpBinary,
   resolveOpenCodeBinary,
   resolvePiBinary,
+  resolveSimpleProviderBinary,
 } from "./child";
+import { probeCustomClisAvailability } from "../../../features/providers/model/customClis";
 import { isLiveHarness } from "./registry";
 import { IS_WIN } from "../../../platform/tauri/platform";
 import {
@@ -52,12 +54,67 @@ const CLI: Record<HarnessId, { name: string; install?: string }> = {
     install:
       "Install from hermes-agent.nousresearch.com, then run hermes model",
   },
-  antigravity: { name: "Antigravity ACP server (agy_acp_server.par)" },
+  antigravity: {
+    name: IS_WIN
+      ? "Antigravity CLI (agy)"
+      : "Antigravity ACP server (agy_acp_server.par)",
+  },
   devin: {
     name: "Devin CLI",
     install: IS_WIN
       ? "irm https://static.devin.ai/cli/setup.ps1 | iex"
       : "curl -fsSL https://cli.devin.ai/install.sh | bash",
+  },
+  gemini: { name: "Gemini CLI", install: "npm i -g @google/gemini-cli" },
+  copilot: { name: "GitHub Copilot CLI", install: "npm i -g @github/copilot" },
+  aider: { name: "Aider CLI", install: "pip install aider-chat" },
+  goose: { name: "Goose CLI" },
+  qwen: { name: "Qwen Code CLI", install: "npm i -g @qwen-code/qwen-code" },
+  amp: { name: "Amp CLI", install: "npm i -g @sourcegraph/amp" },
+  cline: { name: "Cline CLI", install: "npm i -g cline" },
+  kiro: { name: "Kiro CLI" },
+  roo: { name: "Roo Code CLI" },
+  crush: { name: "Crush CLI" },
+  vibe: { name: "Mistral Vibe CLI" },
+  kimi: { name: "Kimi CLI" },
+  junie: { name: "Junie CLI" },
+  auggie: { name: "Auggie CLI", install: "npm i -g @augmentcode/auggie" },
+  qoder: { name: "Qoder CLI" },
+  custom: { name: "Custom CLI" },
+};
+
+const BUILTIN_RESOLVERS: Record<HarnessId, () => Promise<unknown>> = {
+  cursor: resolveCursorBinary,
+  claude: resolveClaudeBinary,
+  codex: resolveCodexBinary,
+  opencode: resolveOpenCodeBinary,
+  pi: resolvePiBinary,
+  omp: resolveOmpBinary,
+  fx: resolveFxBinary,
+  grok: resolveGrokBinary,
+  hermes: resolveHermesBinary,
+  antigravity: resolveAntigravityBinary,
+  devin: resolveDevinBinary,
+  gemini: () => resolveSimpleProviderBinary("gemini"),
+  copilot: () => resolveSimpleProviderBinary("copilot"),
+  aider: () => resolveSimpleProviderBinary("aider"),
+  goose: () => resolveSimpleProviderBinary("goose"),
+  qwen: () => resolveSimpleProviderBinary("qwen"),
+  amp: () => resolveSimpleProviderBinary("amp"),
+  cline: () => resolveSimpleProviderBinary("cline"),
+  kiro: () => resolveSimpleProviderBinary("kiro"),
+  roo: () => resolveSimpleProviderBinary("roo"),
+  crush: () => resolveSimpleProviderBinary("crush"),
+  vibe: () => resolveSimpleProviderBinary("vibe"),
+  kimi: () => resolveSimpleProviderBinary("kimi"),
+  junie: () => resolveSimpleProviderBinary("junie"),
+  auggie: () => resolveSimpleProviderBinary("auggie"),
+  qoder: () => resolveSimpleProviderBinary("qoder"),
+  custom: async () => {
+    const ok = await probeCustomClisAvailability();
+    if (!ok) {
+      throw new Error("No available custom CLIs");
+    }
   },
 };
 
@@ -74,7 +131,7 @@ const PROBE_TTL_MS = 30_000;
 export function harnessUnavailableHint(id: HarnessId): string {
   const { name, install } = CLI[id];
   const how = install ? ` (\`${install}\`)` : "";
-  return `${name} not found${how}. Install it, or restart MonoCode if it is already installed.`;
+  return `${name} not found${how}. Install it, or restart PulseCode if it is already installed.`;
 }
 
 export function probeHarnessAvailability(
@@ -86,97 +143,14 @@ export function probeHarnessAvailability(
     return Promise.resolve();
   }
   inflight = Promise.all(
-    HARNESSES.map(async (id) => {
-      if (!isLiveHarness(id)) return [id, false] as const;
-      if (id === "cursor") {
-        try {
-          await resolveCursorBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
+    [...HARNESSES, "custom" as HarnessId].map(async (id) => {
+      if (id !== "custom" && !isLiveHarness(id)) return [id, false] as const;
+      try {
+        await BUILTIN_RESOLVERS[id]();
+        return [id, true] as const;
+      } catch {
+        return [id, false] as const;
       }
-      if (id === "claude") {
-        try {
-          await resolveClaudeBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "codex") {
-        try {
-          await resolveCodexBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "opencode") {
-        try {
-          await resolveOpenCodeBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "pi") {
-        try {
-          await resolvePiBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "omp") {
-        try {
-          await resolveOmpBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "fx") {
-        try {
-          await resolveFxBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "grok") {
-        try {
-          await resolveGrokBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "hermes") {
-        try {
-          await resolveHermesBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "antigravity") {
-        try {
-          await resolveAntigravityBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      if (id === "devin") {
-        try {
-          await resolveDevinBinary();
-          return [id, true] as const;
-        } catch {
-          return [id, false] as const;
-        }
-      }
-      return [id, false] as const;
     }),
   )
     .then((entries) => {

@@ -18,6 +18,7 @@ import { WorkspaceGate } from "@/features/connection/WorkspaceGate";
 import { SessionNotifications } from "@/features/notifications/SessionNotifications";
 import { SessionActivity } from "@/features/sessions/SessionActivity";
 import { SessionFrame } from "@/features/sessions/SessionScreen";
+import { AppUpdateHost } from "@/features/updates/AppUpdateModal";
 import { WorkspaceDrawer } from "@/features/workspace/WorkspaceDrawer";
 import { WorkspaceProvider } from "@/features/workspace/WorkspaceProvider";
 import { WorkspaceLayout } from "@/features/workspace/WorkspaceLayout";
@@ -155,6 +156,7 @@ export default function RootLayout() {
               <WorkspaceGate>
                 <LinkedWorkspace />
               </WorkspaceGate>
+              <AppUpdateHost />
             </ConnectionProvider>
           </SafeAreaProvider>
         </ThemeProvider>
@@ -216,6 +218,10 @@ function LinkedWorkspace() {
                 <Stack.Screen name="mono-profile/[monoId]" options={screens.sheet} />
                 <Stack.Screen name="models" options={screens.modal} />
                 <Stack.Screen name="changes" options={screens.changes} />
+                <Stack.Screen name="approval" options={screens.page} />
+                <Stack.Screen name="review" options={screens.page} />
+                <Stack.Screen name="pair" options={{ headerShown: false }} />
+                <Stack.Screen name="relay" options={{ headerShown: false }} />
               </Stack>
             </SessionFrame>
           </Timed>

@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { GlassBackdrop } from "../../app/shell/GlassBackdrop";
 import { LAYER } from "../lib/layers";
+import { useReportNativeOverlayOcclusion } from "../hooks/useNativeOverlayOcclusion";
 import {
   placePopover,
   type AnchorRect,
@@ -252,6 +253,7 @@ function WebPopover({
   children,
   ...rest
 }: Props) {
+  useReportNativeOverlayOcclusion(true);
   const inDialog = useContext(InDialog);
   const layer = dialogLayer(requestedLayer, inDialog);
   const frame = useRef<HTMLDivElement | null>(null);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { catalogAgents } from "@/features/connection/catalog";
 import {
   normalizeSelection,
   selectedWorkspace,
@@ -14,6 +15,13 @@ const catalog = {
   ],
 };
 describe("mobile workspace choices", () => {
+  it("reads the agents from pulses, falling back to monos", () => {
+    expect(
+      catalogAgents({ pulses: [{ id: "p" }], monos: [{ id: "m" }] }),
+    ).toEqual([{ id: "p" }]);
+    expect(catalogAgents({ monos: [{ id: "m" }] })).toEqual([{ id: "m" }]);
+    expect(catalogAgents({})).toEqual([]);
+  });
   it("shows the picked projects and monos, with their sessions", () => {
     const selected = selectedWorkspace(catalog, {
       projectIds: ["a"],
@@ -55,20 +63,45 @@ const invitation = {
   identity: { certificate: "certificate", privateKey: "temporary-key" },
   expires: Date.now() / 1000 + 900,
 };
-function link(value: unknown) {
+function link(value: unknown, scheme = "monocode") {
   return (
-    "monocode://pair?i=" +
+    `${scheme}://pair?i=` +
     Buffer.from(JSON.stringify(value)).toString("base64url")
   );
 }
 describe("QR invitation", () => {
-  it("accepts the one-use desktop scheme and UTF-8 names", () =>
-    expect(parseInvitation(link(invitation))).toEqual(invitation));
+  it("accepts pulsecode://, monocode://, hybrid LAN+relay, and standalone relay links", () => {
+    expect(parseInvitation(link(invitation, "monocode"))).toEqual(invitation);
+    expect(parseInvitation(link(invitation, "pulsecode"))).toEqual(invitation);
+
+    const hybrid = {
+      ...invitation,
+      relay: {
+        url: "wss://relay.usemono.dev/ws",
+        room: "room-42",
+        secret: "0123456789abcdef0123456789abcdef",
+      },
+    };
+    expect(parseInvitation(link(hybrid, "pulsecode"))).toEqual(hybrid);
+
+    const relayOnly = parseInvitation(
+      "pulsecode://relay?url=wss%3A%2F%2Frelay.usemono.dev%2Fws&room=room-9&secret=super-secret-token-123&name=Work+PC",
+    );
+    expect(relayOnly.relay).toEqual({
+      url: "wss://relay.usemono.dev/ws",
+      room: "room-9",
+      secret: "super-secret-token-123",
+    });
+    expect(relayOnly.name).toBe("Work PC");
+  });
   it("rejects expired codes, foreign links and invalid endpoints before pairing", () => {
     expect(() => parseInvitation(link({ ...invitation, expires: 1 }))).toThrow(
       "expired",
     );
     expect(() => parseInvitation("https://example.com/?i=abc")).toThrow();
+    expect(() =>
+      parseInvitation("pulsecode://relay?url=http://insecure&room=r&secret=1234567890123456"),
+    ).toThrow();
     expect(() =>
       parseInvitation(
         link({ ...invitation, addresses: [{ host: "host", port: 0 }] }),

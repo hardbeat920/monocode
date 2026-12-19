@@ -3,13 +3,14 @@ import {
   type ProjectLocation,
 } from "../../../platform/tauri/fs";
 import { pathKey } from "../../../shared/lib/paths";
+import { schedulePreferencesMirror } from "../../settings/model/kvPreferences";
 import {
   isLocalProject,
   normalizeProjectPath,
   sameProjectPath,
 } from "./recents";
 
-const KEY = "monocode.projectLocations";
+const KEY = "pulsecode.projectLocations";
 
 type StoredProjectLocation = {
   path: string;
@@ -52,6 +53,7 @@ function read(): Record<string, StoredProjectLocation> {
 function write(locations: Record<string, StoredProjectLocation>) {
   try {
     localStorage.setItem(KEY, JSON.stringify(locations));
+    schedulePreferencesMirror();
   } catch {
     // private mode / quota
   }

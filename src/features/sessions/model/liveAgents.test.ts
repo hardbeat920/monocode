@@ -31,8 +31,8 @@ describe("liveAgentsFromSessions", () => {
   it("excludes Mono activity while keeping regular working and finished sessions", () => {
     const working = chat("/repo", { id: "working", busy: true });
     const done = chat("/repo", { id: "done" });
-    const monoWorking = chat("~", { id: "mono-working", busy: true });
-    const monoWaiting = chat("~", {
+    const pulseAgentWorking = chat("~", { id: "mono-working", busy: true });
+    const pulseAgentWaiting = chat("~", {
       id: "mono-waiting",
       blocks: [{
         id: "approval",
@@ -41,11 +41,11 @@ describe("liveAgentsFromSessions", () => {
         approval: { requestId: 1 },
       }],
     });
-    const monoDone = chat("~", { id: "mono-done" });
+    const pulseAgentDone = chat("~", { id: "mono-done" });
     const agents = liveAgentsFromSessions(
-      [monoWaiting, monoWorking, monoDone, done, working],
-      new Set([monoDone.id, done.id]),
-      new Set([monoWorking.id, monoWaiting.id, monoDone.id]),
+      [pulseAgentWaiting, pulseAgentWorking, pulseAgentDone, done, working],
+      new Set([pulseAgentDone.id, done.id]),
+      new Set([pulseAgentWorking.id, pulseAgentWaiting.id, pulseAgentDone.id]),
     );
     expect(agents.map((agent) => agent.id)).toEqual([working.id, done.id]);
     expect(agents[1].done).toBe(true);
@@ -114,19 +114,21 @@ describe("liveAgentsFromSessions", () => {
   it("treats a parked clarifying question as needing approval", () => {
     const waiting = chat("/tmp/ask", {
       busy: true,
-      pendingQuestion: {
-        requestId: 4,
-        title: "Which file?",
-        questions: [
-          {
-            id: "q1",
-            prompt: "Which file?",
-            multiSelect: false,
-            allowCustom: true,
-            options: [{ id: "a.ts", label: "a.ts" }],
-          },
-        ],
-      },
+      pendingQuestions: [
+        {
+          requestId: 4,
+          title: "Which file?",
+          questions: [
+            {
+              id: "q1",
+              prompt: "Which file?",
+              multiSelect: false,
+              allowCustom: true,
+              options: [{ id: "a.ts", label: "a.ts" }],
+            },
+          ],
+        },
+      ],
     });
     expect(liveAgentsFromSessions([waiting])[0]).toMatchObject({
       id: waiting.id,

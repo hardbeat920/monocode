@@ -43,6 +43,7 @@ import {
   searchProject,
   type OpenFileFn,
 } from "../model/search";
+import { searchCodebase } from "../../../platform/tauri/codebaseIndex";
 import { type Session } from "../../sessions/model/session";
 import {
   cancelSessionSearch,
@@ -54,6 +55,7 @@ const SCOPES: { id: SearchScope; label: string }[] = [
   { id: "all", label: "All" },
   { id: "conversations", label: "Conversations" },
   { id: "files", label: "Files" },
+  { id: "symbols", label: "Symbols" },
   { id: "projects", label: "Projects" },
 ];
 
@@ -214,6 +216,7 @@ export function SearchView({
       const jobs: Promise<void>[] = [];
       const wantSessions = scope === "all" || scope === "conversations";
       const wantFiles = scope === "all" || scope === "files";
+      const wantSymbols = scope === "symbols";
 
       if (wantSessions) {
         const searchOwner = crypto.randomUUID();
@@ -242,7 +245,43 @@ export function SearchView({
         setSessionTruncated(false);
       }
 
-      if (wantFiles && isLocalProject(cwd)) {
+      if (wantSymbols && isLocalProject(cwd)) {
+        setLoading(true);
+        jobs.push(
+          searchCodebase(cwd, trimmed, 25)
+            .then((hits) => {
+              if (cancelled) return;
+              setContentHits(
+                hits.map((hit, idx) => {
+                  const firstLine =
+                    hit.snippet
+                      .split("\n")
+                      .map((l) => l.trim())
+                      .find(Boolean) ?? hit.symbol;
+                  return {
+                    id: `symbol:${hit.relative}:${hit.startLine}:${idx}`,
+                    kind: "content",
+                    path: hit.path,
+                    relative: hit.relative,
+                    name: hit.relative.split("/").pop() ?? hit.relative,
+                    line: hit.startLine,
+                    column: 1,
+                    preview: `[${hit.kind} ${hit.symbol}] ${firstLine}`,
+                    score: Math.max(1, hit.score) + 20,
+                  };
+                }),
+              );
+              setContentTruncated(false);
+              setError(null);
+            })
+            .catch((err: unknown) => {
+              if (cancelled) return;
+              setContentHits([]);
+              setContentTruncated(false);
+              setError(err instanceof Error ? err.message : String(err));
+            }),
+        );
+      } else if (wantFiles && isLocalProject(cwd)) {
         const searchId = crypto.randomUUID();
         activeProjectSearchId.current = searchId;
         setLoading(true);
@@ -395,7 +434,10 @@ export function SearchView({
         {tabbed || besideRail ? null : (
           <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
         )}
-        <label className="flex min-w-0 flex-1 items-center gap-2 px-3 text-content/50">
+        <label
+          className="flex min-w-0 flex-1 items-center gap-2 px-3 text-content/50"
+          data-tauri-drag-region="false"
+        >
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input
             ref={inputRef}

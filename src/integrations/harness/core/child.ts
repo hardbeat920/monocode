@@ -4,6 +4,7 @@ import {
   runtimeProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths";
+import { resolveSandboxForSpawn } from "../../../features/sandbox/model/sandbox";
 
 /** Process I/O is supplied by the desktop or a headless host. Provider
  * protocols never need to know which process owns their children. */
@@ -34,14 +35,14 @@ export function readHarnessTextFile(path: string): Promise<string> {
   });
 }
 
-export function prepareMonoCodexStore(
+export function preparePulseAgentCodexStore(
   providerAccountId?: string,
   threadId?: string,
 ): Promise<{ home: string; hasThread: boolean }> {
   return invoke("codex_mono_store_prepare", { providerAccountId, threadId });
 }
 
-export function copyMonoCodexThreads(
+export function copyPulseAgentCodexThreads(
   providerAccountId: string | undefined,
   threadId: string,
   paths: string[],
@@ -71,7 +72,7 @@ export function transferProviderSession(
   });
 }
 
-export function restoreMonoCodexAgentState(
+export function restorePulseAgentCodexAgentState(
   providerAccountId: string | undefined,
   threadId: string,
 ): Promise<void> {
@@ -357,13 +358,18 @@ export async function spawnChild(
   codexStore?: "mono",
   /** `devin acp` only: start with an approval rule for every edit. */
   devinAskEdits?: boolean,
+  explicitBinaryPath?: string | null,
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
   ownedChildren.add(sessionId);
-  const binaryPath = binaryProvider
-    ? runtimeProviderBinaryPath(binaryProvider)
-    : undefined;
+  const binaryPath =
+    explicitBinaryPath !== undefined
+      ? explicitBinaryPath
+      : binaryProvider && binaryProvider !== "custom"
+        ? runtimeProviderBinaryPath(binaryProvider)
+        : undefined;
+  const sandbox = resolveSandboxForSpawn(sessionId);
   const pid = await invoke<number>("harness_spawn", {
     sessionId,
     command,
@@ -374,6 +380,7 @@ export async function spawnChild(
     binaryPath,
     ...(codexStore ? { codexStore } : {}),
     ...(devinAskEdits ? { devinAskEdits } : {}),
+    ...(sandbox ? { sandbox } : {}),
   });
   if (typeof pid !== "number" || pid <= 0) return;
   livePid.set(sessionId, pid);
@@ -427,7 +434,7 @@ async function resolveHarnessBinary(
       binaryPath: configuredPath,
     });
   }
-  const command: Record<ConfigurableBinaryProvider, string> = {
+  const directCommands: Partial<Record<ConfigurableBinaryProvider, string>> = {
     claude: "harness_resolve_claude",
     codex: "harness_resolve_codex",
     cursor: "harness_resolve_cursor",
@@ -440,7 +447,25 @@ async function resolveHarnessBinary(
     antigravity: "harness_resolve_antigravity",
     devin: "harness_resolve_devin",
   };
-  return invoke(command[provider]);
+  const direct = directCommands[provider];
+  if (direct) return invoke(direct);
+  return invoke("harness_resolve_provider", { provider });
+}
+
+export function resolveSimpleProviderBinary(
+  provider: ConfigurableBinaryProvider,
+  binaryPath?: string | null,
+): Promise<{ path: string }> {
+  return resolveHarnessBinary(provider, binaryPath);
+}
+
+export function resolveCustomCliBinary(
+  command: string,
+): Promise<{ path: string }> {
+  return invoke("harness_resolve_provider", {
+    provider: "custom",
+    command: command.trim(),
+  });
 }
 
 export function resolveCursorBinary(

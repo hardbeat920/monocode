@@ -87,17 +87,19 @@ vi.mock("react-native", () => {
         onFocus: () => void;
         onBlur: () => void;
       }
-    >((props, ref) => (
-      <textarea
-        ref={ref}
-        value={props.value}
-        placeholder={props.placeholder}
-        disabled={!props.editable}
-        onFocus={props.onFocus}
-        onBlur={props.onBlur}
-        onInput={(event) => props.onChangeText(event.currentTarget.value)}
-      />
-    )),
+    >(function MockTextInput(props, ref) {
+      return (
+        <textarea
+          ref={ref}
+          value={props.value}
+          placeholder={props.placeholder}
+          disabled={!props.editable}
+          onFocus={props.onFocus}
+          onBlur={props.onBlur}
+          onInput={(event) => props.onChangeText(event.currentTarget.value)}
+        />
+      );
+    }),
   };
 });
 vi.mock("@/features/sessions/TypingPostureFocus", () => ({

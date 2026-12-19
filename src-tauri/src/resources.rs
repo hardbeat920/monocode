@@ -121,10 +121,93 @@ pub fn resource_usage() -> ResourceUsage {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    ResourceUsage {
-        cpu_percent: None,
-        memory_pressure: None,
+    {
+        ResourceUsage {
+            cpu_percent: None,
+            memory_pressure: os_memory_pressure(),
+        }
     }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+fn memory_pressure_from_percent(used_percent: u32) -> u32 {
+    if used_percent >= 92 {
+        4
+    } else if used_percent >= 82 {
+        2
+    } else {
+        1
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn os_memory_pressure() -> Option<u32> {
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct MemoryStatusEx {
+        dwLength: u32,
+        dwMemoryLoad: u32,
+        ullTotalPhys: u64,
+        ullAvailPhys: u64,
+        ullTotalPageFile: u64,
+        ullAvailPageFile: u64,
+        ullTotalVirtual: u64,
+        ullAvailVirtual: u64,
+        ullAvailExtendedVirtual: u64,
+    }
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+    let mut status = MemoryStatusEx {
+        dwLength: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dwMemoryLoad: 0,
+        ullTotalPhys: 0,
+        ullAvailPhys: 0,
+        ullTotalPageFile: 0,
+        ullAvailPageFile: 0,
+        ullTotalVirtual: 0,
+        ullAvailVirtual: 0,
+        ullAvailExtendedVirtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status as *mut MemoryStatusEx) };
+    if ok == 0 {
+        return None;
+    }
+    Some(memory_pressure_from_percent(status.dwMemoryLoad))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_meminfo_used_percent(contents: &str) -> Option<u32> {
+    let mut total_kb: Option<u64> = None;
+    let mut avail_kb: Option<u64> = None;
+    for line in contents.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kb = rest.split_whitespace().next()?.parse::<u64>().ok();
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kb = rest.split_whitespace().next()?.parse::<u64>().ok();
+        }
+        if total_kb.is_some() && avail_kb.is_some() {
+            break;
+        }
+    }
+    let total = total_kb?;
+    let avail = avail_kb?;
+    if total == 0 {
+        return None;
+    }
+    let used = total.saturating_sub(avail);
+    Some(((used * 100) / total) as u32)
+}
+
+#[cfg(target_os = "linux")]
+fn os_memory_pressure() -> Option<u32> {
+    let contents = std::fs::read_to_string("/proc/meminfo").ok()?;
+    parse_meminfo_used_percent(&contents).map(memory_pressure_from_percent)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn os_memory_pressure() -> Option<u32> {
+    None
 }
 
 fn process_snapshot() -> Result<HashMap<u32, Process>, String> {
@@ -220,7 +303,8 @@ fn validate_tool<'a>(
     processes: &HashMap<u32, Process>,
     roots: &'a [ProcessRoot],
 ) -> Result<&'a ProcessRoot, String> {
-    let root = owner(pid, processes, roots).ok_or("This process is no longer owned by MonoCode")?;
+    let root =
+        owner(pid, processes, roots).ok_or("This process is no longer owned by PulseCode")?;
     if identity(root.pid) != root.identity {
         return Err("The owning agent has exited or changed".into());
     }
@@ -231,7 +315,7 @@ fn validate_tool<'a>(
         return Err("This process has exited or changed; refresh the list".into());
     }
     if !live_descendant(pid, root.pid, root.identity.as_deref().unwrap_or_default()) {
-        return Err("This process is no longer owned by MonoCode".into());
+        return Err("This process is no longer owned by PulseCode".into());
     }
     Ok(root)
 }
@@ -398,5 +482,23 @@ mod tests {
         assert!(tool.0.try_wait().unwrap().is_some());
         assert!(sibling.0.try_wait().unwrap().is_none());
         assert_eq!(identity(root_pid), root.identity);
+    }
+
+    #[test]
+    fn memory_pressure_thresholds_align_with_frontend_sample_pressure() {
+        assert_eq!(memory_pressure_from_percent(40), 1);
+        assert_eq!(memory_pressure_from_percent(82), 2);
+        assert_eq!(memory_pressure_from_percent(91), 2);
+        assert_eq!(memory_pressure_from_percent(92), 4);
+    }
+
+    #[test]
+    fn meminfo_parser_calculates_used_percentage() {
+        let sample = "MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:    2400000 kB\n";
+        assert_eq!(parse_meminfo_used_percent(sample), Some(85));
+        assert_eq!(
+            parse_meminfo_used_percent(sample).map(memory_pressure_from_percent),
+            Some(2)
+        );
     }
 }

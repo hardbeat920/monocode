@@ -304,12 +304,12 @@ it("renders a v2 turn streamed as session step, text, reasoning, and tool events
   send("session.tool.called", {
     assistantMessageID: "msg_a",
     id: "call_1",
-    input: { command: "echo MONOCODE_TOOL_TEST" },
+    input: { command: "echo PULSECODE_TOOL_TEST" },
   });
   send("session.tool.success", {
     assistantMessageID: "msg_a",
     id: "call_1",
-    content: [{ type: "text", text: "MONOCODE_TOOL_TEST\n" }],
+    content: [{ type: "text", text: "PULSECODE_TOOL_TEST\n" }],
     metadata: { status: "completed", exit: 0 },
   });
   send("session.step.ended", {
@@ -340,7 +340,7 @@ it("renders a v2 turn streamed as session step, text, reasoning, and tool events
       type: "tool.updated",
       callId: "call_1",
       status: "completed",
-      detail: "MONOCODE_TOOL_TEST\n",
+      detail: "PULSECODE_TOOL_TEST\n",
     }),
   );
   expect(events).toContainEqual(expect.objectContaining({ type: "context" }));
@@ -1214,7 +1214,7 @@ describe("OpenCode child permission routing", () => {
         applyHarnessEvent,
         newSession("opencode", "/repo"),
       );
-      const request = session.pendingQuestion!;
+      const request = session.pendingQuestions![0];
       expect(request.questions[0].prompt).toBe(`Question from ${id}`);
       respondOpenCodeQuestion("opencode-live", request.requestId, {
         kind: "skipped",
@@ -1229,7 +1229,7 @@ describe("OpenCode child permission routing", () => {
     }
     expect(
       events.reduce(applyHarnessEvent, newSession("opencode", "/repo"))
-        .pendingQuestion,
+        .pendingQuestions,
     ).toBeUndefined();
     idle();
     await done;

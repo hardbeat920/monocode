@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MonoCode",
-  "version": "0.16.0",
-  "identifier": "com.monocode.desktop",
+  "productName": "PulseCode",
+  "version": "0.2.8",
+  "identifier": "com.pulsecode.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MonoCode",
+        "title": "PulseCode",
         "width": 1280,
         "height": 800,
         "minWidth": 800,
@@ -42,6 +42,7 @@
   "bundle": {
     "createUpdaterArtifacts": true,
     "active": true,
+    "publisher": "PulseCode",
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -71,8 +72,10 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
-      "endpoints": []
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI1OTI0NUMwMkQ0N0EwMEMKUldRTW9FY3R3RVdTSlcxWE9xN3lqbGFPSWloM2lMMG0wUGxDNUhKamE0dGJtS0E0bjFBU1NpSk4K",
+      "endpoints": [
+        "https://pulsecode-one.vercel.app/api/updater/latest.json"
+      ]
     }
   }
 }

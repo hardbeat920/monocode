@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { execFileSync } from "node:child_process";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, it } from "vitest";
 
@@ -22,17 +23,18 @@ let android: {
 };
 
 beforeAll(() => {
+  const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const output = execFileSync(
     process.execPath,
     [
-      fileURLToPath(new URL("../node_modules/expo/bin/cli", import.meta.url)),
+      resolve(mobileRoot, "node_modules/expo/bin/cli"),
       "config",
       "--type",
       "introspect",
       "--json",
     ],
     {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      cwd: mobileRoot,
       encoding: "utf8",
       env: { ...process.env, EXPO_NO_DOTENV: "1" },
       timeout: 25_000,
@@ -63,10 +65,12 @@ it("keeps camera access for pairing after the image-picker plugin runs", () => {
   });
 });
 
-it("removes unused Android microphone, storage and audio foreground-service permissions", () => {
+it("keeps Android microphone permission and disables unused storage and audio foreground services", () => {
   const permissions = android.manifest.manifest["uses-permission"];
+  expect(permissions).toContainEqual({
+    $: { "android:name": "android.permission.RECORD_AUDIO" },
+  });
   for (const name of [
-    "RECORD_AUDIO",
     "READ_EXTERNAL_STORAGE",
     "WRITE_EXTERNAL_STORAGE",
     "FOREGROUND_SERVICE",

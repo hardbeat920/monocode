@@ -433,7 +433,7 @@ function mimeFromFile(file: File): string {
   return fromName;
 }
 
-function mimeFromName(name: string): string {
+export function mimeFromName(name: string): string {
   const ext = extension(name);
   if (!ext) return "application/octet-stream";
   return (
@@ -480,7 +480,7 @@ function isTextExt(ext: string): boolean {
   ].includes(ext);
 }
 
-function kindFromMime(mimeType: string): AttachmentKind {
+export function kindFromMime(mimeType: string): AttachmentKind {
   if (mimeType.startsWith("image/")) return "image";
   if (mimeType.startsWith("audio/")) return "audio";
   return "file";

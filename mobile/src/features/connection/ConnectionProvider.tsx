@@ -9,9 +9,11 @@ import {
   type ReactNode,
 } from "react";
 import { AppState, Platform } from "react-native";
+import { showAlert } from "@/ui/alert";
 import Constants from "expo-constants";
-import * as SecureStore from "expo-secure-store";
-import Storage from "expo-sqlite/kv-store";
+import * as Linking from "expo-linking";
+import { SecureStorage } from "@/platform/secureStorage";
+import { Storage } from "@/platform/storage";
 import type {
   Project,
   Mono,
@@ -29,12 +31,36 @@ import {
   type Desktop,
   type Identity,
 } from "./nativeLink";
+import type { RelayConnectionState } from "./relayCore";
+import { publishWhisperBridge } from "@/features/sessions/whisperState";
+import {
+  closeAllRelaySessions,
+  subscribeTransport,
+  type ActiveTransport,
+} from "./relayRouter";
+import { isPairingUrl } from "./invitation";
+import { catalogAgents, type AgentCatalog } from "./catalog";
 import { normalizeSelection, type MobileSelection } from "./selection";
+
+export type PulseSummary = {
+  pulseId?: string;
+  id?: string;
+  name?: string;
+  role?: string;
+  harness?: string;
+  status?: string;
+  cwd?: string;
+  workspacePath?: string;
+  branch?: string;
+  unread?: number;
+  question?: string;
+};
 
 export type Catalog = {
   projects: Project[];
   monos: Mono[];
   sessions: SessionSummary[];
+  headless?: boolean;
   addresses?: Desktop["addresses"];
   /** The desktop answers Mono profiles, editing, reset, delete and create;
    *  the older desktop app sends no such flag. */
@@ -44,6 +70,14 @@ export type Catalog = {
   push?: boolean;
   /** The desktop reads and saves a Mono's soul and memory for the phone. */
   monoFiles?: boolean;
+  /** Desktop has a Whisper endpoint configured (API key or localhost). */
+  voiceWhisperConfigured?: boolean;
+  /** Desktop prefers Whisper over OS dictation engines. */
+  voiceWhisperPreferred?: boolean;
+  /** Desktop supports chunked attachment uploads (`attachments.*`). */
+  attachmentsChunked?: boolean;
+  /** Optional list of companion capability flags advertised by desktop. */
+  capabilities?: string[];
 };
 const EMPTY: Catalog = { projects: [], monos: [], sessions: [] };
 const PAIRING = "monocode.mobile.pairing";
@@ -58,6 +92,9 @@ type Connection = {
   connected: boolean;
   working: boolean;
   error: string | null;
+  transport: ActiveTransport;
+  relayState: RelayConnectionState;
+  relayPeers: number;
   pair: (text: string) => Promise<void>;
   refresh: () => Promise<void>;
   select: (selection: MobileSelection) => Promise<void>;
@@ -73,18 +110,25 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [transportInfo, setTransportInfo] = useState<{
+    transport: ActiveTransport;
+    relayState: RelayConnectionState;
+    relayPeers: number;
+  }>({ transport: "none", relayState: "idle", relayPeers: 0 });
   const active = useRef<Pairing | null>(null);
   const refreshing = useRef(false);
   const lastCatalog = useRef<string | null>(null);
   const pairingNow = useRef(false);
   const generation = useRef(0);
+  const initialDeepLinkHandled = useRef(false);
+  useEffect(() => subscribeTransport(setTransportInfo), []);
   useEffect(() => {
     let disposed = false;
     void (async () => {
       try {
         const [desktop, identity] = await Promise.all([
           Storage.getItem(PAIRING),
-          SecureStore.getItemAsync(IDENTITY),
+          SecureStorage.getItemAsync(IDENTITY),
         ]);
         if (disposed || !desktop || !identity) return;
         const value: Pairing = {
@@ -117,27 +161,31 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     const version = generation.current;
     refreshing.current = true;
     try {
-      const next = await request<Catalog>(value, "workspace.list");
+      const next = await request<
+        AgentCatalog<Mono> & Omit<Catalog, "monos">
+      >(value, "workspace.list");
       if (active.current !== value || version !== generation.current) return;
       if (
         !Array.isArray(next.projects) ||
-        !Array.isArray(next.monos) ||
+        !Array.isArray(next.pulses ?? next.monos) ||
         !Array.isArray(next.sessions)
       )
         throw new Error("Desktop sent an invalid workspace");
+      const { pulses: _pulses, ...rest } = next;
+      const catalog: Catalog = { ...rest, monos: catalogAgents(next) };
       if (next.addresses?.length) {
         value.desktop.addresses = next.addresses;
         await Storage.setItem(PAIRING, JSON.stringify(value.desktop));
       }
       // The poll repeats every few seconds; only a changed workspace is saved
       // and re-rendered.
-      const { addresses: _, ...workspace } = next;
+      const { addresses: _, ...workspace } = catalog;
       const serialized = JSON.stringify(workspace);
       if (serialized !== lastCatalog.current) {
         await Storage.setItem(key(value.desktop.fingerprint, "catalog"), serialized);
         if (active.current !== value) return;
         lastCatalog.current = serialized;
-        setCatalog((previous) => withUnchanged(previous, next));
+        setCatalog((previous) => withUnchanged(previous, catalog));
       }
       setConnected(true);
       setError(null);
@@ -175,44 +223,101 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const invitation = parseInvitation(text);
-      const existing = await SecureStore.getItemAsync(IDENTITY);
+      const existing = await SecureStorage.getItemAsync(IDENTITY);
       const identity = existing
         ? (JSON.parse(existing) as Identity)
         : await nativeCall<Identity>({ operation: "identity" });
-      await SecureStore.setItemAsync(IDENTITY, JSON.stringify(identity), {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-      const fingerprint = await nativeCall<string>({
-        operation: "fingerprint",
-        identity: invitation.identity,
-      });
-      const proof = await nativeCall<string>({
-        operation: "proof",
-        identity,
-        invitation: fingerprint,
-      });
-      const desktop = await nativeCall<Desktop>({
-        operation: "exchange",
-        identity: invitation.identity,
-        pin: invitation.fingerprint,
-        addresses: invitation.addresses,
-        request: {
-          version: 1,
-          id: "enroll",
-          method: "device.enroll",
-          params: {
-            certificate: identity.certificate,
-            proof,
-            name: deviceName(),
-          },
-        },
-      });
+      await SecureStorage.setItemAsync(IDENTITY, JSON.stringify(identity));
+
+      let desktop: Desktop | null = null;
+      const canTryLan =
+        Platform.OS !== "web" &&
+        Boolean(invitation.identity) &&
+        Boolean(invitation.fingerprint) &&
+        Boolean(invitation.addresses?.length);
+
+      if (canTryLan && invitation.identity && invitation.fingerprint && invitation.addresses) {
+        try {
+          const fingerprint = await nativeCall<string>({
+            operation: "fingerprint",
+            identity: invitation.identity,
+          });
+          const proof = await nativeCall<string>({
+            operation: "proof",
+            identity,
+            invitation: fingerprint,
+          });
+          const enrolled = await nativeCall<Desktop>({
+            operation: "exchange",
+            identity: invitation.identity,
+            pin: invitation.fingerprint,
+            addresses: invitation.addresses,
+            request: {
+              version: 1,
+              id: "enroll",
+              method: "device.enroll",
+              params: {
+                certificate: identity.certificate,
+                proof,
+                name: deviceName(),
+              },
+            },
+          });
+          desktop = {
+            ...enrolled,
+            relay: invitation.relay,
+          };
+        } catch (lanErr) {
+          if (!invitation.relay) throw lanErr;
+        }
+      }
+
+      if (!desktop) {
+        if (!invitation.relay) {
+          throw new Error("Desktop LAN connection failed and no E2EE Relay was configured.");
+        }
+        let relayDeviceId: string;
+        if (Platform.OS !== "web") {
+          const ownFingerprint = await nativeCall<string>({
+            operation: "fingerprint",
+            identity,
+          }).catch(() => "");
+          relayDeviceId = ownFingerprint
+            ? `relay-${ownFingerprint.slice(0, 12)}`
+            : `companion-${invitation.relay.room.slice(0, 12)}`;
+        } else {
+          const storageKey = "monocode.mobile.webClientId";
+          let clientId = await Storage.getItem(storageKey);
+          if (!clientId) {
+            clientId =
+              typeof globalThis.crypto?.randomUUID === "function"
+                ? globalThis.crypto.randomUUID()
+                : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+            await Storage.setItem(storageKey, clientId);
+          }
+          relayDeviceId = `web-${clientId}`;
+        }
+        desktop = {
+          name: invitation.name || "PulseCode Desktop",
+          fingerprint: invitation.fingerprint || `relay:${invitation.relay.room}`,
+          addresses: invitation.addresses ?? [],
+          deviceId: relayDeviceId,
+          relay: invitation.relay,
+        };
+      }
+
       const value = { desktop, identity };
+      const previous = active.current;
+      if (previous && previous.desktop.fingerprint !== desktop.fingerprint) {
+        closeAllRelaySessions();
+        void request(previous, "device.leave").catch(() => {});
+      }
       await Storage.setItem(PAIRING, JSON.stringify(desktop));
       const chosen = await Storage.getItem(
         key(desktop.fingerprint, "selection"),
       );
       generation.current++;
+      refreshing.current = false;
       active.current = value;
       setPairing(value);
       setCatalog(EMPTY);
@@ -220,7 +325,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setSelection(chosen ? normalizeSelection(JSON.parse(chosen)) : null);
       await refresh();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setError(message);
+      if (active.current) {
+        showAlert("Pairing failed", message);
+      }
     } finally {
       pairingNow.current = false;
       setWorking(false);
@@ -245,6 +354,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     lastCatalog.current = null;
     setSelection(null);
     setError(null);
+    closeAllRelaySessions();
     await Storage.removeItem(PAIRING);
     if (value) {
       void request(value, "device.leave").catch(() => {});
@@ -252,6 +362,52 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     }
     // Keep this installation's identity, so a new invitation can recover cleanly.
   }, []);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const rawHash = window.location.hash;
+    if (!rawHash || rawHash.length < 2) return;
+    const hashParams = new URLSearchParams(rawHash.slice(1));
+    const encoded = hashParams.get("p") ?? hashParams.get("relay");
+    if (!encoded) return;
+    // Immediately strip pairing secret from URL fragment before async work.
+    try {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    } catch {
+      window.location.hash = "";
+    }
+    let decoded = encoded;
+    try {
+      decoded = decodeURIComponent(encoded);
+    } catch {
+      decoded = encoded;
+    }
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void pair(decoded);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pair]);
+  useEffect(() => {
+    if (Platform.OS === "web" || restoring) return;
+    let disposed = false;
+    const handleUrl = (url: string | null) => {
+      if (disposed || !url || !isPairingUrl(url)) return;
+      void pair(url);
+    };
+    if (!initialDeepLinkHandled.current) {
+      initialDeepLinkHandled.current = true;
+      void Linking.getInitialURL().then(handleUrl);
+    }
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      handleUrl(url);
+    });
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }, [pair, restoring]);
   const command = useCallback(
     async <T,>(
       method: string,
@@ -274,6 +430,9 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       connected,
       working,
       error,
+      transport: transportInfo.transport,
+      relayState: transportInfo.relayState,
+      relayPeers: transportInfo.relayPeers,
       pair,
       refresh,
       select,
@@ -288,6 +447,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       connected,
       working,
       error,
+      transportInfo,
       pair,
       refresh,
       select,
@@ -295,6 +455,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       command,
     ],
   );
+  useEffect(() => {
+    publishWhisperBridge({
+      configured: Boolean(catalog.voiceWhisperConfigured),
+      preferred: Boolean(catalog.voiceWhisperPreferred),
+      command: connected ? command : null,
+    });
+  }, [catalog.voiceWhisperConfigured, catalog.voiceWhisperPreferred, connected, command]);
   return <Context value={value}>{children}</Context>;
 }
 /**
@@ -319,6 +486,10 @@ function sameItems<T extends { id: string }>(previous: T[], next: T[]): T[] {
     ? previous
     : merged;
 }
+export function useOptionalConnection() {
+  return use(Context);
+}
+
 export function useConnection() {
   const value = use(Context);
   if (!value) throw new Error("ConnectionProvider is missing");

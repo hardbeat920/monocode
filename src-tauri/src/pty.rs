@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::io::AsRawFd;
@@ -17,11 +17,49 @@ use crate::fs::expand_home;
 const DATA_EVENT: &str = "pty-data";
 const EXIT_EVENT: &str = "pty-exit";
 const READ_CHUNK: usize = 32 * 1024;
+/// Bounded scrollback retained per live PTY in Rust so hibernated terminal
+/// panes can dispose heavy xterm renderers and rehydrate cleanly on focus.
+const PTY_REPLAY_MAX_BYTES: usize = 512 * 1024;
 /// Cap how often a busy PTY hops the webview. Each `emit` is a JS eval; a
 /// flood of small reads was thousands per second and froze input.
 const PTY_COALESCE: Duration = Duration::from_millis(8);
 #[cfg(unix)]
 const KILL_ESCALATE: Duration = Duration::from_secs(1);
+
+struct ReplayBuffer {
+    cap: usize,
+    bytes: VecDeque<u8>,
+}
+
+impl ReplayBuffer {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            bytes: VecDeque::with_capacity(cap.min(64 * 1024)),
+        }
+    }
+
+    fn push(&mut self, data: &[u8]) {
+        if self.cap == 0 || data.is_empty() {
+            return;
+        }
+        if data.len() >= self.cap {
+            self.bytes.clear();
+            self.bytes.extend(&data[data.len() - self.cap..]);
+            return;
+        }
+        let next_len = self.bytes.len() + data.len();
+        if next_len > self.cap {
+            self.bytes.drain(..next_len - self.cap);
+        }
+        self.bytes.extend(data);
+    }
+
+    fn snapshot_base64(&mut self) -> String {
+        let slice = self.bytes.make_contiguous();
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, slice)
+    }
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -37,9 +75,17 @@ struct PtyExit {
     code: Option<i32>,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyAttachResult {
+    attached: bool,
+    replay_base64: Option<String>,
+}
+
 struct LivePty {
     cwd: std::path::PathBuf,
     writer: Mutex<Box<dyn Write + Send>>,
+    replay: Arc<Mutex<ReplayBuffer>>,
     #[cfg(unix)]
     master_fd: i32,
     #[cfg(windows)]
@@ -124,6 +170,31 @@ impl Drop for PtyHost {
     }
 }
 
+fn spawn_pty_platform(
+    app: AppHandle,
+    host: &PtyHost,
+    id: String,
+    workdir: std::path::PathBuf,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        spawn_unix(app, host, id, workdir, cols.max(2), rows.max(2))
+    }
+
+    #[cfg(windows)]
+    {
+        spawn_windows(app, host, id, workdir, cols.max(2), rows.max(2))
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (app, host, id, workdir, cols, rows);
+        Err("Terminals are not supported on this platform.".into())
+    }
+}
+
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -141,21 +212,37 @@ pub fn pty_spawn(
         close_fd(prev.master_fd);
     }
 
-    #[cfg(unix)]
-    {
-        spawn_unix(app, host, id, workdir, cols.max(2), rows.max(2))
+    spawn_pty_platform(app, &host, id, workdir, cols, rows)
+}
+
+#[tauri::command]
+pub fn pty_attach_or_spawn(
+    app: AppHandle,
+    host: State<PtyHost>,
+    id: String,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+) -> Result<PtyAttachResult, String> {
+    if let Some(live) = host.get(&id) {
+        let _ = resize_live_pty(&live, cols.max(2), rows.max(2));
+        let replay_base64 = {
+            let mut replay = live.replay.lock().unwrap_or_else(|e| e.into_inner());
+            replay.snapshot_base64()
+        };
+        return Ok(PtyAttachResult {
+            attached: true,
+            replay_base64: Some(replay_base64),
+        });
     }
 
-    #[cfg(windows)]
-    {
-        spawn_windows(app, host, id, workdir, cols.max(2), rows.max(2))
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (app, cwd, cols, rows);
-        Err("Terminals are not supported on this platform.".into())
-    }
+    let workdir = working_dir(&cwd);
+    let _reservation = crate::worktree_lifecycle::reserve_spawn(&workdir)?;
+    spawn_pty_platform(app, &host, id, workdir, cols, rows)?;
+    Ok(PtyAttachResult {
+        attached: false,
+        replay_base64: None,
+    })
 }
 
 #[tauri::command]
@@ -170,11 +257,7 @@ pub fn pty_write(host: State<PtyHost>, id: String, data: String) -> Result<(), S
         .map_err(|e| format!("Failed to write to terminal: {e}"))
 }
 
-#[tauri::command]
-pub fn pty_resize(host: State<PtyHost>, id: String, cols: u16, rows: u16) -> Result<(), String> {
-    let live = host
-        .get(&id)
-        .ok_or_else(|| "Terminal is not running".to_string())?;
+fn resize_live_pty(live: &LivePty, cols: u16, rows: u16) -> Result<(), String> {
     #[cfg(unix)]
     {
         resize_fd(live.master_fd, cols.max(2), rows.max(2))
@@ -196,6 +279,14 @@ pub fn pty_resize(host: State<PtyHost>, id: String, cols: u16, rows: u16) -> Res
         let _ = (live, cols, rows);
         Err("Terminals are not supported on this platform.".into())
     }
+}
+
+#[tauri::command]
+pub fn pty_resize(host: State<PtyHost>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    let live = host
+        .get(&id)
+        .ok_or_else(|| "Terminal is not running".to_string())?;
+    resize_live_pty(&live, cols, rows)
 }
 
 #[derive(Serialize, Clone)]
@@ -244,7 +335,7 @@ pub fn pty_kill_all(host: State<'_, PtyHost>) -> Result<(), String> {
 #[cfg(unix)]
 fn spawn_unix(
     app: AppHandle,
-    host: State<PtyHost>,
+    host: &PtyHost,
     id: String,
     workdir: std::path::PathBuf,
     cols: u16,
@@ -267,12 +358,23 @@ fn spawn_unix(
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
         .env("COLORFGBG", "15;0")
-        .env("TERM_PROGRAM", "MonoCode")
+        .env("TERM_PROGRAM", "PulseCode")
         .env("PATH", crate::harness::gui_search_path());
     if let Some(home) = dirs_home() {
         cmd.env("HOME", &home);
     }
     cmd.env("PWD", &workdir);
+    if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
+        if let Ok(conn) = store.lock_conn() {
+            if let Ok(Some(lease)) =
+                pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
+            {
+                for (key, value) in lease.env {
+                    cmd.env(key, value);
+                }
+            }
+        }
+    }
 
     // setsid() already creates a new session and process group. Calling
     // process_group(0) first makes the child a group leader, so setsid()
@@ -302,9 +404,11 @@ fn spawn_unix(
     let reader = unsafe { File::from_raw_fd(dup_fd(master)?) };
     let writer = unsafe { File::from_raw_fd(dup_fd(master)?) };
 
+    let replay = Arc::new(Mutex::new(ReplayBuffer::new(PTY_REPLAY_MAX_BYTES)));
     let live = Arc::new(LivePty {
         cwd: workdir.clone(),
         writer: Mutex::new(Box::new(writer)),
+        replay: Arc::clone(&replay),
         master_fd: master,
         pid,
     });
@@ -312,6 +416,7 @@ fn spawn_unix(
 
     let data_app = app.clone();
     let data_id = id.clone();
+    let data_replay = Arc::clone(&replay);
     thread::spawn(move || {
         let mut file = reader;
         let fd = file.as_raw_fd();
@@ -331,7 +436,7 @@ fn spawn_unix(
             } else if pty_should_flush(acc.len(), last_emit.elapsed())
                 || !wait_readable(fd, PTY_COALESCE.saturating_sub(last_emit.elapsed()))
             {
-                emit_pty_data(&data_app, &data_id, &acc);
+                emit_pty_data(&data_app, &data_id, &acc, &data_replay);
                 acc.clear();
                 last_emit = Instant::now();
             } else {
@@ -342,7 +447,7 @@ fn spawn_unix(
                 }
             }
         }
-        emit_pty_data(&data_app, &data_id, &acc);
+        emit_pty_data(&data_app, &data_id, &acc, &data_replay);
     });
 
     let wait_app = app;
@@ -373,7 +478,7 @@ fn spawn_unix(
 #[cfg(windows)]
 fn spawn_windows(
     app: AppHandle,
-    host: State<PtyHost>,
+    host: &PtyHost,
     id: String,
     workdir: std::path::PathBuf,
     cols: u16,
@@ -398,13 +503,24 @@ fn spawn_windows(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("COLORFGBG", "15;0");
-    cmd.env("TERM_PROGRAM", "MonoCode");
+    cmd.env("TERM_PROGRAM", "PulseCode");
     cmd.env("PATH", crate::harness::gui_search_path());
     if let Some(home) = dirs_home() {
         cmd.env("HOME", &home);
         cmd.env("USERPROFILE", &home);
     }
     cmd.env("PWD", workdir.to_string_lossy().as_ref());
+    if let Some(store) = app.try_state::<crate::session_store::SessionStore>() {
+        if let Ok(conn) = store.lock_conn() {
+            if let Ok(Some(lease)) =
+                pulsecode_daemon::pulse_store::get_worktree_lease(&conn, &workdir.to_string_lossy())
+            {
+                for (key, value) in lease.env {
+                    cmd.env(key, value);
+                }
+            }
+        }
+    }
 
     let mut child = crate::windows::spawn_pty(pair.slave.as_ref(), cmd)
         .map_err(|err| format!("Failed to start {shell}: {err}"))?;
@@ -418,9 +534,11 @@ fn spawn_windows(
         .take_writer()
         .map_err(|err| format!("Failed to write to terminal: {err}"))?;
 
+    let replay = Arc::new(Mutex::new(ReplayBuffer::new(PTY_REPLAY_MAX_BYTES)));
     let live = Arc::new(LivePty {
         cwd: workdir.clone(),
         writer: Mutex::new(Box::new(writer)),
+        replay: Arc::clone(&replay),
         master: Mutex::new(pair.master),
         pid,
     });
@@ -428,6 +546,7 @@ fn spawn_windows(
 
     let data_app = app.clone();
     let data_id = id.clone();
+    let data_replay = Arc::clone(&replay);
     thread::spawn(move || {
         let mut buf = vec![0_u8; READ_CHUNK];
         loop {
@@ -437,7 +556,7 @@ fn spawn_windows(
                     // ponytail: caps bridge traffic at 125 emits/s; use a timed
                     // drain only if sustained PTY throughput becomes limiting.
                     thread::sleep(PTY_COALESCE);
-                    emit_pty_data(&data_app, &data_id, &buf[..n]);
+                    emit_pty_data(&data_app, &data_id, &buf[..n], &data_replay);
                 }
                 Err(_) => break,
             }
@@ -665,9 +784,13 @@ fn os_err(ctx: &str) -> String {
     format!("{ctx}: {}", std::io::Error::last_os_error())
 }
 
-fn emit_pty_data(app: &AppHandle, id: &str, bytes: &[u8]) {
+fn emit_pty_data(app: &AppHandle, id: &str, bytes: &[u8], replay: &Arc<Mutex<ReplayBuffer>>) {
     if bytes.is_empty() {
         return;
+    }
+    {
+        let mut guard = replay.lock().unwrap_or_else(|e| e.into_inner());
+        guard.push(bytes);
     }
     let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
     let _ = app.emit(
@@ -846,6 +969,7 @@ mod tests {
             Arc::new(LivePty {
                 cwd: std::path::PathBuf::from("/test"),
                 writer: Mutex::new(Box::new(std::io::sink())),
+                replay: Arc::new(Mutex::new(ReplayBuffer::new(PTY_REPLAY_MAX_BYTES))),
                 master_fd: -1,
                 pid: 42,
             }),
@@ -854,5 +978,35 @@ mod tests {
         assert!(host.get("term").is_some());
         assert!(host.remove_if_pid("term", 42).is_some());
         assert!(host.get("term").is_none());
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_buffer_bounds_to_capacity_keeping_newest_tail() {
+        let mut ring = ReplayBuffer::new(8);
+        ring.push(b"abcde");
+        ring.push(b"12345");
+        let decoded = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            ring.snapshot_base64(),
+        )
+        .unwrap();
+        assert_eq!(decoded, b"cde12345");
+    }
+
+    #[test]
+    fn replay_buffer_truncates_oversized_single_chunk_to_tail() {
+        let mut ring = ReplayBuffer::new(4);
+        ring.push(b"0123456789");
+        let decoded = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            ring.snapshot_base64(),
+        )
+        .unwrap();
+        assert_eq!(decoded, b"6789");
     }
 }

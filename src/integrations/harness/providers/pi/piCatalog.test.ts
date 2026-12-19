@@ -344,3 +344,82 @@ it("cleans up when spawning or writing to the process fails", async () => {
   await expect(discoverPiModels("/workspace")).rejects.toThrow("write failed");
   expectStopped();
 });
+
+it("upgrades omp to protocol v2 and retries when get_available_models hits the transport limit", async () => {
+  mocks.writeChild.mockImplementation(async (id, line) => {
+    const req = JSON.parse(line);
+    const onLine = mocks.watchChild.mock.calls.find(([cid]) => cid === id)![1];
+    if (req.type === "negotiate_protocol") {
+      onLine(
+        JSON.stringify({
+          type: "response",
+          id: req.id,
+          command: "negotiate_protocol",
+          success: true,
+          data: { protocolVersion: 2 },
+        }),
+      );
+      return;
+    }
+    const callsForModels = mocks.writeChild.mock.calls.filter(
+      ([, raw]) => JSON.parse(raw).type === "get_available_models",
+    ).length;
+    if (callsForModels === 1) {
+      onLine(
+        JSON.stringify({
+          type: "ready",
+          protocolVersion: 1,
+          supportedProtocolVersions: [1, 2],
+        }),
+      );
+      onLine(
+        JSON.stringify({
+          type: "response",
+          id: req.id,
+          command: "get_available_models",
+          success: false,
+          error: "RPC response exceeded the transport limit",
+        }),
+      );
+      return;
+    }
+    const payload = Buffer.from(
+      JSON.stringify({
+        type: "response",
+        id: req.id,
+        command: "get_available_models",
+        success: true,
+        data: { models: [builtin, extension] },
+      }),
+      "utf8",
+    );
+    const mid = Math.floor(payload.length / 2);
+    onLine(
+      JSON.stringify({
+        type: "rpc_chunk",
+        chunkId: "m1",
+        index: 0,
+        count: 2,
+        byteLength: payload.length,
+        data: payload.subarray(0, mid).toString("base64"),
+      }),
+    );
+    onLine(
+      JSON.stringify({
+        type: "rpc_chunk",
+        chunkId: "m1",
+        index: 1,
+        count: 2,
+        byteLength: payload.length,
+        data: payload.subarray(mid).toString("base64"),
+      }),
+    );
+  });
+
+  const models = await discoverOmpModels("/workspace");
+  expect(models.map((m) => m.nativeId)).toEqual([
+    "meta/shared-id",
+    "antigravity/shared-id",
+  ]);
+  expectStopped();
+});

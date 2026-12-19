@@ -38,6 +38,11 @@ vi.mock("@/features/sessions/UsageLimitCard", () => ({
 }));
 vi.mock("@/features/mascots/PixelMascot", () => ({ PixelMascot: () => null }));
 vi.mock("expo-haptics", () => ({}));
+vi.mock("expo-local-authentication", () => ({
+  hasHardwareAsync: vi.fn().mockResolvedValue(true),
+  isEnrolledAsync: vi.fn().mockResolvedValue(true),
+  authenticateAsync: vi.fn().mockResolvedValue({ success: true }),
+}));
 vi.mock("@/ui/useNativeHeaderHeight", () => ({ useNativeHeaderHeight: () => 0 }));
 vi.mock("@/features/settings/monoOnly", () => ({ useMonoOnlyLayout: () => [false] }));
 vi.mock("@/features/connection/ConnectionProvider", () => ({
@@ -444,7 +449,7 @@ describe("new session composer workspace", () => {
     desktop.os = "android";
     render();
     // The drawer's button, where the project switcher was.
-    for (const label of ["Projects and monos", "Settings"]) {
+    for (const label of ["Projects and pulses", "Settings"]) {
       expect(button(label).style.borderRadius).toBe("22px");
       expect(button(label).hasAttribute("data-glass")).toBe(true);
     }
@@ -456,7 +461,7 @@ describe("new session composer workspace", () => {
         />,
       ),
     );
-    expect(button("Projects and monos").style.borderRadius).toBe("22px");
+    expect(button("Projects and pulses").style.borderRadius).toBe("22px");
     expect(button("Settings").hasAttribute("data-glass")).toBe(true);
     expect(desktop.header.headerTitleAlign).toBe("center");
   });
@@ -474,7 +479,7 @@ describe("new session composer workspace", () => {
     const renderAvatar = desktop.header.headerLeft as () => ReactNode;
     act(() => root.render(<>{renderAvatar()}</>));
     expect(desktop.headerTarget).toBe(target);
-    expect(button("Projects and monos").hasAttribute("data-glass")).toBe(true);
+    expect(button("Projects and pulses").hasAttribute("data-glass")).toBe(true);
   });
 
   it("keeps Android session titles next to the back target and actions on the right", () => {

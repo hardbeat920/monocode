@@ -2,7 +2,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { syncNativeGlass } from "./appearance";
 
-const platform = vi.hoisted(() => ({ isLinux: false, isMac: false }));
+const platform = vi.hoisted(() => ({
+  isLinux: false,
+  isMac: false,
+  isWin: false,
+}));
 vi.mock("../../../platform/tauri/platform", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../platform/tauri/platform")
@@ -13,6 +17,9 @@ vi.mock("../../../platform/tauri/platform", async (importOriginal) => ({
   get IS_MAC() {
     return platform.isMac;
   },
+  get IS_WIN() {
+    return platform.isWin;
+  },
 }));
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -21,7 +28,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   invoke,
 }));
 
-const BODY_GLASS_KEY = "monocode.bodyGlass";
+const BODY_GLASS_KEY = "pulsecode.bodyGlass";
 
 function hasGlass() {
   return document.documentElement.classList.contains("has-native-glass");
@@ -32,6 +39,7 @@ beforeEach(() => {
   invoke.mockResolvedValue(undefined);
   platform.isLinux = false;
   platform.isMac = false;
+  platform.isWin = false;
   localStorage.clear();
   document.documentElement.className = "";
   document.documentElement.style.cssText = "";
@@ -63,8 +71,8 @@ describe("macOS native tint", () => {
         applyThemePreference,
         loadInsetGlass,
       } = await import("./appearance");
-      localStorage.setItem("monocode.insetLayout", "1");
-      localStorage.setItem("monocode.insetGlass", "0");
+      localStorage.setItem("pulsecode.insetLayout", "1");
+      localStorage.setItem("pulsecode.insetGlass", "0");
       document.documentElement.classList.toggle("layout-inset", mounted);
       activateWindowAppearance();
 
@@ -279,6 +287,19 @@ describe("native glass", () => {
 
   it("keeps the dark theme opaque on Linux when main pane glass is off", async () => {
     platform.isLinux = true;
+    localStorage.setItem(BODY_GLASS_KEY, "0");
+    syncNativeGlass("dark");
+    expect(hasGlass()).toBe(false);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
+        enabled: false,
+        background: { r: 23, g: 23, b: 23 },
+      }),
+    );
+  });
+
+  it("keeps the dark theme opaque on Windows when main pane glass is off", async () => {
+    platform.isWin = true;
     localStorage.setItem(BODY_GLASS_KEY, "0");
     syncNativeGlass("dark");
     expect(hasGlass()).toBe(false);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  autoPermissionOption,
   eventsFromAcpUpdate,
   extractModelConfigId,
   fxModeId,
@@ -16,12 +15,10 @@ import {
 import { harnessSupportsAttachments } from "../../../../features/sessions/model/session";
 
 describe("fx protocol", () => {
-  // fx's "ask" mode stops for every read and command, and we surface none of
-  // those prompts, so a turn would park forever. Always use fx's auto mode.
-  it("always runs fx in its own code (auto) mode", () => {
-    expect(fxModeId("supervised")).toBe("code");
-    expect(fxModeId("auto-accept-edits")).toBe("code");
-    expect(fxModeId("auto")).toBe("code");
+  it("uses code mode only for full access; all other modes use ask", () => {
+    expect(fxModeId("supervised")).toBe("ask");
+    expect(fxModeId("auto-accept-edits")).toBe("ask");
+    expect(fxModeId("auto")).toBe("ask");
     expect(fxModeId("full-access")).toBe("code");
   });
 
@@ -38,31 +35,13 @@ describe("fx protocol", () => {
     expect(harnessSupportsAttachments("cursor")).toBe(true);
   });
 
-  it("auto-allows in every runtime mode so a turn never parks on approval", () => {
-    const options = ["allow-once", "reject-once"];
-    expect(autoPermissionOption("supervised", options)).toBe("allow-once");
-    expect(autoPermissionOption("auto", options)).toBe("allow-once");
-    expect(autoPermissionOption("full-access", options)).toBe("allow-once");
-    expect(autoPermissionOption("supervised", [])).toBeNull();
-  });
-
-  it("prefers allow_always so fx stops re-asking", () => {
-    expect(
-      autoPermissionOption("supervised", [
-        "allow_once",
-        "allow_always",
-        "reject_once",
-      ]),
-    ).toBe("allow_always");
-  });
-
   it("picks allow/reject option ids from ACP permission options", () => {
-    expect(
-      permissionOptionId("allow", ["allow_once", "reject_once"]),
-    ).toBe("allow_once");
-    expect(
-      permissionOptionId("deny", ["allow-once", "reject-once"]),
-    ).toBe("reject-once");
+    expect(permissionOptionId("allow", ["allow_once", "reject_once"])).toBe(
+      "allow_once",
+    );
+    expect(permissionOptionId("deny", ["allow-once", "reject-once"])).toBe(
+      "reject-once",
+    );
   });
 
   it("reads a permission prompt from an ACP request", () => {

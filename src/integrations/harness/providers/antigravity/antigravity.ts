@@ -1,5 +1,10 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { AcpSubagents } from "../../core/acpSubagents";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import {
@@ -10,6 +15,7 @@ import {
   watchChild,
 } from "../../core/child";
 import {
+  acpSessionModeIds,
   autoPermissionOption,
   asRecord,
   eventsFromAcpUpdate,
@@ -35,6 +41,7 @@ type SessionSetupResult = {
   sessionId?: string;
   session_id?: string;
   configOptions?: unknown;
+  modes?: unknown;
 };
 
 type Live = {
@@ -48,6 +55,7 @@ type Live = {
   cwd: string;
   modelConfigId: string;
   configOptions: SessionConfigOption[];
+  availableModes: string[];
   muteUpdates: boolean;
   cancelled: boolean;
   /** Server state is unknowable after a mid-prompt cancel; recycle before reuse. */
@@ -85,8 +93,11 @@ const AUTH_HELP = "Run `agy` once in Terminal to sign in.";
 function antigravityError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error);
   if (detail.includes(AUTH_HELP)) return new Error(detail);
-  return new Error(/auth|login|sign.in|credential|api.key/i.test(detail)
-    ? `${detail.trim()}\n\n${AUTH_HELP}` : detail);
+  return new Error(
+    /auth|login|sign.in|credential|api.key/i.test(detail)
+      ? `${detail.trim()}\n\n${AUTH_HELP}`
+      : detail,
+  );
 }
 
 function isTimeout(error: unknown): boolean {
@@ -204,7 +215,9 @@ export async function sendAntigravityTurn(input: SendTurnInput): Promise<void> {
   }
 }
 
-export async function steerAntigravityTurn(_input: SteerTurnInput): Promise<void> {
+export async function steerAntigravityTurn(
+  _input: SteerTurnInput,
+): Promise<void> {
   throw new Error("Antigravity does not support steering an in-flight turn");
 }
 
@@ -280,7 +293,9 @@ function abortPendingSetup(sessionId: string): void {
   void killChild(pending.childKey).catch(() => undefined);
 }
 
-export async function forgetAntigravitySession(sessionId: string): Promise<void> {
+export async function forgetAntigravitySession(
+  sessionId: string,
+): Promise<void> {
   resumeByThread.delete(sessionId);
   await stopAntigravitySession(sessionId);
 }
@@ -331,7 +346,10 @@ function noteActivity(live: Live): void {
   }, STALL_NOTIFY_MS);
 }
 
-async function ensureLive(input: SendTurnInput, recycle: boolean): Promise<Live> {
+async function ensureLive(
+  input: SendTurnInput,
+  recycle: boolean,
+): Promise<Live> {
   const existing = liveByThread.get(input.sessionId);
   if (existing) {
     if (!recycle) return existing;
@@ -461,16 +479,18 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
   try {
     // Binary resolution awaited above may have raced a stop/forget — re-check
     // before the child is ever spawned, not just after.
-    if (retired()) throw new Error("Antigravity session stopped during startup");
+    if (retired())
+      throw new Error("Antigravity session stopped during startup");
     await spawnChild(
       childKey,
       path,
-      args,
+      [...args, ...resolveProviderLaunchArgs("antigravity")],
       antigravitySpawnCwd(path, input.cwd),
       undefined,
       "antigravity",
     );
-    if (retired()) throw new Error("Antigravity session stopped during startup");
+    if (retired())
+      throw new Error("Antigravity session stopped during startup");
     try {
       await acp.request(
         "initialize",
@@ -501,7 +521,8 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       } catch (error) {
         // User intent wins over the fallback ladder — a retired setup must not
         // continue into session/load and wait out another timeout.
-        if (retired()) throw new Error("Antigravity session stopped during startup");
+        if (retired())
+          throw new Error("Antigravity session stopped during startup");
         // A resume that timed out may still be executing server-side; never
         // stack session/load or a fresh session on top of it — fail the send
         // and let the next turn retry on a recycled transport.
@@ -519,7 +540,8 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
           acpSessionId = sessionIdFromResult(setup) ?? resume.acpSessionId;
           didLoad = true;
         } catch (loadError) {
-          if (retired()) throw new Error("Antigravity session stopped during startup");
+          if (retired())
+            throw new Error("Antigravity session stopped during startup");
           if (isTimeout(loadError)) throw loadError;
           setup = undefined;
           acpSessionId = undefined;
@@ -529,7 +551,8 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
     }
 
     if (!acpSessionId) {
-      if (retired()) throw new Error("Antigravity session stopped during startup");
+      if (retired())
+        throw new Error("Antigravity session stopped during startup");
       const droppedBinding = canLoad && resume != null;
       setup = await acp.request<SessionSetupResult>(
         "session/new",
@@ -544,8 +567,10 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
         });
       }
     }
-    if (!acpSessionId) throw new Error("Antigravity did not return a session id");
-    if (retired()) throw new Error("Antigravity session stopped during startup");
+    if (!acpSessionId)
+      throw new Error("Antigravity did not return a session id");
+    if (retired())
+      throw new Error("Antigravity session stopped during startup");
 
     const configOptions = readConfigOptions(setup?.configOptions);
     const live: Live = {
@@ -557,6 +582,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       cwd: input.cwd,
       modelConfigId: extractModelConfigId(configOptions),
       configOptions,
+      availableModes: acpSessionModeIds(setup),
       muteUpdates: didLoad,
       cancelled: false,
       stale: false,
@@ -627,16 +653,15 @@ async function applyRuntimeMode(
   runtimeMode: RuntimeMode,
   planning = false,
 ): Promise<void> {
-  // Fail closed: a rejected downgrade must not leave a prior yolo mode active.
-  await live.acp
-    .request(
-      "session/set_mode",
-      {
-        sessionId: live.acpSessionId,
-        modeId: antigravityModeId(runtimeMode, planning),
-      },
-      CONTROL_TIMEOUT_MS,
-    );
+  // Fail closed: a rejected downgrade must not leave a prior auto/yolo mode active.
+  await live.acp.request(
+    "session/set_mode",
+    {
+      sessionId: live.acpSessionId,
+      modeId: antigravityModeId(runtimeMode, planning, live.availableModes),
+    },
+    CONTROL_TIMEOUT_MS,
+  );
 }
 
 async function setConfigOption(
@@ -698,6 +723,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      { idle: true, held: () => live.approvals.size > 0 },
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;
@@ -743,7 +769,10 @@ function handleNotification(live: Live, method: string, params: unknown) {
     live.modelConfigId = extractModelConfigId(live.configOptions);
   }
   if (live.muteUpdates) return;
-  for (const event of live.subagents.route(params, eventsFromAcpUpdate(params))) {
+  for (const event of live.subagents.route(
+    params,
+    eventsFromAcpUpdate(params),
+  )) {
     live.onEvent(event);
   }
 }
@@ -794,15 +823,53 @@ async function handlePermission(live: Live, id: number, params: unknown) {
   ) {
     optionId = null;
   } else if (live.planning) {
+    const decision =
+      request.kind === "read" || request.kind === "search" ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "antigravity",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
     optionId = permissionOptionId(
-      request.kind === "read" || request.kind === "search" ? "allow" : "deny",
+      decision,
       request.optionIds,
       request.optionKinds,
     );
   } else {
-    optionId = autoPermissionOption(
-      live.runtimeMode, request.kind, request.optionIds, request.optionKinds,
+    const policyDecision = evaluateAgentPolicyForRuntime(
+      "antigravity",
+      live.runtimeMode,
+      {
+        kind: request.kind,
+        title: request.title,
+        path: request.preview?.path,
+        cwd: live.cwd,
+      },
     );
+    optionId =
+      policyDecision === "allow"
+        ? autoPermissionOption(
+            live.runtimeMode,
+            request.kind,
+            request.optionIds,
+            request.optionKinds,
+          )
+        : null;
+    if (optionId) {
+      auditPermissionDecision({
+        harness: "antigravity",
+        runtimeMode: live.runtimeMode,
+        decision: "allow",
+        source: "auto",
+        kind: request.kind,
+        title: request.title,
+        callId: request.callId,
+      });
+    }
     if (!optionId) {
       const pending = new Promise<ApprovalDecision>((resolve) => {
         live.approvals.set(id, resolve);
@@ -822,9 +889,9 @@ async function handlePermission(live: Live, id: number, params: unknown) {
       // Always close the card — even a cancelled/exited turn must not leave a
       // pending approval rendered as actionable.
       live.onEvent({ type: "approval.resolved", requestId: id, decision });
-      optionId = live.cancelled ? null : permissionOptionId(
-        decision, request.optionIds, request.optionKinds,
-      );
+      optionId = live.cancelled
+        ? null
+        : permissionOptionId(decision, request.optionIds, request.optionKinds);
     }
   }
   await live.acp.respond(id, {

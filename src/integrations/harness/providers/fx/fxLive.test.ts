@@ -22,7 +22,7 @@ vi.mock("../../core/child", () => ({
   },
 }));
 
-const { sendFxTurn, stopFxSession } = await import("./fx");
+const { respondFxApproval, sendFxTurn, stopFxSession } = await import("./fx");
 import type { HarnessEvent } from "../../core/types";
 
 function reply(id: number, result: unknown) {
@@ -53,7 +53,7 @@ describe("fx live turn sequence", () => {
     sent.length = 0;
   });
 
-  it("auto-approves a permission request instead of blocking the turn", async () => {
+  it("parks a supervised command approval and responds to it once", async () => {
     const events: HarnessEvent[] = [];
     const input = {
       sessionId: "t1",
@@ -164,19 +164,22 @@ describe("fx live turn sequence", () => {
     );
 
     await waitFor(
+      () => events.some((event) => event.type === "approval.requested"),
+      "approval.requested",
+    );
+    expect(parse().some((m) => m.id === 1 && m.result)).toBe(false);
+    respondFxApproval("t1", 1, "allow");
+    await waitFor(
       () => parse().some((m) => m.id === 1 && m.result),
-      "auto permission response",
+      "permission response",
     );
     const response = parse().find((m) => m.id === 1 && m.result);
-    console.log(
-      "auto-approved without any UI round trip:",
-      JSON.stringify(response),
-    );
-    expect(response.result.outcome.optionId).toBe("allow_always");
-    expect(
-      events.some((e) => e.type === "approval.requested"),
-      "fx must never park a turn on an approval",
-    ).toBe(false);
+    expect(response.result.outcome.optionId).toBe("allow_once");
+    expect(events).toContainEqual({
+      type: "approval.resolved",
+      requestId: 1,
+      decision: "allow",
+    });
 
     reply(promptId, { stopReason: "end_turn" });
     await turn2;

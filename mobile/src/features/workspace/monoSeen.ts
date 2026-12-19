@@ -1,4 +1,4 @@
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { Mono } from "./types";

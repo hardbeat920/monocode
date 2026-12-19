@@ -13,9 +13,10 @@ import {
 import { useProjectDiffStats } from "../../features/source-control/hooks/useProjectDiffStats";
 import { copyText } from "../../platform/tauri/clipboard";
 import {
-  createMono,
-  saveMonoSessionId,
-} from "../../features/monos/model/mono";
+  createPulseAgent,
+  savePulseAgentSessionId,
+} from "../../features/pulses/model/mono";
+import { daemonPulsesStore } from "../../features/orchestration/model/daemonPulses";
 
 // Keep native services out of these menu/input interaction tests.
 vi.mock("../../features/source-control/hooks/useProjectDiffStats", () => ({
@@ -150,6 +151,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  daemonPulsesStore.resetForTests();
 });
 
 describe("project swipe navigation", () => {
@@ -209,6 +211,9 @@ describe("project swipe navigation", () => {
           render();
         }),
       };
+      // Pin the gesture clock: two quick ticks must stay inside one window even
+      // when a full run renders slowly under parallel test load.
+      vi.spyOn(performance, "now").mockReturnValue(1_000);
       act(render);
       const swipe = () => act(() => {
         container.querySelector("aside")!.dispatchEvent(new WheelEvent("wheel", {
@@ -373,7 +378,7 @@ describe("inset session previews", () => {
 });
 
 it("leaves the resident agent and its description out of the session list", () => {
-  saveMonoSessionId(createMono(["/workspace/project"]).id, "resident");
+  savePulseAgentSessionId(createPulseAgent(["/workspace/project"]).id, "resident");
   props.sessions = [
     ...props.sessions,
     {
@@ -493,16 +498,16 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
     ["Automations", "automationsActive", "onOpenAutomations"],
     ["Search", "searchActive", "onSearch"],
   ] as const)("selects only %s while it covers a Mono", async (label, active, open) => {
-    const mono = createMono();
+    const pulseAgent = createPulseAgent();
     props = {
       ...props,
       projectRailOpen: !compact,
       compactProjectRail: compact,
       onSelectProject: vi.fn(),
       onOpenProject: vi.fn(),
-      monoViewActive: true,
-      monos: {
-        activeId: mono.id,
+      pulseAgentViewActive: true,
+      pulseAgents: {
+        activeId: pulseAgent.id,
         states: new Map(),
         onOpen: vi.fn(),
         onCreate: vi.fn(),
@@ -514,25 +519,25 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
       },
     };
     await act(async () => render());
-    const monoSelected = () => compact
+    const pulseAgentSelected = () => compact
       ? container.querySelector('[aria-label^="Switch project"]')!
-          .getAttribute("aria-label")!.includes("current mono")
-      : !!container.querySelector('[data-mono-rail] [aria-current="true"]');
-    expect(monoSelected()).toBe(true);
+          .getAttribute("aria-label")!.includes("current pulse")
+      : !!container.querySelector('[data-pulse-rail] [aria-current="true"]');
+    expect(pulseAgentSelected()).toBe(true);
 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!.click(),
     );
     expect(container.querySelector(`button[aria-label^="${label}"]`)!.classList)
       .toContain("bg-selection");
-    expect(monoSelected()).toBe(false);
-    expect(container.querySelector('[data-mono-rail] [data-selected="true"]')).toBeNull();
-    expect(props.monos?.activeId).toBe(mono.id);
+    expect(pulseAgentSelected()).toBe(false);
+    expect(container.querySelector('[data-pulse-rail] [data-selected="true"]')).toBeNull();
+    expect(props.pulseAgents?.activeId).toBe(pulseAgent.id);
 
     // Back reveals the same conversation and restores its rail selection.
     props = { ...props, [active]: false };
     await act(async () => render());
-    expect(monoSelected()).toBe(true);
+    expect(pulseAgentSelected()).toBe(true);
   });
 });
 
@@ -885,12 +890,12 @@ describe("sidebar session IDs", () => {
     await act(async () => copyHarnessId.click());
     expect(copyText).toHaveBeenNthCalledWith(1, "harness-session-2");
 
-    const monocodeMenu = openCopyIdMenu("session-2");
-    const copyMonoCodeId = Array.from(
-      monocodeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    ).find((item) => item.textContent === "MonoCode session ID")!;
-    expect(copyMonoCodeId.disabled).toBe(false);
-    await act(async () => copyMonoCodeId.click());
+    const pulsecodeMenu = openCopyIdMenu("session-2");
+    const copyPulseCodeId = Array.from(
+      pulsecodeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((item) => item.textContent === "PulseCode session ID")!;
+    expect(copyPulseCodeId.disabled).toBe(false);
+    await act(async () => copyPulseCodeId.click());
     expect(copyText).toHaveBeenNthCalledWith(2, "session-2");
   });
 
@@ -900,12 +905,12 @@ describe("sidebar session IDs", () => {
     const copyHarnessId = Array.from(
       copyMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((item) => item.textContent === "Harness session ID")!;
-    const copyMonoCodeId = Array.from(
+    const copyPulseCodeId = Array.from(
       copyMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    ).find((item) => item.textContent === "MonoCode session ID")!;
+    ).find((item) => item.textContent === "PulseCode session ID")!;
     expect(copyHarnessId.disabled).toBe(true);
-    expect(copyMonoCodeId.disabled).toBe(false);
-    await act(async () => copyMonoCodeId.click());
+    expect(copyPulseCodeId.disabled).toBe(false);
+    await act(async () => copyPulseCodeId.click());
     expect(copyText).toHaveBeenCalledExactlyOnceWith("session-1");
   });
 });
@@ -1080,7 +1085,7 @@ describe("sidebar reorder affordances", () => {
       },
     ];
     localStorage.setItem(
-      "monocode.sessionFolders",
+      "pulsecode.sessionFolders",
       JSON.stringify({
         "/workspace/project": [
           {
@@ -1206,7 +1211,7 @@ describe("sidebar pinned sessions", () => {
     expect(group.querySelector('[data-session-card="session-1"]')).toBeNull();
     expect(
       JSON.parse(
-        localStorage.getItem("monocode.pinnedSessionsCollapsed") ?? "{}",
+        localStorage.getItem("pulsecode.pinnedSessionsCollapsed") ?? "{}",
       ),
     ).toEqual({ "/workspace/project": true });
   });
@@ -2330,4 +2335,78 @@ it("labels preserved sessions as having no branch selected", () => {
   act(render);
   expect(card().textContent).not.toContain("No branch selected");
   expect(card().textContent).toContain("project/main");
+});
+
+it("renders daemon child pulses on sessions without legacy orchestration", async () => {
+  const listeners = new Map<string, Set<(params: unknown) => void>>();
+  await daemonPulsesStore.attach({
+    call: vi.fn(async <T>(method: string) => {
+      if (method === "pulses.list") {
+        return [
+          {
+            id: "pulse-sidebar-1",
+            parentPulseId: "session-1",
+            rootSessionId: "session-1",
+            role: "backend",
+            title: "API Subpulse",
+            harness: "claude",
+            model: "claude-sonnet-4-6",
+            cwd: "/workspace/project",
+            worktreeCwd: null,
+            status: "blocked",
+            blockedReason: {
+              kind: "approval",
+              request_id: "req-sidebar-1",
+              tool: "bash",
+            },
+            leasedPort: 4100,
+            pid: null,
+            providerSessionId: null,
+            turnsUsed: 2,
+            maxTurns: 24,
+            tokensUsed: 1200,
+            maxTokens: 500000,
+            timeoutSecs: 900,
+            isolateCredentials: true,
+            resultText: null,
+            errorText: null,
+            createdAtMs: 1000,
+            updatedAtMs: 2000,
+          },
+        ] as unknown as T;
+      }
+      if (method === "pulses.inbox") {
+        return [
+          {
+            id: "msg-sidebar-1",
+            threadId: "session-1",
+            fromPulseId: "session-1",
+            toPulseId: "pulse-sidebar-1",
+            kind: "ask",
+            payload: { question: "Run migrations?" },
+            createdAtMs: 2500,
+          },
+        ] as unknown as T;
+      }
+      return {} as T;
+    }),
+    onNotification<T>(method: string, handler: (params: T) => void) {
+      const set = listeners.get(method) ?? new Set();
+      set.add(handler as (params: unknown) => void);
+      listeners.set(method, set);
+      return () => set.delete(handler as (params: unknown) => void);
+    },
+    close: vi.fn(),
+  });
+
+  await act(async () => render());
+  const pulseRow = card().querySelector<HTMLElement>(
+    '[data-daemon-pulse="pulse-sidebar-1"]',
+  );
+  expect(pulseRow).not.toBeNull();
+  expect(pulseRow!.textContent).toContain("API Subpulse");
+  expect(pulseRow!.textContent).toContain(":4100");
+  expect(pulseRow!.textContent).toContain("1 msg");
+  expect(pulseRow!.textContent).toContain("Allow");
+  expect(pulseRow!.textContent).toContain("Deny");
 });

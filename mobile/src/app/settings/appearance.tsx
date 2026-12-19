@@ -90,7 +90,7 @@ function SchemeControl() {
   const colors = useColors();
   const styles = useStyles();
   // SwiftUI's segmented picker has no Android view; a row of buttons stands in.
-  if (Platform.OS === "android") return (
+  if (Platform.OS !== "ios") return (
     <View style={styles.segments}>
       {SCHEMES.map((option) => {
         const selected = preference === option.value;
@@ -238,7 +238,7 @@ function AccentPicker() {
         {shown === "theme"
           ? `Using ${THEMES[theme].label}'s own accent.`
           : `${ACCENTS[shown].label} over every theme.`}{" "}
-        Buttons, links and your messages in a Mono chat take it.
+        Buttons, links and your messages in a Pulse chat take it.
       </Text>
     </>
   );
@@ -326,7 +326,7 @@ function BackgroundSection({ projectId }: { projectId: string }) {
         {settings.image ? (
           <>
             <View style={styles.visibility}>
-              {Platform.OS === "android" ? (
+              {Platform.OS !== "ios" ? (
                 <UniversalHost style={styles.slider}>
                   <UniversalSlider
                     value={settings.opacity}

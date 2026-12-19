@@ -1,0 +1,354 @@
+name: PulseCode Windows & Android Auto-Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (defaults to v<version> from tauri.conf.json)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      installer_name: ${{ steps.meta.outputs.installer_name }}
+      signature: ${{ steps.meta.outputs.signature }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web companion assets
+        run: |
+          npm --prefix mobile ci
+          npx --prefix mobile expo export --platform web --output-dir ../src-tauri/companion-dist
+          node -e "require('fs').writeFileSync('src-tauri/tauri.companion.conf.json', JSON.stringify({ bundle: { resources: { 'companion-dist/': 'companion-dist/' } } }))"
+
+      - name: Build public CLI
+        env:
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+        run: cargo build -p pulsecode-cli --release
+
+      - name: Build & sign Windows NSIS installer
+        env:
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis --config src-tauri/tauri.companion.conf.json
+
+      - name: Ensure NSIS installer is signed
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "Missing NSIS .exe installer artifact" }
+          $sigPath = "$($installer.FullName).sig"
+          if (-not (Test-Path $sigPath)) {
+            if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+              throw "TAURI_SIGNING_PRIVATE_KEY secret is not configured"
+            }
+            $pw = if ($null -ne $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD } else { "" }
+            npx tauri signer sign "--password=$pw" "$($installer.FullName)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path $sigPath)) {
+            throw "Failed to generate signature file: $sigPath"
+          }
+
+      - name: Collect Windows artifacts & metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $conf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $version = $conf.version
+          $tag = "${{ github.event.inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME) {
+              $tag = $env:GITHUB_REF_NAME
+            } else {
+              $tag = "v$version"
+            }
+          }
+
+          $installer = Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          $sigFile = Get-ChildItem "target/release/bundle/nsis" -Filter "*.exe.sig" | Select-Object -First 1
+          if (-not $installer -or -not $sigFile) {
+            throw "Expected signed NSIS .exe and .exe.sig artifacts"
+          }
+          $expectedInstaller = "PulseCode_${version}_x64-setup.exe"
+          if ($installer.Name -ne $expectedInstaller) {
+            throw "Unexpected installer name '$($installer.Name)'; updater assets must stay $expectedInstaller"
+          }
+          $signature = (Get-Content -Raw $sigFile.FullName).Trim()
+
+          New-Item -ItemType Directory -Force "release-artifacts" | Out-Null
+          Copy-Item $installer.FullName "release-artifacts/"
+          Copy-Item $sigFile.FullName "release-artifacts/"
+          $cli = "target/release/pulsecode-cli.exe"
+          if (-not (Test-Path $cli)) { throw "Missing public CLI binary: $cli" }
+          Copy-Item $cli "release-artifacts/pulsecode-cli-${version}-x64.exe"
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "installer_name=$($installer.Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "signature=$signature" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          node scripts/package-portable.mjs --version "${{ steps.meta.outputs.version }}" --out-dir "release-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: release-artifacts/*
+
+  build-android:
+    runs-on: ubuntu-latest
+    outputs:
+      apk_name: ${{ steps.package.outputs.apk_name }}
+      android_version: ${{ steps.package.outputs.android_version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 27.2.12479018
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Build native pulsecode-mobile-link JNI libs
+        working-directory: mobile
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: npm run native:android
+
+      - name: Expo prebuild Android
+        working-directory: mobile
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Prepare upload keystore
+        id: keystore
+        env:
+          KEYSTORE: ${{ secrets.MONOCODE_UPLOAD_STORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MONOCODE_UPLOAD_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MONOCODE_UPLOAD_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MONOCODE_UPLOAD_KEY_PASSWORD }}
+        run: |
+          for pair in "MONOCODE_UPLOAD_STORE_BASE64:$KEYSTORE" "MONOCODE_UPLOAD_STORE_PASSWORD:$STORE_PASSWORD" "MONOCODE_UPLOAD_KEY_ALIAS:$KEY_ALIAS" "MONOCODE_UPLOAD_KEY_PASSWORD:$KEY_PASSWORD"; do
+            if [ -z "${pair#*:}" ]; then
+              echo "::error::${pair%%:*} secret is not set: a release APK must carry the upload keystore, never the debug one."
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/pulsecode-upload.keystore"
+          echo "path=$RUNNER_TEMP/pulsecode-upload.keystore" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble release APK
+        working-directory: mobile/android
+        env:
+          MONOCODE_UPLOAD_STORE_FILE: ${{ steps.keystore.outputs.path }}
+          MONOCODE_UPLOAD_STORE_PASSWORD: ${{ secrets.MONOCODE_UPLOAD_STORE_PASSWORD }}
+          MONOCODE_UPLOAD_KEY_ALIAS: ${{ secrets.MONOCODE_UPLOAD_KEY_ALIAS }}
+          MONOCODE_UPLOAD_KEY_PASSWORD: ${{ secrets.MONOCODE_UPLOAD_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --max-workers=2
+
+      - name: Verify release signing
+        run: node scripts/push-gate.mjs --verify-apk mobile/android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Package Android APK
+        id: package
+        run: |
+          VERSION=$(node -p "require('./mobile/app.json').expo.version")
+          APK_NAME="PulseCode-${VERSION}-android.apk"
+          mkdir -p android-artifacts
+          cp "mobile/android/app/build/outputs/apk/release/app-release.apk" "android-artifacts/${APK_NAME}"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "android_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-apk
+          path: android-artifacts/*.apk
+
+  build-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies & package remote host archives
+        run: |
+          npm ci
+          npm run host:package -- --all
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-host-packages
+          path: |
+            build/host-packages/*.tar.gz
+            build/host-packages/*.zip
+            build/host-packages/*.sha256
+
+  publish-release:
+    needs: [build-windows, build-android, build-host]
+    if: needs.build-windows.result == 'success' && needs.build-android.result == 'success'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v4
+        if: needs.build-android.result == 'success'
+        with:
+          name: android-release-apk
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v4
+        if: needs.build-host.result == 'success'
+        with:
+          name: remote-host-packages
+          path: release-artifacts/host-packages
+
+      - name: Upload assets & publish BOM-free latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $version = "${{ needs.build-windows.outputs.version }}"
+          $tag = "${{ needs.build-windows.outputs.tag }}"
+          $installerName = "${{ needs.build-windows.outputs.installer_name }}"
+          $signature = "${{ needs.build-windows.outputs.signature }}"
+          $repo = "${{ github.repository }}"
+
+          $notes = "PulseCode $tag release"
+          if (Test-Path "CHANGELOG.md") {
+            $changelogText = Get-Content "CHANGELOG.md" -Raw
+            $escapedVer = [regex]::Escape($version)
+            $m = [regex]::Match($changelogText, "(?ms)^## \[$escapedVer\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
+            if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) {
+              $notes = $m.Groups[1].Value.Trim()
+            }
+          }
+
+          $existing = gh release view $tag --repo $repo --json isDraft 2>$null | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $repo --draft --title "PulseCode $tag" --notes $notes
+          } elseif ($existing.isDraft -eq $false) {
+            throw "Release $tag is already published; refusing to overwrite."
+          }
+
+          $uploadFiles = @(
+            "release-artifacts/$installerName",
+            "release-artifacts/$installerName.sig"
+          )
+          $localApk = Get-ChildItem "release-artifacts" -Filter "*.apk" | Select-Object -First 1
+          if ($localApk) {
+            $uploadFiles += $localApk.FullName
+          }
+          if (Test-Path "release-artifacts/host-packages") {
+            Get-ChildItem "release-artifacts/host-packages" -File | ForEach-Object {
+              $uploadFiles += $_.FullName
+            }
+          }
+
+          node scripts/generate-winget-manifest.mjs --version $version --installer "release-artifacts/$installerName" --out "release-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $portable = Get-ChildItem "release-artifacts" -Filter "*-portable.zip" | Select-Object -First 1
+          if ($portable) { $uploadFiles += $portable.FullName }
+          $cli = Get-ChildItem "release-artifacts" -Filter "pulsecode-cli-*.exe" | Select-Object -First 1
+          if ($cli) { $uploadFiles += $cli.FullName }
+          Get-ChildItem "release-artifacts" -Filter "PulseCode.PulseCode*.yaml" | ForEach-Object {
+            $uploadFiles += $_.FullName
+          }
+
+          gh release upload $tag @uploadFiles --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Verify whether an Android APK exists on the release before advertising it in latest.json.
+          $assetsJson = gh release view $tag --repo $repo --json assets | ConvertFrom-Json
+          $apkAsset = $assetsJson.assets | Where-Object { $_.name -like "*.apk" } | Select-Object -First 1
+
+          $manifest = [ordered]@{
+            version = $version
+            notes = $notes
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $signature
+                url = "https://github.com/$repo/releases/download/$tag/$installerName"
+              }
+            }
+          }
+
+          if ($apkAsset) {
+            $androidVersion = "${{ needs.build-android.outputs.android_version }}"
+            if ([string]::IsNullOrWhiteSpace($androidVersion)) {
+              $androidVersion = $version
+            }
+            $manifest["android"] = [ordered]@{
+              version = $androidVersion
+              url = $apkAsset.url
+            }
+          }
+
+          $json = $manifest | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "release-artifacts") "latest.json"), $json, [System.Text.UTF8Encoding]::new($false))
+
+          node scripts/generate-sbom.mjs "release-artifacts" $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/generate-checksums.mjs "release-artifacts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh release upload $tag "release-artifacts/latest.json" "release-artifacts/SHA256SUMS" "release-artifacts/pulsecode-$version.cdx.json" --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

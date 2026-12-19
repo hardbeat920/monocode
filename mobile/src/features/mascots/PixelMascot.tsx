@@ -1,80 +1,40 @@
 import { View } from "react-native";
 
-import { withAlpha, themedStyles } from "@/ui/theme";
+import { themedStyles, withAlpha } from "@/ui/theme";
 
-import { BULB, PIXEL_GRID, pixelLayers, pixelOffset, type PixelRect } from "./pixelMascots";
-import { useFrameToggle } from "./useFrameToggle";
+import { PulseStarburst, type PulseStarburstStatus } from "./PulseStarburst";
 
-/** What a mascot's agent is doing, as on desktop. */
-export type MascotStatus = "idle" | "working" | "needs-you";
-
-function Rects({ rects, unit }: { rects: readonly PixelRect[]; unit: number }) {
-  return (
-    <>
-      {rects.map(({ x, y, w, h, fill }, i) => (
-        <View
-          key={i}
-          style={{
-            position: "absolute",
-            left: x * unit,
-            top: y * unit,
-            width: w * unit,
-            height: h * unit,
-            backgroundColor: fill,
-          }}
-        />
-      ))}
-    </>
-  );
-}
+/** What a Pulse is doing, matching desktop PulseStarburst states. */
+export type MascotStatus = PulseStarburstStatus;
 
 /**
- * Shaded pixel mascot used for monos, the native take on the desktop PixelMascot.
- * Drawn with Views from the same rects, so there is no SVG dependency. Swaps
- * frames while working and shows the bulb when the mono needs you.
+ * Pulse avatar: renders the PulseCode Living Core Starburst tinted to its color,
+ * animating when working or ambient when idle.
  */
 export function PixelMascot({
-  name,
   color,
   status = "idle",
   size = 22,
-  centered = false,
+  still = false,
 }: {
-  name: string;
+  name?: string;
   color: string;
   status?: MascotStatus;
   size?: number;
-  /** Centres the figure itself in its square, as a picker's tiles want. */
   centered?: boolean;
+  still?: boolean;
 }) {
-  const talking = useFrameToggle(status === "working");
-  const layers = pixelLayers(name, color, talking);
-  const unit = size / PIXEL_GRID;
-  const offset = centered ? pixelOffset(name) : { x: 0, y: 0 };
-
-  return (
-    <View style={{ width: size, height: size }} accessibilityElementsHidden>
-      <View style={{ position: "absolute", left: offset.x * unit, top: offset.y * unit, width: size, height: size }}>
-        <Rects rects={layers.body} unit={unit} />
-        <Rects rects={layers.open} unit={unit} />
-      </View>
-      {status === "needs-you" ? (
-        <View style={{ position: "absolute", left: 12.5 * unit, top: -2.5 * unit }}>
-          <Rects rects={BULB} unit={unit} />
-        </View>
-      ) : null}
-    </View>
-  );
+  return <PulseStarburst color={color} status={status} size={size} still={still} />;
 }
 
-/** Mascot plus the desktop's status circle in the top-right corner. */
+/** Pulse avatar plus the status circle in the top-right corner. */
 export function MonoMascot({
   name,
   color,
   status = "idle",
   size = 22,
 }: {
-  name: string;
+  name?: string;
   color: string;
   status?: MascotStatus;
   size?: number;
@@ -82,7 +42,7 @@ export function MonoMascot({
   const styles = useStyles();
   return (
     <View style={{ width: size, height: size }}>
-      <PixelMascot name={name} color={color} status={status} size={size} />
+      <PixelMascot name={name} color={color} status={status} still={status === "idle"} size={size} />
       <View
         style={[
           styles.dot,

@@ -49,6 +49,20 @@ fn custom_accelerator(shortcut: &str) -> String {
         "BracketLeft" => "[",
         "BracketRight" => "]",
         "Backslash" => "\\",
+        "Comma" => ",",
+        "Period" => ".",
+        "Quote" => "'",
+        "Semicolon" => ";",
+        "Slash" => "/",
+        "NumpadEnter" | "Enter" => "Return",
+        "Space" => "Space",
+        "Tab" => "Tab",
+        "Backspace" => "Backspace",
+        "Delete" => "Delete",
+        "Home" => "Home",
+        "End" => "End",
+        "PageUp" => "PageUp",
+        "PageDown" => "PageDown",
         "ArrowUp" => "Up",
         "ArrowDown" => "Down",
         "ArrowLeft" => "Left",
@@ -120,20 +134,13 @@ fn menu_item(
 pub fn dispatch(app: &AppHandle, id: &str) {
     match id {
         "help_website" => {
-            let _ = open::that("https://usemono.dev");
-        }
-        "help_github" => {
-            let _ = open::that("https://github.com/hardbeat920/monocode");
+            let _ = open::that("https://pulsecode-one.vercel.app");
         }
         "help_report_bug" => {
-            let _ = open::that(
-                "https://github.com/hardbeat920/monocode/issues/new?template=bug_report.yml",
-            );
+            let _ = open::that("mailto:itisaddy7@gmail.com?subject=PulseCode%20Bug%20Report");
         }
         "help_request_feature" => {
-            let _ = open::that(
-                "https://github.com/hardbeat920/monocode/issues/new?template=feature_request.yml",
-            );
+            let _ = open::that("mailto:itisaddy7@gmail.com?subject=PulseCode%20Feature%20Request");
         }
         "new_window" => {
             let _ = crate::window::open_new_window(app);
@@ -145,18 +152,36 @@ pub fn dispatch(app: &AppHandle, id: &str) {
             let _ = app.emit("toggle_autosave", enabled);
         }
         "quit" => crate::window::request_quit(app),
-        "close_other_tabs" | "next_tab" | "prev_tab" | "back_tab" | "forward_tab"
-        | "split_right" | "split_down" | "focus_left" | "focus_right" | "focus_up"
-        | "focus_down" | "sidebar_opacity" | "open_project" | "go_to_file" | "open_search"
-        | "open_inbox" | "open_notes" | "find_in_project" | "find" | "new_terminal"
-        | "new_terminal_tab" | "toggle_terminal" | "open_model_picker" | "open_settings"
-        | "check_for_updates" => {
+        // Broadcast actions intentionally affecting all windows.
+        "close_other_tabs" => {
             let _ = app.emit(id, ());
         }
-        // New Tab, Close Tab, Sidebar, Zoom, Reload, Command Palette, and Close All Tabs target
-        // one window: a broadcast would make every window act on a single menu click. New Tab and
-        // Close Tab also open or close a dock terminal when that window's dock has focus.
-        "new_tab"
+        // Window-scoped actions target the focused window instead of every open window.
+        "next_tab"
+        | "prev_tab"
+        | "back_tab"
+        | "forward_tab"
+        | "split_right"
+        | "split_down"
+        | "focus_left"
+        | "focus_right"
+        | "focus_up"
+        | "focus_down"
+        | "sidebar_opacity"
+        | "open_project"
+        | "go_to_file"
+        | "open_search"
+        | "open_inbox"
+        | "open_notes"
+        | "find_in_project"
+        | "find"
+        | "new_terminal"
+        | "new_terminal_tab"
+        | "toggle_terminal"
+        | "open_model_picker"
+        | "open_settings"
+        | "check_for_updates"
+        | "new_tab"
         | "close_tab"
         | "toggle_sidebar"
         | "toggle_session_sidebar"
@@ -513,10 +538,10 @@ fn build(
 
     #[cfg(target_os = "macos")]
     {
-        let quit = MenuItemBuilder::with_id("quit", "Quit MonoCode")
+        let quit = MenuItemBuilder::with_id("quit", "Quit PulseCode")
             .accelerator("CmdOrCtrl+Q")
             .build(app)?;
-        let app_menu = SubmenuBuilder::new(app, "MonoCode")
+        let app_menu = SubmenuBuilder::new(app, "PulseCode")
             .about(Some(AboutMetadata::default()))
             .separator()
             .item(&open_settings)
@@ -534,14 +559,12 @@ fn build(
             .minimize()
             .maximize()
             .build()?;
-        let website = MenuItemBuilder::with_id("help_website", "MonoCode Website").build(app)?;
-        let github = MenuItemBuilder::with_id("help_github", "View on GitHub").build(app)?;
+        let website = MenuItemBuilder::with_id("help_website", "PulseCode Website").build(app)?;
         let report_bug = MenuItemBuilder::with_id("help_report_bug", "Report a Bug…").build(app)?;
         let request_feature =
             MenuItemBuilder::with_id("help_request_feature", "Request a Feature…").build(app)?;
         let help = SubmenuBuilder::with_id(app, tauri::menu::HELP_SUBMENU_ID, "Help")
             .item(&website)
-            .item(&github)
             .separator()
             .item(&report_bug)
             .item(&request_feature)

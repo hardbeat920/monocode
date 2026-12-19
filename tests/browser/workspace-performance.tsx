@@ -245,10 +245,10 @@ if (nativeInvoke) {
   );
 }
 
-localStorage.setItem("monocode.pacedReveal", "0");
-localStorage.setItem("monocode.diffViewer", "unified");
-localStorage.setItem("monocode.measureNavigation", "1");
-localStorage.setItem("monocode.measureStreaming", "1");
+localStorage.setItem("pulsecode.pacedReveal", "0");
+localStorage.setItem("pulsecode.diffViewer", "unified");
+localStorage.setItem("pulsecode.measureNavigation", "1");
+localStorage.setItem("pulsecode.measureStreaming", "1");
 const sessions = Array.from({ length: 6 }, (_, index) => {
   const blocks: Block[] = Array.from({ length: 100 }, (_, turn) => [
     {

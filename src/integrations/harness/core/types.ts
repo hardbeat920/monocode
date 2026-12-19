@@ -3,6 +3,7 @@ import type {
   Attachment,
   InterjectionMeta,
   RuntimeMode,
+  Session,
   TaskListItem,
   ToolPreview,
   TurnIntent,
@@ -186,6 +187,8 @@ export type SendTurnInput = HarnessSessionInput & {
   attachments?: Attachment[];
   /** Called once the provider has accepted the user turn. */
   onAccepted?: () => void;
+  /** Session snapshot used to enforce token and cost budgets before a turn. */
+  budgetSession?: Session;
 };
 
 export type CompactContextInput = HarnessSessionInput;

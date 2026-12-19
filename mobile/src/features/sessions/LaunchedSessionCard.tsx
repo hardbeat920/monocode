@@ -1,11 +1,12 @@
 import { router } from "expo-router";
 import { useCallback } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 
 import type {
   LaunchedSession,
   LaunchedSessionState,
 } from "@/features/workspace/types";
+import { showAlert } from "@/ui/alert";
 import { projectForRoute } from "@/features/workspace/routing";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
 import { Icon, type IconName } from "@/ui/Icon";
@@ -25,7 +26,7 @@ export function useOpenLaunchedSession() {
     (projectId: string, sessionId: string, title?: string) => {
       const project = projectForRoute(projects, projectId);
       if (!project) {
-        Alert.alert(
+        showAlert(
           "Open it on your desktop",
           "This session runs in a project the desktop no longer lists.",
         );

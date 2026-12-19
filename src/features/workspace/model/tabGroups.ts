@@ -1,5 +1,6 @@
 import type { Tab } from "../../../app/shell/TitleBar";
 import { projectKey, projectName } from "../../../shared/lib/paths";
+import { readStorageWithLegacy } from "../../../shared/lib/storageMigration";
 import { knownProjectPaths, notifyProjectPathsChanged } from "../../projects/model/recents";
 
 /** Chrome-like palette — saturated enough to read on dark glass. */
@@ -23,16 +24,16 @@ export function tabGroupColor(project: string): string {
   return TAB_GROUP_COLORS[(hash % (TAB_GROUP_COLORS.length - 1)) + 1];
 }
 
-const COLOR_KEY = "monocode:tab-group:colors";
-const CUSTOM_COLOR_KEY = "monocode:tab-group:custom-colors";
-const LABEL_KEY = "monocode:tab-group:labels";
-const LABELS_CHANGED = "monocode:tab-group-labels-changed";
-const LOGO_KEY = "monocode:tab-group:logos";
-const MASCOT_KEY = "monocode:tab-group:mascots";
+const COLOR_KEY = "pulsecode:tab-group:colors";
+const CUSTOM_COLOR_KEY = "pulsecode:tab-group:custom-colors";
+const LABEL_KEY = "pulsecode:tab-group:labels";
+const LABELS_CHANGED = "pulsecode:tab-group-labels-changed";
+const LOGO_KEY = "pulsecode:tab-group:logos";
+const MASCOT_KEY = "pulsecode:tab-group:mascots";
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
-export const TAB_GROUP_LOGOS_CHANGED = "monocode:tab-group-logos-changed";
+export const TAB_GROUP_LOGOS_CHANGED = "pulsecode:tab-group-logos-changed";
 
 let logoDisplayRevision = 0;
 
@@ -43,7 +44,7 @@ export function tabGroupLogoDisplayRevision(): number {
 function readRecord(key: string): Record<string, string> {
   migrateProjectAppearanceKeys();
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readStorageWithLegacy(key);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -75,7 +76,7 @@ const APPEARANCE_KEYS = [
   MASCOT_KEY,
 ] as const;
 
-const KEY_VERSION_KEY = "monocode:tab-group:key-version";
+const KEY_VERSION_KEY = "pulsecode:tab-group:key-version";
 const KEY_VERSION = "2";
 /** Guards the reads the migration itself makes. */
 let migrating = false;
@@ -720,11 +721,11 @@ export function insertTabInGroup<T extends GroupedTab>(
   return addTabToGroup([...without, tab], tab.id, groupId);
 }
 
-const COLLAPSED_KEY = "monocode:tab-groups:collapsed";
+const COLLAPSED_KEY = "pulsecode:tab-groups:collapsed";
 
 export function loadCollapsedTabGroups(): Set<string> {
   try {
-    const raw = localStorage.getItem(COLLAPSED_KEY);
+    const raw = readStorageWithLegacy(COLLAPSED_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return new Set();

@@ -15,10 +15,11 @@ import {
   Pressable,
   Platform,
   StyleSheet,
-  type View,
+  View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+type ViewInstance = View;
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -53,7 +54,7 @@ export const GlassPresence = createContext<{
 
 /** Android surfaces explicitly sample this content, excluding their own UI. */
 export const GlassBlurTarget = createContext<
-  RefObject<View | null> | undefined
+  RefObject<ViewInstance | null> | undefined
 >(undefined);
 
 /** A spring with some bounce, for glass popping up into place. */
@@ -214,9 +215,11 @@ export function LiquidView({
           surface,
           styles.fallback,
           androidBlur && styles.androidBlur,
-          tintColor ? { backgroundColor: tintColor } : null,
         ]}
       >
+        {tintColor ? (
+          <View pointerEvents="none" style={[styles.tint, { backgroundColor: tintColor }]} />
+        ) : null}
         {children}
       </BlurView>
     </LinearGradient>
@@ -255,6 +258,12 @@ const useStyles = themedStyles((colors) => ({
     justifyContent: "center",
     overflow: "hidden",
     borderCurve: "continuous",
+  },
+  // The tint sits inside the surface rather than as its colour: on web the
+  // blur's own background is applied after the styles passed in, which would
+  // drop it.
+  tint: {
+    ...StyleSheet.absoluteFill,
   },
   fill: {
     flex: 1,

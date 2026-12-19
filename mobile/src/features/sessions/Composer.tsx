@@ -2,8 +2,10 @@ import { ChoiceMenu } from "@/ui/ChoiceMenu";
 import { Button, Host, HStack, Menu, Spacer } from "@expo/ui/swift-ui";
 import { useNavigation } from "expo-router";
 import { accessibilityLabel, contentShape, frame, shapes } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Platform, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState, useCallback, type ReactNode } from "react";
+import { Platform, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+type TextInputInstance = TextInput;
+import { showAlert } from "@/ui/alert";
 import Animated, {
   Easing,
   FadeIn,
@@ -14,7 +16,12 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { formatByteLimit } from "@/features/connection/attachmentLimits";
+import { isAbortError } from "@/features/connection/chunkedUploader";
 import { PulsingDot, useOffline } from "@/features/connection/ConnectionNotice";
+import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
+import { useWhisperBridge } from "@/features/sessions/whisperState";
+import { useQueuedDiffPrompt } from "@/features/changes/pendingDiffPrompt";
 import type { Harness } from "@/features/workspace/types";
 import { FileTypeIcon } from "@/features/files/FileTypeIcon";
 import { Icon, type IconName } from "@/ui/Icon";
@@ -85,6 +92,7 @@ export function Composer({
   model,
   effort,
   harness,
+  draftKey,
   onSend,
   busy = false,
   onStop,
@@ -105,6 +113,8 @@ export function Composer({
   /** The model's effort, shown dimmer after its name as on desktop. */
   effort?: string;
   harness?: Harness;
+  /** Optional target key used when DiffScreen queues an Ask-agent snippet. */
+  draftKey?: string;
   onSend: (text: string, attachments: Attachment[]) => void | Promise<void>;
   busy?: boolean;
   onStop?: () => Promise<void>;
@@ -128,10 +138,14 @@ export function Composer({
   const colors = useColors();
   const styles = useStyles();
   const offline = useOffline();
+  const { uploadProgress, cancelUpload } = useWorkspace();
+  const whisper = useWhisperBridge();
+  const whisperConfigured = whisper.configured;
+  const whisperPreferred = whisper.preferred;
   // Losing the desktop holds back only what needs it, Send and Stop; the
   // person can keep writing. An error waits until it's back.
   const blocked = !offline && !!notice;
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -168,6 +182,14 @@ export function Composer({
   const focused = useSharedValue(false);
   const progress = useSharedValue(0);
   const morph = (expand: boolean) => progress.set(withTiming(expand ? 1 : 0, MORPH));
+  const appendDiffPrompt = useCallback((snippet: string) => {
+    setText((current) =>
+      current ? `${current.trimEnd()}\n\n${snippet}` : snippet,
+    );
+    progress.set(withTiming(1, MORPH));
+    setTimeout(() => input.current?.focus(), 80);
+  }, [progress]);
+  useQueuedDiffPrompt(draftKey, appendDiffPrompt);
   useEffect(() => {
     if (opens) progress.set(withTiming(1, MORPH));
     else if (compact || !focused.get()) progress.set(withTiming(0, MORPH));
@@ -256,8 +278,14 @@ export function Composer({
   }));
 
   const dictate = () => {
-    if (!canDictate()) {
-      Alert.alert("Dictation unavailable", "Dictation needs iOS 26 or later.");
+    if (!canDictate({ whisperConfigured })) {
+      const message =
+        Platform.OS === "ios"
+          ? "Dictation needs iOS 26+ or Desktop Whisper."
+          : Platform.OS === "web"
+            ? "Speech recognition is not supported in this browser."
+            : "Dictation needs an Android speech service or Desktop Whisper.";
+      showAlert("Dictation unavailable", message);
       return;
     }
     // The keyboard makes way; a draft keeps the card open above the recording.
@@ -276,7 +304,7 @@ export function Composer({
 
   const attach = async (pick: (room: number) => Promise<Attachment[]>) => {
     const limit = () =>
-      Alert.alert("Attachment limit", `A message can carry up to ${MAX_ATTACHMENTS} files.`);
+      showAlert("Attachment limit", `A message can carry up to ${MAX_ATTACHMENTS} files.`);
     const room = MAX_ATTACHMENTS - held.current.length;
     if (room <= 0) return limit();
     try {
@@ -291,7 +319,7 @@ export function Composer({
       // Ready to say what they're for.
       input.current?.focus();
     } catch (reason) {
-      Alert.alert("Could not attach", reason instanceof Error ? reason.message : String(reason));
+      showAlert("Could not attach", reason instanceof Error ? reason.message : String(reason));
     }
   };
 
@@ -322,8 +350,9 @@ export function Composer({
         dropped = restored.dropped;
         return restored.kept;
       });
+      if (isAbortError(reason)) return;
       const why = reason instanceof Error ? reason.message : String(reason);
-      Alert.alert(
+      showAlert(
         "Message not sent",
         dropped.length
           ? `${why}\n\nA message can carry up to ${MAX_ATTACHMENTS} files within its size limit, so ` +
@@ -512,7 +541,7 @@ export function Composer({
             disabled={offline}
           />
         ) : busy && onStop ? (
-          <RoundButton label="Stop" onPress={() => { void onStop().catch(reason => Alert.alert("Could not stop", String(reason))); }} primary disabled={offline}>
+          <RoundButton label="Stop" onPress={() => { void onStop().catch(reason => showAlert("Could not stop", String(reason))); }} primary disabled={offline}>
             <View style={styles.stop} />
           </RoundButton>
         ) : (
@@ -525,13 +554,42 @@ export function Composer({
         ) : null}
       </Animated.View>
 
+      {uploadProgress ? (
+        <View style={styles.uploadBanner}>
+          <View style={styles.uploadMeta}>
+            <Text style={styles.uploadText} numberOfLines={1}>
+              {uploadProgress.phase === "committing"
+                ? `Finishing ${uploadProgress.fileName}…`
+                : uploadProgress.phase === "retrying"
+                  ? `Reconnecting… ${uploadProgress.percent}%`
+                  : `Uploading ${uploadProgress.fileName} · ${uploadProgress.percent}% (${formatByteLimit(uploadProgress.uploadedBytes)} / ${formatByteLimit(uploadProgress.totalBytes)})`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel upload"
+              onPress={cancelUpload}
+              hitSlop={8}
+            >
+              <Text style={styles.uploadCancel}>Cancel</Text>
+            </Pressable>
+          </View>
+          <View style={styles.uploadTrack}>
+            <View style={[styles.uploadFill, { width: `${Math.max(2, Math.min(100, uploadProgress.percent))}%` }]} />
+          </View>
+        </View>
+      ) : null}
+
       {dictating ? (
         <Animated.View
           entering={FadeIn.duration(DICTATION_FADE.duration)}
           exiting={FadeOut.duration(DICTATION_FADE.duration)}
           style={styles.dictation}
         >
-          <DictationBar onClose={endDictation} />
+          <DictationBar
+            onClose={endDictation}
+            whisperConfigured={whisperConfigured}
+            whisperPreferred={whisperPreferred}
+          />
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -555,7 +613,7 @@ function AddMenu({
 }) {
   const styles = useStyles();
   const colors = useColors();
-  if (Platform.OS === "android") return (
+  if (Platform.OS !== "ios") return (
     <ChoiceMenu label="Add photos or files" actions={[
       ...(onPaste ? [{ label: "Paste Image", icon: "copy" as const, onPress: onPaste }] : []),
       { label: "Photo Library", icon: "image", onPress: onPhotos },
@@ -811,6 +869,47 @@ const useStyles = themedStyles((colors) => ({
     right: EDGE,
     bottom: EDGE,
     height: BUTTON,
+  },
+  uploadBanner: {
+    position: "absolute",
+    left: EDGE,
+    right: EDGE,
+    bottom: EDGE,
+    minHeight: BUTTON,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: BUTTON / 2,
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: colors.surfaceRaised,
+  },
+  uploadMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  uploadText: {
+    flex: 1,
+    color: colors.content,
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  uploadCancel: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  uploadTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.fill,
+    overflow: "hidden",
+  },
+  uploadFill: {
+    height: "100%",
+    backgroundColor: colors.accent,
+    borderRadius: 2,
   },
   modelChip: {
     position: "absolute",

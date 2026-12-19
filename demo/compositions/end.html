@@ -1,0 +1,54 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: #08090c;
+      font-family: Inter, sans-serif;
+      color: #f4f5f7;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 26px;
+    }
+    #end-mark {
+      width: 132px;
+      height: 132px;
+      border-radius: 28px;
+    }
+    #end-claim {
+      font-size: 62px;
+      font-weight: 900;
+      letter-spacing: -0.035em;
+    }
+    #end-claim span {
+      display: block;
+    }
+    #end-url {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 30px;
+      color: #3ddc84;
+    }
+    #end-cta {
+      font-size: 28px;
+      color: #8b93a7;
+    }
+  </style>
+  <div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+    <img id="end-mark" class="clip" data-start="0.15" data-duration="4.4" data-track-index="1" src="assets/mark.png" alt="PulseCode mark" />
+    <div id="end-claim" class="clip" data-start="0.5" data-duration="4.05" data-track-index="1">
+      <span>Your agents. Your machine. Your relay.</span>
+    </div>
+    <div id="end-url" class="clip" data-start="0.9" data-duration="3.65" data-track-index="1">pulsecode-one.vercel.app</div>
+    <div id="end-cta" class="clip" data-start="1.2" data-duration="3.35" data-track-index="1">Windows · Android APK · self-hosted relay</div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#end-mark", { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.42, ease: "power4.out" }, 0.15);
+    tl.fromTo("#end-claim span", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.36, ease: "power3.out" }, 0.5);
+    tl.fromTo("#end-url", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 0.95);
+    tl.fromTo("#end-cta", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 1.25);
+    window.__timelines["end"] = tl;
+  </script>
+</template>

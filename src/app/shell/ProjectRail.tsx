@@ -86,7 +86,6 @@ import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotification
 import { notificationMuteStatus } from "../../features/notifications/ui/notificationMuteActions";
 import { useProjectNotificationPreferences } from "../../features/notifications/hooks/useProjectNotificationPreferences";
 import { useNotificationProjects } from "../../features/notifications/hooks/useNotificationProjects";
-import { GithubStarPrompt } from "./GithubStarPrompt";
 import { Popover } from "../../shared/ui/Popover";
 import { OPEN_REMOTE_PROJECT_EVENT } from "../../features/connections/model/connections";
 import {
@@ -95,7 +94,7 @@ import {
 } from "../../features/connections/model/connections";
 import { remoteProjectFor } from "../../features/connections/model/remoteProjects";
 import { useProjectMenu } from "./useProjectMenu";
-import { MonoRailSection, type MonoRailProps } from "./MonoRailSection";
+import { PulseAgentRailSection, type PulseAgentRailProps } from "./MonoRailSection";
 
 type Props = {
   visible?: boolean;
@@ -145,7 +144,7 @@ type Props = {
   onOpenWhatsNew?: (version: string) => void;
   onDismissUpdate?: () => void;
   /** The Monos section above the projects; absent while Monos are off. */
-  monos?: MonoRailProps;
+  pulseAgents?: PulseAgentRailProps;
 };
 
 export function ProjectRail({
@@ -185,7 +184,7 @@ export function ProjectRail({
   updateNotice = null,
   onOpenWhatsNew,
   onDismissUpdate,
-  monos,
+  pulseAgents,
 }: Props) {
   const trafficLightsVisible = useTrafficLightsVisible();
   const resize = useDragResize({
@@ -365,7 +364,7 @@ export function ProjectRail({
     inboxActive ||
     notesActive ||
     automationsActive ||
-    !!monos?.activeId;
+    !!pulseAgents?.activeId;
   const pinnedIds = sections.pinned.map((item) => item.path);
   const projectIds = groupedProjectSections.ungrouped.map((item) => item.path);
   const groupIds = groupedProjectSections.grouped.map(({ group }) => group.id);
@@ -459,7 +458,7 @@ export function ProjectRail({
             }}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-none pb-2"
           >
-            {monos ? <MonoRailSection {...monos} /> : null}
+            {pulseAgents ? <PulseAgentRailSection {...pulseAgents} /> : null}
 
             {sections.pinned.length > 0 ? (
               <ProjectSection
@@ -569,7 +568,6 @@ export function ProjectRail({
             onDismissUpdate={onDismissUpdate}
           />
           <div className="flex shrink-0 flex-col gap-px p-2">
-            <GithubStarPrompt />
             <RailAction
               label="Settings"
               icon={Settings}

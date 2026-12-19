@@ -13,19 +13,19 @@ import {
 import { remoteProjectFor } from "./remoteProjects";
 import { withRemoteAttachmentPreviews } from "./remoteAttachmentPreviews";
 
-const CHANGE = "monocode:remote-machines";
-export const REMOTE_HISTORY_CHANGE = "monocode:remote-history";
-export const REMOTE_HISTORY_UPDATED = "monocode:remote-history-updated";
+const CHANGE = "pulsecode:remote-machines";
+export const REMOTE_HISTORY_CHANGE = "pulsecode:remote-history";
+export const REMOTE_HISTORY_UPDATED = "pulsecode:remote-history-updated";
 export const refreshRemoteProjectSessions = () =>
   window.dispatchEvent(new Event(REMOTE_HISTORY_CHANGE));
 let cachedMachines: RemoteMachine[] = [];
 let machinesLoaded = false;
-export const OPEN_CONNECTIONS_EVENT = "monocode:open-connections";
-export const OPEN_REMOTE_PROJECT_EVENT = "monocode:open-remote-project";
+export const OPEN_CONNECTIONS_EVENT = "pulsecode:open-connections";
+export const OPEN_REMOTE_PROJECT_EVENT = "pulsecode:open-remote-project";
 export const refreshRemoteMachines = () =>
   window.dispatchEvent(new Event(CHANGE));
-const TAB_KEY = "monocode.remote-tabs.v2";
-const WORKTREE_KEY = "monocode.remote-pending-worktrees.v1";
+const TAB_KEY = "pulsecode.remote-tabs.v2";
+const WORKTREE_KEY = "pulsecode.remote-pending-worktrees.v1";
 
 export function remotePendingWorktree(shellId: string): string | undefined {
   try {
@@ -81,7 +81,7 @@ export function rememberRemoteSession(shellId: string, sessionId?: string) {
 }
 
 const pendingPrefix = (project: string, environment: string) =>
-  `monocode.remote-command.v1:${JSON.stringify([project, environment])}:`;
+  `pulsecode.remote-command.v1:${JSON.stringify([project, environment])}:`;
 
 type PendingEntry = { command: HostCommand; shellId?: string; followup?: HostCommand };
 const readPendingEntry = (value: string): PendingEntry => {
@@ -289,7 +289,7 @@ export function useRemoteMachines(enabled = true): {
   return state;
 }
 
-const STATUS = "monocode:remote-machine-status";
+const STATUS = "pulsecode:remote-machine-status";
 const machineOnline = new Map<string, boolean>();
 const statusWatchers = new Map<
   string,
@@ -360,7 +360,7 @@ export function useRemoteMachineOnline(machineId?: string): boolean | undefined 
   return online;
 }
 
-const historyKey = (project: string) => `monocode.remote-history.v2:${project}`;
+const historyKey = (project: string) => `pulsecode.remote-history.v2:${project}`;
 
 function cachedSessions(project: string): HostSessionSummary[] {
   try {

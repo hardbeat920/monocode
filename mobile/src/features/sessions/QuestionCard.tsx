@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { showAlert } from "@/ui/alert";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import type { DisplayedQuestionPrompt, Question, QuestionReply } from "@/features/workspace/types";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
@@ -70,7 +70,7 @@ function QuestionForm({ conversationId, prompt }: {
     try {
       await answerQuestion(conversationId, prompt.requestId, buildReply(questions, nextAnswers, nextCustom));
     } catch (reason) {
-      Alert.alert("Answer not sent", reason instanceof Error ? reason.message : String(reason));
+      showAlert("Answer not sent", reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSending(false);
     }

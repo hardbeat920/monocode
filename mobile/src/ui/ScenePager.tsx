@@ -13,6 +13,7 @@ import {
 import {
   BackHandler,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -30,6 +31,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useContentWidth } from "./ContentPane";
+import { isModalRoute } from "./SceneFade";
 
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -319,6 +321,27 @@ export function ScenePagerHost({
     route.current = pathname;
     if (swapFrom.current !== null && pathname !== swapFrom.current) finishSwitch();
   }, [pathname, finishSwitch]);
+  // On Android and web, native-stack modals render inside the scene container
+  // rather than in a separate OS window above the drawer. Shut the drawer on
+  // modal routes or any route navigation (such as notification taps) so it
+  // cannot remain open over the active screen.
+  const prevPathname = useRef(pathname);
+  useEffect(() => {
+    const changed = prevPathname.current !== pathname;
+    prevPathname.current = pathname;
+    if (!isOpen.get()) return;
+    if (Platform.OS !== "ios") {
+      if (isModalRoute(pathname) || changed) {
+        Keyboard.dismiss();
+        animateTo(false);
+      }
+      return;
+    }
+    if (changed && !isModalRoute(pathname)) {
+      Keyboard.dismiss();
+      animateTo(false);
+    }
+  }, [pathname, isOpen, animateTo]);
   const runSwitch = useCallback(() => {
     const change = pendingSwitch.current;
     pendingSwitch.current = null;

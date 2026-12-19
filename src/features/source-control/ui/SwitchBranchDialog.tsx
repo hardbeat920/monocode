@@ -4,6 +4,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { generateCommitMessage } from "../../../integrations/harness";
 import { LAYER } from "../../../shared/lib/layers";
+import { useReportNativeOverlayOcclusion } from "../../../shared/hooks/useNativeOverlayOcclusion";
 import { MOD } from "../../../platform/tauri/platform";
 
 type Busy = "stash" | "commit" | null;
@@ -29,6 +30,7 @@ export function SwitchBranchDialog({
   onCommit,
   onCancel,
 }: Props) {
+  useReportNativeOverlayOcclusion(true);
   const host = useContext(NativePopupHost);
   const [message, setMessage] = useState("");
   const [generating, setGenerating] = useState(false);

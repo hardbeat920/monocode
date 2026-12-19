@@ -32,6 +32,7 @@ const {
   sendCursorTurn,
   cancelCursorTurn,
   stopCursorSession,
+  respondCursorQuestion,
   __cursorTestReset,
 } = await import("./cursor");
 import type { HarnessEvent } from "../../core/types";
@@ -639,5 +640,116 @@ describe("cursor background subagents", () => {
     reply(promptId, { stopReason: "end_turn" });
     await turn;
     expect(agentEvents(events).at(-1)).toMatchObject({ status: "completed" });
+  });
+});
+
+describe("cursor question queue", () => {
+  const questionParams = (prompt: string) => ({
+    title: prompt,
+    questions: [
+      {
+        id: "q",
+        header: prompt,
+        prompt,
+        multiSelect: false,
+        allowCustom: false,
+        options: [{ id: "yes", label: "Yes" }],
+      },
+    ],
+  });
+
+  const askedQuestions = (events: HarnessEvent[]) =>
+    events.filter(
+      (event): event is Extract<HarnessEvent, { type: "question.asked" }> =>
+        event.type === "question.asked",
+    );
+
+  const responsesFor = (ids: number[]) =>
+    parse().filter(
+      (message) => ids.includes(message.id as number) && "result" in message,
+    );
+
+  it("holds a second question back until the first is answered", async () => {
+    const { events, promptId, turn } = await startTurn("cursor-live");
+    request(201, "cursor/ask_question", questionParams("First?"));
+    request(202, "cursor/ask_question", questionParams("Second?"));
+
+    expect(askedQuestions(events).map((event) => event.requestId)).toEqual([
+      201,
+    ]);
+    expect(responsesFor([202])).toEqual([]);
+
+    respondCursorQuestion("cursor-live", 201, {
+      kind: "answered",
+      answers: { q: ["yes"] },
+    });
+    await waitFor(
+      () => askedQuestions(events).length === 2,
+      "second question",
+    );
+    expect(askedQuestions(events).map((event) => event.requestId)).toEqual([
+      201, 202,
+    ]);
+    expect(askedQuestions(events)[1].questions[0].prompt).toBe("Second?");
+    await waitFor(() => responsesFor([201]).length === 1, "first response");
+    expect(responsesFor([201])[0].result).toEqual({
+      outcome: {
+        outcome: "answered",
+        answers: [{ questionId: "q", selectedOptionIds: ["yes"] }],
+      },
+    });
+    expect(responsesFor([202])).toEqual([]);
+
+    respondCursorQuestion("cursor-live", 202, { kind: "skipped" });
+    await waitFor(() => responsesFor([202]).length === 1, "second response");
+    expect(responsesFor([202])[0].result).toEqual({
+      outcome: { outcome: "skipped", reason: "User skipped" },
+    });
+    reply(promptId, { stopReason: "end_turn" });
+    await turn;
+  });
+
+  it("skips a queued question when the turn is cancelled", async () => {
+    const { events, turn } = await startTurn("cursor-live");
+    request(301, "cursor/ask_question", questionParams("First?"));
+    request(302, "cursor/ask_question", questionParams("Second?"));
+
+    await cancelCursorTurn("cursor-live");
+    await turn.catch(() => undefined);
+    await waitFor(
+      () => responsesFor([301, 302]).length === 2,
+      "skipped responses",
+    );
+    expect(
+      responsesFor([301, 302]).map((message) => message.result),
+    ).toEqual([
+      { outcome: { outcome: "skipped", reason: "User skipped" } },
+      { outcome: { outcome: "skipped", reason: "User skipped" } },
+    ]);
+    expect(askedQuestions(events).map((event) => event.requestId)).toEqual([
+      301,
+    ]);
+  });
+
+  it("skips pending questions when the Cursor child exits", async () => {
+    const { events, turn } = await startTurn("cursor-live");
+    request(401, "cursor/ask_question", questionParams("First?"));
+    request(402, "cursor/ask_question", questionParams("Second?"));
+
+    onExit!(1);
+    await turn.catch(() => undefined);
+    await waitFor(
+      () => responsesFor([401, 402]).length === 2,
+      "skipped responses on exit",
+    );
+    expect(
+      responsesFor([401, 402]).map((message) => message.result),
+    ).toEqual([
+      { outcome: { outcome: "skipped", reason: "User skipped" } },
+      { outcome: { outcome: "skipped", reason: "User skipped" } },
+    ]);
+    expect(askedQuestions(events).map((event) => event.requestId)).toEqual([
+      401,
+    ]);
   });
 });

@@ -1,6 +1,13 @@
 import type { PromptContentBlock } from "../../../../features/sessions/model/attachments";
-import type { AgentModel, ModelSetting, ModelSettingChoice } from "../../../../features/sessions/model/models";
-import type { RuntimeMode, ToolPreview } from "../../../../features/sessions/model/session";
+import type {
+  AgentModel,
+  ModelSetting,
+  ModelSettingChoice,
+} from "../../../../features/sessions/model/models";
+import type {
+  RuntimeMode,
+  ToolPreview,
+} from "../../../../features/sessions/model/session";
 import { normalizeTaskListStatus } from "../../../../features/sessions/model/taskList";
 import type { ApprovalDecision, HarnessEvent } from "../../core/types";
 import {
@@ -47,34 +54,12 @@ export function fxPromptBlocks(text: string): PromptContentBlock[] {
 }
 
 /**
- * fx always runs in its own `code` (auto) mode.
- *
- * fx defaults to `ask`, which makes it stop and request permission for every
- * read, list and command. We do not surface those prompts, so a turn that
- * touched a single file would park forever with nothing on screen. fx has a
- * working auto mode; use it and let fx police itself.
+ * fx `code` mode auto-approves its own permissions, so only Full access may
+ * use it. Other modes use fx's `ask` mode and are decided by PulseCode's
+ * permission handler against the per-CLI policy.
  */
-export function fxModeId(_runtimeMode: RuntimeMode): FxModeId {
-  return "code";
-}
-
-/**
- * Approve anything fx still asks about. `set_mode` can fail, and fx keeps a few
- * prompts even in code mode, so this is the backstop that guarantees a turn is
- * never blocked on an approval nobody can see.
- */
-export function autoPermissionOption(
-  _runtimeMode: RuntimeMode,
-  optionIds: string[],
-): string | null {
-  if (optionIds.length === 0) return null;
-  return pickOption(optionIds, [
-    "allow-always",
-    "allow_always",
-    "allow-once",
-    "allow_once",
-    "allow",
-  ]);
+export function fxModeId(runtimeMode: RuntimeMode): FxModeId {
+  return runtimeMode === "full-access" ? "code" : "ask";
 }
 
 export function permissionOptionId(
@@ -104,9 +89,7 @@ export function permissionOptionId(
   );
 }
 
-export function permissionRequestFromAcp(
-  params: unknown,
-): FxPermissionRequest {
+export function permissionRequestFromAcp(params: unknown): FxPermissionRequest {
   const rec = asRecord(params);
   const subject = asRecord(rec?.subject);
   const tool =
@@ -274,12 +257,12 @@ export function modelsFromFxOutput(stdout: string): AgentModel[] {
     const start = trimmed.indexOf("{");
     const arrayStart = trimmed.indexOf("[");
     const jsonAt =
-      start >= 0 && (arrayStart < 0 || start < arrayStart)
-        ? start
-        : arrayStart;
+      start >= 0 && (arrayStart < 0 || start < arrayStart) ? start : arrayStart;
     if (jsonAt >= 0) {
       try {
-        return uniqueFxModels(modelsFromFxJson(JSON.parse(trimmed.slice(jsonAt))));
+        return uniqueFxModels(
+          modelsFromFxJson(JSON.parse(trimmed.slice(jsonAt))),
+        );
       } catch {
         // Fall through to line parsing.
       }
@@ -354,9 +337,7 @@ export function readConfigOptions(raw: unknown): SessionConfigOption[] {
   });
 }
 
-export function extractModelConfigId(
-  options: SessionConfigOption[],
-): string {
+export function extractModelConfigId(options: SessionConfigOption[]): string {
   const exact = options.find((option) => option.id === "model");
   if (exact) return exact.id;
   // fx lists provider first with category "model"; that is not the model picker.
@@ -418,7 +399,8 @@ function modelFromJson(item: unknown): AgentModel | null {
   if (!nativeId) return null;
   const name = String(rec.name ?? rec.displayName ?? rec.title ?? "").trim();
   const settings = settingsFromJson(rec);
-  const window = numberField(rec, "contextWindow") ??
+  const window =
+    numberField(rec, "contextWindow") ??
     numberField(rec, "context_window") ??
     numberField(rec, "window");
   return {
@@ -443,7 +425,11 @@ function settingsFromJson(rec: Record<string, unknown>): ModelSetting[] {
       options: effortOptions,
     });
   }
-  if (rec.fast === true || rec.fast_mode === true || rec.supportsFast === true) {
+  if (
+    rec.fast === true ||
+    rec.fast_mode === true ||
+    rec.supportsFast === true
+  ) {
     settings.push({
       id: "fast",
       label: "Fast",
@@ -512,9 +498,7 @@ function displayName(nativeId: string): string {
   const slug = nativeId.includes("/")
     ? nativeId.slice(nativeId.indexOf("/") + 1)
     : nativeId;
-  return slug
-    .replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 function usageFromUpdate(update: Record<string, unknown>): HarnessEvent[] {
@@ -528,7 +512,12 @@ function usageFromUpdate(update: Record<string, unknown>): HarnessEvent[] {
     numberField(usage, "used") ??
     numberField(usage, "usedTokens") ??
     numberField(usage, "used_tokens") ??
-    sumNumbers(usage, ["inputTokens", "outputTokens", "input_tokens", "output_tokens"]);
+    sumNumbers(usage, [
+      "inputTokens",
+      "outputTokens",
+      "input_tokens",
+      "output_tokens",
+    ]);
   const window =
     numberField(usage, "window") ??
     numberField(usage, "size") ??
@@ -657,9 +646,7 @@ function looksLikeCallId(value: string): boolean {
   const text = value.trim();
   return (
     /^(call[-_]?|tool[-_])[a-z0-9_-]+$/i.test(text) ||
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      text,
-    )
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)
   );
 }
 
@@ -667,7 +654,8 @@ function textFromContent(content: unknown, separator = ""): string {
   if (typeof content === "string") return content;
   const rec = asRecord(content);
   if (rec && typeof rec.text === "string") return rec.text;
-  if (rec && rec.content != null) return textFromContent(rec.content, separator);
+  if (rec && rec.content != null)
+    return textFromContent(rec.content, separator);
   if (Array.isArray(content)) {
     return content
       .map((item) => textFromContent(item, separator))
@@ -697,7 +685,9 @@ function numberField(
   key: string,
 ): number | undefined {
   const value = rec[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
 }
 
 function sumNumbers(

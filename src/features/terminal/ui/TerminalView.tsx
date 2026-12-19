@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef } from "react";
 import {
+  attachOrSpawnPty,
   getPtyStatus,
   killPty,
   resizePty,
@@ -34,6 +35,7 @@ type Props = {
   id: string;
   cwd: string;
   active: boolean;
+  hibernated?: boolean;
   onMetaChange?: (patch: TerminalMetaPatch) => void;
 };
 
@@ -156,17 +158,27 @@ function openTerminalLink(uri: string) {
   void openUrl(uri).catch(() => undefined);
 }
 
-export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
+export function TerminalView({
+  id,
+  cwd,
+  active,
+  hibernated = false,
+  onMetaChange,
+}: Props) {
   const outerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const spawned = useRef(false);
+  const hibernatedRef = useRef(hibernated);
+  hibernatedRef.current = hibernated;
+  const resumeFromHibernateRef = useRef(false);
   const applySizeRef = useRef<() => void>(() => {});
   const onMetaChangeRef = useRef(onMetaChange);
   onMetaChangeRef.current = onMetaChange;
   const runningProcessRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (hibernated) return;
     const outer = outerRef.current;
     const host = hostRef.current;
     if (!outer || !host) return;
@@ -269,6 +281,17 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
         },
       );
       didStart = true;
+      const reattaching = resumeFromHibernateRef.current;
+      resumeFromHibernateRef.current = false;
+      if (reattaching) {
+        return attachOrSpawnPty(id, cwd, term.cols, term.rows).then(
+          (result) => {
+            if (!closed && result.replay && result.replay.byteLength > 0) {
+              term.write(result.replay);
+            }
+          },
+        );
+      }
       return spawnPty(id, cwd, term.cols, term.rows);
     };
 
@@ -392,11 +415,15 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       oscCursor.dispose();
       renderSub.dispose();
       bufferSub.dispose();
+      const keepAliveForHibernate = hibernatedRef.current;
+      if (keepAliveForHibernate) {
+        resumeFromHibernateRef.current = true;
+      }
       const stopping = starting
         .catch(() => undefined)
         .then(() => {
           unsubscribe();
-          return didStart ? killPty(id) : undefined;
+          return didStart && !keepAliveForHibernate ? killPty(id) : undefined;
         })
         .finally(() => {
           if (stoppingPtys.get(id) === stopping) stoppingPtys.delete(id);
@@ -406,7 +433,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       termRef.current = null;
       spawned.current = false;
     };
-  }, [id]);
+  }, [id, hibernated]);
 
   // Identity-stable: the callers pass an inline arrow, so depending on the
   // prop itself would tear down and re-arm the poll — and re-fork `ps` — on
@@ -414,7 +441,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
   const wantsMeta = !!onMetaChange;
 
   useEffect(() => {
-    if (!wantsMeta) return;
+    if (!wantsMeta || hibernated) return;
     let lastForeground: string | null = null;
     let inFlight = false;
     const refresh = () => {
@@ -447,13 +474,13 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [id, cwd, wantsMeta]);
+  }, [id, cwd, wantsMeta, hibernated]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || hibernated) return;
     applySizeRef.current();
     termRef.current?.focus();
-  }, [active]);
+  }, [active, hibernated]);
 
   return (
     <div

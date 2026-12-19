@@ -24,6 +24,8 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+type TextInputInstance = TextInput;
+type ViewInstance = View;
 import {
   KeyboardGestureArea,
   useKeyboardHandler,
@@ -120,7 +122,7 @@ const SessionLayoutContext = createContext<SessionLayout>({
   settled: true,
 });
 
-const ContentBlurTarget = createContext<RefObject<View | null> | undefined>(undefined);
+const ContentBlurTarget = createContext<RefObject<ViewInstance | null> | undefined>(undefined);
 const ContentBlurReady = createContext<(() => void) | undefined>(undefined);
 
 /** Record page content only; native header declarations must stay outside. */
@@ -338,12 +340,12 @@ export function SessionFrame({
   // going the moment the route changes while it is still on screen.
   const holding = swapping && !native && !hasNativeHeader(scene);
   if (scene !== pathname && !isModalRoute(pathname) && !holding) setScene(pathname);
-  // Android's modals are screens in the same stack, under this frame's
+  // Android and web modals are screens in the same stack, under this frame's
   // header and composer rather than over them, so those stand aside too.
   const covered =
     standAside ||
     (!native &&
-      (hasNativeHeader(scene) || (Platform.OS === "android" && isModalRoute(pathname))));
+      (hasNativeHeader(scene) || (Platform.OS !== "ios" && isModalRoute(pathname))));
   // The loading cover stays up through its own way out, the ring then the
   // ground, once the switch no longer needs it.
   const covering = switching && !covered;
@@ -490,7 +492,7 @@ export function SessionFrame({
   // Recording that whole tree can include a blur sampling its own RenderNode.
   // Only the per-screen frame may record content for its sibling surfaces.
   const androidBlur = Platform.OS === "android" && native;
-  const blurTarget = useRef<View>(null);
+  const blurTarget = useRef<ViewInstance>(null);
   const [blurTargetReady, setBlurTargetReady] = useState(false);
   const onBlurTargetLayout = useCallback(() => {
     if (blurTarget.current) setBlurTargetReady(true);
@@ -642,7 +644,7 @@ export function SessionFrame({
                 <View>
                   <CircleButton
                     icon="sidebar"
-                    label={unread ? "Projects and monos, new replies" : "Projects and monos"}
+                    label={unread ? "Projects and pulses, new replies" : "Projects and pulses"}
                     onPress={drawer.open}
                   />
                   {unread ? <UnreadDot /> : null}
@@ -752,7 +754,7 @@ export function SessionFrame({
  * `onInteractive` follows a drag. `offset` is how much less than the keyboard
  * height to rise, as KeyboardStickyView's `offset.opened`.
  */
-export function useKeyboardLift(offset: number, owner?: RefObject<TextInput | null>) {
+export function useKeyboardLift(offset: number, owner?: RefObject<TextInputInstance | null>) {
   const height = useSharedValue(0);
   const progress = useSharedValue(0);
   // With an owner, only the keyboard raised for it. A Mono's chat popped

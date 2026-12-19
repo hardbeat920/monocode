@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks pushes that fail the PulseCode push/release gate. Do not bypass with --no-verify.
+exec node scripts/push-gate.mjs

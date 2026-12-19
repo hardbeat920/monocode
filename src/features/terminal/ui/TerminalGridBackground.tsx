@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HARNESS_ICONS, MONOCHROME_HARNESSES } from "../../sessions/ui/HarnessIcon";
-import { MASCOT_GRID, PROJECT_MASCOTS } from "../../projects/model/projectMascots";
+import { SPARK_BLADES } from "../../../shared/ui/PulseCodeLogo";
 import { HARNESSES, type HarnessId } from "../../sessions/model/session";
 import {
   ARCADE_MODES,
@@ -52,24 +52,21 @@ type Board = {
   bubbleAt: { x: number; y: number } | null;
 };
 
-/**
- * Mascot art, traced once over its 8×8 box so each frame is a single fill.
- * Traced on first paint rather than at import, so nothing needs a canvas
- * around just to pull this module in.
- */
-const mascotPaths = new Map<string, { rest: Path2D; talk: Path2D }>();
+const STARBURST_CX = 132.5;
+const STARBURST_CY = 108.51;
+const STARBURST_SPAN = 73;
+const EYE_GRID = 8;
 
-function mascotArt(name: string) {
-  const cached = mascotPaths.get(name);
-  if (cached) return cached;
-  const mascot = PROJECT_MASCOTS.find((it) => it.name === name);
-  if (!mascot) return null;
-  const art = {
-    rest: new Path2D(mascot.restPath),
-    talk: new Path2D(mascot.talkPath),
-  };
-  mascotPaths.set(name, art);
-  return art;
+/**
+ * Living Core Starburst blade paths, traced once so each frame fills directly.
+ */
+let cachedStarburstBlades: Path2D[] | null = null;
+
+function starburstBlades() {
+  if (!cachedStarburstBlades) {
+    cachedStarburstBlades = SPARK_BLADES.map((d) => new Path2D(d));
+  }
+  return cachedStarburstBlades;
 }
 
 function parseRgb(value: string, fallback: string) {
@@ -113,19 +110,21 @@ function drawPacman(
   ctx.fill();
 }
 
-/** The mascot's own pixel art, scaled up out of its 8×8 box. */
+/** The Living Core Starburst scaled inside a corridor cell. */
 function drawGhost(
   ctx: CanvasRenderingContext2D,
   sprite: ArcadeSprite,
   fill: string,
 ) {
   const span = sprite.size * PITCH * SPRITE_SCALE;
-  const left = sprite.cx * PITCH + CELL / 2 - span / 2;
-  const top = sprite.cy * PITCH + CELL / 2 - span / 2;
-  const unit = span / MASCOT_GRID;
+  const px = sprite.cx * PITCH + CELL / 2;
+  const py = sprite.cy * PITCH + CELL / 2;
 
   ctx.fillStyle = fill;
   if (sprite.eyes) {
+    const unit = span / EYE_GRID;
+    const left = px - span / 2;
+    const top = py - span / 2;
     // Eaten: only the eyes float home, leaning the way they're headed.
     const lean = {
       x: Math.sign(sprite.dx) * unit * 0.6,
@@ -142,12 +141,25 @@ function drawGhost(
     return;
   }
 
-  const art = sprite.mascot ? mascotArt(sprite.mascot) : null;
-  if (!art) return;
+  const blades = starburstBlades();
+  const scale = span / STARBURST_SPAN;
   ctx.save();
-  ctx.translate(left, top);
-  ctx.scale(unit, unit);
-  ctx.fill(sprite.frame === "talk" ? art.talk : art.rest);
+  ctx.translate(px, py);
+  if (sprite.frame === "talk") {
+    ctx.rotate(0.24);
+  }
+  ctx.scale(scale, scale);
+  ctx.translate(-STARBURST_CX, -STARBURST_CY);
+  const previousAlpha = ctx.globalAlpha;
+  ctx.globalAlpha = previousAlpha * 0.24;
+  ctx.beginPath();
+  ctx.arc(STARBURST_CX, STARBURST_CY, 18, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < blades.length; i++) {
+    ctx.globalAlpha = previousAlpha * (i % 2 === 0 ? 1 : 0.78);
+    ctx.fill(blades[i]!);
+  }
+  ctx.globalAlpha = previousAlpha;
   ctx.restore();
 }
 
@@ -201,7 +213,7 @@ export function TerminalGridBackground() {
         image.src = HARNESS_ICONS[harness];
         return [harness, image];
       }),
-    ) as Record<HarnessId, HTMLImageElement>;
+    ) as Partial<Record<HarnessId, HTMLImageElement>>;
     const tintCanvas = document.createElement("canvas");
     const tintCtx = tintCanvas.getContext("2d");
     // The cell outlines never move, so they're stroked once here and

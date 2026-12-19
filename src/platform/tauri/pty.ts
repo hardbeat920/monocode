@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import * as daemonPty from "../daemon/pty";
+import { isDaemonTransportActive } from "../daemon/transport";
 
 type DataPayload = { id: string; data: string };
 type ExitPayload = { id: string; code: number | null };
@@ -127,16 +129,42 @@ function release() {
   }, 500);
 }
 
+export type PtyAttachResult = {
+  attached: boolean;
+  replay: Uint8Array | null;
+};
+
 export async function spawnPty(
   id: string,
   cwd: string,
   cols: number,
   rows: number,
 ): Promise<void> {
+  if (isDaemonTransportActive()) return daemonPty.spawnPty(id, cwd, cols, rows);
   await invoke("pty_spawn", { id, cwd, cols, rows });
 }
 
+export async function attachOrSpawnPty(
+  id: string,
+  cwd: string,
+  cols: number,
+  rows: number,
+): Promise<PtyAttachResult> {
+  if (isDaemonTransportActive()) {
+    return daemonPty.attachOrSpawnPty(id, cwd, cols, rows);
+  }
+  const result = await invoke<{
+    attached: boolean;
+    replayBase64: string | null;
+  }>("pty_attach_or_spawn", { id, cwd, cols, rows });
+  return {
+    attached: result.attached,
+    replay: result.replayBase64 ? decodePtyChunk(result.replayBase64) : null,
+  };
+}
+
 export async function writePty(id: string, data: string): Promise<void> {
+  if (isDaemonTransportActive()) return daemonPty.writePty(id, data);
   await invoke("pty_write", { id, data });
 }
 
@@ -145,16 +173,19 @@ export async function resizePty(
   cols: number,
   rows: number,
 ): Promise<void> {
+  if (isDaemonTransportActive()) return daemonPty.resizePty(id, cols, rows);
   await invoke("pty_resize", { id, cols, rows });
 }
 
 export async function getPtyStatus(
   id: string,
 ): Promise<{ foreground: string | null }> {
+  if (isDaemonTransportActive()) return daemonPty.getPtyStatus(id);
   return invoke<{ foreground: string | null }>("pty_status", { id });
 }
 
 export async function killPty(id: string): Promise<void> {
+  if (isDaemonTransportActive()) return daemonPty.killPty(id);
   dataHandlers.delete(id);
   exitHandlers.delete(id);
   openedPtys.delete(id);
@@ -176,6 +207,9 @@ export function subscribePty(
   onData: DataHandler,
   onExit: ExitHandler,
 ): () => void {
+  if (isDaemonTransportActive()) {
+    return daemonPty.subscribePty(id, onData, onExit);
+  }
   retain();
   openedPtys.add(id);
   dataHandlers.set(id, onData);

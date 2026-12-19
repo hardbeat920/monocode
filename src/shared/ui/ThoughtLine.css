@@ -1,0 +1,419 @@
+.thought-line {
+  --tl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --tl-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --tl-font: 14px;
+  --tl-color: currentColor;
+  --tl-glyph: currentColor;
+  --tl-settle: 350ms;
+  --tl-blur: 2px;
+  --tl-shimmer: 1.8s;
+  --tl-done: 0.85;
+  --tl-timer: 0.65;
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  color: var(--tl-color);
+  font-family: inherit;
+  font-size: var(--tl-font);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.thought-line__head {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  outline: none;
+  cursor: default;
+}
+
+.thought-line__head[data-toggle] {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.thought-line__head[data-toggle]:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--tl-color) 45%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.thought-line__glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.2em;
+  height: 1.2em;
+  margin-right: 0.15em;
+  color: var(--tl-glyph);
+}
+
+.thought-line__glyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.thought-line__dot {
+  width: 0.5em;
+  height: 0.5em;
+  margin: auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.thought-line__label {
+  display: inline-grid;
+  min-width: 0;
+}
+
+.thought-line__text {
+  grid-area: 1 / 1;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  filter: blur(var(--tl-blur));
+  transition:
+    opacity var(--tl-settle) var(--tl-ease-out),
+    filter var(--tl-settle) var(--tl-ease-out);
+}
+
+.thought-line__text[data-active] {
+  opacity: 1;
+  filter: blur(0);
+}
+
+.thought-line__text--done[data-active] {
+  opacity: var(--tl-done);
+}
+
+.thought-line__breath {
+  display: inline-block;
+}
+
+.thought-line[data-working] .thought-line__breath[data-shimmer] {
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--tl-color) 48%, transparent) 30%,
+    var(--tl-color) 50%,
+    color-mix(in srgb, var(--tl-color) 48%, transparent) 70%
+  );
+  background-size: 250% 100%;
+  background-position: 125% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: thought-line-shimmer var(--tl-shimmer) linear infinite;
+}
+
+@keyframes thought-line-shimmer {
+  to {
+    background-position: -125% 0;
+  }
+}
+
+.thought-line__timer {
+  font-variant-numeric: tabular-nums;
+  opacity: var(--tl-timer);
+  transition:
+    opacity var(--tl-settle) ease,
+    transform var(--tl-settle) var(--tl-ease-in-out);
+}
+
+.thought-line__timer[data-done] {
+  opacity: var(--tl-done);
+}
+
+.thought-line__chevron {
+  display: inline-flex;
+  flex: none;
+  margin-left: 0.1em;
+  opacity: 0;
+  transition:
+    opacity 200ms ease,
+    transform 200ms var(--tl-ease-out);
+}
+
+.thought-line__chevron[data-on] {
+  opacity: 0.55;
+}
+
+.thought-line[data-open] .thought-line__chevron {
+  transform: rotate(180deg);
+}
+
+.thought-line__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.thought-line__trace {
+  display: grid;
+  grid-template-rows: 0fr;
+  width: 100%;
+  transition: grid-template-rows var(--tl-settle) var(--tl-ease-out);
+}
+
+.thought-line__trace[data-open] {
+  grid-template-rows: 1fr;
+}
+
+.thought-line__fold {
+  min-height: 0;
+  overflow-x: visible;
+  overflow-y: clip;
+}
+
+.thought-line__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+  width: max-content;
+  max-width: 100%;
+  padding: 0.55em 0 0.2em 1.55em;
+  font-size: 0.92em;
+  font-weight: 400;
+}
+
+.thought-line__body {
+  padding: 0.45em 0 0.2em 1.55em;
+  min-width: 0;
+}
+
+.thought-line__step {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 200ms var(--tl-ease-out),
+    transform 200ms var(--tl-ease-out);
+}
+
+@starting-style {
+  .thought-line__step {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.thought-line__mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  opacity: 0.55;
+}
+
+.thought-line__pulse {
+  display: block;
+  width: 0.4em;
+  height: 0.4em;
+  border-radius: 50%;
+  background: currentColor;
+  animation: thought-line-pulse 1.6s var(--tl-ease-in-out) infinite;
+}
+
+@keyframes thought-line-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.thought-line__step-text {
+  transition: opacity var(--tl-settle) ease;
+}
+
+.thought-line__step[data-done] .thought-line__step-text {
+  opacity: 0.55;
+}
+
+/* PulseCode Living Prism Logo Animations */
+@keyframes pulsecode-prism-settle {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pulsecode-spark-drift {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulsecode-ray-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.13);
+  }
+  75% {
+    opacity: 0.78;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes pulsecode-core-glow {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes pulsecode-core-ambient {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.34;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes pulsecode-stem-pulse {
+  0%,
+  100% {
+    opacity: 0.86;
+    transform: scale(0.985);
+    filter: drop-shadow(0 0 0px rgba(34, 197, 94, 0));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.035);
+    filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.55));
+  }
+}
+
+@keyframes pulsecode-prism-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(0px) rotate(22deg);
+  }
+  12% {
+    opacity: 0.9;
+  }
+  36% {
+    opacity: 0.9;
+  }
+  46%,
+  100% {
+    opacity: 0;
+    transform: translateX(420px) rotate(22deg);
+  }
+}
+
+.pulsecode-logo--loader .pulsecode-prism-frame {
+  transform-box: view-box;
+  transform-origin: 128px 128px;
+  animation: pulsecode-prism-settle 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pulsecode-logo--loader .pulsecode-prism-sheen {
+  transform-box: view-box;
+  transform-origin: center;
+  animation: pulsecode-prism-sheen 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.2s infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-prism-stem {
+  transform-box: view-box;
+  transform-origin: 96.8px 183.1px;
+  animation:
+    pulsecode-prism-settle 650ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    pulsecode-stem-pulse 2.2s ease-in-out 0.35s infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-spark-spin {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-spark-drift 1.8s linear infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-spark-blade {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-ray-breathe 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.pulsecode-logo--loader .pulsecode-spark-core {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-core-glow 2.2s ease-in-out infinite;
+}
+
+.pulsecode-logo--settled .pulsecode-spark-core {
+  transform-box: view-box;
+  transform-origin: 132.5px 108.51px;
+  animation: pulsecode-core-ambient 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thought-line__text {
+    filter: none !important;
+    transition: opacity var(--tl-settle) ease;
+  }
+
+  .thought-line__timer {
+    transition: opacity var(--tl-settle) ease;
+  }
+
+  .thought-line__step {
+    transform: none !important;
+    transition: opacity 200ms ease;
+  }
+
+  .thought-line__pulse {
+    animation-duration: 2.4s;
+  }
+
+  .pulsecode-logo--loader *,
+  .pulsecode-logo--settled * {
+    animation: none !important;
+  }
+}

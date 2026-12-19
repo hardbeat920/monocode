@@ -36,12 +36,13 @@ import {
   truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
 import { useRef, useState, type ReactNode } from "react";
-import { Pressable, Text as RNText, View } from "react-native";
+import { Platform, Pressable, Text as RNText, View } from "react-native";
 
 import { formatCount, useDiffTheme } from "@/features/changes/diffTheme";
 import { Icon } from "@/ui/Icon";
 import { themedStyles, useColors } from "@/ui/theme";
 
+import { WorkspaceMenu as ChoiceWorkspaceMenu } from "./WorkspaceMenu.android";
 import type { ChangedFile, Worktree } from "./types";
 
 /** Where a new session works, as the desktop composer's workspace picker offers. */
@@ -58,24 +59,7 @@ const EXISTING = "existing";
 const keyOf = (workspace: Workspace) =>
   workspace.mode === "existing" ? workspace.worktree.path : workspace.mode;
 
-/**
- * The line under an empty session's header: the working copy's branch and how
- * much has changed in it, centred, which stays in view across its pages.
- * Tapping it opens a native bottom sheet with the project's checkout and a new
- * worktree to start the session in, and a page of the worktrees it already has.
- * A pick spins in its row while the line reads the new working copy, and the
- * sheet closes once it has, so the line is current when it shows again.
- */
-export function WorkspaceMenu({
-  value,
-  worktrees,
-  onChange,
-  branch,
-  checkoutBranch,
-  files,
-  loading,
-  onOpenChanges,
-}: {
+type WorkspaceMenuProps = {
   value: Workspace;
   worktrees: Worktree[];
   onChange: (value: Workspace) => void;
@@ -86,7 +70,34 @@ export function WorkspaceMenu({
   /** The picked working copy's branch and changes are still being read. */
   loading: boolean;
   onOpenChanges: () => void;
-}) {
+};
+
+/**
+ * The line under an empty session's header: the working copy's branch and how
+ * much has changed in it, centred, which stays in view across its pages.
+ * Tapping it opens a native bottom sheet with the project's checkout and a new
+ * worktree to start the session in, and a page of the worktrees it already has.
+ * A pick spins in its row while the line reads the new working copy, and the
+ * sheet closes once it has, so the line is current when it shows again.
+ *
+ * The SwiftUI sheet is iOS-only; Android and web get the same menu as a
+ * `ChoiceMenu` sheet, as Android's own file does.
+ */
+export function WorkspaceMenu(props: WorkspaceMenuProps) {
+  if (Platform.OS !== "ios") return <ChoiceWorkspaceMenu {...props} />;
+  return <IosWorkspaceMenu {...props} />;
+}
+
+function IosWorkspaceMenu({
+  value,
+  worktrees,
+  onChange,
+  branch,
+  checkoutBranch,
+  files,
+  loading,
+  onOpenChanges,
+}: WorkspaceMenuProps) {
   const colors = useColors();
   const styles = useStyles();
   const [open, setOpen] = useState(false);

@@ -70,7 +70,7 @@ impl Job {
             inner: Mutex::new(JobData {
                 view: JobView {
                     id: uuid::Uuid::new_v4().to_string(),
-                    message: "Connecting to SSH and setting up MonoCode Host…".into(),
+                    message: "Connecting to SSH and setting up PulseCode Host…".into(),
                     prompt: None,
                     done: false,
                     error: None,
@@ -82,13 +82,13 @@ impl Job {
         })
     }
     pub fn view(&self) -> JobView {
-        self.inner.lock().unwrap().view.clone()
+        lock_unpoisoned(&self.inner).view.clone()
     }
     pub fn message(&self, text: &str) {
-        self.inner.lock().unwrap().view.message = text.into();
+        lock_unpoisoned(&self.inner).view.message = text.into();
     }
     pub fn complete(&self, action: impl FnOnce() -> Result<crate::remote::Machine, String>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock_unpoisoned(&self.inner);
         let result = if self.cancelled.load(Ordering::Relaxed) {
             Err("Connection cancelled".into())
         } else {
@@ -106,7 +106,7 @@ impl Job {
         }
     }
     pub fn cancel(&self) {
-        let inner = self.inner.lock().unwrap();
+        let inner = lock_unpoisoned(&self.inner);
         if !inner.view.done {
             self.cancelled.store(true, Ordering::Relaxed);
         }
@@ -131,7 +131,7 @@ impl Job {
     fn prompt(&self, message: String, confirm: bool) -> Option<String> {
         let deadline = Instant::now() + Duration::from_secs(120);
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_unpoisoned(&self.inner);
             inner.answer = None;
             inner.view.prompt = Some(Prompt {
                 id: uuid::Uuid::new_v4().to_string(),
@@ -140,7 +140,7 @@ impl Job {
             });
         }
         loop {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_unpoisoned(&self.inner);
             if self.cancelled.load(Ordering::Relaxed)
                 || Instant::now() >= deadline
                 || inner.view.done
@@ -239,11 +239,11 @@ pub enum HostPlatform {
     Windows,
 }
 
-const PLATFORM_PROBE: &[&str] = &["echo", "MONOCODE_PLATFORM", "$env:OS", "%OS%", "$OS"];
+const PLATFORM_PROBE: &[&str] = &["echo", "PULSECODE_PLATFORM", "$env:OS", "%OS%", "$OS"];
 
 fn parse_platform(output: &str) -> Result<HostPlatform, String> {
     let marker = output
-        .rsplit_once("MONOCODE_PLATFORM")
+        .rsplit_once("PULSECODE_PLATFORM")
         .ok_or("Could not identify the remote shell. Use cmd.exe, PowerShell, or a Unix shell.")?
         .1;
     Ok(
@@ -375,10 +375,43 @@ fn run_remote_command(
     if !result? {
         return Err(format!(
             "SSH setup failed: {}",
-            errors.trim().chars().take(4000).collect::<String>()
+            sanitize_ssh_errors(&errors)
         ));
     }
     Ok(output)
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn replace_release_urls(input: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut slice = input;
+    while let Some(idx) = slice.find(prefix) {
+        out.push_str(&slice[..idx]);
+        out.push_str("https://pulsecode-one.vercel.app/#download");
+        let after = &slice[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ')' | ']' | '>'))
+            .unwrap_or(after.len());
+        slice = &after[end..];
+    }
+    out.push_str(slice);
+    out
+}
+
+fn sanitize_ssh_errors(raw: &str) -> String {
+    let step1 = replace_release_urls(raw, "https://github.com/Xenonesis/monocode/releases/");
+    let step2 = replace_release_urls(&step1, "http://github.com/Xenonesis/monocode/releases/");
+    let cleaned = step2
+        .replace(
+            "https://github.com/Xenonesis/monocode",
+            "https://pulsecode-one.vercel.app",
+        )
+        .replace("github.com/Xenonesis/monocode", "pulsecode-one.vercel.app")
+        .replace("Xenonesis/monocode", "PulseCode");
+    cleaned.trim().chars().take(4000).collect()
 }
 
 pub fn shell_quote(value: &str) -> String {
@@ -398,7 +431,7 @@ pub fn bootstrap_script(platform: HostPlatform) -> String {
 
 fn bootstrap_script_from_template(platform: HostPlatform, template: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
-    let url = format!("https://github.com/hardbeat920/monocode/releases/download/v{version}");
+    let url = format!("https://github.com/Xenonesis/monocode/releases/download/v{version}");
     match platform {
         // include_str! preserves checkout line endings, including Windows CRLF.
         HostPlatform::Unix => template
@@ -416,10 +449,10 @@ pub fn upgrade_script(platform: HostPlatform, port: u16) -> String {
     let script = bootstrap_script(platform);
     match platform {
         HostPlatform::Unix => {
-            format!("MONOCODE_HOST_FORCE_UPGRADE=1\nMONOCODE_HOST_PORT={port}\n{script}")
+            format!("PULSECODE_HOST_FORCE_UPGRADE=1\nPULSECODE_HOST_PORT={port}\n{script}")
         }
         HostPlatform::Windows => format!(
-            "$env:MONOCODE_HOST_FORCE_UPGRADE = '1'\n$env:MONOCODE_HOST_PORT = '{port}'\n{script}"
+            "$env:PULSECODE_HOST_FORCE_UPGRADE = '1'\n$env:PULSECODE_HOST_PORT = '{port}'\n{script}"
         ),
     }
 }
@@ -486,7 +519,7 @@ impl Tunnel {
                 if count == 0 {
                     break;
                 }
-                let mut errors = errors.lock().unwrap();
+                let mut errors = lock_unpoisoned(&errors);
                 if errors.len() < 8192 {
                     errors.push_str(&String::from_utf8_lossy(&buffer[..count]));
                 }
@@ -505,7 +538,7 @@ impl Tunnel {
             if !tunnel.alive() {
                 return Err(format!(
                     "SSH connection failed: {}. Open Settings → Connections and reconnect to check access.",
-                    tunnel.stderr.lock().unwrap().trim()
+                    lock_unpoisoned(&tunnel.stderr).trim()
                 ));
             }
             if TcpStream::connect_timeout(
@@ -649,9 +682,9 @@ pub fn device_name() -> String {
         .take(80)
         .collect();
     if name.is_empty() {
-        "MonoCode desktop".into()
+        "PulseCode desktop".into()
     } else {
-        format!("MonoCode on {name}")
+        format!("PulseCode on {name}")
     }
 }
 
@@ -703,9 +736,9 @@ mod tests {
     fn loopback_transport_preserves_host_and_reconnects() {
         let required = |key| std::env::var(key).expect("Run scripts/test-remote-ssh.py");
         let target = SshTarget {
-            target: required("MONOCODE_TEST_SSH_TARGET"),
-            port: Some(required("MONOCODE_TEST_SSH_PORT").parse().unwrap()),
-            remote_port: required("MONOCODE_TEST_HOST_PORT").parse().unwrap(),
+            target: required("PULSECODE_TEST_SSH_TARGET"),
+            port: Some(required("PULSECODE_TEST_SSH_PORT").parse().unwrap()),
+            remote_port: required("PULSECODE_TEST_HOST_PORT").parse().unwrap(),
         };
         let make_command = || {
             let mut command = command(&target, false);
@@ -713,13 +746,13 @@ mod tests {
                 "-F",
                 "/dev/null",
                 "-i",
-                &required("MONOCODE_TEST_SSH_KEY"),
+                &required("PULSECODE_TEST_SSH_KEY"),
                 "-o",
                 "IdentitiesOnly=yes",
                 "-o",
                 &format!(
                     "UserKnownHostsFile={}",
-                    required("MONOCODE_TEST_KNOWN_HOSTS")
+                    required("PULSECODE_TEST_KNOWN_HOSTS")
                 ),
             ]);
             command
@@ -745,17 +778,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(output.trim(), "remote-script-ok");
-        let environment = required("MONOCODE_TEST_ENVIRONMENT");
+        let environment = required("PULSECODE_TEST_ENVIRONMENT");
         for _ in 0..2 {
             let tunnel = Tunnel::start_with_command(&target, None, None, make_command()).unwrap();
             let response = ureq::post(&format!("http://127.0.0.1:{}/rpc", tunnel.port))
-                .set(
+                .header_raw(
                     "Authorization",
-                    &format!("Bearer {}", required("MONOCODE_TEST_TOKEN")),
+                    format!("Bearer {}", required("PULSECODE_TEST_TOKEN")).as_bytes(),
                 )
-                .send_string(r#"{"version":1,"method":"environment.describe"}"#)
+                .send(r#"{"version":1,"method":"environment.describe"}"#)
                 .unwrap();
-            let value: serde_json::Value = serde_json::from_reader(response.into_reader()).unwrap();
+            let value: serde_json::Value =
+                serde_json::from_reader(response.into_body().into_reader()).unwrap();
             assert_eq!(value["result"]["environmentId"], environment);
             drop(tunnel);
             // A client disappearing must not kill the independently owned host.
@@ -810,24 +844,24 @@ mod tests {
         assert!(script.contains("\"$FORCE_UPGRADE\" = 1"));
         assert!(script.contains("service uninstall"));
         assert!(
-            upgrade_script(HostPlatform::Unix, 3774).starts_with("MONOCODE_HOST_FORCE_UPGRADE=1")
+            upgrade_script(HostPlatform::Unix, 3774).starts_with("PULSECODE_HOST_FORCE_UPGRADE=1")
         );
         assert!(!upgrade_script(HostPlatform::Unix, 3774).contains('\r'));
         assert!(upgrade_script(HostPlatform::Windows, 3774)
-            .starts_with("$env:MONOCODE_HOST_FORCE_UPGRADE = '1'"));
+            .starts_with("$env:PULSECODE_HOST_FORCE_UPGRADE = '1'"));
     }
     #[test]
     fn remote_platform_probe_handles_cmd_powershell_and_unix() {
         assert_eq!(
-            parse_platform("MONOCODE_PLATFORM $env:OS Windows_NT $OS\r\n").unwrap(),
+            parse_platform("PULSECODE_PLATFORM $env:OS Windows_NT $OS\r\n").unwrap(),
             HostPlatform::Windows
         );
         assert_eq!(
-            parse_platform("MONOCODE_PLATFORM\r\nWindows_NT\r\n%OS%\r\n").unwrap(),
+            parse_platform("PULSECODE_PLATFORM\r\nWindows_NT\r\n%OS%\r\n").unwrap(),
             HostPlatform::Windows
         );
         assert_eq!(
-            parse_platform("MONOCODE_PLATFORM :OS %OS%\n").unwrap(),
+            parse_platform("PULSECODE_PLATFORM :OS %OS%\n").unwrap(),
             HostPlatform::Unix
         );
         assert!(parse_platform("unrecognized shell").is_err());
@@ -889,7 +923,7 @@ mod tests {
     #[test]
     fn device_names_are_bounded_single_lines() {
         let name = device_name();
-        assert!(name.starts_with("MonoCode"));
+        assert!(name.starts_with("PulseCode"));
         assert!(name.chars().count() <= 100);
         assert!(!name.chars().any(char::is_control));
     }
@@ -907,5 +941,13 @@ mod tests {
         job.answer(&prompt.id, "yes".into()).unwrap();
         assert_eq!(thread.join().unwrap(), Some("yes".into()));
         assert!(job.answer(&prompt.id, "yes".into()).is_err());
+    }
+    #[test]
+    fn ssh_errors_sanitize_release_urls_without_dead_paths() {
+        let raw = "Download failed from 'https://github.com/Xenonesis/monocode/releases/download/v0.1.6/monocode-host-win32-x64.zip' on Xenonesis/monocode";
+        let clean = sanitize_ssh_errors(raw);
+        assert!(!clean.contains("Xenonesis/monocode"));
+        assert!(!clean.contains("/releases/download/"));
+        assert!(clean.contains("https://pulsecode-one.vercel.app/#download"));
     }
 }

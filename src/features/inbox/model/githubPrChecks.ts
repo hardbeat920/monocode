@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { dispatchWebhook } from "../../webhooks/model/webhooks";
 
 export type GithubPrCheckState =
   "pass" | "fail" | "pending" | "skipping" | "cancel" | "unknown";
@@ -58,13 +59,93 @@ export function fetchGithubCheckDetails(
   return invoke("git_github_check_details", { cwd, repo, jobId });
 }
 
+export type FailedPrChecksSnapshot = {
+  key: string;
+  cwd: string;
+  repo: string;
+  number: number;
+  headOid: string;
+  failedChecks: string[];
+  updatedAt: number;
+};
+
+const failedPrChecksStore = new Map<string, FailedPrChecksSnapshot>();
+let failedPrChecksSnapshot: FailedPrChecksSnapshot[] = [];
+const failedPrChecksListeners = new Set<() => void>();
+
+function emitFailedPrChecks() {
+  failedPrChecksSnapshot = [...failedPrChecksStore.values()].sort(
+    (a, b) => b.updatedAt - a.updatedAt,
+  );
+  for (const listener of failedPrChecksListeners) listener();
+}
+
+export function recordPrChecksSnapshot(
+  cwd: string,
+  repo: string,
+  number: number,
+  result: GithubPrChecks,
+): void {
+  const key = `${repo.toLowerCase()}#${number}`;
+  const failedChecks = result.checks
+    .filter((check) => check.state === "fail")
+    .map((check) => check.name);
+  const existing = failedPrChecksStore.get(key);
+  if (failedChecks.length === 0) {
+    if (existing) {
+      failedPrChecksStore.delete(key);
+      emitFailedPrChecks();
+    }
+    return;
+  }
+  const same =
+    existing &&
+    existing.headOid === result.headOid &&
+    existing.cwd === cwd &&
+    existing.failedChecks.length === failedChecks.length &&
+    existing.failedChecks.every((name, idx) => name === failedChecks[idx]);
+  if (same) return;
+  failedPrChecksStore.set(key, {
+    key,
+    cwd,
+    repo,
+    number,
+    headOid: result.headOid,
+    failedChecks,
+    updatedAt: Date.now(),
+  });
+  dispatchWebhook("ci.failed", {
+    repo,
+    number,
+    headOid: result.headOid,
+    failedChecks,
+    cwd,
+  });
+  emitFailedPrChecks();
+}
+
+export function getFailedPrChecksSnapshots(): readonly FailedPrChecksSnapshot[] {
+  return failedPrChecksSnapshot;
+}
+
+export function subscribeFailedPrChecks(onStoreChange: () => void): () => void {
+  failedPrChecksListeners.add(onStoreChange);
+  return () => failedPrChecksListeners.delete(onStoreChange);
+}
+
 /** Backend owns the GitHub run/conclusion → state mapping; this only transports it. */
-export function fetchGithubPrChecks(
+export async function fetchGithubPrChecks(
   cwd: string,
   repo: string,
   number: number,
 ): Promise<GithubPrChecks> {
-  return invoke<GithubPrChecks>("git_github_pr_checks", { cwd, repo, number });
+  const result = await invoke<GithubPrChecks>("git_github_pr_checks", {
+    cwd,
+    repo,
+    number,
+  });
+  recordPrChecksSnapshot(cwd, repo, number, result);
+  return result;
 }
 
 export const CHECK_STATES: readonly GithubPrCheckState[] = [

@@ -1,17 +1,19 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
-import { ActionSheetIOS, Alert } from "react-native";
+import { createElement, useEffect, useRef, useState } from "react";
+import { ActionSheetIOS, Alert, Platform } from "react-native";
+import { showAlert } from "@/ui/alert";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { SessionSummary } from "@/features/workspace/types";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
 import { useScheme } from "@/ui/theme";
+import { SessionActionDialogs } from "./SessionActionDialogs";
 
 /** How long a deleted row takes to leave and the rows below to close up. */
 export const REMOVE_MS = 240;
 
 const failed = (title: string) => (reason: unknown) =>
-  Alert.alert(title, reason instanceof Error ? reason.message : String(reason));
+  showAlert(title, reason instanceof Error ? reason.message : String(reason));
 
 /**
  * What the desktop sidebar's menu does for a session, from a swipe or a long
@@ -38,6 +40,10 @@ export function useSessionActions(
   // animations are on only while it goes, so switching projects, searching and
   // paging stay instant; the delete waits a render for them to be in place.
   const [removing, setRemoving] = useState<SessionSummary | null>(null);
+  const [renamingTarget, setRenamingTarget] = useState<SessionSummary | null>(
+    null,
+  );
+  const [actionTarget, setActionTarget] = useState<SessionSummary | null>(null);
   useEffect(() => {
     if (!removing) return;
     deleteSession(removing.id)
@@ -47,7 +53,20 @@ export function useSessionActions(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [removing]);
 
-  const rename = (session: SessionSummary) =>
+  const submitRename = (session: SessionSummary, nextTitle: string) => {
+    const trimmed = nextTitle.trim();
+    if (trimmed && trimmed !== session.title) {
+      renameSession(session, trimmed).catch(
+        failed("Could not rename the session"),
+      );
+    }
+  };
+
+  const rename = (session: SessionSummary) => {
+    if (Platform.OS !== "ios") {
+      setRenamingTarget(session);
+      return;
+    }
     Alert.prompt(
       "Rename session",
       undefined,
@@ -57,19 +76,16 @@ export function useSessionActions(
           text: "Rename",
           isPreferred: true,
           onPress: (title?: string) => {
-            const trimmed = title?.trim();
-            if (trimmed && trimmed !== session.title)
-              renameSession(session, trimmed).catch(
-                failed("Could not rename the session"),
-              );
+            if (title) submitRename(session, title);
           },
         },
       ],
       "plain-text",
       session.title,
     );
-  const remove = (session: SessionSummary) =>
-    Alert.alert(`Delete “${session.title}”?`, "This can’t be undone.", [
+  };
+  const remove = (session: SessionSummary) => {
+    showAlert(`Delete “${session.title}”?`, "This can’t be undone.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -77,8 +93,15 @@ export function useSessionActions(
         onPress: () => setRemoving(session),
       },
     ]);
+  };
   const showActions = (session: SessionSummary) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+    if (Platform.OS !== "ios") {
+      setActionTarget(session);
+      return;
+    }
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: session.title,
@@ -94,5 +117,24 @@ export function useSessionActions(
     );
   };
 
-  return { removing, rename, remove, showActions, swipeOpened, closeOpenRow };
+  const dialogs = createElement(SessionActionDialogs, {
+    renaming: renamingTarget,
+    actionSession: actionTarget,
+    onCancelRename: () => setRenamingTarget(null),
+    onSubmitRename: (session, nextTitle) => {
+      setRenamingTarget(null);
+      submitRename(session, nextTitle);
+    },
+    onCloseActions: () => setActionTarget(null),
+    onPickRename: (session) => {
+      setActionTarget(null);
+      rename(session);
+    },
+    onPickDelete: (session) => {
+      setActionTarget(null);
+      remove(session);
+    },
+  });
+
+  return { removing, rename, remove, showActions, swipeOpened, closeOpenRow, dialogs };
 }

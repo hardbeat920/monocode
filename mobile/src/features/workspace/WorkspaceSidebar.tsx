@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectMascot } from "@/features/mascots/ProjectMascot";
 import { ProviderLogo } from "@/features/sessions/ProviderLogo";
 import { Icon } from "@/ui/Icon";
+import { PulseCodeBrand } from "@/ui/PulseCodeBrand";
 import { themedStyles, useColors } from "@/ui/theme";
 
 import { relativeTime } from "./relativeTime";
@@ -32,7 +33,9 @@ export function WorkspaceSidebar() {
       style={[styles.sidebar, { paddingTop: insets.top, paddingLeft: insets.left }]}
     >
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.heading}>Projects</Text>
+        <View style={styles.heading}>
+          <PulseCodeBrand size={24} fontSize={16} />
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Settings"
@@ -47,6 +50,7 @@ export function WorkspaceSidebar() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        <Text accessibilityRole="header" style={[styles.section, { marginTop: 4 }]}>Projects</Text>
         {projects.map((project) => (
           <Pressable
             key={project.id}
@@ -66,12 +70,12 @@ export function WorkspaceSidebar() {
         ))}
         {!projects.length ? <Text style={styles.empty}>No projects selected.</Text> : null}
 
-        {monos.length ? <Text accessibilityRole="header" style={styles.section}>Monos</Text> : null}
+        {monos.length ? <Text accessibilityRole="header" style={styles.section}>Pulses</Text> : null}
         {monos.map((mono) => (
           <Pressable
             key={mono.id}
             accessibilityRole="button"
-            accessibilityLabel={`Open mono ${mono.name}`}
+            accessibilityLabel={`Open pulse ${mono.name}`}
             accessibilityState={{ selected: params.monoId === mono.id }}
             onPress={() => router.navigate({ pathname: "/mono/[monoId]", params: { monoId: mono.id } })}
             style={({ pressed }) => [styles.row, params.monoId === mono.id && styles.selected, pressed && styles.pressed]}

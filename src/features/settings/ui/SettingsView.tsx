@@ -22,6 +22,7 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import {
+  Component,
   createContext,
   useCallback,
   useContext,
@@ -31,6 +32,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ErrorInfo,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -42,9 +44,19 @@ import {
 } from "../../../shared/ui/ColorPickerPopover";
 import { Popover } from "../../../shared/ui/Popover";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import {
+  loadProviderLaunchArgs,
+  parseLaunchArgs,
+  saveProviderLaunchArgs,
+} from "../../providers/model/providerLaunchArgs";
 import { JiraSettings } from "./JiraSettings";
 import { GradientBlurBackground } from "./GradientBlurBackground";
 import { McpSettings } from "./McpSettings";
+import { WebhooksSettings } from "./WebhooksSettings";
+import { RulesPage } from "../../rules/ui/RulesPage";
+import { AnalyticsPage } from "../../analytics/ui/AnalyticsPage";
+import { BudgetSettings } from "../../usage/ui/BudgetSettings";
+import { SandboxPage } from "../../sandbox/ui/SandboxPage";
 import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
 import { WindowControls } from "../../../app/shell/WindowControls";
@@ -223,6 +235,14 @@ import {
   type RecentProject,
 } from "../../projects/model/recents";
 import {
+  useCustomClis,
+  addCustomCli,
+  removeCustomCli,
+  updateCustomCli,
+  testCustomCliBinary,
+  type CustomCliProtocol,
+} from "../../providers/model/customClis";
+import {
   HARNESSES,
   HARNESS_TITLE,
   sessionDisplayTitle,
@@ -261,13 +281,23 @@ import {
   usePacedReveal,
   saveMaskEmails,
   saveNewLayoutPromptDismissed,
-  saveRailMonosPinned,
+  saveRailPulseAgentsPinned,
   saveShowRemainingUsage,
   useComposerAutocorrect,
   useMaskEmails,
-  useRailMonosPinned,
+  useRailPulseAgentsPinned,
   useShowRemainingUsage,
 } from "../model/displayPrefs";
+import { BTW_HARNESSES } from "../../sessions/model/btw";
+import {
+  savePromptOptimizerCustomTarget,
+  savePromptOptimizerEnabled,
+  savePromptOptimizerModelMode,
+  usePromptOptimizerCustomTarget,
+  usePromptOptimizerEnabled,
+  usePromptOptimizerModelMode,
+  type PromptOptimizerModelMode,
+} from "../../sessions/model/promptOptimizerPrefs";
 import {
   accountStatus,
   accountUsageKey,
@@ -325,17 +355,17 @@ import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { PixelMascot } from "../../projects/ui/PixelMascot";
 import {
-  defaultMonoName,
-  listMonos,
-  monoLook,
-  monoProjectsPhrase,
-  monosSnapshot,
-  subscribeMonos,
-  updateMono,
-  type Mono,
-} from "../../monos/model/mono";
-import { resetMonoDefaults } from "../../monos/model/monoFiles";
-import { ConfirmReset } from "../../monos/ui/ConfirmReset";
+  defaultPulseAgentName,
+  listPulseAgents,
+  pulseAgentLook,
+  pulseAgentProjectsPhrase,
+  pulseAgentsSnapshot,
+  subscribePulseAgents,
+  updatePulseAgent,
+  type PulseAgent,
+} from "../../pulses/model/mono";
+import { resetPulseAgentDefaults } from "../../pulses/model/monoFiles";
+import { ConfirmReset } from "../../pulses/ui/ConfirmReset";
 import {
   filterKeybindings,
   currentKeybindings,
@@ -348,15 +378,17 @@ import {
   loadFileTabMode,
   loadFollowUpBehavior,
   loadFormatOnSave,
+  loadLspAutoFix,
+  loadTabNextEdit,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadModelControls,
   loadNotesEnabled,
-  loadMonosEnabled,
-  loadMonoMenuBarIcon,
+  loadPulseAgentsEnabled,
+  loadPulseAgentMenuBarIcon,
   loadKeybindingOverrides,
-  saveMonoMenuBarIcon,
-  subscribeMonoMenuBarIcon,
+  savePulseAgentMenuBarIcon,
+  subscribePulseAgentMenuBarIcon,
   loadQuickComposerEnabled,
   loadQuickComposerShortcut,
   loadTabAnimationsEnabled,
@@ -371,12 +403,14 @@ import {
   saveFileTabMode,
   saveFollowUpBehavior,
   saveFormatOnSave,
+  saveLspAutoFix,
+  saveTabNextEdit,
   saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
   saveModelControls,
   saveNotesEnabled,
-  saveMonosEnabled,
-  subscribeMonosEnabled,
+  savePulseAgentsEnabled,
+  subscribePulseAgentsEnabled,
   saveKeybindingOverride,
   validateKeybindingShortcut,
   saveQuickComposerEnabled,
@@ -384,6 +418,20 @@ import {
   subscribeKeybindings,
   type KeybindingOverride,
   saveTabAnimationsEnabled,
+  loadVoiceDictation,
+  loadVoiceEngine,
+  loadVoiceLanguage,
+  loadVoiceWhisperApiKey,
+  loadVoiceWhisperEndpoint,
+  loadVoiceWhisperModel,
+  saveVoiceDictation,
+  saveVoiceEngine,
+  saveVoiceLanguage,
+  saveVoiceWhisperApiKey,
+  saveVoiceWhisperEndpoint,
+  saveVoiceWhisperModel,
+  subscribeVoiceDictation,
+  type VoiceEngine,
   searchSettings,
   CLASSIC_LAYOUT_HIDDEN_SETTINGS,
   INSET_LAYOUT_HIDDEN_SETTINGS,
@@ -417,15 +465,22 @@ import {
   type NotificationPermission,
 } from "../../notifications/model/notifications";
 import {
-  installPendingUpdate,
+  loadAutoDownloadUpdates,
   packageManagedInstall,
   packageManagerHint,
   readAppVersion,
+  requestOpenUpdateDialog,
   runUpdateFlow,
-  type UpdaterSnapshot,
+  saveAutoDownloadUpdates,
+  stagePendingUpdate,
+  useUpdaterSnapshot,
 } from "../../../app/model/updater";
 
 import { SkillsPage } from "../../skills/ui/SkillsPage";
+import { AgentPolicySettings } from "./AgentPolicySettings";
+import { AuditLog } from "./AuditLog";
+import { Diagnostics } from "./Diagnostics";
+import { LicenseSettings } from "./LicenseSettings";
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings";
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage";
 import {
@@ -481,6 +536,64 @@ type Props = {
   collapsedProjectRailMode?: CollapsedProjectRailMode;
   onCollapsedProjectRailModeChange?: (mode: CollapsedProjectRailMode) => void;
 };
+
+class SettingsSectionErrorBoundary extends Component<
+  {
+    section: SettingsSectionId;
+    onReset: () => void;
+    children: ReactNode;
+  },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Settings section failed to render:", error, info);
+  }
+
+  componentDidUpdate(prevProps: { section: SettingsSectionId }) {
+    if (prevProps.section !== this.props.section && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-5 text-sm text-content">
+        <div className="font-medium text-rose-300">
+          This settings section ran into an unexpected error.
+        </div>
+        <p className="mt-1 text-xs text-content/60">
+          {this.state.error.message || "Unknown error"}
+        </p>
+        <div className="mt-4 flex gap-2">
+          <SecondaryButton
+            onClick={() => {
+              this.setState({ error: null });
+            }}
+          >
+            Retry
+          </SecondaryButton>
+          {this.props.section !== "general" ? (
+            <SecondaryButton
+              onClick={() => {
+                this.setState({ error: null });
+                this.props.onReset();
+              }}
+            >
+              Back to General
+            </SecondaryButton>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+}
 
 export function SettingsView({
   section,
@@ -641,6 +754,10 @@ export function SettingsView({
                 title={settingsSectionLabel(section)}
                 description={settingsSectionDescription(section)}
               />
+              <SettingsSectionErrorBoundary
+                section={section}
+                onReset={() => onSelectSection?.("general")}
+              >
               {section === "general" ? (
                 <GeneralPage onOpenWhatsNew={onOpenWhatsNew} />
               ) : null}
@@ -655,13 +772,22 @@ export function SettingsView({
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
-              {section === "monos" ? <MonosPage /> : null}
+              {section === "monos" ? <PulseAgentsPage /> : null}
               {section === "mcp" ? (
                 <McpSettings cwd={cwd} recents={recents} />
               ) : null}
+              {section === "rules" ? <RulesPage cwd={cwd} /> : null}
+              {section === "analytics" ? (
+                <div className="flex flex-col gap-8">
+                  <AnalyticsPage cwd={cwd} recents={recents} />
+                  <BudgetSettings liveSessions={liveSessions} />
+                </div>
+              ) : null}
+              {section === "sandbox" ? <SandboxPage /> : null}
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
               ) : null}
+              {section === "webhooks" ? <WebhooksSettings /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
                   cwd={cwd}
@@ -691,6 +817,7 @@ export function SettingsView({
                   onDeleteProject={onDeleteProject}
                 />
               ) : null}
+              </SettingsSectionErrorBoundary>
             </div>
           </div>
         </RevealedSetting.Provider>
@@ -927,7 +1054,7 @@ function GeneralPage({
     <>
       <Group
         title="Alerts"
-        description="How MonoCode reaches you while you are looking somewhere else."
+        description="How PulseCode reaches you while you are looking somewhere else."
       >
         <Row
           id="sounds"
@@ -943,7 +1070,7 @@ function GeneralPage({
         <Row
           id="notifications"
           label="Notifications"
-          description="Notify when a reminder is due, or when an agent finishes or needs input in another session or while MonoCode is in the background. Click the notification to open that session."
+          description="Notify when a reminder is due, or when an agent finishes or needs input in another session or while PulseCode is in the background. Click the notification to open that session."
         >
           {notificationsEnabled && notificationPermission === "denied" ? (
             <NotificationsBlocked />
@@ -1002,7 +1129,7 @@ function GeneralPage({
           <Row
             id="quick-composer"
             label="Quick composer"
-            description={`Press ${quickComposerShortcutLabel(loadQuickComposerShortcut())} in any app to float a prompt over it and start a session without switching to MonoCode. Change the shortcut in Keybindings. Return starts it in the background; ⌘Return starts it and brings the session forward.`}
+            description={`Press ${quickComposerShortcutLabel(loadQuickComposerShortcut())} in any app to float a prompt over it and start a session without switching to PulseCode. Change the shortcut in Keybindings. Return starts it in the background; ⌘Return starts it and brings the session forward.`}
           >
             {quickComposerError ? (
               <span className="text-[12px] text-content/45">
@@ -1044,6 +1171,7 @@ function GeneralPage({
 
       <Group title="About">
         <UpdateRow onOpenWhatsNew={onOpenWhatsNew} />
+        <AutoDownloadUpdatesRow />
       </Group>
     </>
   );
@@ -1061,8 +1189,68 @@ function ChatPage() {
     useState<ModelControls>(loadModelControls);
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer);
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
+  const [lspAutoFix, setLspAutoFix] = useState(loadLspAutoFix);
+  const [tabNextEdit, setTabNextEdit] = useState(loadTabNextEdit);
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
+  const voiceDictation = useSyncExternalStore(
+    subscribeVoiceDictation,
+    loadVoiceDictation,
+  );
+  const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>(loadVoiceEngine);
+  const [voiceLanguage, setVoiceLanguage] = useState(loadVoiceLanguage);
+  const [voiceWhisperEndpoint, setVoiceWhisperEndpoint] = useState(
+    loadVoiceWhisperEndpoint,
+  );
+  const [voiceWhisperModel, setVoiceWhisperModel] = useState(
+    loadVoiceWhisperModel,
+  );
+  const [voiceWhisperApiKey, setVoiceWhisperApiKey] = useState(
+    loadVoiceWhisperApiKey,
+  );
   const composerAutocorrect = useComposerAutocorrect();
+  const promptOptimizerEnabled = usePromptOptimizerEnabled();
+  const promptOptimizerModelMode = usePromptOptimizerModelMode();
+  const promptOptimizerCustomTarget = usePromptOptimizerCustomTarget();
+  const availability = useSyncExternalStore(
+    subscribeHarnessAvailability,
+    getHarnessAvailabilitySnapshot,
+  );
+  const modelsSnap = useSyncExternalStore(subscribeModels, getModelSnapshot);
+  const availableOptimizerHarnesses = useMemo(() => {
+    void availability;
+    const installed = BTW_HARNESSES.filter((id) => isHarnessAvailable(id));
+    return installed.length > 0 ? installed : BTW_HARNESSES;
+  }, [availability]);
+  const selectedOptimizerHarness = useMemo(() => {
+    if (
+      promptOptimizerCustomTarget &&
+      BTW_HARNESSES.includes(promptOptimizerCustomTarget.harness)
+    ) {
+      return promptOptimizerCustomTarget.harness;
+    }
+    return availableOptimizerHarnesses[0] ?? "claude";
+  }, [availableOptimizerHarnesses, promptOptimizerCustomTarget]);
+  const optimizerModelsForHarness = useMemo(() => {
+    void modelsSnap;
+    return modelsFor(selectedOptimizerHarness);
+  }, [modelsSnap, selectedOptimizerHarness]);
+  const selectedOptimizerModel = useMemo(() => {
+    if (
+      promptOptimizerCustomTarget &&
+      promptOptimizerCustomTarget.harness === selectedOptimizerHarness &&
+      promptOptimizerCustomTarget.model
+    ) {
+      return promptOptimizerCustomTarget.model;
+    }
+    return (
+      optimizerModelsForHarness[0]?.id ??
+      defaultModelId(selectedOptimizerHarness)
+    );
+  }, [
+    optimizerModelsForHarness,
+    promptOptimizerCustomTarget,
+    selectedOptimizerHarness,
+  ]);
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
     loadGridArcadeEnabled,
   );
@@ -1105,6 +1293,15 @@ function ChatPage() {
   const onFormatOnSave = (next: boolean) => {
     saveFormatOnSave(next);
     setFormatOnSave(next);
+  };
+
+  const onLspAutoFix = (next: boolean) => {
+    saveLspAutoFix(next);
+    setLspAutoFix(next);
+  };
+
+  const onTabNextEdit = (next: boolean) => {
+    setTabNextEdit(saveTabNextEdit(next));
   };
 
   const onComposerRunner = (next: boolean) => {
@@ -1199,7 +1396,7 @@ function ChatPage() {
         <Row
           id="composer-autocorrect"
           label="Autocorrect"
-          description="Spell check and autocorrect prompts in session and mono composers. Turn this off to keep the text exactly as typed."
+          description="Spell check and autocorrect prompts in session and pulse composers. Turn this off to keep the text exactly as typed."
         >
           <Toggle
             label="Autocorrect"
@@ -1207,6 +1404,195 @@ function ChatPage() {
             onChange={saveComposerAutocorrect}
           />
         </Row>
+        <Row
+          id="composer-prompt-optimizer"
+          label="Prompt optimizer"
+          description="Show the sparkle optimize button in the composer to rewrite rough drafts into crisp, codebase-aware prompts. Alt+click or right-click it to run with the session's current model."
+        >
+          <Toggle
+            label="Prompt optimizer"
+            on={promptOptimizerEnabled}
+            onChange={savePromptOptimizerEnabled}
+          />
+        </Row>
+        <Row
+          id="composer-prompt-optimizer-model"
+          label="Prompt optimizer model"
+          description="Smart fast uses a low-latency model (and falls back to the current model if needed). Current model runs optimization with the active session model at minimal thinking."
+        >
+          <Segmented
+            label="Prompt optimizer model"
+            value={promptOptimizerModelMode}
+            options={[
+              { value: "smart", label: "Smart fast" },
+              { value: "current", label: "Current model" },
+              { value: "custom", label: "Custom" },
+            ]}
+            onChange={(next: PromptOptimizerModelMode) => {
+              savePromptOptimizerModelMode(next);
+              if (next === "custom" && !promptOptimizerCustomTarget) {
+                const harness = availableOptimizerHarnesses[0] ?? "claude";
+                const model = modelsFor(harness)[0]?.id ?? defaultModelId(harness);
+                savePromptOptimizerCustomTarget({ harness, model });
+              }
+            }}
+          />
+        </Row>
+        {promptOptimizerModelMode === "custom" ? (
+          <Row
+            label="Pinned optimizer model"
+            description="Choose which installed provider and model runs prompt optimization when Custom is selected."
+          >
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Select
+                label="Prompt optimizer provider"
+                value={selectedOptimizerHarness}
+                options={availableOptimizerHarnesses.map((id) => ({
+                  value: id,
+                  label: HARNESS_TITLE[id],
+                  icon: <HarnessIcon harness={id} className="size-3.5" />,
+                }))}
+                onChange={(nextHarness) => {
+                  const harness = nextHarness as HarnessId;
+                  const model =
+                    modelsFor(harness)[0]?.id ?? defaultModelId(harness);
+                  savePromptOptimizerCustomTarget({ harness, model });
+                }}
+              />
+              <Select
+                label="Prompt optimizer target model"
+                value={selectedOptimizerModel}
+                options={
+                  optimizerModelsForHarness.length > 0
+                    ? optimizerModelsForHarness.map((item) => ({
+                        value: item.id,
+                        label: item.name || item.id,
+                      }))
+                    : [
+                        {
+                          value: selectedOptimizerModel,
+                          label: selectedOptimizerModel,
+                        },
+                      ]
+                }
+                onChange={(nextModel) => {
+                  savePromptOptimizerCustomTarget({
+                    harness: selectedOptimizerHarness,
+                    model: nextModel,
+                  });
+                }}
+              />
+            </div>
+          </Row>
+        ) : null}
+        <Row
+          id="composer-voice-dictation"
+          label="Voice dictation"
+          description="Show the microphone button in the composer to dictate prompts with your voice. Turn this off to hide it."
+        >
+          <Toggle
+            label="Voice dictation"
+            on={voiceDictation}
+            onChange={saveVoiceDictation}
+          />
+        </Row>
+        {voiceDictation ? (
+          <>
+            <Row
+              id="composer-voice-engine"
+              label="Voice engine"
+              description="Auto streams live text using Windows or browser speech recognition (and falls back to Whisper if configured). Whisper records your clip and transcribes via Groq, OpenAI, or local whisper.cpp."
+            >
+              <Segmented
+                label="Voice engine"
+                value={voiceEngine}
+                options={[
+                  { value: "auto", label: "Auto" },
+                  { value: "whisper", label: "Whisper" },
+                ]}
+                onChange={(next) => {
+                  setVoiceEngine(next);
+                  saveVoiceEngine(next);
+                }}
+              />
+            </Row>
+            <Row
+              id="composer-voice-language"
+              label="Speech language"
+              description="Preferred language for live speech recognition and Whisper transcription."
+            >
+              <Select
+                label="Speech language"
+                value={voiceLanguage}
+                options={[
+                  { value: "en-US", label: "English (US)" },
+                  { value: "en-IN", label: "English (India)" },
+                  { value: "hi-IN", label: "Hindi / Hinglish (hi-IN)" },
+                  { value: "auto", label: "System default" },
+                ]}
+                onChange={(next) => {
+                  setVoiceLanguage(next);
+                  saveVoiceLanguage(next);
+                }}
+              />
+            </Row>
+            {voiceEngine === "whisper" || voiceEngine === "auto" ? (
+              <>
+                <Row
+                  label="Whisper endpoint"
+                  description="OpenAI-compatible transcription URL (Groq, OpenAI, or local whisper.cpp server)."
+                >
+                  <input
+                    type="url"
+                    aria-label="Whisper endpoint"
+                    value={voiceWhisperEndpoint}
+                    onChange={(event) => {
+                      setVoiceWhisperEndpoint(event.target.value);
+                      saveVoiceWhisperEndpoint(event.target.value);
+                    }}
+                    placeholder="https://api.groq.com/openai/v1/audio/transcriptions"
+                    spellCheck={false}
+                    className="w-72 max-w-full rounded-md border border-content/12 bg-background-base/70 px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+                  />
+                </Row>
+                <Row
+                  label="Whisper model"
+                  description="Model identifier sent with transcription requests (for example whisper-large-v3-turbo or whisper-1)."
+                >
+                  <input
+                    type="text"
+                    aria-label="Whisper model"
+                    value={voiceWhisperModel}
+                    onChange={(event) => {
+                      setVoiceWhisperModel(event.target.value);
+                      saveVoiceWhisperModel(event.target.value);
+                    }}
+                    placeholder="whisper-large-v3-turbo"
+                    spellCheck={false}
+                    className="w-56 max-w-full rounded-md border border-content/12 bg-background-base/70 px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+                  />
+                </Row>
+                <Row
+                  label="Whisper API key"
+                  description="Bearer token for Groq or OpenAI Whisper. Leave blank for local loopback servers."
+                >
+                  <input
+                    type="password"
+                    aria-label="Whisper API key"
+                    value={voiceWhisperApiKey}
+                    onChange={(event) => {
+                      setVoiceWhisperApiKey(event.target.value);
+                      saveVoiceWhisperApiKey(event.target.value);
+                    }}
+                    placeholder="gsk_... or sk-..."
+                    autoComplete="off"
+                    className="w-56 max-w-full rounded-md border border-content/12 bg-background-base/70 px-2.5 py-1.5 text-[12px] text-content outline-none focus:border-accent"
+                  />
+                </Row>
+              </>
+            ) : null}
+          </>
+        ) : null}
       </Group>
 
       <Group
@@ -1222,6 +1608,28 @@ function ChatPage() {
             label="Format on save"
             on={formatOnSave}
             onChange={onFormatOnSave}
+          />
+        </Row>
+        <Row
+          id="lsp-auto-fix"
+          label="Auto-fix LSP & compiler errors after agent edits"
+          description="Automatically run type-checker and language server diagnostics after an agent turn edits files, and ask the agent to fix reported errors (up to 2 passes)."
+        >
+          <Toggle
+            label="Auto-fix LSP & compiler errors after agent edits"
+            on={lspAutoFix}
+            onChange={onLspAutoFix}
+          />
+        </Row>
+        <Row
+          id="tab-next-edit"
+          label="Tab Next-Edit inline suggestions"
+          description="Show muted inline ghost-text completions in the code editor after pausing typing (press Tab to accept, Esc to dismiss, or Alt+\\ to trigger)."
+        >
+          <Toggle
+            label="Tab Next-Edit inline suggestions"
+            on={tabNextEdit}
+            onChange={onTabNextEdit}
           />
         </Row>
       </Group>
@@ -1405,7 +1813,7 @@ function GithubSettings() {
   }, [checkStatus]);
 
   const description = status?.connected
-    ? "GitHub CLI is installed and authenticated. MonoCode uses it for GitHub inbox items."
+    ? "GitHub CLI is installed and authenticated. PulseCode uses it for GitHub inbox items."
     : status?.installed
       ? "Run gh auth login in a terminal, complete the sign-in flow, then check again."
       : "Install GitHub CLI from cli.github.com, run gh auth login in a terminal, then check again.";
@@ -1851,26 +2259,51 @@ function LinearSettings() {
   );
 }
 
+function AutoDownloadUpdatesRow() {
+  const snapshot = useUpdaterSnapshot();
+  const [autoDownload, setAutoDownload] = useState(loadAutoDownloadUpdates);
+
+  const onToggle = (next: boolean) => {
+    setAutoDownload(next);
+    saveAutoDownloadUpdates(next);
+    if (next && snapshot.phase === "available") {
+      void stagePendingUpdate({ silentErrors: true });
+    }
+  };
+
+  return (
+    <Row
+      id="auto-download-updates"
+      label="Auto-download updates"
+      description="Download and verify new PulseCode updates quietly in the background without interrupting active sessions."
+    >
+      <Toggle
+        label="Auto-download updates"
+        on={autoDownload}
+        onChange={onToggle}
+      />
+    </Row>
+  );
+}
+
 function UpdateRow({
   onOpenWhatsNew,
 }: {
   onOpenWhatsNew: (version: string) => void;
 }) {
-  const [snapshot, setSnapshot] = useState<UpdaterSnapshot>({
-    phase: "idle",
-    currentVersion: "…",
-  });
+  const snapshot = useUpdaterSnapshot();
+  const [fallbackVersion, setFallbackVersion] = useState("…");
+  const [packageManaged, setPackageManaged] = useState<
+    ReturnType<typeof packageManagedInstall> extends Promise<infer T> ? T : never
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
     void Promise.all([readAppVersion(), packageManagedInstall()]).then(
-      ([currentVersion, packageManaged]) => {
+      ([version, managed]) => {
         if (cancelled) return;
-        setSnapshot((current) => ({
-          ...current,
-          currentVersion,
-          packageManaged: packageManaged ?? undefined,
-        }));
+        setFallbackVersion(version);
+        setPackageManaged(managed);
       },
     );
     return () => {
@@ -1878,21 +2311,34 @@ function UpdateRow({
     };
   }, []);
 
+  const currentVersion =
+    snapshot.currentVersion !== "…" ? snapshot.currentVersion : fallbackVersion;
+  const managed = snapshot.packageManaged ?? packageManaged;
   const busy =
     snapshot.phase === "checking" || snapshot.phase === "downloading";
   const hasUpdate = snapshot.phase === "available";
+  const isReady = snapshot.phase === "ready";
 
   const onClick = async () => {
-    if (busy) return;
-    if (hasUpdate) {
-      await installPendingUpdate(setSnapshot);
+    if (busy) {
+      if (snapshot.phase === "downloading") requestOpenUpdateDialog();
       return;
     }
-    await runUpdateFlow(true, setSnapshot);
+    if (isReady) {
+      requestOpenUpdateDialog();
+      return;
+    }
+    if (hasUpdate) {
+      requestOpenUpdateDialog();
+      void stagePendingUpdate({ silentErrors: false });
+      return;
+    }
+    await runUpdateFlow(true);
   };
 
-  const status =
-    snapshot.phase === "available"
+  const status = isReady
+    ? `Version ${snapshot.availableVersion} is downloaded and ready to install.`
+    : snapshot.phase === "available"
       ? `Version ${snapshot.availableVersion} is available.`
       : snapshot.phase === "downloading"
         ? `Downloading${snapshot.progress != null ? ` ${snapshot.progress}%` : "…"}`
@@ -1902,9 +2348,11 @@ function UpdateRow({
             ? "You're on the latest version."
             : snapshot.phase === "error"
               ? (snapshot.error ?? "Update check failed.")
-              : snapshot.packageManaged
-                ? packageManagerHint(snapshot.packageManaged)
-                : "MonoCode updates itself from the release feed.";
+              : managed
+                ? packageManagerHint(managed)
+                : loadAutoDownloadUpdates()
+                  ? "PulseCode checks for and downloads updates automatically."
+                  : "PulseCode checks for updates; download them when you're ready.";
 
   return (
     <Row
@@ -1913,7 +2361,7 @@ function UpdateRow({
         <span className="flex items-baseline gap-2">
           Version
           <span className="font-mono text-[12px] text-content/45">
-            {snapshot.currentVersion}
+            {currentVersion}
           </span>
         </span>
       }
@@ -1921,20 +2369,29 @@ function UpdateRow({
     >
       <div className="flex items-center gap-2">
         <SecondaryButton
-          onClick={() => onOpenWhatsNew(snapshot.currentVersion)}
-          disabled={snapshot.currentVersion === "…"}
+          onClick={() => onOpenWhatsNew(currentVersion)}
+          disabled={currentVersion === "…"}
         >
           What's new
         </SecondaryButton>
-        <SecondaryButton onClick={() => void onClick()} disabled={busy}>
+        <SecondaryButton
+          onClick={() => void onClick()}
+          disabled={snapshot.phase === "checking"}
+        >
           {busy ? (
             <Loader className="size-3.5 animate-spin" aria-hidden />
-          ) : hasUpdate ? (
+          ) : isReady || hasUpdate ? (
             <ArrowDownCircle className="size-3.5 text-accent" aria-hidden />
           ) : (
             <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden />
           )}
-          {hasUpdate ? "Download" : "Check for updates"}
+          {isReady
+            ? "Restart & update"
+            : snapshot.phase === "downloading"
+              ? "View progress"
+              : hasUpdate
+                ? "Download"
+                : "Check for updates"}
         </SecondaryButton>
       </div>
     </Row>
@@ -2044,7 +2501,9 @@ function useAppearanceSettings(
     applyBodyGlass(next);
     saveBodyGlass(next);
     setBodyGlass(next);
-    if (IS_LINUX) syncNativeGlass(isLightScheme() ? "light" : "dark");
+    if (IS_LINUX || IS_WIN) {
+      syncNativeGlass(isLightScheme() ? "light" : "dark");
+    }
   }, []);
 
   const onInsetLayout = useCallback((next: boolean) => {
@@ -2412,7 +2871,9 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             description={
               glassDisabled
                 ? "Light mode always uses an opaque window, so these are off. Your dark-mode values are preserved."
-                : "How much of the desktop shows through MonoCode. Blur costs more to composite the higher it goes."
+                : IS_MAC
+                  ? "How much of the desktop shows through PulseCode. Blur costs more to composite the higher it goes."
+                  : "How much of the desktop shows through PulseCode."
             }
           >
             <Row
@@ -2430,25 +2891,31 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
                 disabled={glassDisabled}
               />
             </Row>
-            <Row
-              id="blur"
-              label="Blur radius"
-              description="Background blur behind the window."
-            >
-              <Slider
+            {IS_MAC ? (
+              <Row
+                id="blur"
                 label="Blur radius"
-                value={appearance.blur}
-                display={String(appearance.blur)}
-                min={SIDEBAR_BLUR_MIN}
-                max={SIDEBAR_BLUR_MAX}
-                onChange={appearance.onBlur}
-                disabled={glassDisabled}
-              />
-            </Row>
+                description="Background blur behind the window."
+              >
+                <Slider
+                  label="Blur radius"
+                  value={appearance.blur}
+                  display={String(appearance.blur)}
+                  min={SIDEBAR_BLUR_MIN}
+                  max={SIDEBAR_BLUR_MAX}
+                  onChange={appearance.onBlur}
+                  disabled={glassDisabled}
+                />
+              </Row>
+            ) : null}
             <Row
               id="main-pane-glass"
               label="Main pane glass"
-              description="Extend the translucent treatment to the main pane behind sessions and editors."
+              description={
+                IS_WIN || IS_LINUX
+                  ? "Extend the translucent treatment to the main pane. Turn off to reduce window blur and GPU compositor memory."
+                  : "Extend the translucent treatment to the main pane behind sessions and editors."
+              }
             >
               <Toggle
                 label="Main pane glass"
@@ -3068,6 +3535,35 @@ function ProviderBinaryControl({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [launchArgsDraft, setLaunchArgsDraft] = useState(() =>
+    loadProviderLaunchArgs(provider),
+  );
+  const [savedLaunchArgs, setSavedLaunchArgs] = useState(() =>
+    loadProviderLaunchArgs(provider),
+  );
+  const [launchArgsError, setLaunchArgsError] = useState<string | null>(null);
+  const [launchArgsSaved, setLaunchArgsSaved] = useState(false);
+
+  const saveLaunchArgs = (nextRaw: string) => {
+    const trimmed = nextRaw.trim();
+    if (trimmed) {
+      const parsed = parseLaunchArgs(trimmed);
+      if (parsed.error) {
+        setLaunchArgsError(parsed.error);
+        setLaunchArgsSaved(false);
+        return;
+      }
+    }
+    setLaunchArgsError(null);
+    if (!saveProviderLaunchArgs(provider, trimmed)) {
+      setLaunchArgsError("Could not save launch arguments.");
+      setLaunchArgsSaved(false);
+      return;
+    }
+    setLaunchArgsDraft(trimmed);
+    setSavedLaunchArgs(trimmed);
+    setLaunchArgsSaved(true);
+  };
 
   const inspect = useCallback(
     async (binaryPath?: string | null) => {
@@ -3247,7 +3743,7 @@ function ProviderBinaryControl({
               />
               <p className="mt-1.5 text-[10px] text-content/40">
                 Enter the absolute path to the CLI executable. Changes apply
-                after restarting MonoCode.
+                after restarting PulseCode.
               </p>
               {error ? (
                 <span
@@ -3294,6 +3790,64 @@ function ProviderBinaryControl({
                   {inspection?.version ??
                     (error ? "Retry to check this CLI" : "Checking version…")}
                 </span>
+              </div>
+              <div className="mt-2.5 border-t border-content/10 pt-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={`${provider}-launch-args`}
+                    className="text-[11px] text-content/55"
+                  >
+                    Extra launch arguments
+                  </label>
+                  {launchArgsSaved ? (
+                    <span className="text-[10px] text-emerald-400">Saved</span>
+                  ) : null}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    id={`${provider}-launch-args`}
+                    type="text"
+                    value={launchArgsDraft}
+                    placeholder="e.g. --verbose --profile dev"
+                    onChange={(event) => {
+                      setLaunchArgsDraft(event.target.value);
+                      setLaunchArgsError(null);
+                      setLaunchArgsSaved(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        saveLaunchArgs(launchArgsDraft);
+                      }
+                    }}
+                    className="h-7 min-w-0 flex-1 rounded-md border border-content/10 bg-content/[0.04] px-2 font-mono text-[11px] text-content outline-none placeholder:font-sans placeholder:text-content/35 focus:border-accent/45"
+                  />
+                  <SecondaryButton
+                    disabled={launchArgsDraft.trim() === savedLaunchArgs}
+                    onClick={() => saveLaunchArgs(launchArgsDraft)}
+                  >
+                    Save
+                  </SecondaryButton>
+                  {savedLaunchArgs ? (
+                    <SecondaryButton
+                      aria-label={`Clear ${title} launch arguments`}
+                      onClick={() => saveLaunchArgs("")}
+                    >
+                      Clear
+                    </SecondaryButton>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-[10px] text-content/40">
+                  Appended when starting new {title} chat sessions.
+                </p>
+                {launchArgsError ? (
+                  <span
+                    role="alert"
+                    className="mt-1 block text-[10px] text-red-400"
+                  >
+                    {launchArgsError}
+                  </span>
+                ) : null}
               </div>
               {error ? (
                 <span
@@ -3390,6 +3944,32 @@ function ProvidersPage({
   const [hiddenGlobally, setHiddenGlobally] = useState(
     loadHiddenPickerProviders,
   );
+
+  const customClis = useCustomClis();
+  const [addingCustomCli, setAddingCustomCli] = useState(false);
+  const [editingCustomCliId, setEditingCustomCliId] = useState<string | null>(
+    null,
+  );
+  const [customRowTestById, setCustomRowTestById] = useState<
+    Record<string, string>
+  >({});
+  const [customName, setCustomName] = useState("");
+  const [customCommand, setCustomCommand] = useState("");
+  const [customArgs, setCustomArgs] = useState("--acp");
+  const [customProtocol, setCustomProtocol] = useState<CustomCliProtocol>("acp");
+  const [customModels, setCustomModels] = useState("");
+  const [customTestStatus, setCustomTestStatus] = useState<string | null>(null);
+
+  const resetCustomForm = useCallback(() => {
+    setAddingCustomCli(false);
+    setEditingCustomCliId(null);
+    setCustomName("");
+    setCustomCommand("");
+    setCustomArgs("--acp");
+    setCustomProtocol("acp");
+    setCustomModels("");
+    setCustomTestStatus(null);
+  }, []);
 
   const scopeOptions = useMemo(() => {
     const options: { value: string; label: string; icon?: ReactNode }[] = [
@@ -3499,17 +4079,31 @@ function ProvidersPage({
         id="agent-clis"
         title="Agent CLIs"
         action={
-          <Select
-            label="Provider defaults scope"
-            value={scope}
-            options={scopeOptions}
-            onChange={setScope}
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <SecondaryButton
+              onClick={() => {
+                if (addingCustomCli) {
+                  resetCustomForm();
+                } else {
+                  resetCustomForm();
+                  setAddingCustomCli(true);
+                }
+              }}
+            >
+              {addingCustomCli ? "Cancel" : "+ Add Custom CLI"}
+            </SecondaryButton>
+            <Select
+              label="Provider defaults scope"
+              value={scope}
+              options={scopeOptions}
+              onChange={setScope}
+            />
+          </div>
         }
         description={
           project
-            ? `These defaults apply to ${projectName(project)} only. A provider with Show in picker off is also kept out of new conversations started in this project. CLI paths remain global for MonoCode.`
-            : "A provider is listed as installed once its CLI is found on your PATH. Uninstalled CLIs stay listed but are left out of the model picker, as are installed ones with Show in picker off. The model beside a provider is what its new conversations start with; Use by default picks the provider itself. CLI paths are global for MonoCode and apply to every project."
+            ? `These defaults apply to ${projectName(project)} only. A provider with Show in picker off is also kept out of new conversations started in this project. CLI paths remain global for PulseCode.`
+            : "A provider is listed as installed once its CLI is found on your PATH. Uninstalled CLIs stay listed but are left out of the model picker, as are installed ones with Show in picker off. The model beside a provider is what its new conversations start with; Use by default picks the provider itself. CLI paths are global for PulseCode and apply to every project."
         }
       >
         {HARNESSES.map((harness) => {
@@ -3551,7 +4145,174 @@ function ProvidersPage({
             />
           );
         })}
+
+        {addingCustomCli && (
+          <div className="border-b border-content/5 bg-content/[0.02] px-4 py-3.5 flex flex-col gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                placeholder="Display Name (e.g. My Agent)"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                className="h-8 w-full rounded-md border border-content/10 bg-content/[0.04] px-2.5 text-[12px] text-content outline-none placeholder:text-content/35 focus:border-accent/45"
+              />
+              <input
+                type="text"
+                placeholder="Command / Binary (e.g. my-agent)"
+                value={customCommand}
+                onChange={(e) => setCustomCommand(e.target.value)}
+                className="h-8 w-full rounded-md border border-content/10 bg-content/[0.04] px-2.5 font-mono text-[12px] text-content outline-none placeholder:font-sans placeholder:text-content/35 focus:border-accent/45"
+              />
+            </div>
+            <div className="grid grid-cols-[140px_1fr] gap-2 items-center">
+              <Select
+                label="Protocol"
+                value={customProtocol}
+                options={[
+                  { value: "acp", label: "ACP (stdio)" },
+                  { value: "generic", label: "Generic CLI" },
+                ]}
+                onChange={(v) => {
+                  const next = v as CustomCliProtocol;
+                  setCustomProtocol(next);
+                  if (next === "acp" && !customArgs.trim()) setCustomArgs("--acp");
+                  if (next === "generic" && customArgs === "--acp") setCustomArgs("-p {prompt}");
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Args template (e.g. --acp or -p {prompt})"
+                value={customArgs}
+                onChange={(e) => setCustomArgs(e.target.value)}
+                className="h-8 w-full rounded-md border border-content/10 bg-content/[0.04] px-2.5 font-mono text-[12px] text-content outline-none placeholder:font-sans placeholder:text-content/35 focus:border-accent/45"
+              />
+            </div>
+            <input
+              type="text"
+              placeholder="Optional models (comma-separated, e.g. default, fast)"
+              value={customModels}
+              onChange={(e) => setCustomModels(e.target.value)}
+              className="h-8 w-full rounded-md border border-content/10 bg-content/[0.04] px-2.5 text-[12px] text-content outline-none placeholder:text-content/35 focus:border-accent/45"
+            />
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[11px] text-content/70">{customTestStatus ?? ""}</span>
+              <div className="flex items-center gap-2">
+                <SecondaryButton
+                  onClick={() => {
+                    setCustomTestStatus("Checking…");
+                    void testCustomCliBinary(customCommand).then((res) => {
+                      setCustomTestStatus(
+                        res.ok ? `Found: ${res.path}` : `Not found: ${res.error ?? "unknown"}`,
+                      );
+                    });
+                  }}
+                >
+                  Test
+                </SecondaryButton>
+                <SecondaryButton
+                  onClick={() => {
+                    if (!customName.trim() || !customCommand.trim()) {
+                      setCustomTestStatus("Display Name and Command are required.");
+                      return;
+                    }
+                    const payload = {
+                      name: customName.trim(),
+                      command: customCommand.trim(),
+                      argsTemplate: customArgs.trim(),
+                      protocol: customProtocol,
+                      models: customModels
+                        .split(",")
+                        .map((m) => m.trim())
+                        .filter(Boolean),
+                    };
+                    if (editingCustomCliId) {
+                      updateCustomCli(editingCustomCliId, payload);
+                    } else {
+                      addCustomCli({ ...payload, enabled: true });
+                    }
+                    resetCustomForm();
+                  }}
+                >
+                  {editingCustomCliId ? "Update CLI" : "Save CLI"}
+                </SecondaryButton>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {customClis.map((cli) => {
+          const testStatus = customRowTestById[cli.id];
+          return (
+            <Row
+              key={cli.id}
+              label={cli.name}
+              description={
+                testStatus
+                  ? `${cli.protocol.toUpperCase()} · ${cli.command} ${cli.argsTemplate} — ${testStatus}`
+                  : `${cli.protocol.toUpperCase()} · ${cli.command} ${cli.argsTemplate}`.trim()
+              }
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <SecondaryButton
+                  onClick={() => {
+                    setCustomRowTestById((prev) => ({
+                      ...prev,
+                      [cli.id]: "Checking…",
+                    }));
+                    void testCustomCliBinary(cli.command).then((res) => {
+                      setCustomRowTestById((prev) => ({
+                        ...prev,
+                        [cli.id]: res.ok
+                          ? `Found: ${res.path}`
+                          : `Not found: ${res.error ?? "unknown"}`,
+                      }));
+                    });
+                  }}
+                >
+                  Test
+                </SecondaryButton>
+                <SecondaryButton
+                  onClick={() => {
+                    setEditingCustomCliId(cli.id);
+                    setCustomName(cli.name);
+                    setCustomCommand(cli.command);
+                    setCustomArgs(cli.argsTemplate);
+                    setCustomProtocol(cli.protocol);
+                    setCustomModels(cli.models.join(", "));
+                    setCustomTestStatus(null);
+                    setAddingCustomCli(true);
+                  }}
+                >
+                  Edit
+                </SecondaryButton>
+                <Toggle
+                  on={cli.enabled}
+                  onChange={(enabled) => updateCustomCli(cli.id, { enabled })}
+                  label={`Enable ${cli.name}`}
+                />
+                <SecondaryButton
+                  onClick={() => {
+                    if (editingCustomCliId === cli.id) {
+                      resetCustomForm();
+                    }
+                    removeCustomCli(cli.id);
+                  }}
+                >
+                  Remove
+                </SecondaryButton>
+              </div>
+            </Row>
+          );
+        })}
       </Group>
+
+      <AgentPolicySettings />
+
+      <AuditLog />
+
+      <LicenseSettings />
+
+      <Diagnostics />
 
       <Group title="Advanced">
         <Row
@@ -3991,6 +4752,7 @@ function ProviderRow({
 }) {
   const models = modelsFor(harness);
   const available = isHarnessAvailable(harness);
+  const [retrying, setRetrying] = useState(false);
   const current =
     models.length > 0 ? resolveModel(harness, selectedModel) : null;
 
@@ -4056,7 +4818,25 @@ function ProviderRow({
             disabled={pickerLocked}
           />
         </div>
-      ) : null}
+      ) : (
+        <SecondaryButton
+          onClick={() => {
+            if (retrying) return;
+            setRetrying(true);
+            void probeHarnessAvailability({ force: true })
+              .then(() => {
+                if (isHarnessAvailable(harness)) {
+                  return refreshHarnessCatalogs([harness], { force: true });
+                }
+                return undefined;
+              })
+              .finally(() => setRetrying(false));
+          }}
+          disabled={retrying}
+        >
+          {retrying ? "Checking…" : "Retry"}
+        </SecondaryButton>
+      )}
     </Row>
   );
 }
@@ -4241,40 +5021,40 @@ function formatDate(value: number): string {
 }
 
 /** Monos on or off, and each Mono the user has. */
-function MonosPage() {
+function PulseAgentsPage() {
   const enabled = useSyncExternalStore(
-    subscribeMonosEnabled,
-    loadMonosEnabled,
+    subscribePulseAgentsEnabled,
+    loadPulseAgentsEnabled,
     () => true,
   );
   const menuBarIcon = useSyncExternalStore(
-    subscribeMonoMenuBarIcon,
-    loadMonoMenuBarIcon,
+    subscribePulseAgentMenuBarIcon,
+    loadPulseAgentMenuBarIcon,
     () => true,
   );
-  const railPinned = useRailMonosPinned();
-  const snapshot = useSyncExternalStore(subscribeMonos, monosSnapshot);
-  const monos = useMemo(() => listMonos(), [snapshot]);
+  const railPinned = useRailPulseAgentsPinned();
+  const snapshot = useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
+  const pulseAgents = useMemo(() => listPulseAgents(), [snapshot]);
 
   return (
     <>
-      <Group title="Monos">
+      <Group title="Pulses">
         <Row
           id="monos-enabled"
-          label="Show monos"
+          label="Show pulses"
           description="Agents of your own on the project rail. Each works on the projects you give it, remembers what matters and picks up habits it runs on its own. Turn this off to hide them."
         >
-          <Toggle label="Show monos" on={enabled} onChange={saveMonosEnabled} />
+          <Toggle label="Show pulses" on={enabled} onChange={savePulseAgentsEnabled} />
         </Row>
         <Row
           id="rail-monos-pinned"
-          label="Pin monos to the icon rail"
-          description="When the project rail is collapsed to icons, show each Mono at the top of the rail, above a divider, instead of inside the project picker."
+          label="Pin pulses to the icon rail"
+          description="When the project rail is collapsed to icons, show each Pulse at the top of the rail, above a divider, instead of inside the project picker."
         >
           <Toggle
-            label="Pin monos to the icon rail"
+            label="Pin pulses to the icon rail"
             on={railPinned}
-            onChange={saveRailMonosPinned}
+            onChange={saveRailPulseAgentsPinned}
             disabled={!enabled}
           />
         </Row>
@@ -4282,26 +5062,26 @@ function MonosPage() {
           <Row
             id="mono-menu-bar-icon"
             label="Menu bar icon"
-            description="Chat with a Mono or open the quick composer from the macOS menu bar. Turn this off to hide the icon."
+            description="Chat with a Pulse or open the quick composer from the macOS menu bar. Turn this off to hide the icon."
           >
             <Toggle
               label="Menu bar icon"
               on={menuBarIcon}
-              onChange={saveMonoMenuBarIcon}
+              onChange={savePulseAgentMenuBarIcon}
             />
           </Row>
         )}
       </Group>
       <Group
         id="mono-list"
-        title="Your monos"
-        description="Choose whether new sessions started by each Mono appear in the sidebar. Hidden sessions remain saved and can be opened from the Mono's chat. Add a Mono with the plus on the rail and choose its projects from its details."
+        title="Your pulses"
+        description="Choose whether new sessions started by each Pulse appear in the sidebar. Hidden sessions remain saved and can be opened from the Pulse's chat. Add a Pulse with the plus on the rail and choose its projects from its details."
       >
-        {monos.length ? (
-          monos.map((mono) => <MonoRow key={mono.id} mono={mono} />)
+        {pulseAgents.length ? (
+          pulseAgents.map((pulseAgent) => <PulseAgentRow key={pulseAgent.id} pulseAgent={pulseAgent} />)
         ) : (
           <p className="px-4 py-3.5 text-[12px] text-content/45">
-            No monos yet.
+            No pulses yet.
           </p>
         )}
       </Group>
@@ -4309,8 +5089,8 @@ function MonosPage() {
   );
 }
 
-function MonoRow({ mono }: { mono: Mono }) {
-  const look = monoLook(mono);
+function PulseAgentRow({ pulseAgent }: { pulseAgent: PulseAgent }) {
+  const look = pulseAgentLook(pulseAgent);
   return (
     <Row
       label={
@@ -4326,30 +5106,30 @@ function MonoRow({ mono }: { mono: Mono }) {
       }
       description={
         look.projects.length
-          ? `Works on ${monoProjectsPhrase(look.projects)}`
+          ? `Works on ${pulseAgentProjectsPhrase(look.projects)}`
           : "No projects yet"
       }
     >
       <span className="text-[12px] leading-5 text-content/50">
-        Show Mono spawned session on the sidebar
+        Show Pulse spawned session on the sidebar
       </span>
       <Toggle
         label={`Show sessions started by ${look.name} in sidebar`}
-        on={mono.showStartedSessionsInSidebar === true}
+        on={pulseAgent.showStartedSessionsInSidebar === true}
         onChange={(on) =>
-          updateMono(mono.id, (entry) => ({
+          updatePulseAgent(pulseAgent.id, (entry) => ({
             ...entry,
             showStartedSessionsInSidebar: on,
           }))
         }
       />
       <ConfirmReset
-        label="Reset Mono"
+        label="Reset Pulse"
         title={`Reset ${look.name} to its defaults?`}
-        body={`Its soul goes back to the default and its name to ${defaultMonoName(look.mascot)}. Changes to its soul can't be recovered.`}
+        body={`Its soul goes back to the default and its name to ${defaultPulseAgentName(look.mascot)}. Changes to its soul can't be recovered.`}
         kept="Its conversation, projects, memory and habits will be kept."
-        failure="Could not reset the Mono."
-        onConfirm={() => resetMonoDefaults(mono.id)}
+        failure="Could not reset the Pulse."
+        onConfirm={() => resetPulseAgentDefaults(pulseAgent.id)}
       >
         {(open, ref) => (
           <button

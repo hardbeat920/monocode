@@ -1,9 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { createContext, use, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 
 import type { TurnItem } from "@/features/workspace/types";
+import { showAlert } from "@/ui/alert";
 import { Icon } from "@/ui/Icon";
 import { themedStyles, useColors, withAlpha } from "@/ui/theme";
 
@@ -25,7 +26,7 @@ export function useMonoChoose() {
   return (text: string) => {
     void Haptics.selectionAsync();
     send(text).catch((reason: unknown) =>
-      Alert.alert(
+      showAlert(
         "Couldn’t send",
         reason instanceof Error ? reason.message : String(reason),
       ),

@@ -6,7 +6,9 @@ import {
   gitDiffIndex,
   gitDiffStats,
   gitDiffFiles,
+  gitScopeMatches,
   notifyGitChanged,
+  subscribeGitChanged,
   type GitDiffIndex,
   gitHeadMessage,
   isCheckoutBlockedByChanges,
@@ -252,6 +254,68 @@ it("does not publish a stale failure after a mutation", async () => {
       additions: 2,
       deletions: 3,
     });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("scopes notifyGitChanged to matching project cwds without invalidating unrelated projects", async () => {
+  vi.mocked(invoke).mockReset();
+  const target = new EventTarget();
+  vi.stubGlobal("window", {
+    dispatchEvent: (event: Event) => target.dispatchEvent(event),
+    addEventListener: (type: string, listener: EventListener) =>
+      target.addEventListener(type, listener),
+    removeEventListener: (type: string, listener: EventListener) =>
+      target.removeEventListener(type, listener),
+  });
+  try {
+    expect(gitScopeMatches("/repo/a", "/repo/a")).toBe(true);
+    expect(gitScopeMatches("/repo/a", "/repo/b")).toBe(false);
+    expect(gitScopeMatches("/repo/a/sub", "/repo/a")).toBe(true);
+    expect(gitScopeMatches("C:\\Repo\\A", "c:/repo/a")).toBe(true);
+    expect(gitScopeMatches(undefined, "/repo/b")).toBe(true);
+
+    const onA = vi.fn();
+    const onB = vi.fn();
+    const onAll = vi.fn();
+    const unsubA = subscribeGitChanged(onA, "/repo/a");
+    const unsubB = subscribeGitChanged(onB, "/repo/b");
+    const unsubAll = subscribeGitChanged(onAll);
+
+    let finishB!: (stats: unknown) => void;
+    vi.mocked(invoke).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishB = resolve;
+        }),
+    );
+    const pendingB = gitDiffStats("/repo/b");
+
+    notifyGitChanged({ cwd: "/repo/a" });
+    expect(onA).toHaveBeenCalledTimes(1);
+    expect(onB).not.toHaveBeenCalled();
+    expect(onAll).toHaveBeenCalledTimes(1);
+
+    // Project B's in-flight read must NOT be invalidated or retried by project A's change.
+    expect(gitDiffStats("/repo/b")).toBe(pendingB);
+    finishB({ files: 2, additions: 5, deletions: 1 });
+    await expect(pendingB).resolves.toEqual({
+      files: 2,
+      additions: 5,
+      deletions: 1,
+    });
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    // Unscoped notification reaches every subscriber.
+    notifyGitChanged();
+    expect(onA).toHaveBeenCalledTimes(2);
+    expect(onB).toHaveBeenCalledTimes(1);
+    expect(onAll).toHaveBeenCalledTimes(2);
+
+    unsubA();
+    unsubB();
+    unsubAll();
   } finally {
     vi.unstubAllGlobals();
   }

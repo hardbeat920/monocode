@@ -6,8 +6,8 @@ import {
   QuickProjectIcon,
   loadQuickProjectAppearance,
 } from "./QuickProjectIcon";
-import { projectKey, projectName } from "../../../shared/lib/paths";
-import { projectMascot } from "../../projects/model/projectMascots";
+import { projectKey } from "../../../shared/lib/paths";
+import { SPARK_BLADES } from "../../../shared/ui/PulseCodeLogo";
 
 vi.mock("../../projects/model/projectLogos", () => ({
   projectLogoSrc: (path: string | null) => (path ? `asset://${path}` : null),
@@ -41,20 +41,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("renders a mascot instead of trying to load a project directory as an image", () => {
+it("renders the Pulse starburst mark instead of trying to load a project directory as an image", () => {
   render();
   expect(container.querySelector("img")).toBeNull();
+  expect(container.querySelector("svg.pulsecode-logo")).not.toBeNull();
   expect(container.querySelector("svg path")?.getAttribute("d")).toBe(
-    projectMascot(projectName(path)).restPath,
+    SPARK_BLADES[0],
   );
 });
 
-it("uses the project's saved mascot and color", () => {
+it("uses the project's saved color for the Pulse mark", () => {
   appearance.mascots[projectKey(path)] = "cat";
   appearance.customColors[projectKey(path)] = "#ff0000";
   render();
   expect(container.querySelector("svg path")?.getAttribute("d")).toBe(
-    projectMascot(projectName(path), "cat").restPath,
+    SPARK_BLADES[0],
   );
   expect(container.querySelector("svg")?.style.color).toBe("#ff0000");
 });

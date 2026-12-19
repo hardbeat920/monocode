@@ -109,13 +109,30 @@ async function discoverModels(flavor: PiFlavor, workingDirectory?: string) {
     const pollModels = async () => {
       let previousSnapshot = "";
       let lastChange = started;
+      let retriedTransportLimit = false;
       while (!stopped) {
-        const response = await rpc.request(
-          { type: "get_available_models" },
-          // The outer timer owns the discovery deadline. A shorter RPC timer
-          // could win the race and discard models collected by earlier polls.
-          DISCOVERY_TIMEOUT_MS,
-        );
+        let response: Record<string, unknown>;
+        try {
+          response = await rpc.request(
+            { type: "get_available_models" },
+            // The outer timer owns the discovery deadline. A shorter RPC timer
+            // could win the race and discard models collected by earlier polls.
+            DISCOVERY_TIMEOUT_MS,
+          );
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          if (
+            !retriedTransportLimit &&
+            flavor.id === "omp" &&
+            message.toLowerCase().includes("transport limit") &&
+            (await rpc.ensureProtocolV2())
+          ) {
+            retriedTransportLimit = true;
+            continue;
+          }
+          throw error;
+        }
         if (stopped) break;
         const snapshot = modelsFromRpcData(flavor, response.data);
         const signature = JSON.stringify(snapshot);

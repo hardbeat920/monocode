@@ -78,4 +78,46 @@ describe("fileTree cache", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     stop();
   });
+
+  it("scopes refreshCachedDirs and notifyDirsChanged to the affected project subtree", async () => {
+    vi.useFakeTimers();
+    const projectA = "/tmp/project-a";
+    const projectASrc = "/tmp/project-a/src";
+    const projectB = "/tmp/project-b";
+    forgetDir(projectA);
+    forgetDir(projectB);
+
+    listDir.mockResolvedValue([]);
+    await listCachedDir(projectA);
+    await listCachedDir(projectASrc);
+    await listCachedDir(projectB);
+    listDir.mockClear();
+
+    const onA = vi.fn();
+    const onB = vi.fn();
+    const stopA = subscribeDirsChanged(onA, projectA);
+    const stopB = subscribeDirsChanged(onB, projectB);
+
+    notifyDirsChanged(projectA);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(listDir).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(listDir).toHaveBeenCalledTimes(2);
+    expect(listDir).toHaveBeenCalledWith(projectA);
+    expect(listDir).toHaveBeenCalledWith(projectASrc);
+    expect(listDir).not.toHaveBeenCalledWith(projectB);
+    expect(onA).toHaveBeenCalledTimes(1);
+    expect(onB).not.toHaveBeenCalled();
+
+    // Root scope "/" covers all descendants.
+    listDir.mockClear();
+    await refreshCachedDirs("/");
+    expect(listDir).toHaveBeenCalledTimes(3);
+
+    stopA();
+    stopB();
+    forgetDir(projectA);
+    forgetDir(projectB);
+  });
 });

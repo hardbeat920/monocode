@@ -1,7 +1,17 @@
 import { TurnNotReadyError } from "../../core/types";
-import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
+import {
+  nativeModelId,
+  resolveModel,
+  updateHarnessModelSetting,
+} from "../../../../features/sessions/model/models";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import { normalizeProjectPath } from "../../../../features/projects/model/recents";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
+import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import type { UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
 import type {
   CommandContext,
@@ -19,7 +29,12 @@ import {
 } from "../../core/child";
 import type { PiFlavor } from "./piFlavor";
 import { PiRpc } from "./piClient";
-import { piSubagentEvents } from "./piSubagents";
+import {
+  piSubagentEvents,
+  registerAsyncSubagentJobs,
+  waitSubagentEvents,
+  type AsyncAgentJobRef,
+} from "./piSubagents";
 import {
   addPiTurnUsage,
   agentEndWillRetry,
@@ -28,24 +43,31 @@ import {
   buildPiPrompt,
   buildPiSpawnArgs,
   buildPiSteer,
+  closestPiThinkingLevel,
   contextFromSessionStats,
+  autoApproveExtensionUiRequest,
   contextFromUsage,
+  defaultPiThinkingLevel,
   extensionUiResponse,
   extensionUiTitle,
   forkMessagesFromRpcData,
   isAgentSettled,
   isPiThinkingLevel,
+  loadLearnedPiThinkingLevels,
   mergeToolInput,
   needsExtensionUiReply,
+  parseAllowedThinkingLevelsFromError,
   parseExtensionUiRequest,
   parsePiModelRef,
   piNativeId,
   previewFromTool,
   providerSessionIdFromState,
+  saveLearnedPiThinkingLevels,
   sessionFromState,
   statusFromPiEvent,
   stringField,
   summarizeToolRequest,
+  thinkingSetting,
   toolCallDeltaFromEvent,
   toolCallEndFromEvent,
   toolCallStartFromEvent,
@@ -57,6 +79,7 @@ import {
   tryParseJsonRecord,
   turnErrorFromEvent,
   type PiExtensionUiRequest,
+  type PiThinkingLevel,
   type PiTurnUsage,
 } from "./piProtocol";
 import type {
@@ -94,17 +117,24 @@ type Live = {
   fastModeEnabled?: boolean;
   fastModeRequested?: boolean;
   planning: boolean;
+  runtimeMode: RuntimeMode;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, PendingApproval>;
   questions: Map<
     number,
     { id: string; resolve: (reply: UserQuestionReply) => void }
   >;
+  /** OMP can ask several tool approvals at once; surface them one at a time. */
+  uiQueue: Promise<void>;
+  uiGeneration: number;
+  queuedUiIds: Set<string>;
+  cancelledUiIds: Set<string>;
   availableCommands?: NativeCommand[];
   promptId: string | null;
   nextApprovalUiId: number;
   toolsByIndex: Map<number, InFlightTool>;
   toolsById: Map<string, InFlightTool>;
+  asyncAgentJobs: Map<string, AsyncAgentJobRef>;
   cancelled: boolean;
   muteUpdates: boolean;
   compacting: boolean;
@@ -120,6 +150,8 @@ type Live = {
   emittedReasoning: string;
   /** Reason the turn failed, held until we know it is not being retried. */
   turnError: string | null;
+  thinkingRecoveredThisTurn: boolean;
+  pendingThinkingRecovery: PiThinkingLevel | null;
   turnUsage: PiTurnUsage;
 };
 
@@ -234,6 +266,7 @@ export async function sendTurn(
   if (cancelledThreads.delete(input.sessionId)) return;
 
   live.onEvent = input.onEvent;
+  live.runtimeMode = input.runtimeMode;
   live.turns = live.turns
     .catch(() => undefined)
     .then(async () => {
@@ -264,6 +297,7 @@ export async function compactContext(
   if (state.cancelledThreads.delete(input.sessionId)) return;
 
   live.onEvent = input.onEvent;
+  live.runtimeMode = input.runtimeMode;
   live.turns = live.turns
     .catch(() => undefined)
     .then(async () => {
@@ -302,7 +336,9 @@ export async function rewindLastTurn(
     throw new Error("Stop the current turn before editing the last message");
   }
 
-  const forkMessages = await live.rpc.request({ type: "get_fork_messages" });
+  const forkMessages = await live.rpc.request({
+    type: flavor.forkMessagesCommand,
+  });
   const messages = forkMessagesFromRpcData(forkMessages.data);
   const last = messages[messages.length - 1];
   if (!last) throw new Error("No user message to edit");
@@ -377,12 +413,15 @@ export async function cancelTurn(
   }
   live.cancelled = true;
   live.muteUpdates = true;
+  live.uiGeneration += 1;
   live.settleToken += 1;
   for (const [, pending] of live.approvals) pending.resolve("deny");
   live.approvals.clear();
   for (const question of live.questions.values())
     question.resolve({ kind: "skipped" });
   live.questions.clear();
+  live.queuedUiIds.clear();
+  live.cancelledUiIds.clear();
   await live.rpc.request({ type: "abort" }, 5_000).catch(() => undefined);
   finishActiveTurn(live, [
     { type: "message.completed" },
@@ -400,12 +439,16 @@ export async function stopSession(
   liveByThread.delete(sessionId);
   if (live) {
     live.muteUpdates = true;
+    live.uiGeneration += 1;
     live.settleToken += 1;
     for (const [, pending] of live.approvals) pending.resolve("deny");
     live.approvals.clear();
     for (const question of live.questions.values())
       question.resolve({ kind: "skipped" });
     live.questions.clear();
+    live.queuedUiIds.clear();
+    live.cancelledUiIds.clear();
+    live.asyncAgentJobs.clear();
     live.activeTurn = false;
     live.turnDone?.();
     live.turnDone = null;
@@ -435,6 +478,16 @@ export function bindSession(
   stateFor(flavor).resumeByThread.set(threadId, { sessionId, cwd });
 }
 
+class PiStartupTimeoutError extends Error {
+  constructor(
+    message: string,
+    readonly sawRpcOutput: boolean,
+  ) {
+    super(message);
+    this.name = "PiStartupTimeoutError";
+  }
+}
+
 async function ensureLive(
   flavor: PiFlavor,
   input: HarnessSessionInput,
@@ -448,6 +501,7 @@ async function ensureLive(
     existing.planning === wantPlanning
   ) {
     existing.onEvent = input.onEvent;
+    existing.runtimeMode = input.runtimeMode;
     await applyModel(flavor, existing, input);
     return existing;
   }
@@ -470,6 +524,13 @@ async function ensureLive(
     );
   } catch (error) {
     if (!canResume) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof PiStartupTimeoutError && !error.sawRpcOutput) {
+      throw error;
+    }
+    if (/timed out/i.test(message) && !/session|resume/i.test(message)) {
+      throw error;
+    }
     resumeByThread.delete(input.sessionId);
     await stopSession(flavor, input.sessionId);
     return startLive(flavor, input, undefined);
@@ -503,17 +564,26 @@ async function startLive(
     cwd: input.cwd,
     providerSessionId: resume ?? "",
     nativeModel: native,
-    thinking: input.modelSettings?.thinking ?? "",
+    // Leave unset until `get_state` / `set_thinking_level` confirms Pi's real level;
+    // otherwise `applyModel` thinks Pi already matches `input.modelSettings.thinking`
+    // and skips sending `set_thinking_level` on startup.
+    thinking: "",
     fastModeEnabled: undefined,
     fastModeRequested: undefined,
     planning: input.intent === "plan",
+    runtimeMode: input.runtimeMode,
     onEvent: input.onEvent,
     approvals: new Map(),
     questions: new Map(),
+    uiQueue: Promise.resolve(),
+    uiGeneration: 0,
+    queuedUiIds: new Set(),
+    cancelledUiIds: new Set(),
     promptId: null,
     nextApprovalUiId: 1,
     toolsByIndex: new Map(),
     toolsById: new Map(),
+    asyncAgentJobs: new Map(),
     cancelled: false,
     muteUpdates: false,
     compacting: false,
@@ -528,13 +598,28 @@ async function startLive(
     emittedAssistant: "",
     emittedReasoning: "",
     turnError: null,
+    thinkingRecoveredThisTurn: false,
+    pendingThinkingRecovery: null,
     turnUsage: { done: {}, open: {} },
   };
   liveRef.current = live;
 
+  const startupDiagnostics: string[] = [];
+  let sawRpcOutput = false;
+  const recordStartupLine = (source: "stderr" | "stdout", line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (startupDiagnostics.length >= 6) startupDiagnostics.shift();
+    startupDiagnostics.push(`${source}: ${trimmed.slice(0, 200)}`);
+  };
+
   watchChild(
     input.sessionId,
-    (line) => rpc.pushLine(line),
+    (line) => {
+      if (line.trim().startsWith("{")) sawRpcOutput = true;
+      else recordStartupLine("stdout", line);
+      rpc.pushLine(line);
+    },
     (code) => {
       rpc.close(new Error(`${flavor.label} exited`));
       liveByThread.delete(input.sessionId);
@@ -548,6 +633,13 @@ async function startLive(
         for (const approval of current.approvals.values())
           approval.resolve("deny");
       }
+      if (current) {
+        current.cancelled = true;
+        current.muteUpdates = true;
+        current.uiGeneration += 1;
+        current.queuedUiIds.clear();
+        current.cancelledUiIds.clear();
+      }
       current?.turnFailed?.(new Error(`${flavor.label} exited`));
       if (current) {
         current.turnDone = null;
@@ -555,22 +647,33 @@ async function startLive(
       }
     },
     (line) => {
+      recordStartupLine("stderr", line);
       console.debug(`[${flavor.id}]`, line);
     },
   );
 
-  await spawnChild(
-    input.sessionId,
-    path,
-    buildPiSpawnArgs(flavor, {
-      resume,
-      model: modelRef ? native : undefined,
-      plan: input.intent === "plan",
-    }),
-    input.cwd,
-    undefined,
-    flavor.id,
-  );
+  try {
+    await spawnChild(
+      input.sessionId,
+      path,
+      [
+        ...buildPiSpawnArgs(flavor, {
+          resume,
+          model: modelRef ? native : undefined,
+          plan: input.intent === "plan",
+          runtimeMode: input.runtimeMode,
+        }),
+        ...resolveProviderLaunchArgs(flavor.id),
+      ],
+      input.cwd,
+      undefined,
+      flavor.id,
+    );
+  } catch (error) {
+    unwatchChild(input.sessionId);
+    rpc.close(error instanceof Error ? error : new Error(String(error)));
+    throw error;
+  }
 
   liveByThread.set(input.sessionId, live);
 
@@ -591,6 +694,16 @@ async function startLive(
     return live;
   } catch (error) {
     await stopSession(flavor, input.sessionId);
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out/i.test(message)) {
+      const detail =
+        startupDiagnostics.length > 0
+          ? ` (${startupDiagnostics.slice(-3).join(" | ")})`
+          : !sawRpcOutput
+            ? " — Pi did not respond to RPC during startup (check extensions or run `pi --mode rpc` in a terminal to see where it blocks)"
+            : "";
+      throw new PiStartupTimeoutError(`${message}${detail}`, sawRpcOutput);
+    }
     throw error;
   }
 }
@@ -601,65 +714,98 @@ async function runTurn(
   input: SendTurnInput,
 ): Promise<void> {
   await applyModel(flavor, live, input);
-  live.emittedAssistant = "";
-  live.emittedReasoning = "";
-  live.turnError = null;
-  live.turnUsage = { done: {}, open: {} };
-  live.toolsByIndex.clear();
-  live.toolsById.clear();
-  live.compacting = false;
-  live.retrying = false;
-  live.settleToken += 1;
-  live.settling = false;
-  const promptId = `mc_turn_${crypto.randomUUID()}`;
-  live.promptId = promptId;
+  live.thinkingRecoveredThisTurn = false;
+  live.pendingThinkingRecovery = null;
+  live.uiGeneration += 1;
+  live.queuedUiIds.clear();
+  live.cancelledUiIds.clear();
 
-  const turnPromise = new Promise<void>((resolve, reject) => {
-    live.turnDone = resolve;
-    live.turnFailed = reject;
-  });
-  live.activeTurn = true;
-  settlePendingTurn(live);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    live.emittedAssistant = "";
+    live.emittedReasoning = "";
+    live.turnError = null;
+    live.turnUsage = { done: {}, open: {} };
+    live.toolsByIndex.clear();
+    live.toolsById.clear();
+    live.compacting = false;
+    live.retrying = false;
+    live.settleToken += 1;
+    live.settling = false;
+    const promptId = `mc_turn_${crypto.randomUUID()}`;
+    live.promptId = promptId;
 
-  try {
-    const response = await Promise.race([
-      live.rpc.request(
-        {
-          ...buildPiPrompt({
-            text: input.text,
-            attachments: input.attachments,
-          }),
-          id: promptId,
-        },
-        flavor.id === "omp" ? COMPACT_TIMEOUT_MS : 15_000,
-      ),
-      turnPromise.then(() => null),
-    ]);
-    input.onAccepted?.();
-    if (
-      flavor.id === "omp" &&
-      asRecord(response?.data)?.agentInvoked === false
-    ) {
-      finishActiveTurn(live, [
-        { type: "message.completed" },
-        { type: "reasoning.completed" },
-      ]);
-    }
-    settlePendingTurn(live);
-    await turnPromise;
-  } catch (error) {
-    if (live.cancelled) return;
-    live.onEvent({
-      type: "session.error",
-      message: error instanceof Error ? error.message : String(error),
+    const turnPromise = new Promise<void>((resolve, reject) => {
+      live.turnDone = resolve;
+      live.turnFailed = reject;
     });
-    throw error;
-  } finally {
-    live.activeTurn = false;
-    live.promptId = null;
-    live.rpc.cancelRequest(promptId);
-    live.turnDone = null;
-    live.turnFailed = null;
+    live.activeTurn = true;
+    settlePendingTurn(live);
+
+    try {
+      const response = await Promise.race([
+        live.rpc.request(
+          {
+            ...buildPiPrompt({
+              text: input.text,
+              attachments: input.attachments,
+            }),
+            id: promptId,
+          },
+          flavor.id === "omp" ? COMPACT_TIMEOUT_MS : 15_000,
+        ),
+        turnPromise.then(() => null),
+      ]);
+      if (attempt === 0) input.onAccepted?.();
+      if (
+        flavor.id === "omp" &&
+        asRecord(response?.data)?.agentInvoked === false
+      ) {
+        finishActiveTurn(live, [
+          { type: "message.completed" },
+          { type: "reasoning.completed" },
+        ]);
+      }
+      settlePendingTurn(live);
+      await turnPromise;
+    } catch (error) {
+      if (live.cancelled) return;
+      live.onEvent({
+        type: "session.error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    } finally {
+      live.activeTurn = false;
+      live.promptId = null;
+      live.rpc.cancelRequest(promptId);
+      live.turnDone = null;
+      live.turnFailed = null;
+    }
+
+    const recoveryLevel = live.pendingThinkingRecovery;
+    if (recoveryLevel && !live.cancelled && attempt === 0) {
+      live.pendingThinkingRecovery = null;
+      live.thinkingRecoveredThisTurn = true;
+      const applied = await live.rpc
+        .request({ type: "set_thinking_level", level: recoveryLevel })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (applied) {
+        live.thinking = recoveryLevel;
+        live.onEvent({
+          type: "session.configChanged",
+          modelSettings: { thinking: recoveryLevel },
+        });
+        live.onEvent({
+          type: "status",
+          text: `Adjusted thinking to ${recoveryLevel} for this model`,
+        });
+      }
+      continue;
+    }
+    break;
   }
 }
 
@@ -744,13 +890,49 @@ function handleFrame(
     rec.type === "extension_ui_request" &&
     rec.method === "cancel"
   ) {
-    for (const question of live.questions.values()) {
-      if (question.id === rec.id) question.resolve({ kind: "skipped" });
+    const id = stringField(rec, "id");
+    if (id) {
+      if (live.queuedUiIds.has(id)) live.cancelledUiIds.add(id);
+      for (const question of live.questions.values()) {
+        if (question.id === id) question.resolve({ kind: "skipped" });
+      }
     }
     return;
   }
   const ui = parseExtensionUiRequest(rec);
   if (ui) {
+    const ompInteractive =
+      flavor.id === "omp" &&
+      (ui.method === "select" ||
+        ui.method === "input" ||
+        ui.method === "editor");
+    if (ompInteractive && !live.cancelled && !live.muteUpdates) {
+      const autoDecision =
+        evaluateAgentPolicyForRuntime(
+          flavor.id,
+          live.runtimeMode,
+          piPolicyRequest(ui),
+        ) === "allow"
+          ? autoApproveExtensionUiRequest(live.runtimeMode, ui)
+          : null;
+      if (!autoDecision) {
+        const generation = live.uiGeneration;
+        live.queuedUiIds.add(ui.id);
+        live.uiQueue = live.uiQueue
+          .then(() => {
+            live.queuedUiIds.delete(ui.id);
+            if (live.uiGeneration !== generation) {
+              return writeChild(
+                sessionId,
+                JSON.stringify(extensionUiResponse(ui, "deny")),
+              ).catch(() => undefined);
+            }
+            return handleExtensionUi(flavor, sessionId, live, ui);
+          })
+          .catch(() => undefined);
+        return;
+      }
+    }
     void handleExtensionUi(flavor, sessionId, live, ui);
     return;
   }
@@ -854,18 +1036,44 @@ function handleFrame(
       );
       return;
     }
-    if (type === "agent_end" && rec.isTerminal === false) return;
+    if (type === "agent_end" && rec.isTerminal === false) {
+      if (agentEndWillRetry(rec) === true) live.turnError = null;
+      return;
+    }
   }
   if (type === "compaction_start") live.compacting = true;
   if (type === "compaction_end") live.compacting = false;
-  if (type === "auto_retry_start") live.retrying = true;
-  if (type === "auto_retry_end") live.retrying = false;
+  if (type === "auto_retry_start") {
+    live.retrying = true;
+    live.turnError = null;
+  }
+  if (type === "auto_retry_end") {
+    live.retrying = false;
+    if (rec.success === false && live.turnError === null) {
+      const finalError = stringField(rec, "finalError");
+      if (finalError) live.turnError = finalError;
+    }
+  }
 
   const status = statusFromPiEvent(rec);
   if (status) live.onEvent({ type: "status", text: status });
 
+  const message = asRecord(rec.message);
+  if (
+    type === "message_start" &&
+    stringField(message, "role") === "assistant"
+  ) {
+    live.turnError = null;
+  }
   const turnError = turnErrorFromEvent(rec);
-  if (turnError !== null) live.turnError = turnError;
+  if (turnError !== null) {
+    live.turnError = turnError;
+  } else if (
+    type === "message_end" &&
+    stringField(message, "role") === "assistant"
+  ) {
+    live.turnError = null;
+  }
 
   const context = contextFromUsage(rec, live.contextWindow);
   if (context) live.onEvent({ type: "context", ...context });
@@ -938,15 +1146,7 @@ function handleFrame(
         detail: execUpdate.detail,
         preview: previewFromTool(tool.name, tool.input, execUpdate.detail),
       });
-      if (toolKindFromName(tool.name) === "agent") {
-        for (const event of piSubagentEvents(
-          tool.id,
-          tool.input,
-          rec.partialResult,
-          false,
-        ))
-          live.onEvent(event);
-      }
+      emitToolSubagentUpdates(live, tool, rec.partialResult, false, false);
     }
   }
 
@@ -964,16 +1164,7 @@ function handleFrame(
         detail: execEnd.detail,
         preview: previewFromTool(tool.name, tool.input, execEnd.detail),
       });
-      if (toolKindFromName(tool.name) === "agent") {
-        for (const event of piSubagentEvents(
-          tool.id,
-          tool.input,
-          rec.result,
-          true,
-          execEnd.isError,
-        ))
-          live.onEvent(event);
-      }
+      emitToolSubagentUpdates(live, tool, rec.result, true, execEnd.isError);
     }
   }
 
@@ -995,6 +1186,32 @@ function flushTurnError(flavor: PiFlavor, live: Live): void {
   const message = live.turnError;
   if (message === null) return;
   live.turnError = null;
+  const allowed = parseAllowedThinkingLevelsFromError(message);
+  if (
+    allowed &&
+    live.nativeModel &&
+    !live.emittedAssistant &&
+    !live.thinkingRecoveredThisTurn &&
+    !live.cancelled
+  ) {
+    const saved = saveLearnedPiThinkingLevels(
+      flavor.id,
+      live.nativeModel,
+      allowed,
+    );
+    const updatedSetting = thinkingSetting(true, {
+      levels: saved,
+      defaultLevel: defaultPiThinkingLevel(saved),
+    });
+    if (updatedSetting) {
+      updateHarnessModelSetting(flavor.id, live.nativeModel, updatedSetting);
+    }
+    const current = isPiThinkingLevel(live.thinking) ? live.thinking : "medium";
+    const alternatives = saved.filter((level) => level !== current);
+    const pool = alternatives.length > 0 ? alternatives : saved;
+    live.pendingThinkingRecovery = closestPiThinkingLevel(current, pool);
+    return;
+  }
   live.onEvent({
     type: "session.error",
     message: message || `${flavor.label} turn failed`,
@@ -1004,6 +1221,10 @@ function flushTurnError(flavor: PiFlavor, live: Live): void {
 async function settleTurn(live: Live): Promise<void> {
   if (live.settling || live.cancelled || live.muteUpdates) return;
   if (!live.activeTurn && !live.turnDone) return;
+  if (live.pendingThinkingRecovery) {
+    finishActiveTurn(live, []);
+    return;
+  }
   live.settling = true;
   const token = live.settleToken;
   try {
@@ -1027,6 +1248,25 @@ async function settleTurn(live: Live): Promise<void> {
   if (live.settleToken === token) live.settling = false;
 }
 
+function piPolicyRequest(request: PiExtensionUiRequest) {
+  const title = extensionUiTitle(request);
+  if (request.method === "select") {
+    const tool = /^allow tool:\s*([^\n]+)/i.exec(title)?.[1]?.trim();
+    if (tool) return { kind: tool, title };
+  }
+  const kind = /\b(edit|write|patch|create|delete|move|rename)\b/i.test(title)
+    ? "edit"
+    : /\b(run|exec|shell|bash|command|terminal)\b/i.test(title)
+      ? "execute"
+      : /\b(fetch|web|http|browse)\b/i.test(title)
+        ? "fetch"
+        : "other";
+  const path = title.match(
+    /(?:[A-Za-z]:[\\/]|\/)?[\w.-]+(?:[\\/][\w.-]+)+/,
+  )?.[0];
+  return { kind, title, path };
+}
+
 async function handleExtensionUi(
   flavor: PiFlavor,
   sessionId: string,
@@ -1041,7 +1281,11 @@ async function handleExtensionUi(
     return;
   }
 
-  if (live.cancelled || live.muteUpdates) {
+  if (
+    live.cancelled ||
+    live.muteUpdates ||
+    live.cancelledUiIds.delete(request.id)
+  ) {
     await writeChild(
       sessionId,
       JSON.stringify(extensionUiResponse(request, "deny")),
@@ -1049,6 +1293,30 @@ async function handleExtensionUi(
     return;
   }
 
+  const policyDecision = evaluateAgentPolicyForRuntime(
+    flavor.id,
+    live.runtimeMode,
+    piPolicyRequest(request),
+  );
+  const autoDecision =
+    policyDecision === "allow"
+      ? autoApproveExtensionUiRequest(live.runtimeMode, request)
+      : null;
+  if (autoDecision) {
+    auditPermissionDecision({
+      harness: flavor.id,
+      runtimeMode: live.runtimeMode,
+      decision: autoDecision === "allow" ? "allow" : "deny",
+      source: "auto",
+      kind: "other",
+      title: extensionUiTitle(request),
+    });
+    await writeChild(
+      sessionId,
+      JSON.stringify(extensionUiResponse(request, autoDecision)),
+    ).catch(() => undefined);
+    return;
+  }
   if (
     flavor.id === "omp" &&
     (request.method === "select" ||
@@ -1085,6 +1353,7 @@ async function handleExtensionUi(
     });
     const reply = await replyPromise;
     live.questions.delete(uiId);
+    live.cancelledUiIds.delete(request.id);
     let value: string | undefined;
     if (reply.kind === "answered") {
       if (request.method === "select") {
@@ -1129,6 +1398,21 @@ async function handleExtensionUi(
   ).catch(() => undefined);
 }
 
+function supportedPiThinkingLevels(
+  flavor: PiFlavor,
+  modelId: string,
+  nativeId: string,
+): PiThinkingLevel[] {
+  const learned = loadLearnedPiThinkingLevels(flavor.id, nativeId);
+  if (learned && learned.length > 0) return learned;
+  const resolved = resolveModel(flavor.id, modelId);
+  const setting = resolved.settings?.find((entry) => entry.id === "thinking");
+  if (!setting) return [];
+  return setting.options
+    .map((option) => option.value)
+    .filter((value): value is PiThinkingLevel => isPiThinkingLevel(value));
+}
+
 async function applyModel(
   flavor: PiFlavor,
   live: Live,
@@ -1153,12 +1437,47 @@ async function applyModel(
     live.nativeModel = native;
   }
 
-  const thinking = input.modelSettings?.thinking;
-  if (isPiThinkingLevel(thinking) && thinking !== live.thinking) {
-    await live.rpc
-      .request({ type: "set_thinking_level", level: thinking })
-      .catch(() => undefined);
-    live.thinking = thinking;
+  const supportedLevels = supportedPiThinkingLevels(
+    flavor,
+    input.model,
+    live.nativeModel,
+  );
+  const rawThinking = input.modelSettings?.thinking;
+  let targetThinking: PiThinkingLevel | undefined;
+  let clampedThinking = false;
+  if (isPiThinkingLevel(rawThinking)) {
+    if (supportedLevels.length > 0 && !supportedLevels.includes(rawThinking)) {
+      targetThinking = closestPiThinkingLevel(rawThinking, supportedLevels);
+      clampedThinking = targetThinking !== rawThinking;
+    } else {
+      targetThinking = rawThinking;
+    }
+  } else if (
+    supportedLevels.length > 0 &&
+    isPiThinkingLevel(live.thinking) &&
+    !supportedLevels.includes(live.thinking)
+  ) {
+    targetThinking = closestPiThinkingLevel(live.thinking, supportedLevels);
+    clampedThinking = true;
+  }
+
+  let appliedThinking = false;
+  if (targetThinking && targetThinking !== live.thinking) {
+    appliedThinking = await live.rpc
+      .request({ type: "set_thinking_level", level: targetThinking })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (appliedThinking) {
+      live.thinking = targetThinking;
+    }
+  }
+  if (clampedThinking && appliedThinking && targetThinking && !live.muteUpdates) {
+    live.onEvent({
+      type: "session.configChanged",
+      modelSettings: { thinking: targetThinking },
+    });
   }
 
   const fast = input.modelSettings?.fast;
@@ -1216,6 +1535,10 @@ function bindState(
   data: unknown,
 ): void {
   const state = sessionFromState(data);
+  const thinking = stringField(asRecord(data), "thinkingLevel");
+  if (isPiThinkingLevel(thinking)) {
+    live.thinking = thinking;
+  }
   const providerSessionId = providerSessionIdFromState(data);
   if (state.contextWindow) live.contextWindow = state.contextWindow;
   if (providerSessionId) {
@@ -1308,6 +1631,40 @@ function finishActiveTurn(live: Live, extraEvents: HarnessEvent[] = []): void {
     return;
   }
   if (!failed) live.turnEndPending = true;
+}
+
+function emitToolSubagentUpdates(
+  live: Live,
+  tool: InFlightTool,
+  result: unknown,
+  completed: boolean,
+  isError: boolean,
+): void {
+  if (toolKindFromName(tool.name) === "agent") {
+    registerAsyncSubagentJobs(
+      tool.id,
+      tool.input,
+      result,
+      completed,
+      isError,
+      live.asyncAgentJobs,
+    );
+    for (const event of piSubagentEvents(
+      tool.id,
+      tool.input,
+      result,
+      completed,
+      isError,
+    )) {
+      live.onEvent(event);
+    }
+    return;
+  }
+  if (tool.name.toLowerCase() === "wait") {
+    for (const event of waitSubagentEvents(live.asyncAgentJobs, result)) {
+      live.onEvent(event);
+    }
+  }
 }
 
 function settlePendingTurn(live: Live): void {

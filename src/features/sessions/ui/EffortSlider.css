@@ -1,0 +1,132 @@
+.effort-slider {
+  --es-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --es-spark: #b39dff;
+  --es-muted: color-mix(in srgb, currentColor 55%, transparent);
+  --es-hover: color-mix(in srgb, currentColor 10%, transparent);
+
+  width: 248px;
+  padding: 10px 12px 12px;
+  color: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.effort-slider__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.effort-slider__title {
+  color: var(--es-muted);
+}
+
+.effort-slider__level {
+  font-weight: 500;
+}
+
+.effort-slider__help {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--es-muted);
+}
+
+.effort-slider__ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  color: var(--es-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.effort-slider__track {
+  position: relative;
+  height: 22px;
+  margin-top: 8px;
+  border-radius: 11px;
+  background: var(--es-hover);
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+}
+
+.effort-slider__track:active {
+  cursor: grabbing;
+}
+
+.effort-slider__track:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--es-spark) 55%, transparent);
+}
+
+.effort-slider__fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--es-fill);
+  border-radius: 11px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  transition:
+    width 220ms var(--es-ease-out),
+    background-color 300ms ease;
+}
+
+.effort-slider__dot {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  margin: -6px 0 0 -6px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.effort-slider__dot::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 32%, transparent);
+}
+
+.effort-slider__thumb {
+  position: absolute;
+  top: -3px;
+  left: var(--es-x);
+  width: 14px;
+  height: 28px;
+  margin-left: -7px;
+  border-radius: 7px;
+  background: currentColor;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  transition:
+    left 220ms var(--es-ease-out),
+    background-color 300ms ease;
+}
+
+.effort-slider[data-max] .effort-slider__fill {
+  background: color-mix(in srgb, var(--es-spark) 35%, transparent);
+}
+
+.effort-slider[data-max] .effort-slider__thumb {
+  background: var(--es-spark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .effort-slider__fill,
+  .effort-slider__thumb {
+    transition: background-color 300ms ease;
+  }
+}

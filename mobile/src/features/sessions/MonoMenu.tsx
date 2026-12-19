@@ -23,11 +23,11 @@ export function MonoMenu({
   onDelete: () => void;
 }) {
   // The SwiftUI menu has no Android view, so Android lists the actions in a sheet.
-  if (Platform.OS === "android") return (
+  if (Platform.OS !== "ios") return (
     <ChoiceMenu label="More" actions={[
       { label: "View details", icon: "info", onPress: onDetails },
       { label: "Reset conversation", icon: "refresh", onPress: onReset },
-      { label: "Delete Mono", icon: "trash", destructive: true, onPress: onDelete },
+      { label: "Delete Pulse", icon: "trash", destructive: true, onPress: onDelete },
     ]}>
       <LiquidView borderRadius={SIZE / 2} innerStyle={styles.round}>
         <Icon name="more" size={20} />
@@ -52,7 +52,7 @@ export function MonoMenu({
         >
           <Button label="View details" systemImage="info.circle" onPress={onDetails} />
           <Button label="Reset conversation" systemImage="arrow.counterclockwise" onPress={onReset} />
-          <Button label="Delete Mono" systemImage="trash" role="destructive" onPress={onDelete} />
+          <Button label="Delete Pulse" systemImage="trash" role="destructive" onPress={onDelete} />
         </Menu>
       </Host>
     </View>

@@ -45,18 +45,20 @@ describe("isInFlightSession", () => {
     expect(
       isInFlightSession(
         chat("/tmp/a", {
-          pendingQuestion: {
-            requestId: 4,
-            questions: [
-              {
-                id: "q1",
-                prompt: "Which file?",
-                multiSelect: false,
-                allowCustom: true,
-                options: [{ id: "a.ts", label: "a.ts" }],
-              },
-            ],
-          },
+          pendingQuestions: [
+            {
+              requestId: 4,
+              questions: [
+                {
+                  id: "q1",
+                  prompt: "Which file?",
+                  multiSelect: false,
+                  allowCustom: true,
+                  options: [{ id: "a.ts", label: "a.ts" }],
+                },
+              ],
+            },
+          ],
         }),
       ),
     ).toBe(true);

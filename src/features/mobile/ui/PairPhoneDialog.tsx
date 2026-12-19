@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { Modal } from "../../../shared/ui/Modal";
 import { PixelMascot } from "../../projects/ui/PixelMascot";
 import { TAB_GROUP_COLORS } from "../../workspace/model/tabGroups";
@@ -20,10 +21,11 @@ const LINEUP = [
 const iconButton =
   "grid size-7 place-items-center rounded-md text-content/45 hover:bg-content/8 hover:text-content disabled:opacity-40";
 
-/** Shows a one-use pairing code for the MonoCode mobile app to scan. */
+/** Shows a one-use pairing code for the PulseCode mobile app or E2EE browser companion. */
 export function PairPhoneDialog({
   image,
   url,
+  webUrl,
   left,
   busy,
   onNewCode,
@@ -33,6 +35,8 @@ export function PairPhoneDialog({
   /** QR code data URL; empty while it renders. */
   image: string;
   url: string;
+  /** Optional browser companion URL carrying `#p=` pairing payload in the hash fragment. */
+  webUrl?: string | null;
   /** Seconds until the code expires. */
   left: number;
   busy: boolean;
@@ -41,7 +45,32 @@ export function PairPhoneDialog({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [mode, setMode] = useState<"app" | "web">("app");
+  const [webImage, setWebImage] = useState("");
   const expired = left === 0;
+  const activeMode = mode === "web" && webUrl ? "web" : "app";
+  const activeUrl = activeMode === "web" && webUrl ? webUrl : url;
+  const activeImage = activeMode === "web" ? webImage : image;
+
+  useEffect(() => {
+    let disposed = false;
+    if (!webUrl) {
+      setWebImage("");
+      return;
+    }
+    void QRCode.toDataURL(webUrl, {
+      width: 720,
+      margin: 2,
+      errorCorrectionLevel: "L",
+    })
+      .then((value) => {
+        if (!disposed) setWebImage(value);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [webUrl]);
 
   useEffect(() => {
     if (!copied) return;
@@ -51,7 +80,7 @@ export function PairPhoneDialog({
 
   const copy = () =>
     void navigator.clipboard
-      .writeText(url)
+      .writeText(activeUrl)
       .then(() => setCopied(true))
       .catch((reason) => onError(String(reason)));
 
@@ -61,7 +90,6 @@ export function PairPhoneDialog({
       size="md"
       fitViewport
       minimalHeader
-      hideClose
       onClose={onClose}
     >
       <MascotLineup />
@@ -71,20 +99,57 @@ export function PairPhoneDialog({
           Connect a phone to this desktop
         </h3>
         <p className="mt-1.5 text-center text-[12px] leading-relaxed text-content/50">
-          Open MonoCode on your phone, tap{" "}
-          <span className="font-medium text-content/80">
-            Connect to desktop
-          </span>
-          , and scan the code.
+          {activeMode === "web"
+            ? "Scan or open in any phone/tablet browser to connect with instant E2EE key exchange."
+            : (
+              <>
+                Open PulseCode (iOS or Android APK) on your phone, tap{" "}
+                <span className="font-medium text-content/80">
+                  Connect to desktop
+                </span>
+                , and scan the code.
+              </>
+            )}
         </p>
 
+        {webUrl ? (
+          <div className="mt-4 inline-flex rounded-lg border border-content/10 bg-content/5 p-0.5 text-[12px]">
+            <button
+              type="button"
+              onClick={() => setMode("app")}
+              className={`rounded-md px-3 py-1 font-medium transition ${
+                activeMode === "app"
+                  ? "bg-selection text-content"
+                  : "text-content/55 hover:text-content"
+              }`}
+            >
+              Mobile App QR
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("web")}
+              className={`rounded-md px-3 py-1 font-medium transition ${
+                activeMode === "web"
+                  ? "bg-selection text-content"
+                  : "text-content/55 hover:text-content"
+              }`}
+            >
+              Browser / Web QR
+            </button>
+          </div>
+        ) : null}
+
         <div className="mt-5 flex w-fit flex-col items-center">
-          <div className="relative size-96 overflow-hidden rounded-2xl bg-white p-3.5 shadow-sm">
-            {image ? (
+          <div className="relative aspect-square w-[min(24rem,calc(100vw-72px))] overflow-hidden rounded-2xl bg-white p-3.5 shadow-sm">
+            {activeImage ? (
               <img
-                src={image}
+                src={activeImage}
                 className={`size-full [image-rendering:pixelated] ${expired ? "opacity-15 blur-[2px]" : ""}`}
-                alt="Scan this one-use pairing code in the MonoCode mobile app"
+                alt={
+                  activeMode === "web"
+                    ? "Open this one-use pairing link in any browser"
+                    : "Scan this one-use pairing code in the PulseCode mobile app"
+                }
               />
             ) : null}
             {expired && (
@@ -133,8 +198,9 @@ export function PairPhoneDialog({
         </div>
 
         <p className="mt-4 text-center text-[12px] leading-relaxed text-content/45">
-          Can’t scan? Copy the link and open it on your phone. Each code works
-          once.
+          {activeMode === "web"
+            ? "Web companion strips the `#p=` pairing secret from your browser address bar on load."
+            : "Can’t scan? Copy the link and open it on your phone. Each code works once."}
         </p>
       </div>
     </Modal>

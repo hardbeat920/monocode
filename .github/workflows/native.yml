@@ -1,4 +1,4 @@
-name: Monocode Native Preview
+name: PulseCode Native Preview
 
 on:
   push:
@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - 'crates/monocode-core/**'
-      - 'crates/monocode-gpui/**'
+      - 'crates/pulsecode-core/**'
+      - 'crates/pulsecode-gpui/**'
       - 'crates/mobile-link/**'
       - 'vendor/gpui-pre*/**'
       - 'scripts/*native*'
@@ -46,20 +46,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libdbus-1-dev pkg-config
       - run: npm run native:test:dev
-      - run: cargo clippy --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-core --all-targets --profile native-dev -- -D warnings
-      - run: cargo test --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-core --profile native-dev
+      - run: cargo clippy --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-core --all-targets --profile native-dev -- -D warnings
+      - run: cargo test --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-core --profile native-dev
 
   desktop:
-    name: Monocode Native (macOS)
+    name: PulseCode Native (macOS)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: cargo fmt --manifest-path crates/monocode-gpui/Cargo.toml --all --check
-      - run: cargo clippy --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-core -p monocode-gpui --all-targets --profile native-dev -- -D warnings
-      - run: cargo test --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-core --profile native-dev
-      - run: cargo test --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-gpui --profile native-dev -- --test-threads=1
-      - run: cargo build --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-gpui --profile native-dev
+      - run: cargo fmt --manifest-path crates/pulsecode-gpui/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-core -p pulsecode-gpui --all-targets --profile native-dev -- -D warnings
+      - run: cargo test --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-core --profile native-dev
+      - run: cargo test --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-gpui --profile native-dev -- --test-threads=1
+      - run: cargo build --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-gpui --profile native-dev
 

@@ -127,7 +127,7 @@ mod tests {
                 "background_work::tests::child_policy_probe",
                 "--nocapture",
             ])
-            .env("MONOCODE_PRIORITY_PROBE", "1");
+            .env("PULSECODE_PRIORITY_PROBE", "1");
         configure_child(&mut child);
         let output = child.output().unwrap();
         assert!(
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn child_policy_probe() {
-        if std::env::var("MONOCODE_PRIORITY_PROBE").as_deref() != Ok("1") {
+        if std::env::var("PULSECODE_PRIORITY_PROBE").as_deref() != Ok("1") {
             return;
         }
         assert!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } >= 10);

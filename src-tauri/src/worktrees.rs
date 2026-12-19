@@ -72,7 +72,7 @@ fn parse_worktrees(text: &str) -> Vec<Worktree> {
     result
 }
 
-fn list(root: &Path) -> Result<Vec<Worktree>, String> {
+pub(crate) fn list(root: &Path) -> Result<Vec<Worktree>, String> {
     Ok(parse_worktrees(&git(
         root,
         &["worktree", "list", "--porcelain", "-z"],
@@ -283,7 +283,7 @@ fn copy_checkout_state(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn path_contains_symlink(root: &Path, relative: &str) -> bool {
+pub(crate) fn path_contains_symlink(root: &Path, relative: &str) -> bool {
     let mut current = root.to_path_buf();
     for part in relative.split('/') {
         current.push(part);
@@ -631,7 +631,11 @@ fn finish_removal(
     }
     tx.execute("DELETE FROM worktree_removals WHERE path = ?1", [path])
         .map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    if restore.is_empty() {
+        let _ = pulsecode_daemon::pulse_store::release_worktree_lease(conn, path);
+    }
+    Ok(())
 }
 
 pub(crate) fn reconcile_removals(conn: &rusqlite::Connection) -> Result<(), String> {
@@ -678,6 +682,13 @@ fn remove_with_sessions(
     if !keep_sessions && !ids.is_empty() {
         return Err("Sessions still use this worktree. Move or delete those sessions first (including archived sessions).".into());
     }
+    crate::worktree_hooks::run_trusted_teardown_for_removal(
+        conn,
+        Path::new(&main.path),
+        Path::new(&tree.path),
+        tree.branch.as_deref(),
+        force,
+    )?;
     let saved = prepare_removal(conn, Path::new(&tree.path), &main.path, &ids)?;
     // Use the main copy even if Settings was opened directly on the target.
     if let Err(error) = remove(Path::new(&main.path), path, force) {
@@ -1202,5 +1213,55 @@ mod tests {
             )
             .unwrap();
         assert!(detached);
+    }
+
+    #[test]
+    fn trusted_teardown_hook_runs_before_worktree_removal() {
+        let repo = repo();
+        let root = repo.0.join("repo").canonicalize().unwrap();
+        let monocode_dir = root.join(".pulsecode");
+        std::fs::create_dir_all(&monocode_dir).unwrap();
+        let teardown_cmd = if cfg!(windows) {
+            "Set-Content -Path \"$env:PULSECODE_ROOT_PATH/teardown-done.txt\" -Value \"$env:PULSECODE_BRANCH\""
+        } else {
+            "printf '%s' \"$PULSECODE_BRANCH\" > \"$PULSECODE_ROOT_PATH/teardown-done.txt\""
+        };
+        std::fs::write(
+            monocode_dir.join("worktree.json"),
+            serde_json::json!({ "teardownCommand": teardown_cmd }).to_string(),
+        )
+        .unwrap();
+        git_checked(&root, &["add", ".pulsecode/worktree.json"]).unwrap();
+        git_checked(
+            &root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "Add worktree hook",
+            ],
+        )
+        .unwrap();
+
+        let tree = create(&root, "mc/teardown-e2e", "main", false).unwrap();
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.lock_conn().unwrap();
+        let hook_sha = crate::worktree_hooks::inspect_discovered(&root, &conn)
+            .unwrap()
+            .expect("hooks should be discovered")
+            .sha256;
+        crate::worktree_hooks::trust_repo_hooks(&conn, &root, &hook_sha).unwrap();
+
+        remove_with_sessions(&conn, &root, Path::new(&tree.path), false, true).unwrap();
+        assert!(!Path::new(&tree.path).exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("teardown-done.txt"))
+                .unwrap()
+                .trim(),
+            "mc/teardown-e2e"
+        );
     }
 }

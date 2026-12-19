@@ -46,6 +46,12 @@ vi.mock("@/features/sessions/useSessionActions", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ bottom: 0 }),
 }));
+// Metro parses React Native's Flow entry; Vitest cannot, so keep the package out.
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
 vi.mock("@/ui/Icon", () => ({ Icon: () => null }));
 vi.mock("react-native-svg", () => ({
   default: () => <svg />,
@@ -212,6 +218,7 @@ it("shows changes/count and opens the correct working copy", async () => {
     pathname: "/changes",
     params: {
       projectId: "project",
+      sessionId: "session",
       worktreePath: "/repo/worktree",
       harness: "codex",
     },
@@ -223,6 +230,7 @@ it("opens the ellipsis menu and retains copy and settings", async () => {
   render();
   await click("Session actions");
   for (const label of [
+    "Review changes",
     "Rename",
     "Copy Session ID",
     "Settings",
@@ -235,6 +243,17 @@ it("opens the ellipsis menu and retains copy and settings", async () => {
   await click("Session actions");
   await click("Settings");
   expect(settings).toHaveBeenCalledOnce();
+  await click("Session actions");
+  await click("Review changes");
+  expect(app.push).toHaveBeenCalledWith({
+    pathname: "/review",
+    params: {
+      projectId: "project",
+      sessionId: "session",
+      worktreePath: "/repo/worktree",
+      harness: "codex",
+    },
+  });
 });
 it("renames on Android without the iOS-only Alert.prompt", async () => {
   render();

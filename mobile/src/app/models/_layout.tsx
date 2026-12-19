@@ -5,6 +5,7 @@ import {
   modalStackOptions,
   sheetScreenLayout,
 } from "@/features/files/codeScreen";
+import { androidBackHeader } from "@/ui/AndroidHeader";
 import { useColors } from "@/ui/theme";
 
 // The model picker: a native modal with its own stack, so the options push
@@ -29,7 +30,10 @@ export default function ModelsLayout() {
           ),
         }}
       />
-      <Stack.Screen name="options" options={{ title: "Options" }} />
+      <Stack.Screen
+        name="options"
+        options={{ title: "Options", ...androidBackHeader("Options") }}
+      />
     </Stack>
   );
 }

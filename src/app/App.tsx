@@ -1,6 +1,17 @@
+import { subagentName } from "../features/sessions/model/transcriptActivity";
 import { recoverMobileUsage } from "../features/mobile/model/mobileUsageLimit";
+import { evaluateSessionBudget } from "../features/usage/model/budget";
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
+import { appAccessContext } from "../features/agent-app/model/appAccessContext";
 import { useMobileWorkspace } from "../features/mobile/hooks/useMobileWorkspace";
+import {
+  handleMobilePulseAgentCreate,
+  handleMobilePulseAgentDocument,
+  handleMobilePulseAgentFile,
+  handleMobilePulseAgentProfile,
+  handleMobilePulseAgentSaveFile,
+  handleMobilePulseAgentUpdate,
+} from "../features/mobile/model/mobileMono";
 import { hasMobileAttachments, mobileAttachments } from "../features/mobile/model/mobileAttachments";
 import {
   applyMobileChoice,
@@ -10,21 +21,21 @@ import {
   mobileProjectId,
   mobileQuestionReply,
 } from "../features/mobile/model/mobileWorkspace";
-import { readMonoConversation } from "../features/monos/model/monoConversation";
+import { readPulseAgentConversation } from "../features/pulses/model/monoConversation";
 import {
-  resumeMonoUsageLimit,
-  switchMonoUsageLimitAccount,
-} from "../features/monos/model/monoUsageLimit";
+  resumePulseAgentUsageLimit,
+  switchPulseAgentUsageLimitAccount,
+} from "../features/pulses/model/monoUsageLimit";
 import {
-  acknowledgeMonoMessage,
-  enqueueMonoMessage,
-} from "../features/monos/model/monoMessaging";
+  acknowledgePulseAgentMessage,
+  enqueuePulseAgentMessage,
+} from "../features/pulses/model/monoMessaging";
 import {
-  dismissQueuedMonoSessionCompletion,
-  enqueueMonoSessionCompletion,
-  monoSessionCompletionResult,
-  MonoSessionCompletionBatches,
-} from "../features/monos/model/monoSessionCompletion";
+  dismissQueuedPulseAgentSessionCompletion,
+  enqueuePulseAgentSessionCompletion,
+  pulseAgentSessionCompletionResult,
+  PulseAgentSessionCompletionBatches,
+} from "../features/pulses/model/monoSessionCompletion";
 import { acceptQuickLaunch } from "./model/quickLaunchSession";
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach";
@@ -81,6 +92,7 @@ import {
   prepareOrchestrationWorkerDetails,
   releaseOrchestrationWorker,
 } from "../features/orchestration/model/orchestrationWorkspace";
+import { daemonPulsesStore } from "../features/orchestration/model/daemonPulses";
 import {
   OrchestrationActions,
   OrchestrationWorkers,
@@ -91,6 +103,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import {
+  Component,
   startTransition,
   Suspense,
   useCallback,
@@ -100,6 +113,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ErrorInfo,
+  type ReactNode,
 } from "react";
 import { useStableValue } from "../shared/hooks/useStableValue";
 import { useDragResize } from "../shared/hooks/useDragResize";
@@ -109,10 +124,12 @@ import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts";
 import { ResourcePressureNotice } from "../features/notifications/ui/ResourcePressureNotice";
 import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice";
 import { NewLayoutNotice } from "./shell/NewLayoutNotice";
+import { UpdateDialog } from "./shell/UpdateDialog";
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
+import { ExternalSessionsDialog } from "../features/sessions/ui/ExternalSessionsDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
 import {
-  MonoViewActions,
+  PulseAgentViewActions,
   TitleBar,
   type Tab as TitleTab,
 } from "./shell/TitleBar";
@@ -121,8 +138,8 @@ import {
   appViewForTab,
   appViewTabId,
   isViewTab,
-  monoForTab,
-  monoTabId,
+  pulseAgentForTab,
+  pulseAgentTabId,
   nextDisplayedTabAfterClose,
   reconcileTitleTabOrder,
   type AppView,
@@ -130,23 +147,23 @@ import {
 import { AppViewSurface } from "../features/workspace/ui/AppViewSurface";
 import { WindowControls } from "./shell/WindowControls";
 import {
-  MonoOverview,
-  type MonoOverviewTab,
-} from "../features/monos/ui/MonoOverview";
-import { MonoSettingsDialog } from "../features/monos/ui/MonoSettingsDialog";
-import { MonoActivityView } from "../features/monos/ui/MonoActivityView";
+  PulseAgentOverview,
+  type PulseAgentOverviewTab,
+} from "../features/pulses/ui/MonoOverview";
+import { PulseAgentSettingsDialog } from "../features/pulses/ui/MonoSettingsDialog";
+import { PulseAgentActivityView } from "../features/pulses/ui/MonoActivityView";
 import {
   launchedSessionState,
-  monoSpawnedSessions,
-  recordMonoSpawnedSession,
+  pulseAgentSpawnedSessions,
+  recordPulseAgentSpawnedSession,
   type LaunchedSessionState,
   type LaunchedSessionView,
-} from "../features/monos/model/monoSpawnedSessions";
-import { groupMonoTurns } from "../features/sessions/model/transcriptActivity";
+} from "../features/pulses/model/monoSpawnedSessions";
+import { groupPulseAgentTurns } from "../features/sessions/model/transcriptActivity";
 import {
-  resolveMonoActivity,
-  type MonoActivitySelection,
-} from "../features/monos/model/monoActivity";
+  resolvePulseAgentActivity,
+  type PulseAgentActivitySelection,
+} from "../features/pulses/model/monoActivity";
 import { MenuBar } from "./shell/MenuBar";
 import { FilePicker } from "../features/files/ui/FilePicker";
 import {
@@ -163,6 +180,7 @@ import {
   assertWorktreeFilesClosed,
   createOrchestrationWorktree,
   createWorktree,
+  createWorktreeNonInteractive,
   detachSessionWorktree,
   checkWorktreeRemoval,
   listWorktrees,
@@ -178,6 +196,55 @@ import {
   worktreeSessionIds,
   type Worktree,
 } from "../features/source-control/model/worktrees";
+import {
+  boardCardBranchName,
+  linkBoardStateSession,
+  type BoardCard,
+  type BoardLiveSessionInfo,
+} from "../features/inbox/model/kanbanBoard";
+import {
+  harnessSupportsAttachments,
+  hasPendingApproval,
+  pendingQuestionsOf,
+} from "../features/sessions/model/session";
+import { reminderAppContext } from "../features/sessions/model/reminderCapability";
+import {
+  consumeUiCommand,
+  openUiPromptContext,
+} from "../features/openui/openuiCommand";
+import { appCliPath } from "../features/sessions/model/appCliPath";
+import {
+  clearReminders,
+  listReminders,
+  setReminders,
+} from "../features/sessions/model/sessionReminders";
+import {
+  buildRaceConflictPrompt,
+  deriveRaceEntryStatus,
+  planWinnerSelection,
+  pruneRaceLosers,
+  raceBranchName,
+  raceCandidateLabel,
+  raceSummaryToDiffStats,
+  type RaceCandidateTarget,
+  type RaceEntry,
+  type RaceGroup,
+} from "../features/sessions/model/abRace";
+import { RaceCompareBar } from "../features/sessions/ui/RaceCompareBar";
+import {
+  RaceMergeModal,
+  type RaceMergeSubmitParams,
+} from "../features/sessions/ui/RaceMergeModal";
+import {
+  gitDiffStats,
+  gitRaceApplyMerge,
+  gitRaceCandidateSummary,
+  gitRaceForgetRollback,
+  gitRaceRollback,
+  gitRaceRunCheck,
+} from "../platform/tauri/fs";
+import { WorktreeHookStatusBanner } from "../features/source-control/ui/WorktreeHookStatusBanner";
+import { WorktreeHookTrustDialog } from "../features/source-control/ui/WorktreeHookTrustDialog";
 import { UsageFooter } from "./shell/UsageFooter";
 import { useProjectBranches } from "../features/source-control/hooks/useProjectBranches";
 import { useInboxActivity } from "../features/inbox/hooks/useInboxUnseen";
@@ -206,6 +273,7 @@ import {
   loadProjectSidebarTab,
   saveProjectSidebarTab,
 } from "../features/settings/model/projectSidebarTab";
+import { killPty } from "../platform/tauri/pty";
 import { HAS_NATIVE_GLASS, IS_MAC } from "../platform/tauri/platform";
 import {
   applyUiScale,
@@ -217,7 +285,14 @@ import {
 } from "../features/settings/model/uiScale";
 import { resolveZoomKeybinding } from "../features/settings/model/zoomKeybinding";
 import { resolveAppShortcut } from "../features/settings/model/appShortcuts";
-import { runUpdateFlow } from "./model/updater";
+import {
+  getUpdaterSnapshot,
+  readAppVersion,
+  registerBeforeUpdateInstall,
+  runUpdateFlow,
+  startUpdaterMonitor,
+  subscribeUpdateDialogOpen,
+} from "./model/updater";
 import {
   displayAttachments,
   prepareAttachments,
@@ -226,6 +301,7 @@ import {
   basename,
   homeDir,
   notifyGitChanged,
+  pickFolder,
   pickFolders,
   type GitFileDiffKind,
   type GitHistoryCommit,
@@ -254,6 +330,7 @@ import {
   newEditorWorkspaceTab,
   newFileTab,
   newPlanTab,
+  newSubagentTab,
   newTab,
   newTerminalFile,
   newTerminalWorkspaceTab,
@@ -261,6 +338,7 @@ import {
   openChangesTab,
   openCommitTab,
   newAgentTab,
+  newAppPreviewTab,
   openEditorTab,
   openSessionChangesTab,
   pinEditorFile,
@@ -284,6 +362,8 @@ import {
   type WorkspaceTab,
 } from "../features/workspace/model/layout";
 import {
+  DEFAULT_CHANGELOG_FLOOR,
+  releaseHistorySince,
   releaseNotesForVersion,
   releaseNotesTitle,
 } from "./model/releaseNotes";
@@ -340,7 +420,7 @@ import {
   forgetHarnessSession,
   generateHarnessTitle,
   generateHarnessBranchName,
-  migrateMonoCodexSession,
+  migratePulseAgentCodexSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
   probeHarnessAvailability,
@@ -363,6 +443,7 @@ import {
   type HarnessEvent,
   type UserQuestionReply,
 } from "../integrations/harness";
+import { setPreferredInlineHarness } from "../features/files/editor/editorAi";
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import {
   appendPreparingHandoff,
@@ -412,8 +493,13 @@ import {
   notifyReviewChanged,
   prepareSessionCheckpoint,
   sessionCheckpointCleanupSafe,
+  sessionCheckpointStatus,
+  undoSessionChanges,
 } from "../features/sessions/model/checkpoint";
-import { notifyDirsChanged } from "../features/files/model/fileTree";
+import {
+  notifyDirsChanged,
+  rebaseFileTreeProject,
+} from "../features/files/model/fileTree";
 import {
   invalidateWatchedFiles,
   nudgeWatchedFiles,
@@ -485,9 +571,42 @@ import {
 import { applyAddToChatRequest } from "../features/sessions/model/addChatToWorkspace";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import {
+  ADD_ELEMENT_TO_CHAT_EVENT,
   ADD_TO_CHAT_EVENT,
   type AddToChatRequest,
 } from "../features/sessions/model/quoteDraft";
+import {
+  formatElementPromptBlock,
+  type UiElementContext,
+} from "../features/preview/model/elementContext";
+import {
+  normalizePreviewUrl,
+  previewCapture,
+} from "../features/preview/model/preview";
+import {
+  abortAutoQaChecksForSession,
+  buildAutoQaFixPrompt,
+  findMatchingAutoQaPreview,
+  MAX_AUTO_QA_RETRIES,
+  nextAutoQaDecision,
+  publishAutoQaRunStatus,
+  requestAbortAutoQaSession,
+  requestAutoQaCheck,
+  shouldTriggerAutoQaTurn,
+  subscribeAutoQaSessionAbort,
+} from "../features/preview/model/autoQa";
+import {
+  buildLspFixPrompt,
+  MAX_LSP_AUTO_FIX_RETRIES,
+  nextLspAutoFixDecision,
+  shouldTriggerLspAutoFixTurn,
+} from "../features/diagnostics/model/lspAutoFix";
+import {
+  normalizeDiagnosticPath,
+  runWorkspaceLspCheck,
+  setAutoFixStatus,
+  useWorkspaceErrorCounts,
+} from "../features/diagnostics/model/lspDiagnosticsStore";
 import { createSessionRemover } from "../features/sessions/model/sessionRemoval";
 import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTitle";
 import {
@@ -510,6 +629,7 @@ import {
   retargetSessionToProject,
   removeSessionDraft,
   sessionDisplayTitle,
+  effectiveRuntimeMode,
   sessionDraftBlock,
   sessionWorkCwd,
   titleFromPrompt,
@@ -525,7 +645,7 @@ import {
   type RuntimeMode,
   type PlanStatus,
   type SecondOpinionMeta,
-  type MonoSpawnedSession,
+  type PulseAgentSpawnedSession,
   type Session,
   type UsageLimit,
   type WorkspaceMode,
@@ -578,7 +698,10 @@ import {
 } from "../features/sessions/ui/TranscriptPool";
 import { syncDockBadge } from "../features/notifications/model/dockBadge";
 import { liveAgentsFromSessions } from "../features/sessions/model/liveAgents";
-import { hiddenApprovalNotices } from "../features/notifications/model/approvalToast";
+import {
+  hiddenApprovalNotices,
+  pendingApprovalForSession,
+} from "../features/notifications/model/approvalToast";
 import { useSessionReminders } from "../features/notifications/hooks/useSessionReminders";
 import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
 import { useUnseenFinishedSessions } from "../features/sessions/hooks/useUnseenFinishedSessions";
@@ -591,6 +714,17 @@ import {
   setWindowFocused,
 } from "../features/notifications/model/notifications";
 import { useInputNotifications } from "../features/notifications/hooks/useInputNotifications";
+import { dispatchWebhook } from "../features/webhooks/model/webhooks";
+import {
+  attentionTabsById,
+  buildAttentionQueue,
+  type AttentionTarget,
+} from "../features/notifications/model/attentionQueue";
+import { AttentionQueueModal } from "../features/notifications/ui/AttentionQueueModal";
+import {
+  getFailedPrChecksSnapshots,
+  subscribeFailedPrChecks,
+} from "../features/inbox/model/githubPrChecks";
 import { archiveFocusedSession } from "../features/sessions/model/archiveShortcut";
 import {
   adjacentItemId,
@@ -618,37 +752,37 @@ import {
   operatorEnabledInThread,
 } from "../features/sessions/model/operatorCommand";
 import {
-  createMono,
-  findMono,
-  monoWorksOn,
-  isMonoSession,
-  listMonos,
-  loadOpenMono,
-  monoForSession,
-  monoLook,
-  monosSnapshot,
-  monoState,
-  removeMono,
-  saveOpenMono,
-  subscribeMonos,
-  type MonoState,
-} from "../features/monos/model/mono";
+  createPulseAgent,
+  findPulseAgent,
+  pulseAgentWorksOn,
+  isPulseAgentSession,
+  listPulseAgents,
+  loadOpenPulseAgent,
+  pulseAgentForSession,
+  pulseAgentLook,
+  pulseAgentsSnapshot,
+  pulseAgentState,
+  removePulseAgent,
+  saveOpenPulseAgent,
+  subscribePulseAgents,
+  type PulseAgentState,
+} from "../features/pulses/model/mono";
 import {
-  loadMonoFiles,
-  MONO_PROMPT_VERSION,
+  loadPulseAgentFiles,
+  PULSE_AGENT_PROMPT_VERSION,
   planAgentContext,
-  monoContext,
-  monoTurn,
+  pulseAgentContext,
+  pulseAgentTurn,
   readAgentFile,
   recordAgentContext,
   writeAgentFile,
-} from "../features/monos/model/monoFiles";
-import { useMonoHabits } from "./hooks/useMonoHabits";
-import { useFloatingMono } from "./hooks/useFloatingMono";
+} from "../features/pulses/model/monoFiles";
+import { usePulseAgentHabits } from "./hooks/useMonoHabits";
+import { useFloatingPulseAgent } from "./hooks/useFloatingMono";
 import {
   dropRelays,
   habitPostsContext,
-  habitRunMono,
+  habitRunPulseAgent,
   isHabitRun,
   noteHabitRunLaunch,
   relayApproval,
@@ -656,18 +790,18 @@ import {
   loadHabits,
   unseenHabitPosts,
   updateHabits,
-} from "../features/monos/model/monoHabits";
+} from "../features/pulses/model/monoHabits";
 import {
-  loadMonoRotation,
+  loadPulseAgentRotation,
   planRotation,
   rotationReason,
-  saveMonoRotation,
-} from "../features/monos/model/monoRotation";
+  savePulseAgentRotation,
+} from "../features/pulses/model/monoRotation";
 import {
-  detachMonoTabs,
-  ensureMonoSession,
-  resetMonoSession,
-} from "../features/monos/model/monoWorkspace";
+  detachPulseAgentTabs,
+  ensurePulseAgentSession,
+  resetPulseAgentSession,
+} from "../features/pulses/model/monoWorkspace";
 import {
   warmNativeSkills,
   isNativeCommandPrompt,
@@ -696,7 +830,7 @@ import {
   removeArtifactCard,
   ARTIFACT_DELETED_EVENT,
 } from "../features/artifacts/artifacts";
-import type { MonoChangesRequest } from "../features/monos/ui/MonoChangesView";
+import type { PulseAgentChangesRequest } from "../features/pulses/ui/MonoChangesView";
 import {
   claimDueAutomations,
   listAutomations,
@@ -785,12 +919,13 @@ import {
   loadFileTabMode,
   loadLiveAgentsEnabled,
   loadNotesEnabled,
-  loadMonosEnabled,
-  subscribeMonosEnabled,
+  loadPulseAgentsEnabled,
+  subscribePulseAgentsEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
   loadIdleAgentLimit,
   loadKeybindingOverrides,
+  loadLspAutoFix,
   loadSettingsSection,
   keybindingPressed,
   matchCustomKeybinding,
@@ -837,6 +972,7 @@ import {
 } from "../features/workspace/model/workspaceSnapshot";
 import type { InstalledUpdate } from "./model/updateNotice";
 import {
+  abortQuit,
   bindResumedSessions,
   closeBusyWindow,
   closeCurrentWindow,
@@ -846,6 +982,7 @@ import {
   isAppQuitting,
   persistLiveTranscripts,
   persistQuitState,
+  prepareWorkspaceForUpdateInstall,
   reapWindowRuntime,
   setQuitWorkspace,
   type ResumedWorkspace,
@@ -919,6 +1056,12 @@ type SubmitOptions = ComposerTurnOptions & {
   refreshTitle?: boolean;
   /** Internal guard for the retry after resolving a renamed project. */
   projectLocationReady?: boolean;
+  /** Automatic post-turn preview verification round (1..MAX_AUTO_QA_RETRIES). */
+  autoQaAttempt?: number;
+  /** Automatic post-turn LSP/compiler fix round (1..MAX_LSP_AUTO_FIX_RETRIES). */
+  lspAutoFixAttempt?: number;
+  /** Preserves editedFiles flag across intermediate LSP fix turns before Auto-QA. */
+  lspCarriedEditedFiles?: boolean;
 };
 
 type Submit = (
@@ -1056,9 +1199,15 @@ function filesInWorkspaceTabs(tabs: readonly WorkspaceTab[]): FilePaneTab[] {
 /** Stable empty tab list for the title bar while a Mono is in full view. */
 const NO_TITLE_TABS: [] = [];
 
+/**
+ * The toast column clears the Windows chrome: the 28px menu bar plus the 40px
+ * title bar that holds the window controls, then the 12px window inset.
+ */
+const TOAST_BASE_TOP = IS_MAC ? 12 : 80;
+
 /** Native sheet. `window.confirm` is swallowed when a macOS menu accelerator fires. */
 function confirmDiscardUnsaved(message: string): Promise<boolean> {
-  return ask(message, { title: "MonoCode", kind: "warning" });
+  return ask(message, { title: "PulseCode", kind: "warning" });
 }
 
 function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
@@ -1069,9 +1218,9 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
       other != null &&
       tab.id === other.id &&
       tab.appView === other.appView &&
-      tab.mono?.mascot === other.mono?.mascot &&
-      tab.mono?.color === other.mono?.color &&
-      tab.mono?.status === other.mono?.status &&
+      tab.pulseAgent?.mascot === other.pulseAgent?.mascot &&
+      tab.pulseAgent?.color === other.pulseAgent?.color &&
+      tab.pulseAgent?.status === other.pulseAgent?.status &&
       tab.project === other.project &&
       tab.title === other.title &&
       tab.sessionCount === other.sessionCount &&
@@ -1081,6 +1230,7 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
       tab.busyHarnesses.join("\u0000") === other.busyHarnesses.join("\u0000") &&
       (tab.doneHarnesses ?? []).join("\u0000") ===
         (other.doneHarnesses ?? []).join("\u0000") &&
+      tab.attention === other.attention &&
       tab.files.join("\u0000") === other.files.join("\u0000") &&
       tab.multiPane === other.multiPane &&
       tab.fileFocused === other.fileFocused &&
@@ -1106,6 +1256,45 @@ type AppProps = {
 /** The worktree a project's workspace currently shows. */
 function currentWorkspace(project: string): string {
   return worktreeFocus(project)?.path ?? project;
+}
+
+class SettingsErrorBoundary extends Component<
+  { onClose: () => void; children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("SettingsView failed to render:", error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-content">
+        <div className="text-sm font-medium text-rose-300">
+          Settings could not be loaded.
+        </div>
+        <div className="max-w-md text-xs text-content/60">
+          {this.state.error.message || "Unknown error"}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            this.setState({ error: null });
+            this.props.onClose();
+          }}
+          className="rounded-lg border border-stroke bg-content/5 px-3 py-1.5 text-xs text-content hover:bg-content/10"
+        >
+          Close Settings
+        </button>
+      </div>
+    );
+  }
 }
 
 export default function App(props: AppProps) {
@@ -1169,28 +1358,28 @@ function Workspace({
   const [activeTabId, setActiveTabIdState] = useState(
     () => windowTransfer?.activeTabId ?? resumed?.activeTabId ?? seed.tab.id,
   );
-  const [monoViewId, setMonoViewId] = useState<string | null>(null);
+  const [pulseAgentViewId, setPulseAgentViewId] = useState<string | null>(null);
   // A Mono opens with its overview beside the chat until it is hidden.
-  const [monoOverviewOpen, setMonoOverviewOpen] = useState(true);
-  const [monoOverviewTab, setMonoOverviewTab] =
-    useState<MonoOverviewTab>("sessions");
-  const monoOverviewOpenRef = useRef(monoOverviewOpen);
-  monoOverviewOpenRef.current = monoOverviewOpen;
-  const monoOverviewTabRef = useRef(monoOverviewTab);
-  monoOverviewTabRef.current = monoOverviewTab;
+  const [pulseAgentOverviewOpen, setPulseAgentOverviewOpen] = useState(true);
+  const [pulseAgentOverviewTab, setPulseAgentOverviewTab] =
+    useState<PulseAgentOverviewTab>("sessions");
+  const pulseAgentOverviewOpenRef = useRef(pulseAgentOverviewOpen);
+  pulseAgentOverviewOpenRef.current = pulseAgentOverviewOpen;
+  const pulseAgentOverviewTabRef = useRef(pulseAgentOverviewTab);
+  pulseAgentOverviewTabRef.current = pulseAgentOverviewTab;
   // The Mono whose settings dialog is open; another Mono's view closes it.
-  const [monoSettingsFor, setMonoSettingsFor] = useState<string | null>(null);
+  const [pulseAgentSettingsFor, setPulseAgentSettingsFor] = useState<string | null>(null);
   // A document opened from the chat shows on the overview's Documents tab,
   // the same page the tab opens it on.
-  const onOpenMonoArtifact = useCallback((_sessionId: string, id: string) => {
-    setMonoShownSession(null);
-    setMonoOverviewDocument(id);
-    setMonoOverviewTab("documents");
-    setMonoOverviewOpen(true);
+  const onOpenPulseAgentArtifact = useCallback((_sessionId: string, id: string) => {
+    setPulseAgentShownSession(null);
+    setPulseAgentOverviewDocument(id);
+    setPulseAgentOverviewTab("documents");
+    setPulseAgentOverviewOpen(true);
   }, []);
   // What the overview's Changes tab was last asked to show.
-  const [monoChangesRequest, setMonoChangesRequest] =
-    useState<MonoChangesRequest>({});
+  const [pulseAgentChangesRequest, setPulseAgentChangesRequest] =
+    useState<PulseAgentChangesRequest>({});
   useEffect(() => {
     const listening = listen<string>(
       ARTIFACT_DELETED_EVENT,
@@ -1203,46 +1392,46 @@ function Workspace({
           sessionsRef.current = updated;
           setSessions(updated);
         }
-        setMonoOverviewDocument((current) => (current === id ? null : current));
+        setPulseAgentOverviewDocument((current) => (current === id ? null : current));
       },
     );
     return () => {
       void listening.then((unlisten) => unlisten());
     };
   }, []);
-  const [monoActivity, setMonoActivity] =
-    useState<MonoActivitySelection | null>(null);
+  const [pulseAgentActivity, setPulseAgentActivity] =
+    useState<PulseAgentActivitySelection | null>(null);
   // A launched session or a document open over the overview's list. Hiding
   // the overview leaves them, so it opens on its list again.
-  const [monoShownSession, setMonoShownSession] = useState<string | null>(null);
-  const [monoOverviewDocument, setMonoOverviewDocument] = useState<
+  const [pulseAgentShownSession, setPulseAgentShownSession] = useState<string | null>(null);
+  const [pulseAgentOverviewDocument, setPulseAgentOverviewDocument] = useState<
     string | null
   >(null);
   useEffect(() => {
-    if (monoOverviewOpen) return;
-    setMonoShownSession(null);
-    setMonoOverviewDocument(null);
-  }, [monoOverviewOpen]);
+    if (pulseAgentOverviewOpen) return;
+    setPulseAgentShownSession(null);
+    setPulseAgentOverviewDocument(null);
+  }, [pulseAgentOverviewOpen]);
   // Whether the shown session, rather than the Mono's chat, holds focus.
-  const [monoShownSessionFocused, setMonoShownSessionFocused] = useState(false);
-  const shownMonoSessionId =
-    monoViewId && monoOverviewOpen && monoShownSession
-      ? monoShownSession
+  const [pulseAgentShownSessionFocused, setPulseAgentShownSessionFocused] = useState(false);
+  const shownPulseAgentSessionId =
+    pulseAgentViewId && pulseAgentOverviewOpen && pulseAgentShownSession
+      ? pulseAgentShownSession
       : undefined;
-  const shownMonoSessionIdRef = useRef(shownMonoSessionId);
-  shownMonoSessionIdRef.current = shownMonoSessionId;
+  const shownPulseAgentSessionIdRef = useRef(shownPulseAgentSessionId);
+  shownPulseAgentSessionIdRef.current = shownPulseAgentSessionId;
   // A turn's activity shows on the overview's Activity tab; picking the shown
   // one again clears it.
-  const onShowMonoActivity = useCallback(
+  const onShowPulseAgentActivity = useCallback(
     (sessionId: string, turnId: string, blocks: Block[]) => {
       const shown =
-        monoOverviewOpenRef.current &&
-        monoOverviewTabRef.current === "activity";
-      setMonoShownSession(null);
-      setMonoOverviewDocument(null);
-      setMonoOverviewTab("activity");
-      setMonoOverviewOpen(true);
-      setMonoActivity((previous) =>
+        pulseAgentOverviewOpenRef.current &&
+        pulseAgentOverviewTabRef.current === "activity";
+      setPulseAgentShownSession(null);
+      setPulseAgentOverviewDocument(null);
+      setPulseAgentOverviewTab("activity");
+      setPulseAgentOverviewOpen(true);
+      setPulseAgentActivity((previous) =>
         shown && previous?.sessionId === sessionId && previous.turnId === turnId
           ? null
           : { sessionId, turnId, blocks },
@@ -1250,15 +1439,15 @@ function Workspace({
     },
     [],
   );
-  const monoViewIdRef = useRef(monoViewId);
-  monoViewIdRef.current = monoViewId;
-  const monoViewRequest = useRef(0);
-  const closeMonoView = useCallback(() => {
-    monoViewRequest.current += 1;
-    monoViewIdRef.current = null;
-    saveOpenMono(undefined);
-    setMonoViewId(null);
-    setMonoActivity(null);
+  const pulseAgentViewIdRef = useRef(pulseAgentViewId);
+  pulseAgentViewIdRef.current = pulseAgentViewId;
+  const pulseAgentViewRequest = useRef(0);
+  const closePulseAgentView = useCallback(() => {
+    pulseAgentViewRequest.current += 1;
+    pulseAgentViewIdRef.current = null;
+    saveOpenPulseAgent(undefined);
+    setPulseAgentViewId(null);
+    setPulseAgentActivity(null);
   }, []);
   const [composerFocused, setComposerFocused] = useState(() => {
     if (windowTransfer) return true;
@@ -1314,7 +1503,7 @@ function Workspace({
   const [automationsViewOpen, setAutomationsViewOpen] = useState(false);
   const [openAppViews, setOpenAppViews] = useState<AppView[]>([]);
   // Monos open as title tabs in the inset layout, by Mono id.
-  const [openMonoTabs, setOpenMonoTabs] = useState<string[]>([]);
+  const [openPulseAgentTabs, setOpenPulseAgentTabs] = useState<string[]>([]);
   const [titleTabOrder, setTitleTabOrder] = useState(() =>
     tabs.map((tab) => tab.id),
   );
@@ -1445,22 +1634,37 @@ function Workspace({
     automations: false,
   });
   const [updateNotice, setUpdateNotice] = useState(installedUpdate);
-  const [whatsNewVersion, setWhatsNewVersion] = useState<string | null>(null);
-  const monosEnabled = useSyncExternalStore(
-    subscribeMonosEnabled,
-    loadMonosEnabled,
+  const [whatsNew, setWhatsNew] = useState<{
+    version: string;
+    previousVersion?: string | null;
+    notes?: string | null;
+  } | null>(() =>
+    installedUpdate
+      ? {
+          version: installedUpdate.version,
+          previousVersion: installedUpdate.previousVersion ?? null,
+          notes: installedUpdate.notes ?? null,
+        }
+      : null,
+  );
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const updateDialogOpenRef = useRef(false);
+  updateDialogOpenRef.current = updateDialogOpen;
+  const pulseAgentsEnabled = useSyncExternalStore(
+    subscribePulseAgentsEnabled,
+    loadPulseAgentsEnabled,
     () => true,
   );
-  const monosSnap = useSyncExternalStore(subscribeMonos, monosSnapshot);
+  const pulseAgentsSnap = useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
   // A deleted Mono, or Monos turned off, drop their tabs.
-  const shownMonoTabs = useMemo(
+  const shownPulseAgentTabs = useMemo(
     () =>
-      insetLayout && monosEnabled
-        ? openMonoTabs.filter((monoId) => findMono(monoId))
+      insetLayout && pulseAgentsEnabled
+        ? openPulseAgentTabs.filter((pulseAgentId) => findPulseAgent(pulseAgentId))
         : [],
     // The roster is read through its snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [insetLayout, monosEnabled, openMonoTabs, monosSnap],
+    [insetLayout, pulseAgentsEnabled, openPulseAgentTabs, pulseAgentsSnap],
   );
   useLayoutEffect(() => {
     if (!insetLayout) return;
@@ -1468,14 +1672,14 @@ function Workspace({
       reconcileTitleTabOrder(order, [
         ...tabs.map((tab) => tab.id),
         ...openAppViews.map(appViewTabId),
-        ...shownMonoTabs.map(monoTabId),
+        ...shownPulseAgentTabs.map(pulseAgentTabId),
       ]),
     );
-  }, [insetLayout, tabs, openAppViews, shownMonoTabs]);
+  }, [insetLayout, tabs, openAppViews, shownPulseAgentTabs]);
   /** A Mono hides the terminal, so reaching for one leaves it. */
-  const leaveCoveringMono = useCallback(() => {
-    if (monoViewIdRef.current) closeMonoView();
-  }, [closeMonoView]);
+  const leaveCoveringPulseAgent = useCallback(() => {
+    if (pulseAgentViewIdRef.current) closePulseAgentView();
+  }, [closePulseAgentView]);
   const [providerSignInRequest, setProviderSignInRequest] = useState<{
     key: string;
     sessionId: string;
@@ -1511,6 +1715,7 @@ function Workspace({
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [filePickerInitialQuery, setFilePickerInitialQuery] = useState("");
   const [filePickerResetToken, setFilePickerResetToken] = useState(0);
+  const [externalSessionsOpen, setExternalSessionsOpen] = useState(false);
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(
     () => new Set(windowTransfer?.dirtyFileIds ?? []),
   );
@@ -1571,7 +1776,7 @@ function Workspace({
   useLayoutEffect(() => commitTabSwitch(activeTabId), [activeTabId]);
 
   useLayoutEffect(() => {
-    const migration = detachMonoTabs(
+    const migration = detachPulseAgentTabs(
       tabs,
       sessions,
       activeTabId,
@@ -1585,8 +1790,8 @@ function Workspace({
     setSessions(sessionsRef.current);
     setActiveTabIdState(migration.activeTabId);
     if (migration.agentViewId) {
-      monoViewIdRef.current = migration.agentViewId;
-      setMonoViewId(migration.agentViewId);
+      pulseAgentViewIdRef.current = migration.agentViewId;
+      setPulseAgentViewId(migration.agentViewId);
     }
   }, [tabs, sessions, activeTabId, projectCwd]);
 
@@ -1651,7 +1856,7 @@ function Workspace({
         activateTab(id, undefined, "workspace");
       } else {
         // A newly created tab has not rendered into tabsRef yet.
-        closeMonoView();
+        closePulseAgentView();
         setActiveTabIdState(id);
         setComposerFocused(true);
       }
@@ -1663,10 +1868,10 @@ function Workspace({
   const setActiveTabId = useCallback(
     (id: string) => {
       workspaceNavigation.cancel();
-      closeMonoView();
+      closePulseAgentView();
       setActiveTabIdState(id);
     },
-    [workspaceNavigation.cancel, closeMonoView],
+    [workspaceNavigation.cancel, closePulseAgentView],
   );
 
   const projectCwdRef = useRef(projectCwd);
@@ -1688,14 +1893,14 @@ function Workspace({
       !notesViewOpen &&
       !automationsViewOpen &&
       !settingsOpen &&
-      !monoViewId,
+      !pulseAgentViewId,
     standaloneSessionId: inboxViewOpen
       ? inboxAskPortal?.sessionId
       : !searchViewOpen &&
           !notesViewOpen &&
           !automationsViewOpen &&
           !settingsOpen
-        ? (monoViewId ?? undefined)
+        ? (pulseAgentViewId ?? undefined)
         : undefined,
     sideSessionId:
       !inboxViewOpen &&
@@ -1703,7 +1908,7 @@ function Workspace({
       !notesViewOpen &&
       !automationsViewOpen &&
       !settingsOpen
-        ? shownMonoSessionId
+        ? shownPulseAgentSessionId
         : undefined,
   };
   const notesViewOpenRef = useRef(notesViewOpen);
@@ -1715,8 +1920,8 @@ function Workspace({
   const sessionNavigationIdsRef = useRef<readonly string[]>([]);
   const filePickerOpenRef = useRef(filePickerOpen);
   filePickerOpenRef.current = filePickerOpen;
-  const whatsNewVersionRef = useRef(whatsNewVersion);
-  whatsNewVersionRef.current = whatsNewVersion;
+  const whatsNewRef = useRef(whatsNew);
+  whatsNewRef.current = whatsNew;
   useEffect(() => {
     const liveSessionIds = new Set(sessions.map((session) => session.id));
     for (const [key, request] of btwRequestsRef.current) {
@@ -1860,6 +2065,12 @@ function Workspace({
     new Map<string, ReturnType<typeof synchronizeProjectLocation>>(),
   );
   const submitAfterProjectSyncRef = useRef<Submit>(() => false);
+  const autoQaControllersRef = useRef(
+    new Map<string, { aborted: boolean; previewId?: string }>(),
+  );
+  const lspAutoFixControllersRef = useRef(
+    new Map<string, { aborted: boolean }>(),
+  );
 
   useEffect(() => {
     for (const project of recents) {
@@ -1888,6 +2099,9 @@ function Workspace({
 
   const stopSessionForRemoval = useCallback(
     async (sessionId: string): Promise<Session | undefined> => {
+      const lspCtrl = lspAutoFixControllersRef.current.get(sessionId);
+      if (lspCtrl) lspCtrl.aborted = true;
+      setAutoFixStatus(sessionId, null);
       await orchestrator.stopForSession(sessionId);
       const open = sessionsRef.current.find(
         (session) => session.id === sessionId,
@@ -1948,13 +2162,13 @@ function Workspace({
     // Retain known existing Mono threads before hiding their original entries.
     // Sending a turn uses the same migration lock, so it can safely overlap.
     void (async () => {
-      for (const mono of listMonos()) {
+      for (const pulseAgent of listPulseAgents()) {
         if (cancelled) return;
-        if (!mono.sessionId) continue;
+        if (!pulseAgent.sessionId) continue;
         try {
           const session =
-            sessionsRef.current.find((s) => s.id === mono.sessionId) ??
-            (await getSession(mono.sessionId));
+            sessionsRef.current.find((s) => s.id === pulseAgent.sessionId) ??
+            (await getSession(pulseAgent.sessionId));
           if (
             !session ||
             cancelled ||
@@ -1977,7 +2191,7 @@ function Workspace({
           }
           for (const threadId of threadIds) {
             if (cancelled) return;
-            await migrateMonoCodexSession({
+            await migratePulseAgentCodexSession({
               sessionId: session.id,
               threadId,
               cwd,
@@ -1993,7 +2207,7 @@ function Workspace({
     return () => {
       cancelled = true;
     };
-  }, [monosSnap]);
+  }, [pulseAgentsSnap]);
 
   useEffect(() => {
     void probeHarnessAvailability();
@@ -2033,17 +2247,20 @@ function Workspace({
     sessions.find(
       (session) => activeTab && leafIds(activeTab.layout).includes(session.id),
     );
-  const monoViewSession = monoViewId
-    ? sessions.find((session) => session.id === monoViewId)
+  useEffect(() => {
+    setPreferredInlineHarness(active?.harness);
+  }, [active?.harness]);
+  const pulseAgentViewSession = pulseAgentViewId
+    ? sessions.find((session) => session.id === pulseAgentViewId)
     : undefined;
-  const monoCovers = !!monoViewId;
+  const pulseAgentCovers = !!pulseAgentViewId;
   // The open Mono's title tab, in the inset layout.
-  const monoViewTabId = useMemo(() => {
-    const monoId = monoViewId ? monoForSession(monoViewId)?.id : undefined;
-    return monoId ? monoTabId(monoId) : undefined;
+  const pulseAgentViewTabId = useMemo(() => {
+    const pulseAgentId = pulseAgentViewId ? pulseAgentForSession(pulseAgentViewId)?.id : undefined;
+    return pulseAgentId ? pulseAgentTabId(pulseAgentId) : undefined;
     // The roster is read through its snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monoViewId, monosSnap]);
+  }, [pulseAgentViewId, pulseAgentsSnap]);
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : [];
   const activeLinkedWorkItemPanel = activeTab
     ? (linkedWorkItemPanels.get(activeTab.focusedId) ??
@@ -2095,8 +2312,38 @@ function Workspace({
     };
 
     window.addEventListener(ADD_TO_CHAT_EVENT, openSessionForAddToChat);
-    return () =>
+    const openSessionForElement = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const element = (event as CustomEvent<UiElementContext>).detail;
+      if (!element) return;
+      const text = formatElementPromptBlock(element);
+      const result = applyAddToChatRequest({
+        sessions: sessionsRef.current,
+        tabs: tabsRef.current,
+        activeTabId: activeTabIdRef.current,
+        projectCwd: projectCwdRef.current,
+        fallbackCwd: sessionDefaults?.cwd,
+        defaultRuntimeMode: sessionDefaults?.runtimeMode,
+        text,
+        mode: "plain",
+      });
+      if (!result) return;
+      sessionsRef.current = result.sessions;
+      tabsRef.current = result.tabs;
+      setSessions(result.sessions);
+      setTabs(result.tabs);
+      setActiveTabId(result.activeTabId);
+      setProjectTerminalFocused(false);
+      setComposerFocused(true);
+    };
+    window.addEventListener(ADD_ELEMENT_TO_CHAT_EVENT, openSessionForElement);
+    return () => {
       window.removeEventListener(ADD_TO_CHAT_EVENT, openSessionForAddToChat);
+      window.removeEventListener(
+        ADD_ELEMENT_TO_CHAT_EVENT,
+        openSessionForElement,
+      );
+    };
   }, [sessionDefaults?.cwd, sessionDefaults?.runtimeMode]);
 
   const activeSkillContext = active
@@ -2236,7 +2483,7 @@ function Workspace({
   // The footer's usage follows what is in view: under the inset layout a
   // Mono's tab keeps the footer, which then reads the Mono's model.
   const usageSource =
-    insetLayout && monoViewSession ? monoViewSession : active;
+    insetLayout && pulseAgentViewSession ? pulseAgentViewSession : active;
   const usageProviders = useMemo(() => {
     if (
       usageSource?.harness === "claude" ||
@@ -2339,9 +2586,9 @@ function Workspace({
 
   const activeSessionId = inboxViewOpen
     ? inboxAskPortal?.sessionId
-    : shownMonoSessionId && monoShownSessionFocused
-      ? shownMonoSessionId
-      : (monoViewSession?.id ?? active?.id);
+    : shownPulseAgentSessionId && pulseAgentShownSessionFocused
+      ? shownPulseAgentSessionId
+      : (pulseAgentViewSession?.id ?? active?.id);
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
@@ -2362,17 +2609,17 @@ function Workspace({
     busySessionIds,
     activeSessionId,
   );
-  const monoSessionIds = useMemo(
+  const pulseAgentSessionIds = useMemo(
     () =>
       new Set(
-        listMonos().flatMap((mono) => (mono.sessionId ? [mono.sessionId] : [])),
+        listPulseAgents().flatMap((pulseAgent) => (pulseAgent.sessionId ? [pulseAgent.sessionId] : [])),
       ),
     // The roster is read through its snapshot.
-    [monosSnap],
+    [pulseAgentsSnap],
   );
   // How many replies each Mono has that the user has not read, for the rail.
-  const monoReplies = useUnseenReplyCounts(
-    monoSessionIds,
+  const pulseAgentReplies = useUnseenReplyCounts(
+    pulseAgentSessionIds,
     busySessionIds,
     activeSessionId,
   );
@@ -2384,13 +2631,13 @@ function Workspace({
             promptableSessions,
             unseenFinishedIds,
             new Set(
-              listMonos().flatMap((mono) =>
-                mono.sessionId ? [mono.sessionId] : [],
+              listPulseAgents().flatMap((pulseAgent) =>
+                pulseAgent.sessionId ? [pulseAgent.sessionId] : [],
               ),
             ),
           )
         : [],
-    [liveAgentsEnabled, promptableSessions, unseenFinishedIds, monosSnap],
+    [liveAgentsEnabled, promptableSessions, unseenFinishedIds, pulseAgentsSnap],
   );
   // Rebuilt for every streamed batch; identity only moves when a row does.
   const liveAgents = useStableValue(liveAgentRows);
@@ -2398,10 +2645,10 @@ function Workspace({
   const hiddenApprovalToasts = useMemo(
     () =>
       hiddenApprovalNotices(
-        monoViewId
-          ? promptableSessions.filter((session) => session.id !== monoViewId)
+        pulseAgentViewId
+          ? promptableSessions.filter((session) => session.id !== pulseAgentViewId)
           : promptableSessions,
-        monoCovers ? "" : activeTabId,
+        pulseAgentCovers ? "" : activeTabId,
         tabs,
         composerFocused,
       ),
@@ -2410,13 +2657,43 @@ function Workspace({
       activeTabId,
       tabs,
       composerFocused,
-      monoViewId,
-      monoCovers,
+      pulseAgentViewId,
+      pulseAgentCovers,
     ],
   );
   const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0);
   const [harnessUpdateHeight, setHarnessUpdateHeight] = useState(0);
+  const [approvalToastsHeight, setApprovalToastsHeight] = useState(0);
   const [newLayoutNoticeHeight, setNewLayoutNoticeHeight] = useState(0);
+  const [attentionQueueOpen, setAttentionQueueOpen] = useState(false);
+  const failedPrChecks = useSyncExternalStore(
+    subscribeFailedPrChecks,
+    getFailedPrChecksSnapshots,
+    getFailedPrChecksSnapshots,
+  );
+  const attentionQueue = useMemo(
+    () =>
+      buildAttentionQueue({
+        sessions: promptableSessions,
+        tabs,
+        unseenFinishedIds,
+        failedPrChecks,
+      }),
+    [promptableSessions, tabs, unseenFinishedIds, failedPrChecks],
+  );
+  const attentionTabs = useMemo(
+    () => attentionTabsById(attentionQueue),
+    [attentionQueue],
+  );
+  const attentionHasUrgent = useMemo(
+    () =>
+      attentionQueue.some(
+        (item) =>
+          item.priority === "awaiting_approval" ||
+          item.priority === "awaiting_question",
+      ),
+    [attentionQueue],
+  );
   // The footer's slot for the resource pressure chip. Monitoring continues
   // while the footer is hidden.
   const [pressureChipHost, setPressureChipHost] =
@@ -2472,10 +2749,10 @@ function Workspace({
     flushForegroundHarnessEvents();
   }, [
     activeTabId,
-    monoViewId,
+    pulseAgentViewId,
     inboxViewOpen,
     inboxAskPortal?.sessionId,
-    shownMonoSessionId,
+    shownPulseAgentSessionId,
     searchViewOpen,
     notesViewOpen,
     automationsViewOpen,
@@ -2503,7 +2780,7 @@ function Workspace({
         event.preventDefault();
         if (
           IS_MAC &&
-          (await invoke<boolean>("mono_chat_keep_alive").catch(() => false))
+          (await invoke<boolean>("pulse_agent_chat_keep_alive").catch(() => false))
         ) {
           flushHarnessEvents();
           void persistLiveTranscripts(sessionsRef.current);
@@ -2812,7 +3089,7 @@ function Workspace({
       reason: "session" | "workspace" = "session",
     ) => {
       if (id !== activeTabIdRef.current) beginTabSwitch(id);
-      closeMonoView();
+      closePulseAgentView();
       const tab = tabsRef.current.find((entry) => entry.id === id);
       const nextFocusedId =
         tab &&
@@ -2961,17 +3238,45 @@ function Workspace({
     [active?.id, appendTab],
   );
 
-  const onOpenWhatsNew = useCallback((version: string) => {
-    const document = releaseNotesForVersion(version);
-    if (!document) {
-      void message(
-        "Release notes for this version are not available in this build.",
-        { title: "MonoCode" },
-      );
+  const onOpenWhatsNew = useCallback(
+    (version: string) => {
+      const document = releaseNotesForVersion(version);
+      const matchingNotice =
+        updateNotice?.version === version ? updateNotice : null;
+      const inPulseHistory = releaseHistorySince(
+        DEFAULT_CHANGELOG_FLOOR,
+      ).some((entry) => entry.version === version);
+      if (!document && !inPulseHistory && !matchingNotice?.notes) {
+        void message(
+          "Release notes for this version are not available in this build.",
+          { title: "PulseCode" },
+        );
+        return;
+      }
+      setWhatsNew({
+        version: document?.source.version ?? version,
+        previousVersion: matchingNotice?.previousVersion ?? null,
+        notes: matchingNotice?.notes ?? null,
+      });
+    },
+    [updateNotice],
+  );
+
+  const onOpenWhatsNewFromMenu = useCallback(() => {
+    const snapshotVersion = getUpdaterSnapshot().currentVersion;
+    if (snapshotVersion && snapshotVersion !== "…") {
+      onOpenWhatsNew(snapshotVersion);
       return;
     }
-    setWhatsNewVersion(document.source.version);
-  }, []);
+    void readAppVersion().then((version) => {
+      if (version && version !== "…" && version !== "0.0.0") {
+        onOpenWhatsNew(version);
+        return;
+      }
+      const latest = releaseHistorySince(DEFAULT_CHANGELOG_FLOOR)[0]?.version;
+      if (latest) onOpenWhatsNew(latest);
+    });
+  }, [onOpenWhatsNew]);
 
   const createWorkspaceTab = useCallback(
     (cwd: string, focus?: WorktreeFocus) => {
@@ -3106,6 +3411,99 @@ function Workspace({
     ],
   );
 
+  const onStartBoardAgent = useCallback(
+    async (card: BoardCard, options: { useWorktree: boolean }) => {
+      const baseCwd =
+        card.projectPath || active?.cwd || sessionDefaults?.cwd || projectCwd;
+      let worktreeCwd: string | undefined;
+      let branch: string | undefined;
+
+      if (options.useWorktree && baseCwd && baseCwd !== "~") {
+        try {
+          const tree = await createWorktree(
+            baseCwd,
+            boardCardBranchName(card),
+            "HEAD",
+            false,
+          );
+          worktreeCwd = tree.path;
+          branch = tree.branch ?? undefined;
+        } catch {
+          // Graceful fallback to project dir if worktree creation fails or repo is not git.
+        }
+      }
+
+      const sessionCwd = worktreeCwd || baseCwd;
+      setInboxViewOpen(false);
+      setNotesViewOpen(false);
+      setAutomationsViewOpen(false);
+      setSidebarTab("sessions", baseCwd);
+
+      let session = newDefaultSession(baseCwd, sessionDefaults?.runtimeMode);
+      if (card.kind === "inbox" && card.inboxItem) {
+        const item = card.inboxItem;
+        const description = await inboxTrackerDescription(item);
+        const linkedWorkItem = linkedWorkItemFromInboxItem(item);
+        session = {
+          ...session,
+          title: `${card.refLabel} ${item.title}`,
+          inboxCard: inboxComposerCard(item, description),
+          ...(linkedWorkItem ? { linkedWorkItem } : {}),
+        };
+      } else if (card.kind === "note" && card.note) {
+        const note = card.note;
+        session = {
+          ...session,
+          ...(note.title.trim() ? { title: note.title.trim() } : {}),
+          noteCard: {
+            id: note.id,
+            slug: note.slug,
+            title: note.title,
+            body: note.body,
+            ...(note.sourceCwd ? { sourceCwd: note.sourceCwd } : {}),
+          },
+        };
+      }
+
+      if (worktreeCwd) {
+        session = {
+          ...session,
+          cwd: sessionCwd,
+          worktreeCwd,
+          ...(branch ? { branch } : {}),
+        };
+      }
+
+      const tab = newTab(session.id);
+      setSessions((prev) => [...prev, session]);
+      appendTab(tab, baseCwd);
+      setActiveTabId(tab.id);
+      setComposerFocused(true);
+
+      void linkBoardStateSession({
+        itemKey: card.itemKey,
+        source: card.source,
+        projectId: card.projectPath ?? baseCwd,
+        boardColumn: "agent_working",
+        sessionId: session.id,
+        worktreeCwd,
+      }).catch(() => {});
+    },
+    [
+      active?.cwd,
+      appendTab,
+      projectCwd,
+      sessionDefaults?.cwd,
+      sessionDefaults?.runtimeMode,
+    ],
+  );
+
+  const onOpenBoardNote = useCallback(() => {
+    setInboxViewOpen(false);
+    setAutomationsViewOpen(false);
+    setNotesViewOpen(true);
+  }, []);
+
   useEffect(() => {
     const onAdd = (event: Event) => {
       const card = (event as CustomEvent<NoteComposerCard>).detail;
@@ -3177,7 +3575,7 @@ function Workspace({
 
   const onSplit = useCallback(
     (dir: SplitDir) => {
-      closeMonoView();
+      closePulseAgentView();
       if (!activeTab) return;
       const session = newDefaultSession(
         sessionDefaults?.cwd ?? projectCwd,
@@ -3303,7 +3701,7 @@ function Workspace({
 
   const onToggleProjectTerminal = useCallback(() => {
     if (!isLocalProject(projectCwd)) return;
-    leaveCoveringMono();
+    leaveCoveringPulseAgent();
     const dock = findProjectTerminal(projectTerminalsRef.current, projectCwd);
     if (!dock) {
       openProjectTerminal(terminalCwd);
@@ -3320,7 +3718,7 @@ function Workspace({
   }, [
     terminalCwd,
     focusProjectTerminal,
-    leaveCoveringMono,
+    leaveCoveringPulseAgent,
     openProjectTerminal,
     projectCwd,
   ]);
@@ -3421,6 +3819,73 @@ function Workspace({
 
     void confirmCloseTerminals(closingFiles).then((ok) => ok && finishClose());
   }, []);
+
+  const onUpdateAppPreviewUrl = useCallback(
+    (previewId: string, url: string) => {
+      setTabs((prev) =>
+        prev.map((tab) => {
+          let changed = false;
+          const editorPanes = tab.editorPanes.map((pane) => {
+            let paneChanged = false;
+            const files = pane.files.map((file) => {
+              if (!file.appPreview || file.appPreview.id !== previewId) {
+                return file;
+              }
+              if (file.appPreview.url === url) return file;
+              paneChanged = true;
+              return {
+                ...file,
+                appPreview: {
+                  ...file.appPreview,
+                  url,
+                },
+              };
+            });
+            if (!paneChanged) return pane;
+            changed = true;
+            return { ...pane, files };
+          });
+          return changed ? { ...tab, editorPanes } : tab;
+        }),
+      );
+    },
+    [],
+  );
+
+  const onUpdateAppPreviewAutoQa = useCallback(
+    (previewId: string, enabled: boolean) => {
+      setTabs((prev) =>
+        prev.map((tab) => {
+          let changed = false;
+          const editorPanes = tab.editorPanes.map((pane) => {
+            let paneChanged = false;
+            const files = pane.files.map((file) => {
+              if (!file.appPreview || file.appPreview.id !== previewId) {
+                return file;
+              }
+              if (Boolean(file.appPreview.autoQa) === enabled) return file;
+              paneChanged = true;
+              const nextPreview = { ...file.appPreview };
+              if (enabled) nextPreview.autoQa = true;
+              else delete nextPreview.autoQa;
+              return {
+                ...file,
+                appPreview: nextPreview,
+              };
+            });
+            if (!paneChanged) return pane;
+            changed = true;
+            return { ...pane, files };
+          });
+          return changed ? { ...tab, editorPanes } : tab;
+        }),
+      );
+      if (!enabled) {
+        publishAutoQaRunStatus(previewId, null);
+      }
+    },
+    [],
+  );
 
   const onTerminalMetaChange = useCallback(
     (fileId: string, patch: TerminalMetaPatch) => {
@@ -3534,6 +3999,7 @@ function Workspace({
           rememberRemoteSession(sessionId);
           rememberRemotePendingWorktree(sessionId);
         }
+        for (const file of terminals) void killPty(file.id);
         setDirtyFiles((prev) => {
           const updated = new Set(prev);
           for (const file of closingFiles) updated.delete(file.id);
@@ -3567,7 +4033,7 @@ function Workspace({
           // View tabs still need a valid workspace to return to underneath;
           // a Mono's opens over it, so it moves there without revealing it.
           if (nextActiveTabId) {
-            if (nextId && monoForTab(nextId)) {
+            if (nextId && pulseAgentForTab(nextId)) {
               setActiveTabIdState(nextActiveTabId);
             } else if (!nextId || appViewForTab(nextId)) {
               activateTab(nextActiveTabId);
@@ -3633,6 +4099,7 @@ function Workspace({
           rememberRemoteSession(sessionId);
           rememberRemotePendingWorktree(sessionId);
         }
+        for (const file of terminals) void killPty(file.id);
         setDirtyFiles((prev) => {
           const next = new Set(prev);
           for (const file of closingFiles) next.delete(file.id);
@@ -3692,6 +4159,7 @@ function Workspace({
         isFilesystemTab(file) && dirtyFilesRef.current.has(fileId);
 
       const finishClose = () => {
+        if (file.terminal) void killPty(fileId);
         const files = pane.files.filter((entry) => entry.id !== fileId);
         let nextFocus = tab.focusedId;
         let nextLayout = tab.layout;
@@ -3828,6 +4296,7 @@ function Workspace({
     const terminals = closingFiles.filter((file) => file.terminal);
 
     const finishClose = () => {
+      for (const terminal of terminals) void killPty(terminal.id);
       setTabs((prev) =>
         prev.map((entry) => {
           if (entry.id !== tab.id) return entry;
@@ -4092,7 +4561,7 @@ function Workspace({
   );
 
   const onCloseAllTabs = useCallback(() => {
-    closeMonoView();
+    closePulseAgentView();
     const tab = tabsRef.current.find(
       (entry) => entry.id === activeTabIdRef.current,
     );
@@ -4164,8 +4633,8 @@ function Workspace({
 
   const onClosePane = useCallback(
     (sessionId?: string) => {
-      if (monoViewIdRef.current) {
-        closeMonoView();
+      if (pulseAgentViewIdRef.current) {
+        closePulseAgentView();
         setComposerFocused(true);
         return;
       }
@@ -4220,7 +4689,7 @@ function Workspace({
     },
     [
       activeTab,
-      closeMonoView,
+      closePulseAgentView,
       onCloseFile,
       onCloseTab,
       onClearTabSession,
@@ -4261,7 +4730,7 @@ function Workspace({
     (id: string) => {
       // The inset layout shows a Mono as its own tab, which closing another
       // tab leaves alone.
-      if (!insetLayoutRef.current) closeMonoView();
+      if (!insetLayoutRef.current) closePulseAgentView();
       const closePlan = planWorkspaceTabClose({
         tabs: tabsRef.current,
         sessions: sessionsRef.current,
@@ -4319,7 +4788,7 @@ function Workspace({
   ]);
 
   const onNext = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (pulseAgentViewIdRef.current) {
       activateTab(activeTabId);
       return;
     }
@@ -4329,7 +4798,7 @@ function Workspace({
   }, [activateTab, activeTabId, deckProjectTabs]);
 
   const onPrev = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (pulseAgentViewIdRef.current) {
       activateTab(activeTabId);
       return;
     }
@@ -4344,7 +4813,7 @@ function Workspace({
   }, [activateTab, activeTabId, deckProjectTabs]);
 
   const onVisitBack = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (pulseAgentViewIdRef.current) {
       activateTab(activeTabIdRef.current);
       return;
     }
@@ -4362,7 +4831,7 @@ function Workspace({
   }, [activateTab, commitTabVisit]);
 
   const onVisitForward = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (pulseAgentViewIdRef.current) {
       activateTab(activeTabIdRef.current);
       return;
     }
@@ -4392,14 +4861,14 @@ function Workspace({
 
   const onFocusPane = useCallback(
     (paneId: string) => {
-      if (paneId === monoViewIdRef.current) {
-        setMonoShownSessionFocused(false);
+      if (paneId === pulseAgentViewIdRef.current) {
+        setPulseAgentShownSessionFocused(false);
         setProjectTerminalFocused(false);
         setComposerFocused(true);
         return;
       }
-      if (paneId === shownMonoSessionIdRef.current) {
-        setMonoShownSessionFocused(true);
+      if (paneId === shownPulseAgentSessionIdRef.current) {
+        setPulseAgentShownSessionFocused(true);
         setProjectTerminalFocused(false);
         setComposerFocused(true);
         return;
@@ -4408,11 +4877,11 @@ function Workspace({
       // launched session sliding away as another opens. Its late focus must
       // not close the Mono and send that session to its project.
       if (
-        monoViewIdRef.current &&
+        pulseAgentViewIdRef.current &&
         !tabsRef.current.some((tab) => leafIds(tab.layout).includes(paneId))
       )
         return;
-      closeMonoView();
+      closePulseAgentView();
       if (
         tabsRef.current.find((tab) => tab.id === activeTabIdRef.current)
           ?.focusedId !== paneId
@@ -4435,7 +4904,7 @@ function Workspace({
         sessionsRef.current.some((session) => session.id === paneId),
       );
     },
-    [inboxAskPortal, closeMonoView],
+    [inboxAskPortal, closePulseAgentView],
   );
 
   const onOpenDiff = useCallback(
@@ -4497,26 +4966,26 @@ function Workspace({
 
   // A Mono view covers the workspace, so its session changes open on the
   // overview's Changes tab instead of in a project tab hidden behind it.
-  const openMonoChanges = useCallback((request: MonoChangesRequest) => {
-    setMonoShownSession(null);
-    setMonoOverviewDocument(null);
-    setMonoChangesRequest(request);
-    setMonoOverviewTab("changes");
-    setMonoOverviewOpen(true);
+  const openPulseAgentChanges = useCallback((request: PulseAgentChangesRequest) => {
+    setPulseAgentShownSession(null);
+    setPulseAgentOverviewDocument(null);
+    setPulseAgentChangesRequest(request);
+    setPulseAgentOverviewTab("changes");
+    setPulseAgentOverviewOpen(true);
   }, []);
-  const onOpenMonoDiff = useCallback(
+  const onOpenPulseAgentDiff = useCallback(
     (path?: string, session?: { sessionId: string; cwd: string }) => {
       if (!session) {
         onOpenDiff(path);
         return;
       }
-      openMonoChanges({ path });
+      openPulseAgentChanges({ path });
     },
-    [onOpenDiff, openMonoChanges],
+    [onOpenDiff, openPulseAgentChanges],
   );
-  const onCommitMonoChanges = useCallback(
-    () => openMonoChanges({}),
-    [openMonoChanges],
+  const onCommitPulseAgentChanges = useCallback(
+    () => openPulseAgentChanges({}),
+    [openPulseAgentChanges],
   );
 
   const onOpenWorkingTreeDiff = useCallback(
@@ -5056,16 +5525,16 @@ function Workspace({
   }, [inboxAskPortal, inboxViewOpen]);
 
   /** The last Mono opened, which the shortcut brings back. */
-  const lastMonoIdRef = useRef<string | undefined>(undefined);
+  const lastPulseAgentIdRef = useRef<string | undefined>(undefined);
 
   /** A Mono's conversation is a view over the existing workspace tabs. */
-  const onOpenMono = useCallback(
-    async (monoId: string) => {
-      setMonoActivity(null);
+  const onOpenPulseAgent = useCallback(
+    async (pulseAgentId: string) => {
+      setPulseAgentActivity(null);
       workspaceNavigation.cancel();
-      const request = ++monoViewRequest.current;
-      lastMonoIdRef.current = monoId;
-      const session = await ensureMonoSession(monoId, {
+      const request = ++pulseAgentViewRequest.current;
+      lastPulseAgentIdRef.current = pulseAgentId;
+      const session = await ensurePulseAgentSession(pulseAgentId, {
         home: homeDir,
         load: ensureOpenSession,
         create: (path) => newDefaultSession(path),
@@ -5074,26 +5543,26 @@ function Workspace({
           setSessions(sessionsRef.current);
         },
       });
-      if (!session || request !== monoViewRequest.current) return;
+      if (!session || request !== pulseAgentViewRequest.current) return;
       // What the last Mono had open over its overview is its own; another
       // Mono opens on its list.
-      if (monoViewIdRef.current !== session.id) {
-        setMonoShownSession(null);
-        setMonoShownSessionFocused(false);
-        setMonoOverviewDocument(null);
+      if (pulseAgentViewIdRef.current !== session.id) {
+        setPulseAgentShownSession(null);
+        setPulseAgentShownSessionFocused(false);
+        setPulseAgentOverviewDocument(null);
       }
-      monoViewIdRef.current = session.id;
-      saveOpenMono(monoId);
+      pulseAgentViewIdRef.current = session.id;
+      saveOpenPulseAgent(pulseAgentId);
       // App views close with the Mono's arrival, not before the await, so
       // the workspace tab never shows between them.
       setSearchViewOpen(false);
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
-      setMonoViewId(session.id);
+      setPulseAgentViewId(session.id);
       if (insetLayoutRef.current) {
-        setOpenMonoTabs((current) =>
-          current.includes(monoId) ? current : [...current, monoId],
+        setOpenPulseAgentTabs((current) =>
+          current.includes(pulseAgentId) ? current : [...current, pulseAgentId],
         );
       }
       setProjectTerminalFocused(false);
@@ -5105,44 +5574,44 @@ function Workspace({
 
   // A Mono open when the app last closed opens again; a moved window keeps
   // what it carried.
-  const reopenedMono = useRef(false);
+  const reopenedPulseAgent = useRef(false);
   useEffect(() => {
-    if (reopenedMono.current) return;
-    reopenedMono.current = true;
-    if (windowTransfer || !monosEnabled) return;
-    const monoId = loadOpenMono();
-    if (monoId && findMono(monoId)) void onOpenMono(monoId);
-    else if (monoId) saveOpenMono(undefined);
-  }, [monosEnabled, onOpenMono, windowTransfer]);
+    if (reopenedPulseAgent.current) return;
+    reopenedPulseAgent.current = true;
+    if (windowTransfer || !pulseAgentsEnabled) return;
+    const pulseAgentId = loadOpenPulseAgent();
+    if (pulseAgentId && findPulseAgent(pulseAgentId)) void onOpenPulseAgent(pulseAgentId);
+    else if (pulseAgentId) saveOpenPulseAgent(undefined);
+  }, [pulseAgentsEnabled, onOpenPulseAgent, windowTransfer]);
 
   /** The shortcut opens the last Mono, or the first on the rail. */
-  const onToggleMono = useCallback(() => {
-    if (monoViewIdRef.current) {
-      closeMonoView();
+  const onTogglePulseAgent = useCallback(() => {
+    if (pulseAgentViewIdRef.current) {
+      closePulseAgentView();
       setComposerFocused(true);
       return;
     }
-    if (!monosEnabled) return;
-    const last = lastMonoIdRef.current;
-    const monoId =
-      (last && findMono(last) ? last : undefined) ?? listMonos()[0]?.id;
-    if (monoId) void onOpenMono(monoId);
-  }, [closeMonoView, monosEnabled, onOpenMono]);
+    if (!pulseAgentsEnabled) return;
+    const last = lastPulseAgentIdRef.current;
+    const pulseAgentId =
+      (last && findPulseAgent(last) ? last : undefined) ?? listPulseAgents()[0]?.id;
+    if (pulseAgentId) void onOpenPulseAgent(pulseAgentId);
+  }, [closePulseAgentView, pulseAgentsEnabled, onOpenPulseAgent]);
 
   /** A new Mono opens straight away, ready to be told what it works on. */
-  const onCreateMono = useCallback((projects?: readonly string[]) => {
-    const monoId = createMono(projects).id;
-    setMonoSettingsFor(monoId);
-    void onOpenMono(monoId);
-  }, [onOpenMono]);
+  const onCreatePulseAgent = useCallback((projects?: readonly string[]) => {
+    const pulseAgentId = createPulseAgent(projects).id;
+    setPulseAgentSettingsFor(pulseAgentId);
+    void onOpenPulseAgent(pulseAgentId);
+  }, [onOpenPulseAgent]);
 
-  const onResetMono = useCallback(
+  const onResetPulseAgent = useCallback(
     async (sessionId: string): Promise<void> => {
       const current = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
-      if (!current || !isMonoSession(sessionId))
-        throw new Error("This Mono's conversation is no longer available.");
+      if (!current || !isPulseAgentSession(sessionId))
+        throw new Error("This Pulse's conversation is no longer available.");
       if (removingSessionIds.current.has(sessionId))
         throw new Error("This conversation is already being reset.");
 
@@ -5150,7 +5619,7 @@ function Workspace({
       pendingPersist.current.delete(sessionId);
       invalidateLoadedSession(sessionId);
       try {
-        await resetMonoSession(current, {
+        await resetPulseAgentSession(current, {
           stop: async (id) => {
             const latest = (await stopSessionForRemoval(id)) ?? current;
             const stopped = {
@@ -5193,10 +5662,10 @@ function Workspace({
             setStoredLinkedSessions((history) =>
               history.filter((entry) => entry.id !== sessionId),
             );
-            if (monoViewIdRef.current === sessionId) {
-              monoViewRequest.current += 1;
-              monoViewIdRef.current = fresh.id;
-              setMonoViewId(fresh.id);
+            if (pulseAgentViewIdRef.current === sessionId) {
+              pulseAgentViewRequest.current += 1;
+              pulseAgentViewIdRef.current = fresh.id;
+              setPulseAgentViewId(fresh.id);
               setComposerFocused(true);
               setComposerFocusToken((token) => token + 1);
             }
@@ -5214,9 +5683,9 @@ function Workspace({
       workspaceNavigation.cancel();
       let session = await ensureOpenSession(sessionId);
       if (!session || session.inboxAsk) return;
-      const mono = monoForSession(session.id);
-      if (mono) {
-        await onOpenMono(mono.id);
+      const pulseAgent = pulseAgentForSession(session.id);
+      if (pulseAgent) {
+        await onOpenPulseAgent(pulseAgent.id);
         return;
       }
       const parentId =
@@ -5252,60 +5721,105 @@ function Workspace({
     [
       appendTab,
       ensureOpenSession,
-      onOpenMono,
+      onOpenPulseAgent,
       focusOpenSession,
       replaceBlankPaneWithSession,
       revealLinkedSessionUpdate,
     ],
   );
 
-  const onOpenMonoLaunchedSession = useCallback(
+  const onOpenPulseAgentLaunchedSession = useCallback(
     async (sessionId: string) => {
       const session = await ensureOpenSession(sessionId);
       if (!session) throw new Error("This session is no longer available.");
-      closeMonoView();
+      closePulseAgentView();
       setSidebarTab("sessions", session.cwd);
       await onSelectHistorySession(sessionId);
     },
-    [ensureOpenSession, closeMonoView, setSidebarTab, onSelectHistorySession],
+    [ensureOpenSession, closePulseAgentView, setSidebarTab, onSelectHistorySession],
+  );
+
+  const onExternalSessionImported = useCallback(
+    (session: Session) => {
+      setExternalSessionsOpen(false);
+      workspaceNavigation.cancel();
+      closePulseAgentView();
+      setSearchViewOpen(false);
+      setSettingsOpen(false);
+      setInboxViewOpen(false);
+      setNotesViewOpen(false);
+      setAutomationsViewOpen(false);
+      const next = [...sessionsRef.current.filter((s) => s.id !== session.id), session];
+      sessionsRef.current = next;
+      setSessions(next);
+      const now = Date.now();
+      setHistory((current) =>
+        mergeProjectHistorySummary(current, {
+          id: session.id,
+          cwd: session.cwd,
+          harness: session.harness,
+          model: session.model,
+          runtimeMode: session.runtimeMode,
+          title: session.title,
+          providerSessionId: session.providerSessionId,
+          branch: session.branch,
+          worktreeCwd: session.worktreeCwd,
+          archived: false,
+          pinned: false,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      if (looksLikeProject(session.cwd)) {
+        setProjectCwd(normalizeProjectPath(session.cwd));
+      }
+      setSidebarTab("sessions", session.cwd);
+      if (!replaceBlankPaneWithSession(session)) {
+        const tab = newTab(session.id);
+        appendTab(tab, session.cwd);
+        setActiveTabId(tab.id);
+      }
+      setComposerFocused(true);
+    },
+    [appendTab, closePulseAgentView, replaceBlankPaneWithSession, setSidebarTab],
   );
 
   // A launched session opens over the overview, where it can be followed,
   // answered or stopped without leaving the chat. Back lands on every session
   // the Mono started; opening the one already shown hides it again.
-  const showMonoLaunchedSession = useCallback(
-    async (monoSessionId: string, launchedId: string) => {
-      if (shownMonoSessionIdRef.current === launchedId) {
-        setMonoShownSession(null);
+  const showPulseAgentLaunchedSession = useCallback(
+    async (pulseAgentSessionId: string, launchedId: string) => {
+      if (shownPulseAgentSessionIdRef.current === launchedId) {
+        setPulseAgentShownSession(null);
         return;
       }
       // Load it first, then switch in one step: the overview goes straight
       // from what it shows to this session, never through the list.
       const session = await ensureOpenSession(launchedId).catch(() => null);
-      if (monoViewIdRef.current !== monoSessionId) return;
-      setMonoOverviewTab("sessions");
-      setMonoOverviewDocument(null);
-      setMonoOverviewOpen(true);
+      if (pulseAgentViewIdRef.current !== pulseAgentSessionId) return;
+      setPulseAgentOverviewTab("sessions");
+      setPulseAgentOverviewDocument(null);
+      setPulseAgentOverviewOpen(true);
       // One that is gone leaves the sessions list open, which says so.
       if (!session) {
-        setMonoShownSession(null);
+        setPulseAgentShownSession(null);
         return;
       }
-      setMonoShownSession(launchedId);
-      setMonoShownSessionFocused(true);
+      setPulseAgentShownSession(launchedId);
+      setPulseAgentShownSessionFocused(true);
       setProjectTerminalFocused(false);
       setComposerFocused(true);
     },
     [ensureOpenSession],
   );
-  const onOpenMonoSession = useCallback(
+  const onOpenPulseAgentSession = useCallback(
     (
-      monoSessionId: string,
+      pulseAgentSessionId: string,
       _turnId: string,
       _blocks: Block[],
       launchedId: string,
-    ) => showMonoLaunchedSession(monoSessionId, launchedId),
-    [showMonoLaunchedSession],
+    ) => showPulseAgentLaunchedSession(pulseAgentSessionId, launchedId),
+    [showPulseAgentLaunchedSession],
   );
 
   const openReminderSession = useCallback(
@@ -5578,7 +6092,7 @@ function Workspace({
             ...stopStreaming(latest),
             busy: false,
             queueStatus: "paused" as const,
-            pendingQuestion: undefined,
+            pendingQuestions: undefined,
           };
           sessionsRef.current = sessionsRef.current.map((entry) =>
             entry.id === id ? stopped : entry,
@@ -5849,7 +6363,7 @@ function Workspace({
           } catch (error) {
             void message(
               `The session was deleted. Its worktree was kept.\n\n${String(error)}\n\nYou can manage it in Settings → Worktrees.`,
-              { title: "MonoCode", kind: "warning" },
+              { title: "PulseCode", kind: "warning" },
             );
           }
         }
@@ -5858,7 +6372,7 @@ function Workspace({
         if (origin === "cli") throw error;
         const detail = error instanceof Error ? error.message : String(error);
         void message(`Could not ${mode} this conversation.\n\n${detail}`, {
-          title: "MonoCode",
+          title: "PulseCode",
           kind: "error",
         });
         return false;
@@ -5894,7 +6408,7 @@ function Workspace({
         void message(
           `Could not unarchive this conversation.\n\n${String(error)}`,
           {
-            title: "MonoCode",
+            title: "PulseCode",
             kind: "error",
           },
         );
@@ -5914,14 +6428,15 @@ function Workspace({
           sessions: sessionsRef.current,
           projectTerminalFocused: projectTerminalFocusedRef.current,
           surfaceOpen: Boolean(
-            monoViewIdRef.current ||
+            pulseAgentViewIdRef.current ||
             searchViewOpenRef.current ||
             inboxViewOpenRef.current ||
             notesViewOpenRef.current ||
             automationsViewOpenRef.current ||
             settingsOpenRef.current ||
             filePickerOpenRef.current ||
-            whatsNewVersionRef.current,
+            whatsNewRef.current ||
+            updateDialogOpenRef.current,
           ),
         },
         (sessionId) => {
@@ -6024,7 +6539,7 @@ function Workspace({
           void refreshHistory(sidebarCwd);
           void message(
             `Could not update this conversation's GitHub link.\n\n${String(error)}`,
-            { title: "MonoCode", kind: "error" },
+            { title: "PulseCode", kind: "error" },
           );
         },
       );
@@ -6068,36 +6583,36 @@ function Workspace({
   );
 
   /** Deletes the Mono's conversation, then the Mono. Its files stay on disk. */
-  const onDeleteMono = useCallback(
-    async (monoId: string) => {
-      const mono = findMono(monoId);
-      if (!mono) return;
-      const { name } = monoLook(mono);
+  const onDeletePulseAgent = useCallback(
+    async (pulseAgentId: string) => {
+      const pulseAgent = findPulseAgent(pulseAgentId);
+      if (!pulseAgent) return;
+      const { name } = pulseAgentLook(pulseAgent);
       const confirmed = await ask(
         `Delete ${name}? Its conversation will be deleted and its habits stop. This can’t be undone.`,
-        { title: "MonoCode", kind: "warning" },
+        { title: "PulseCode", kind: "warning" },
       );
       if (!confirmed) return;
-      if (mono.sessionId) {
-        if (monoViewIdRef.current === mono.sessionId) closeMonoView();
+      if (pulseAgent.sessionId) {
+        if (pulseAgentViewIdRef.current === pulseAgent.sessionId) closePulseAgentView();
         if (
           sessionsRef.current.some(
-            (session) => session.id === mono.sessionId,
+            (session) => session.id === pulseAgent.sessionId,
           ) ||
-          history.some((entry) => entry.id === mono.sessionId)
+          history.some((entry) => entry.id === pulseAgent.sessionId)
         ) {
           const removed = await onRemoveHistorySession(
-            mono.sessionId,
+            pulseAgent.sessionId,
             "delete",
             true,
           );
           if (!removed) return;
         }
       }
-      removeMono(monoId);
-      if (lastMonoIdRef.current === monoId) lastMonoIdRef.current = undefined;
+      removePulseAgent(pulseAgentId);
+      if (lastPulseAgentIdRef.current === pulseAgentId) lastPulseAgentIdRef.current = undefined;
     },
-    [closeMonoView, history, onRemoveHistorySession],
+    [closePulseAgentView, history, onRemoveHistorySession],
   );
 
   const onDeleteHistorySessions = useCallback(
@@ -6256,8 +6771,8 @@ function Workspace({
 
   const onBranchChange = useCallback(
     (sessionId: string) => {
-      notifyGitChanged();
       const current = sessionsRef.current.find((s) => s.id === sessionId);
+      notifyGitChanged({ cwd: current?.cwd });
       if (!current) return;
       void forgetHarnessSession(current.harness, sessionId);
       const next = {
@@ -6459,11 +6974,11 @@ function Workspace({
 
   const onSelectWorkspace = useCallback(
     (focus?: WorktreeFocus) => {
-      closeMonoView();
+      closePulseAgentView();
       setProjectCwd(sidebarCwdRef.current);
       workspaceNavigation.selectWorkspace(sidebarCwdRef.current, focus);
     },
-    [workspaceNavigation.selectWorkspace, closeMonoView],
+    [workspaceNavigation.selectWorkspace, closePulseAgentView],
   );
 
   /**
@@ -6548,14 +7063,14 @@ function Workspace({
 
   const onSelectProject = useCallback(
     (path: string) => {
-      closeMonoView();
+      closePulseAgentView();
       workspaceNavigation.cancel();
       openProjects([path]);
       workspaceNavigation.selectProject(path);
     },
     [
       openProjects,
-      closeMonoView,
+      closePulseAgentView,
       workspaceNavigation.cancel,
       workspaceNavigation.selectProject,
     ],
@@ -6789,13 +7304,93 @@ function Workspace({
         projectCwdRef.current = to;
         setProjectCwd(to);
       }
-      const nextDocks = projectTerminalsRef.current.map((dock) =>
-        sameProjectPath(dock.projectPath, from)
-          ? { ...dock, projectPath: to }
-          : dock,
-      );
+      const nextDocks = projectTerminalsRef.current.map((dock) => {
+        const rebasedProject = sameProjectPath(dock.projectPath, from)
+          ? to
+          : dock.projectPath;
+        let paneChanged = false;
+        const nextFiles = dock.pane.files.map((file) => {
+          if (!isTerminalTab(file)) return file;
+          const nextCwd =
+            file.cwd && sameProjectPath(file.cwd, from) ? to : file.cwd;
+          const nextProjectCwd =
+            file.projectCwd && sameProjectPath(file.projectCwd, from)
+              ? to
+              : file.projectCwd;
+          if (nextCwd === file.cwd && nextProjectCwd === file.projectCwd) {
+            return file;
+          }
+          paneChanged = true;
+          return { ...file, cwd: nextCwd, projectCwd: nextProjectCwd };
+        });
+        if (rebasedProject === dock.projectPath && !paneChanged) return dock;
+        return {
+          ...dock,
+          projectPath: rebasedProject,
+          pane: paneChanged ? { ...dock.pane, files: nextFiles } : dock.pane,
+        };
+      });
       projectTerminalsRef.current = nextDocks;
       setProjectTerminals(nextDocks);
+
+      // Rebase tab cwd/projectCwd/worktreeCwd across editor and terminal panes.
+      const rebasePaneFile = <T extends FilePaneTab>(file: T): T => {
+        let next = file;
+        if (
+          "cwd" in next &&
+          typeof next.cwd === "string" &&
+          sameProjectPath(next.cwd, from)
+        ) {
+          next = { ...next, cwd: to };
+        }
+        if (
+          "projectCwd" in next &&
+          typeof next.projectCwd === "string" &&
+          sameProjectPath(next.projectCwd, from)
+        ) {
+          next = { ...next, projectCwd: to };
+        }
+        if (
+          "appPreview" in next &&
+          next.appPreview &&
+          typeof next.appPreview === "object" &&
+          "worktreeCwd" in next.appPreview &&
+          typeof next.appPreview.worktreeCwd === "string" &&
+          sameProjectPath(next.appPreview.worktreeCwd, from)
+        ) {
+          next = {
+            ...next,
+            appPreview: { ...next.appPreview, worktreeCwd: to },
+          };
+        }
+        return next;
+      };
+      setTabs((current) => {
+        const next = current.map((tab) => ({
+          ...tab,
+          editorPanes: tab.editorPanes.map((pane) => ({
+            ...pane,
+            files: pane.files.map(rebasePaneFile),
+          })),
+          terminalPanes: tab.terminalPanes.map((pane) => ({
+            ...pane,
+            files: pane.files.map(rebasePaneFile),
+          })),
+        }));
+        tabsRef.current = next;
+        return next;
+      });
+
+      // Rebase workspacePins.
+      const fromKey = normalizeProjectPath(from);
+      const toKey = normalizeProjectPath(to);
+      if (workspacePins.current.has(fromKey)) {
+        const pinned = workspacePins.current.get(fromKey);
+        workspacePins.current.delete(fromKey);
+        if (pinned !== undefined) workspacePins.current.set(toKey, pinned);
+      }
+
+      rebaseFileTreeProject(from, to);
       rebaseProjectData(from, to);
       setSidebarTabSelection((current) =>
         sameProjectPath(current.project, from)
@@ -6807,6 +7402,16 @@ function Workspace({
       notifyDirsChanged();
     },
     [onFileMoved],
+  );
+
+  const relinkProjectFolder = useCallback(
+    async (from: string) => {
+      if (isRemoteProjectPath(from)) return;
+      const chosen = await pickFolder("Choose new project folder");
+      if (!chosen || sameProjectPath(chosen, from)) return;
+      await applyProjectLocationChange(from, chosen);
+    },
+    [applyProjectLocationChange],
   );
 
   const onFileDeleted = useCallback((path: string) => {
@@ -6836,7 +7441,7 @@ function Workspace({
 
   const onOpenFile = useCallback<OpenFileFn>(
     (path, navigation, options) => {
-      closeMonoView();
+      closePulseAgentView();
       void (async () => {
         const fileCwd = gitCwdRef.current;
         const fileProjectCwd = sidebarCwdRef.current;
@@ -6913,7 +7518,157 @@ function Workspace({
         setComposerFocused(false);
       })();
     },
-    [activateTab, insertBesideActive, closeMonoView],
+    [activateTab, insertBesideActive, closePulseAgentView],
+  );
+
+  const openAppPreview = useCallback(
+    async (options?: {
+      url?: string;
+      worktreeCwd?: string;
+      reveal?: boolean;
+    }): Promise<{ previewId: string; url: string; title?: string }> => {
+      const targetWorktree = options?.worktreeCwd?.trim() || projectCwdRef.current;
+      let resolvedUrl = options?.url ? normalizePreviewUrl(options.url) : null;
+      if (options?.url && !resolvedUrl) {
+        throw new Error(
+          `Invalid preview URL "${options.url}"; only http:// and https:// URLs are supported.`,
+        );
+      }
+      if (!resolvedUrl) {
+        let port = 4100;
+        try {
+          if (targetWorktree && targetWorktree !== "~") {
+            const lease = await daemonPulsesStore.leaseWorktreePort(
+              targetWorktree,
+              projectCwdRef.current,
+            );
+            port = lease.portStart;
+          }
+        } catch {
+          port = 4100;
+        }
+        resolvedUrl = `http://localhost:${port}/`;
+      }
+
+      const existingTab = tabsRef.current.find((entry) =>
+        entry.editorPanes.some((pane) =>
+          pane.files.some(
+            (file) =>
+              file.appPreview &&
+              (file.appPreview.url === resolvedUrl ||
+                (options?.worktreeCwd &&
+                  file.appPreview.worktreeCwd === options.worktreeCwd)),
+          ),
+        ),
+      );
+      if (existingTab) {
+        const matchedPane = existingTab.editorPanes.find((pane) =>
+          pane.files.some(
+            (file) =>
+              file.appPreview &&
+              (file.appPreview.url === resolvedUrl ||
+                (options?.worktreeCwd &&
+                  file.appPreview.worktreeCwd === options.worktreeCwd)),
+          ),
+        );
+        const matchedFile = matchedPane?.files.find((f) => f.appPreview);
+        if (matchedPane && matchedFile?.appPreview) {
+          if (options?.reveal !== false) {
+            activateTab(existingTab.id, matchedPane.id);
+          }
+          return {
+            previewId: matchedFile.appPreview.id,
+            url: matchedFile.appPreview.url,
+            title: matchedFile.appPreview.title,
+          };
+        }
+      }
+
+      const file = newAppPreviewTab(resolvedUrl, targetWorktree, {
+        worktreeCwd: options?.worktreeCwd,
+        projectCwd: projectCwdRef.current,
+      });
+      const currentTab = tabsRef.current.find(
+        (entry) => entry.id === activeTabIdRef.current,
+      );
+      if (currentTab) {
+        const nextTab = openEditorTab(currentTab, file, {
+          split: "right",
+          pin: true,
+        });
+        setTabs((prev) =>
+          prev.map((entry) => (entry.id === nextTab.id ? nextTab : entry)),
+        );
+        if (options?.reveal !== false) {
+          const pane = nextTab.editorPanes.find((p) =>
+            p.files.some((f) => f.id === file.id),
+          );
+          if (pane) activateTab(nextTab.id, pane.id);
+        }
+      } else {
+        const created = newEditorWorkspaceTab(file);
+        setTabs((prev) => [...prev, created]);
+        if (options?.reveal !== false) {
+          setActiveTabId(created.id);
+        }
+      }
+      return {
+        previewId: file.appPreview!.id,
+        url: resolvedUrl,
+        title: file.appPreview?.title,
+      };
+    },
+    [activateTab],
+  );
+
+  const snapshotAppPreview = useCallback(
+    async (options: {
+      previewId?: string;
+      url?: string;
+      selector?: string;
+      fullPage?: boolean;
+      returnBase64?: boolean;
+    }) => {
+      let targetPreviewId = options.previewId;
+      let targetUrl = options.url;
+      if (!targetPreviewId) {
+        for (const tab of tabsRef.current) {
+          for (const pane of tab.editorPanes) {
+            const match = pane.files.find(
+              (f) =>
+                f.appPreview &&
+                (!options.url || f.appPreview.url === options.url),
+            );
+            if (match?.appPreview) {
+              targetPreviewId = match.appPreview.id;
+              targetUrl = match.appPreview.url;
+              break;
+            }
+          }
+          if (targetPreviewId) break;
+        }
+      }
+      if (!targetPreviewId) {
+        const opened = await openAppPreview({
+          url: options.url,
+          reveal: true,
+        });
+        targetPreviewId = opened.previewId;
+        targetUrl = opened.url;
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      const capture = await previewCapture(targetPreviewId, {
+        selector: options.selector,
+        saveToTemp: true,
+        returnBase64: !!options.returnBase64,
+      });
+      return {
+        previewId: targetPreviewId,
+        url: targetUrl ?? "",
+        ...capture,
+      };
+    },
+    [openAppPreview],
   );
 
   const onOpenPlan = useCallback(
@@ -6929,6 +7684,33 @@ function Workspace({
           session.id,
           block.id,
           planTitle(block.text),
+          sessionWorkCwd(session),
+        ),
+        ...(session.worktreeCwd ? { projectCwd: session.cwd } : {}),
+      };
+      setTabs((prev) =>
+        prev.map((entry) =>
+          entry.id === tab.id ? openEditorTab(entry, file) : entry,
+        ),
+      );
+      setComposerFocused(false);
+    },
+    [activeTabId],
+  );
+
+  const onOpenSubagent = useCallback(
+    (sessionId: string, blockId: string) => {
+      const tab = tabsRef.current.find((entry) => entry.id === activeTabId);
+      const session = sessionsRef.current.find(
+        (entry) => entry.id === sessionId,
+      );
+      const block = session?.blocks.find((entry) => entry.id === blockId);
+      if (!tab || !session || !block) return;
+      const file = {
+        ...newSubagentTab(
+          session.id,
+          block.id,
+          subagentName(block),
           sessionWorkCwd(session),
         ),
         ...(session.worktreeCwd ? { projectCwd: session.cwd } : {}),
@@ -6980,7 +7762,7 @@ function Workspace({
   );
 
   const onSelectFileSurface = useCallback((paneId: string, fileId: string) => {
-    closeMonoView();
+    closePulseAgentView();
     setTabs((prev) =>
       prev.map((tab) => {
         const found = findSurfacePane(tab, paneId);
@@ -7040,8 +7822,8 @@ function Workspace({
             next = { ...next, pendingSwitch: undefined };
           }
           return recoverLimit
-            ? isMonoSession(sessionId)
-              ? resumeMonoUsageLimit(next)
+            ? isPulseAgentSession(sessionId)
+              ? resumePulseAgentUsageLimit(next)
               : resumeUsageLimitedSession(next)
             : next;
         }),
@@ -7160,6 +7942,302 @@ function Workspace({
     [invalidateLoadedSession],
   );
 
+  const runPostTurnLspAutoFix = useCallback(
+    async ({
+      sessionId,
+      gen,
+      workCwd,
+      attempt,
+      outcomeStatus,
+      editedFiles,
+      editedPaths,
+      isHabit,
+      isChildWorker,
+    }: {
+      sessionId: string;
+      gen: number;
+      workCwd: string;
+      attempt: number;
+      outcomeStatus: string;
+      editedFiles: boolean;
+      editedPaths: string[];
+      isHabit: boolean;
+      isChildWorker: boolean;
+    }): Promise<boolean> => {
+      if (
+        !shouldTriggerLspAutoFixTurn({
+          enabled: loadLspAutoFix(),
+          isLocalWorkspace: isLocalProject(workCwd) && workCwd !== "~",
+          status: outcomeStatus,
+          editedFiles,
+          isHabit,
+          isChildWorker,
+          attempt,
+        })
+      ) {
+        setAutoFixStatus(sessionId, null);
+        return false;
+      }
+
+      const existingCtrl = lspAutoFixControllersRef.current.get(sessionId);
+      if (existingCtrl) existingCtrl.aborted = true;
+      const runCtrl = { aborted: false };
+      lspAutoFixControllersRef.current.set(sessionId, runCtrl);
+
+      setAutoFixStatus(sessionId, {
+        phase: "checking",
+        attempt: attempt + 1,
+        maxRetries: MAX_LSP_AUTO_FIX_RETRIES,
+      });
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        if (runCtrl.aborted || turnGen.current.get(sessionId) !== gen) {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        const result = await runWorkspaceLspCheck(
+          workCwd,
+          editedPaths.length > 0 ? editedPaths : undefined,
+        );
+        if (runCtrl.aborted || turnGen.current.get(sessionId) !== gen || !result) {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        const errors = result.diagnostics.filter((d) => d.severity === "error");
+        const decision = nextLspAutoFixDecision({
+          errorCount: errors.length,
+          attempt,
+        });
+        if (decision.action !== "fix") {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        setAutoFixStatus(sessionId, {
+          phase: "fixing",
+          attempt: decision.nextAttempt,
+          maxRetries: MAX_LSP_AUTO_FIX_RETRIES,
+          errorCount: errors.length,
+        });
+        const fixPrompt = buildLspFixPrompt(
+          workCwd,
+          errors,
+          decision.nextAttempt,
+        );
+        const submitted = submitSessionRef.current(sessionId, fixPrompt, [], {
+          lspAutoFixAttempt: decision.nextAttempt,
+          lspCarriedEditedFiles: true,
+        });
+        if (!submitted) {
+          setAutoFixStatus(sessionId, null);
+          return false;
+        }
+        return true;
+      } catch {
+        setAutoFixStatus(sessionId, null);
+        return false;
+      } finally {
+        if (lspAutoFixControllersRef.current.get(sessionId) === runCtrl) {
+          lspAutoFixControllersRef.current.delete(sessionId);
+        }
+      }
+    },
+    [],
+  );
+
+  const runPostTurnAutoQa = useCallback(
+    async (params: {
+      sessionId: string;
+      gen: number;
+      workCwd: string;
+      attempt: number;
+      outcomeStatus: "completed" | "failed" | "cancelled";
+      editedFiles: boolean;
+      isHabit: boolean;
+      isChildWorker: boolean;
+    }) => {
+      const {
+        sessionId,
+        gen,
+        workCwd,
+        attempt,
+        outcomeStatus,
+        editedFiles,
+        isHabit,
+        isChildWorker,
+      } = params;
+      const existingCtrl = autoQaControllersRef.current.get(sessionId);
+      if (existingCtrl?.aborted) return;
+
+      if (
+        !shouldTriggerAutoQaTurn({
+          status: outcomeStatus,
+          editedFiles,
+          isHabit,
+          isChildWorker,
+        })
+      ) {
+        if (attempt > 0 && existingCtrl?.previewId) {
+          publishAutoQaRunStatus(existingCtrl.previewId, {
+            active: false,
+            previewId: existingCtrl.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            message:
+              outcomeStatus !== "completed"
+                ? "Auto-QA stopped"
+                : "No edits in fix turn",
+          });
+        }
+        return;
+      }
+
+      const targetPreview = findMatchingAutoQaPreview(
+        tabsRef.current,
+        activeTabIdRef.current,
+        workCwd,
+      );
+      if (!targetPreview) return;
+
+      const runCtrl = { aborted: false, previewId: targetPreview.previewId };
+      autoQaControllersRef.current.set(sessionId, runCtrl);
+      const unsubAbort = subscribeAutoQaSessionAbort(sessionId, () => {
+        runCtrl.aborted = true;
+        publishAutoQaRunStatus(targetPreview.previewId, {
+          active: false,
+          previewId: targetPreview.previewId,
+          sessionId,
+          phase: "stopped",
+          attempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+          message: "Auto-QA stopped",
+        });
+      });
+
+      publishAutoQaRunStatus(targetPreview.previewId, {
+        active: true,
+        previewId: targetPreview.previewId,
+        sessionId,
+        phase: "checking",
+        attempt,
+        maxRetries: MAX_AUTO_QA_RETRIES,
+      });
+
+      try {
+        const result = await requestAutoQaCheck({
+          requestId: crypto.randomUUID(),
+          previewId: targetPreview.previewId,
+          sessionId,
+          attempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+        });
+
+        if (runCtrl.aborted || turnGen.current.get(sessionId) !== gen) {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            message: "Auto-QA stopped",
+          });
+          return;
+        }
+
+        const decision = nextAutoQaDecision({
+          checkStatus: result.status,
+          errorCount: result.errors.length,
+          attempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+        });
+
+        if (decision.action === "done_clean") {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "clean",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            lastErrorCount: 0,
+            message:
+              attempt > 0
+                ? `Verified Clean (${attempt}/${MAX_AUTO_QA_RETRIES})`
+                : "Verified Clean",
+          });
+          return;
+        }
+
+        if (decision.action === "stop") {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            message: result.errorMessage || "Auto-QA stopped",
+          });
+          return;
+        }
+
+        if (decision.action === "done_exhausted") {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "exhausted",
+            attempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            lastErrorCount: result.errors.length,
+            message: `${result.errors.length} errors left (${MAX_AUTO_QA_RETRIES}/${MAX_AUTO_QA_RETRIES})`,
+          });
+          return;
+        }
+
+        publishAutoQaRunStatus(targetPreview.previewId, {
+          active: true,
+          previewId: targetPreview.previewId,
+          sessionId,
+          phase: "fixing",
+          attempt: decision.nextAttempt,
+          maxRetries: MAX_AUTO_QA_RETRIES,
+          lastErrorCount: result.errors.length,
+        });
+
+        const fixPrompt = buildAutoQaFixPrompt(
+          result.url || targetPreview.url,
+          result.errors,
+          decision.nextAttempt,
+          MAX_AUTO_QA_RETRIES,
+        );
+        const accepted = await Promise.resolve(
+          submitSessionRef.current(sessionId, fixPrompt, [], {
+            autoQaAttempt: decision.nextAttempt,
+          }),
+        );
+        if (!accepted) {
+          publishAutoQaRunStatus(targetPreview.previewId, {
+            active: false,
+            previewId: targetPreview.previewId,
+            sessionId,
+            phase: "stopped",
+            attempt: decision.nextAttempt,
+            maxRetries: MAX_AUTO_QA_RETRIES,
+            lastErrorCount: result.errors.length,
+            message: "Could not start Auto-QA fix turn",
+          });
+        }
+      } finally {
+        unsubAbort();
+      }
+    },
+    [],
+  );
+
   const submitSession = useCallback(
     (
       sessionId: string,
@@ -7177,6 +8255,14 @@ function Workspace({
           options,
         );
       if (editedResends.isActive(sessionId)) return false;
+      if (options?.autoQaAttempt === undefined) {
+        autoQaControllersRef.current.delete(sessionId);
+        abortAutoQaChecksForSession(sessionId);
+      }
+      if (options?.lspAutoFixAttempt === undefined) {
+        lspAutoFixControllersRef.current.delete(sessionId);
+        setAutoFixStatus(sessionId, null);
+      }
       // Output already received belongs before the submitted user message.
       // Flush before reading the session too, since pending errors can settle it.
       flushHarnessEvents();
@@ -7259,6 +8345,15 @@ function Workspace({
       if (editedResend) {
         current = { ...current, blocks: editedResend.blocks };
       }
+      const sessionBudget = evaluateSessionBudget(current);
+      if (sessionBudget.status === "stop") {
+        enqueueHarnessEvent(sessionId, {
+          type: "session.error",
+          message: sessionBudget.reason ?? "Budget exceeded",
+        });
+        flushHarnessEvents();
+        return false;
+      }
       const intent = options?.intent ?? "default";
       if (intent === "orchestrate") {
         try {
@@ -7331,6 +8426,9 @@ function Workspace({
       }
       const submittedText = intent === "build" ? "Build approved plan" : text;
       const operatorCommand = consumeOperatorCommand(submittedText);
+      const uiCommand = consumeUiCommand(
+        operatorCommand.matched ? operatorCommand.text : submittedText,
+      );
       if (
         operatorCommand.matched &&
         (intent !== "default" ||
@@ -7346,26 +8444,33 @@ function Workspace({
         return false;
       }
       // The Mono has app access in every turn, without the command.
-      const mono = isMonoSession(sessionId);
-      const queuedMonoMessage =
-        mono && options?.queuedMessageId
+      const pulseAgent = isPulseAgentSession(sessionId);
+      const queuedPulseAgentMessage =
+        pulseAgent && options?.queuedMessageId
           ? current.queuedMessages?.find(
               (message) => message.id === options.queuedMessageId,
             )
           : undefined;
       const operatorAccess =
         operatorCommand.matched ||
-        mono ||
+        pulseAgent ||
         operatorEnabledInThread(current.blocks);
-      const monoFirstTurn =
-        mono &&
+      const pulseAgentFirstTurn =
+        pulseAgent &&
         !current.blocks.some((block) => block.role === "user" && !block.draft);
       const promptText = operatorCommand.matched
-        ? operatorCommand.text.trim() ||
-          "Explain what you can do in MonoCode with the app CLI."
-        : submittedText;
+        ? uiCommand.matched
+          ? uiCommand.text.trim() ||
+            "Explain what you can do in PulseCode with the app CLI and reply using OpenUI blocks."
+          : operatorCommand.text.trim() ||
+            "Explain what you can do in PulseCode with the app CLI."
+        : uiCommand.matched
+          ? uiCommand.text.trim() ||
+            "Respond using interactive OpenUI blocks inside a ```openui fence."
+          : submittedText;
       const rawCommand =
         !operatorCommand.matched &&
+        !uiCommand.matched &&
         isNativeCommandPrompt(submittedText, current.harness);
       const ciContext = options?.ciRepair?.prompt ?? options?.ciContext;
       const harnessText =
@@ -7377,13 +8482,13 @@ function Workspace({
       // A Mono accepts consecutive messages before its provider is connected.
       // The pending head is delivered once ready; later messages cannot overtake it.
       if (
-        mono &&
+        pulseAgent &&
         !options?.queuedMessageId &&
         (current.busy || current.queuedMessages?.length)
       ) {
         const next = sessionsRef.current.map((session) =>
           session.id === sessionId
-            ? enqueueMonoMessage(
+            ? enqueuePulseAgentMessage(
                 {
                   ...session,
                   inboxCard: rawCommand ? session.inboxCard : undefined,
@@ -7408,7 +8513,7 @@ function Workspace({
         return true;
       }
 
-      if (mono && current.busy && options?.queuedMessageId) {
+      if (pulseAgent && current.busy && options?.queuedMessageId) {
         const message = current.queuedMessages?.find(
           (entry) => entry.id === options.queuedMessageId,
         );
@@ -7461,7 +8566,7 @@ function Workspace({
             }),
           delivered: () => {
             change((session) =>
-              acknowledgeMonoMessage(session, message, {
+              acknowledgePulseAgentMessage(session, message, {
                 mode: "follow-up",
                 text: submittedText,
                 attachments: displayAttachments(attachments),
@@ -7511,7 +8616,7 @@ function Workspace({
               ? "steer"
               : // Messaging a Mono mid-reply is like texting a friend twice:
                 // it reads the new message now, or right after if it can't.
-                mono
+                pulseAgent
                 ? steerable
                   ? "steer"
                   : "queue"
@@ -7570,19 +8675,33 @@ function Workspace({
           if (options?.queuedMessageId) {
             next = dequeueQueuedMessage(next, options.queuedMessageId);
           }
-          return appendSteerUser(next, submittedText, visible, {
-            ...cards,
-            ...(options?.appRequestId
-              ? { appRequestId: options.appRequestId }
-              : {}),
-          });
+          return appendSteerUser(
+            next,
+            uiCommand.matched || operatorCommand.matched
+              ? promptText
+              : submittedText,
+            visible,
+            {
+              ...cards,
+              ...(uiCommand.matched || options?.openUi
+                ? { openUi: true }
+                : {}),
+              ...(options?.appRequestId
+                ? { appRequestId: options.appRequestId }
+                : {}),
+            },
+          );
         });
         sessionsRef.current = nextSessions;
         setSessions(nextSessions);
         void (async () => {
           try {
             const prepared = await prepareAttachments(attachments);
-            const prompt = await preparePrompt(harnessText, {
+            const steerText =
+              uiCommand.matched || options?.openUi
+                ? `${harnessText}\n\n${openUiPromptContext()}`
+                : harnessText;
+            const prompt = await preparePrompt(steerText, {
               harness: current.harness,
               sessionId,
               cwd: initialWorkCwd,
@@ -7674,15 +8793,15 @@ function Workspace({
       // A Mono's chat never ends, but the provider session behind it does:
       // once it fills most of the model's context window, this turn starts
       // a fresh one, briefed on where the conversation was.
-      const monoRotationReason =
-        mono && !pendingSwitch && !editedResend
+      const pulseAgentRotationReason =
+        pulseAgent && !pendingSwitch && !editedResend
           ? rotationReason(current)
           : undefined;
-      const monoRotation = monoRotationReason
+      const pulseAgentRotation = pulseAgentRotationReason
         ? planRotation(
             current.blocks,
-            loadMonoRotation(sessionId),
-            monoRotationReason,
+            loadPulseAgentRotation(sessionId),
+            pulseAgentRotationReason,
             Date.now(),
           )
         : undefined;
@@ -7723,7 +8842,9 @@ function Workspace({
         !current.noteCard &&
         placeholderTitle
           ? titleFromPrompt(
-              operatorCommand.matched ? promptText : submittedText,
+              operatorCommand.matched || uiCommand.matched
+                ? promptText
+                : submittedText,
               current.harness,
               attachments,
             )
@@ -7732,17 +8853,19 @@ function Workspace({
       const card =
         options?.secondOpinion ??
         (handoffCard ? handoffTurnCard(handoffCard) : undefined);
-      const visibleText = operatorCommand.matched
-        ? promptText
-        : card?.kind === "handoff"
-          ? submittedText
-          : card
-            ? SECOND_OPINION_TITLE
-            : submittedText;
+      const visibleText =
+        operatorCommand.matched || uiCommand.matched
+          ? promptText
+          : card?.kind === "handoff"
+            ? submittedText
+            : card
+              ? SECOND_OPINION_TITLE
+              : submittedText;
       const cards = {
         ...(rawCommand ? undefined : userTurnCards(noteCard, card)),
         ...(ciContext ? { ciContext } : {}),
-        ...(operatorCommand.matched ? { monocode: true } : {}),
+        ...(operatorCommand.matched ? { pulsecode: true } : {}),
+        ...(uiCommand.matched || options?.openUi ? { openUi: true } : {}),
         ...(intent === "plan" || intent === "orchestrate" ? { intent } : {}),
         ...(options?.appRequestId
           ? { appRequestId: options.appRequestId }
@@ -7825,7 +8948,7 @@ function Workspace({
                 busy: false,
                 blocks: [
                   ...next.blocks,
-                  ...(queuedMonoMessage?.blockId
+                  ...(queuedPulseAgentMessage?.blockId
                     ? []
                     : [
                         {
@@ -7858,8 +8981,8 @@ function Workspace({
                 pendingSwitch.from,
                 next.harness,
               );
-              return queuedMonoMessage
-                ? acknowledgeMonoMessage(prepared, queuedMonoMessage, {
+              return queuedPulseAgentMessage
+                ? acknowledgePulseAgentMessage(prepared, queuedPulseAgentMessage, {
                     mode: "new-turn",
                     text: visibleText,
                     attachments: visible,
@@ -7867,10 +8990,10 @@ function Workspace({
                   })
                 : appendUser(prepared, visibleText, visible, cards);
             }
-            return queuedMonoMessage
-              ? acknowledgeMonoMessage(
+            return queuedPulseAgentMessage
+              ? acknowledgePulseAgentMessage(
                   { ...next, title: titled },
-                  queuedMonoMessage,
+                  queuedPulseAgentMessage,
                   {
                     mode: "new-turn",
                     text: visibleText,
@@ -7993,6 +9116,9 @@ function Workspace({
       let proposalText = "";
       let nativeProposalText = "";
       let completedProposal: OrchestrationProposal | undefined;
+      let resolvedWorkCwd = initialWorkCwd;
+      let turnEditedAnyFile = false;
+      const turnEditedPaths = new Set<string>();
       void (async () => {
         let workCwd = initialWorkCwd;
         if (createDraftWorktree) {
@@ -8003,6 +9129,7 @@ function Workspace({
             false,
           );
           workCwd = tree.path;
+          resolvedWorkCwd = workCwd;
           workspacePins.current.set(sessionId, currentWorkspace(current.cwd));
           if (proposalDraft)
             proposalDraft = { ...proposalDraft, checkoutCwd: tree.path };
@@ -8156,6 +9283,19 @@ function Workspace({
             revealHandoff(wrap.text);
           }
           nudgeOpenEditors(event, workCwd);
+          if (
+            event.type === "tool.updated" &&
+            (event.status === "completed" || event.status === "success") &&
+            isEditTool(event.kind, event.title, event.preview)
+          ) {
+            turnEditedAnyFile = true;
+            for (const p of event.paths ?? []) {
+              if (p.trim()) turnEditedPaths.add(p.trim());
+            }
+            if (event.preview?.path?.trim()) {
+              turnEditedPaths.add(event.preview.path.trim());
+            }
+          }
           if (!orchestrator.forSession(sessionId))
             trackSessionEdits(sessionId, workCwd, event);
           const routed = routePlanEvent(event);
@@ -8248,9 +9388,12 @@ function Workspace({
                 model: current.model,
                 modelSettings: current.modelSettings,
                 providerAccountId,
-                runtimeMode: current.runtimeMode,
+                runtimeMode: effectiveRuntimeMode(
+                  current.harness,
+                  current.runtimeMode,
+                ),
                 ephemeral: current.ephemeral === true,
-                codexStore: mono ? "mono" : undefined,
+                codexStore: pulseAgent ? "mono" : undefined,
                 controlsAgents:
                   operatorAccess ||
                   orchestrator.run(sessionId)?.status === "active",
@@ -8302,9 +9445,12 @@ function Workspace({
               model: current.model,
               modelSettings: current.modelSettings,
               providerAccountId,
-              runtimeMode: current.runtimeMode,
+              runtimeMode: effectiveRuntimeMode(
+                current.harness,
+                current.runtimeMode,
+              ),
               ephemeral: current.ephemeral === true,
-              codexStore: mono ? "mono" : undefined,
+              codexStore: pulseAgent ? "mono" : undefined,
               intent: intent === "orchestrate" ? "plan" : intent,
               // A /operator user turn enables app access for this thread;
               // orchestration leads retain their separate control access.
@@ -8312,6 +9458,7 @@ function Workspace({
                 operatorAccess ||
                 orchestrator.run(sessionId)?.status === "active",
               appAccess: operatorAccess,
+              budgetSession: current,
               text,
               attachments: turnAttachments,
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),
@@ -8331,9 +9478,9 @@ function Workspace({
                 : turnPrompt,
             ),
           );
-          if (monoRotation) {
+          if (pulseAgentRotation) {
             if (current.harness === "codex" && current.providerSessionId) {
-              await migrateMonoCodexSession({
+              await migratePulseAgentCodexSession({
                 sessionId,
                 threadId: current.providerSessionId,
                 cwd: workCwd,
@@ -8352,14 +9499,14 @@ function Workspace({
             current = fresh(current);
             sessionsRef.current = sessionsRef.current.map(fresh);
             setSessions((prev) => prev.map(fresh));
-            saveMonoRotation(sessionId, monoRotation.rotation);
+            savePulseAgentRotation(sessionId, pulseAgentRotation.rotation);
           }
           // The agent's soul and memory live in its folder. A native session
           // is handed them once, and memory again only when it changes.
-          const monoRecord = mono ? monoForSession(sessionId) : undefined;
-          const agentLook = monoRecord ? monoLook(monoRecord) : undefined;
-          const agentFiles = monoRecord
-            ? await loadMonoFiles(monoRecord.id).catch(() => undefined)
+          const pulseAgentRecord = pulseAgent ? pulseAgentForSession(sessionId) : undefined;
+          const agentLook = pulseAgentRecord ? pulseAgentLook(pulseAgentRecord) : undefined;
+          const agentFiles = pulseAgentRecord
+            ? await loadPulseAgentFiles(pulseAgentRecord.id).catch(() => undefined)
             : undefined;
           // Who it is counts as part of its soul: a rename or a change to its
           // projects is handed over too, and so is a change to the fixed rules.
@@ -8368,7 +9515,7 @@ function Workspace({
               ...agentFiles,
               soulHash: `${agentFiles.soulHash}:${agentLook.name}:${agentLook.projects
                 .map((project) => project.path)
-                .join("|")}:${MONO_PROMPT_VERSION}`,
+                .join("|")}:${PULSE_AGENT_PROMPT_VERSION}`,
             };
           const agentPlan = handedFiles
             ? planAgentContext(
@@ -8377,15 +9524,15 @@ function Workspace({
                 handedFiles,
               )
             : undefined;
-          const handAgent = agentPlan ? agentPlan.soul : monoFirstTurn;
+          const handAgent = agentPlan ? agentPlan.soul : pulseAgentFirstTurn;
           // What the app adds to the user's message rather than them.
           const appContext: string[] = [];
-          if (monoRotation) {
-            appContext.push(monoRotation.brief(sessionId));
+          if (pulseAgentRotation) {
+            appContext.push(pulseAgentRotation.brief(sessionId));
           }
           // Habit posts land in the chat outside any turn, so the Mono's
           // session has not seen them; the next message carries them once.
-          const habitPosts = mono ? unseenHabitPosts(current.blocks) : [];
+          const habitPosts = pulseAgent ? unseenHabitPosts(current.blocks) : [];
           if (habitPosts.length) {
             appContext.push(habitPostsContext(habitPosts));
           }
@@ -8395,17 +9542,28 @@ function Workspace({
             agentPlan &&
             (agentPlan.soul || agentPlan.memory)
           ) {
-            appContext.push(monoContext(agentLook, agentFiles, agentPlan));
+            appContext.push(pulseAgentContext(agentLook, agentFiles, agentPlan));
           }
           if (operatorCommand.matched || handAgent) {
-            const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
-            appContext.push(
-              `<monocode_app>\n${handAgent ? "App access is always enabled in this thread." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start sessions, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` when you need the exact commands and JSON fields. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the user's sidebar under this session without opening; the user opens them when they want. Only set placement right or down, or reveal:true, when the user asks to see a session open or side by side. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</monocode_app>`,
-            );
+            const cli = `${shellPath(await appCliPath())} app`;
+            appContext.push(appAccessContext({ cli, always: handAgent }));
+          }
+          if (uiCommand.matched || options?.openUi) {
+            appContext.push(openUiPromptContext());
+          }
+          // Every human turn can schedule a reminder. Without the app CLI
+          // (browser or dev window) the capability is skipped, never the send.
+          if (!rawCommand) {
+            try {
+              const cli = `${shellPath(await appCliPath())} app`;
+              appContext.push(reminderAppContext({ cli, now: new Date() }));
+            } catch {
+              // No app executable to name.
+            }
           }
           // A Mono reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
-          if (mono && !rawCommand) sendText = monoTurn(sendText, appContext);
+          if (pulseAgent && !rawCommand) sendText = pulseAgentTurn(sendText, appContext);
           else if (appContext.length)
             sendText += `\n\n${appContext.join("\n\n")}`;
           await sendTurn(sendText);
@@ -8607,11 +9765,42 @@ function Workspace({
         .finally(() => {
           editedResend?.reject();
           if (editedResend) editedResends.finish(sessionId);
-          options?.onSettled?.(
+          const settledOutcome: ControlOutcome =
             turnGen.current.get(sessionId) !== gen
               ? { status: "cancelled", text: controlText }
-              : controlOutcome,
-          );
+              : controlOutcome;
+          options?.onSettled?.(settledOutcome);
+          void (async () => {
+            const effectiveEditedFiles =
+              turnEditedAnyFile || Boolean(options?.lspCarriedEditedFiles);
+            const lspFixed = await runPostTurnLspAutoFix({
+              sessionId,
+              gen,
+              workCwd: resolvedWorkCwd,
+              attempt: options?.lspAutoFixAttempt ?? 0,
+              outcomeStatus: settledOutcome.status,
+              editedFiles: effectiveEditedFiles,
+              editedPaths: Array.from(turnEditedPaths),
+              isHabit: isHabitRun(sessionId),
+              isChildWorker: Boolean(current.orchestrationLeadId),
+            });
+            if (lspFixed) return;
+            if (
+              settledOutcome.status === "completed" ||
+              (options?.autoQaAttempt ?? 0) > 0
+            ) {
+              await runPostTurnAutoQa({
+                sessionId,
+                gen,
+                workCwd: resolvedWorkCwd,
+                attempt: options?.autoQaAttempt ?? 0,
+                outcomeStatus: settledOutcome.status,
+                editedFiles: effectiveEditedFiles,
+                isHabit: isHabitRun(sessionId),
+                isChildWorker: Boolean(current.orchestrationLeadId),
+              });
+            }
+          })();
         });
       return true;
     },
@@ -8620,6 +9809,7 @@ function Workspace({
       dismissNoticesForContinuedSession,
       enqueueHarnessEvent,
       flushHarnessEvents,
+      runPostTurnAutoQa,
     ],
   );
   submitAfterProjectSyncRef.current = submitSession;
@@ -8639,44 +9829,44 @@ function Workspace({
   );
 
   // onApproval is created once; it reaches the current helper through this.
-  const decideMonoBlockRef = useRef<
+  const decidePulseAgentBlockRef = useRef<
     (
-      monoId: string,
+      pulseAgentId: string,
       blockId: string,
       decided: "allow" | "deny" | "cancelled",
     ) => void
   >(() => {});
   /** Adds a block to a Mono's chat outside any turn, once no reply is streaming. */
-  const appendToMono = (
-    monoId: string,
+  const appendToPulseAgent = (
+    pulseAgentId: string,
     block: Block,
-    then?: (mono: Session) => void,
+    then?: (pulseAgent: Session) => void,
     attempt = 0,
   ) => {
-    const mono = sessionsRef.current.find((session) => session.id === monoId);
-    if (!mono) return;
-    if (mono.busy && attempt < 120) {
+    const pulseAgent = sessionsRef.current.find((session) => session.id === pulseAgentId);
+    if (!pulseAgent) return;
+    if (pulseAgent.busy && attempt < 120) {
       window.setTimeout(
-        () => appendToMono(monoId, block, then, attempt + 1),
+        () => appendToPulseAgent(pulseAgentId, block, then, attempt + 1),
         5_000,
       );
       return;
     }
-    const next: Session = { ...mono, blocks: [...mono.blocks, block] };
+    const next: Session = { ...pulseAgent, blocks: [...pulseAgent.blocks, block] };
     sessionsRef.current = sessionsRef.current.map((session) =>
-      session.id === monoId ? next : session,
+      session.id === pulseAgentId ? next : session,
     );
     setSessions(sessionsRef.current);
     persistSession(next);
     then?.(next);
   };
-  const decideMonoBlock = (
-    monoId: string,
+  const decidePulseAgentBlock = (
+    pulseAgentId: string,
     blockId: string,
     decided: "allow" | "deny" | "cancelled",
   ) => {
     const decide = (session: Session) =>
-      session.id === monoId
+      session.id === pulseAgentId
         ? {
             ...session,
             blocks: session.blocks.map((block) =>
@@ -8689,12 +9879,12 @@ function Workspace({
     sessionsRef.current = sessionsRef.current.map(decide);
     setSessions(sessionsRef.current);
     persistSession(
-      sessionsRef.current.find((session) => session.id === monoId),
+      sessionsRef.current.find((session) => session.id === pulseAgentId),
     );
   };
-  decideMonoBlockRef.current = decideMonoBlock;
+  decidePulseAgentBlockRef.current = decidePulseAgentBlock;
 
-  useMonoHabits({
+  usePulseAgentHabits({
     sessions: () => sessionsRef.current,
     open: async (id) => (await ensureOpenSession(id)) ?? undefined,
     add: (session) => {
@@ -8723,9 +9913,9 @@ function Workspace({
       );
       setSessions(sessionsRef.current);
     },
-    post: (monoId, habit, text, name, artifacts, launches) =>
-      appendToMono(
-        monoId,
+    post: (pulseAgentId, habit, text, name, artifacts, launches) =>
+      appendToPulseAgent(
+        pulseAgentId,
         {
           id: crypto.randomUUID(),
           role: "assistant",
@@ -8735,24 +9925,24 @@ function Workspace({
           ...(launches?.length ? { monoSpawnedSessions: launches } : {}),
         },
         (posted) => {
-          monoReplies.noteReply(monoId);
+          pulseAgentReplies.noteReply(pulseAgentId);
           void announceSessionFinished(
             { ...posted, title: name },
-            monoId === activeSessionIdRef.current,
+            pulseAgentId === activeSessionIdRef.current,
           );
         },
       ),
     // The chat shows it like any approval, and the usual approval banner
     // fires for the Mono; the answer is routed back in onApproval.
-    askApproval: (monoId, habit, runId, block) => {
+    askApproval: (pulseAgentId, habit, runId, block) => {
       const blockId = crypto.randomUUID();
       const requestId = relayApproval({
-        monoId,
+        pulseAgentId,
         runId,
         requestId: block.approval!.requestId,
         blockId,
       });
-      appendToMono(monoId, {
+      appendToPulseAgent(pulseAgentId, {
         id: blockId,
         role: "approval",
         text: block.text,
@@ -8763,7 +9953,7 @@ function Workspace({
     },
     endApprovals: (runId) => {
       for (const relay of dropRelays(runId))
-        decideMonoBlock(relay.monoId, relay.blockId, "cancelled");
+        decidePulseAgentBlock(relay.pulseAgentId, relay.blockId, "cancelled");
     },
   });
 
@@ -8923,25 +10113,25 @@ function Workspace({
     [appendTab, focusOpenSession, submitSession],
   );
 
-  const queueMonoSessionCompletion = useCallback(
+  const queuePulseAgentSessionCompletion = useCallback(
     async (
-      monoId: string,
+      pulseAgentId: string,
       message: QueuedMessage,
       current: () => QueuedMessage | undefined = () => message,
     ) => {
-      if (!isMonoSession(monoId) || removingSessionIds.current.has(monoId))
+      if (!isPulseAgentSession(pulseAgentId) || removingSessionIds.current.has(pulseAgentId))
         return;
       if (
-        !(await ensureOpenSession(monoId)) ||
-        removingSessionIds.current.has(monoId)
+        !(await ensureOpenSession(pulseAgentId)) ||
+        removingSessionIds.current.has(pulseAgentId)
       )
         return;
       setSessions((previous) => {
         const latest = current();
         return latest
           ? previous.map((session) =>
-              session.id === monoId
-                ? enqueueMonoSessionCompletion(session, latest)
+              session.id === pulseAgentId
+                ? enqueuePulseAgentSessionCompletion(session, latest)
                 : session,
             )
           : previous;
@@ -8949,21 +10139,21 @@ function Workspace({
     },
     [ensureOpenSession],
   );
-  const queueMonoSessionCompletionRef = useRef(queueMonoSessionCompletion);
-  queueMonoSessionCompletionRef.current = queueMonoSessionCompletion;
-  const monoCompletionBatches = useRef<MonoSessionCompletionBatches | null>(
+  const queuePulseAgentSessionCompletionRef = useRef(queuePulseAgentSessionCompletion);
+  queuePulseAgentSessionCompletionRef.current = queuePulseAgentSessionCompletion;
+  const pulseAgentCompletionBatches = useRef<PulseAgentSessionCompletionBatches | null>(
     null,
   );
-  if (!monoCompletionBatches.current) {
-    monoCompletionBatches.current = new MonoSessionCompletionBatches(
-      (monoId, message, current) =>
-        queueMonoSessionCompletionRef.current(monoId, message, current),
+  if (!pulseAgentCompletionBatches.current) {
+    pulseAgentCompletionBatches.current = new PulseAgentSessionCompletionBatches(
+      (pulseAgentId, message, current) =>
+        queuePulseAgentSessionCompletionRef.current(pulseAgentId, message, current),
     );
   }
   useEffect(() => {
-    monoCompletionBatches.current!.closeInactive(({ monoId, turn }) => {
-      const mono = sessionsRef.current.find((session) => session.id === monoId);
-      return !!mono?.busy && turnGen.current.get(monoId) === turn;
+    pulseAgentCompletionBatches.current!.closeInactive(({ pulseAgentId, turn }) => {
+      const pulseAgent = sessionsRef.current.find((session) => session.id === pulseAgentId);
+      return !!pulseAgent?.busy && turnGen.current.get(pulseAgentId) === turn;
     });
   }, [sessions]);
 
@@ -9060,8 +10250,112 @@ function Workspace({
 
   useMobileWorkspace({
     sessions,
+    activeSessionId,
     defaultRuntimeMode: sessionDefaults?.runtimeMode,
     command: async (method, params, commandId) => {
+      if (method === "preview.snapshot") {
+        return snapshotAppPreview({
+          previewId:
+            typeof params.previewId === "string" ? params.previewId : undefined,
+          url: typeof params.url === "string" ? params.url : undefined,
+          selector:
+            typeof params.selector === "string" ? params.selector : undefined,
+          returnBase64: params.returnBase64 !== false,
+        });
+      }
+      if (method === "pulses.list") {
+        return daemonPulsesStore.snapshot();
+      }
+      if (method === "pulses.get") {
+        return daemonPulsesStore.get(String(params.pulseId ?? ""));
+      }
+      if (method === "pulses.respond") {
+        const rawDecision =
+          typeof params.decision === "string"
+            ? params.decision
+            : typeof params.response === "string"
+              ? params.response.trim().toLowerCase()
+              : "";
+        const decision =
+          rawDecision === "allow" || rawDecision === "yes" || rawDecision === "approve"
+            ? "allow"
+            : rawDecision === "session"
+              ? "session"
+              : "deny";
+        return daemonPulsesStore.respondApproval(
+          String(params.pulseId ?? ""),
+          typeof params.requestId === "string" ? params.requestId : undefined,
+          decision,
+        );
+      }
+      if (method === "pulses.answer") {
+        const rawAnswers = Array.isArray(params.answers)
+          ? (params.answers as string[][])
+          : [[String(params.text ?? params.response ?? "")]];
+        return daemonPulsesStore.answer(
+          String(params.pulseId ?? ""),
+          typeof params.requestId === "string" ? params.requestId : undefined,
+          rawAnswers,
+        );
+      }
+      if (method === "pulses.steer") {
+        return daemonPulsesStore.steer(
+          String(params.pulseId ?? ""),
+          String(params.text ?? params.message ?? ""),
+        );
+      }
+      if (method === "pulses.stop") {
+        return daemonPulsesStore.stop(String(params.pulseId ?? ""));
+      }
+      if (method === "mono.create") {
+        return handleMobilePulseAgentCreate();
+      }
+      if (method === "mono.document") {
+        return handleMobilePulseAgentDocument(params);
+      }
+      if (method === "mono.profile") {
+        return handleMobilePulseAgentProfile(
+          String(params.monoId ?? params.pulseAgentId ?? ""),
+          sessionsRef.current,
+        );
+      }
+      if (method === "mono.update") {
+        return handleMobilePulseAgentUpdate(params);
+      }
+      if (method === "mono.file") {
+        return handleMobilePulseAgentFile(params);
+      }
+      if (method === "mono.saveFile") {
+        return handleMobilePulseAgentSaveFile(params);
+      }
+      if (method === "mono.reset") {
+        const pulseAgentTarget = findPulseAgent(
+          String(params.monoId ?? params.pulseAgentId ?? ""),
+        );
+        if (!pulseAgentTarget) throw new Error("Pulse is no longer available");
+        if (pulseAgentTarget.sessionId) {
+          await onResetPulseAgent(pulseAgentTarget.sessionId);
+        }
+        return { monoId: pulseAgentTarget.id, pulseAgentId: pulseAgentTarget.id };
+      }
+      if (method === "mono.delete") {
+        const pulseAgentId = String(params.monoId ?? params.pulseAgentId ?? "");
+        const pulseAgentTarget = findPulseAgent(pulseAgentId);
+        if (!pulseAgentTarget) throw new Error("Pulse is no longer available");
+        if (pulseAgentTarget.sessionId) {
+          if (pulseAgentViewIdRef.current === pulseAgentTarget.sessionId) closePulseAgentView();
+          const hasSaved =
+            sessionsRef.current.some((s) => s.id === pulseAgentTarget.sessionId) ||
+            history.some((e) => e.id === pulseAgentTarget.sessionId);
+          if (hasSaved) {
+            const removed = await onRemoveHistorySession(pulseAgentTarget.sessionId, "delete", true, "cli");
+            if (!removed) throw new Error("Pulse could not be deleted right now");
+          }
+        }
+        removePulseAgent(pulseAgentId);
+        if (lastPulseAgentIdRef.current === pulseAgentId) lastPulseAgentIdRef.current = undefined;
+        return { monoId: pulseAgentId, pulseAgentId };
+      }
       const text = typeof params.text === "string" ? params.text.trim() : "";
       if (
         (method === "session.start" || method === "conversation.send") &&
@@ -9069,7 +10363,7 @@ function Workspace({
       )
         throw new Error("Enter a message under 100,000 characters");
       if (method === "session.start") {
-        const paths = [...loadRecents().map((project) => project.path), ...loadPinnedProjects(), ...listMonos().flatMap((mono) => mono.projects)];
+        const paths = [...loadRecents().map((project) => project.path), ...loadPinnedProjects(), ...listPulseAgents().flatMap((pulseAgent) => pulseAgent.projects)];
         const cwd = paths.find((path) => mobileProjectId(path) === params.projectId);
         if (!cwd) throw new Error("Project is no longer available");
         const id = String(params.sessionId ?? "");
@@ -9093,13 +10387,13 @@ function Workspace({
         return { sessionId: session.id };
       }
       const conversationId = String(params.conversationId ?? "");
-      const mono = conversationId.startsWith("mono:") ? findMono(conversationId.slice(5)) : undefined;
-      if (conversationId.startsWith("mono:") && !mono) throw new Error("Mono is no longer available");
+      const pulseAgent = conversationId.startsWith("mono:") ? findPulseAgent(conversationId.slice(5)) : undefined;
+      if (conversationId.startsWith("mono:") && !pulseAgent) throw new Error("Pulse is no longer available");
       if (method === "session.rename") {
         // As the sidebar's rename, which also renames a session that isn't open.
         const title = typeof params.title === "string" ? params.title.trim() : "";
         if (!title || title.length > 200) throw new Error("Enter a title under 200 characters");
-        if (mono) throw new Error("A Mono's conversation can't be renamed");
+        if (pulseAgent) throw new Error("A Pulse's conversation can't be renamed");
         await onRenameHistorySession(conversationId, title);
         return { sessionId: conversationId };
       }
@@ -9107,21 +10401,21 @@ function Workspace({
         // As the CLI's delete and archive: no desktop dialogs, and the worktree stays.
         const mode = method === "session.archive" ? "archive" : "delete";
         const verb = mode === "archive" ? "archived" : "deleted";
-        const target = mono ? undefined : await ensureOpenSessionRef.current(conversationId);
-        if (!target || target.orchestrationLeadId || isMonoSession(target.id) || isHabitRun(target.id))
+        const target = pulseAgent ? undefined : await ensureOpenSessionRef.current(conversationId);
+        if (!target || target.orchestrationLeadId || isPulseAgentSession(target.id) || isHabitRun(target.id))
           throw new Error(`This session can't be ${verb} from the phone`);
         if (!(await onRemoveHistorySession(target.id, mode, true, "cli")))
           throw new Error(`Session could not be ${verb}; another session operation is in progress`);
         return { sessionId: target.id };
       }
-      const monoSession = mono ? await ensureMonoSession(mono.id, {
+      const pulseAgentSession = pulseAgent ? await ensurePulseAgentSession(pulseAgent.id, {
         home: homeDir,
         load: ensureOpenSessionRef.current,
         create: (path) => newDefaultSession(path),
         add: (created) => updateSessionState(sessionsRef, setSessions, (current) => [...current, created]),
       }) : undefined;
-      const sessionId = monoSession?.id ?? conversationId;
-      const session = monoSession ?? await ensureOpenSessionRef.current(sessionId);
+      const sessionId = pulseAgentSession?.id ?? conversationId;
+      const session = pulseAgentSession ?? await ensureOpenSessionRef.current(sessionId);
       if (!session) throw new Error("Session is no longer available");
       if (method === "session.resumeUsage" || method === "session.resumeUsageAtReset") {
         await recoverMobileUsage({
@@ -9157,9 +10451,10 @@ function Workspace({
         // read as it is now since opening the session may have taken a while.
         const live = sessionsRef.current.find((current) => current.id === session.id);
         if (!live || live.worktreeRemoved) throw new Error("Session is no longer available");
-        const question = live.pendingQuestion;
-        if (!question || question.requestId !== params.requestId)
-          throw new Error("This question was already answered");
+        const question = pendingQuestionsOf(live).find(
+          (entry) => entry.requestId === params.requestId,
+        );
+        if (!question) throw new Error("This question was already answered");
         if (method === "session.keepQuestionOpen") {
           onQuestionInteraction(live.id, question.requestId);
           return { sessionId: live.id };
@@ -9170,6 +10465,21 @@ function Workspace({
         const reply = mobileQuestionReply(params.reply, question);
         if (!reply) throw new Error("Choose an answer or skip the question");
         onQuestionReply(live.id, question.requestId, reply);
+        return { sessionId: live.id };
+      }
+      if (method === "session.respondApproval") {
+        // As the desktop's approval card: only the request still waiting, and
+        // a remote session answers through its open tab as the question does.
+        const live = sessionsRef.current.find((current) => current.id === session.id);
+        if (!live || live.worktreeRemoved) throw new Error("Session is no longer available");
+        const pending = pendingApprovalForSession(live);
+        if (pending?.kind !== "approval" || pending.requestId !== Number(params.requestId))
+          throw new Error("This approval was already answered");
+        if (remoteProjectFor(live.cwd) && !remoteSessionActions(live.id))
+          throw new Error("Open this session on the desktop to answer it");
+        const decision = params.decision;
+        if (decision !== "allow" && decision !== "deny") throw new Error("Choose allow or deny");
+        onApproval(live.id, pending.requestId, decision);
         return { sessionId: live.id };
       }
       if (method !== "conversation.send") throw new Error("Unsupported mobile command");
@@ -9360,7 +10670,7 @@ function Workspace({
       if (
         !(
           canDispatchQueuedHead(session) ||
-          (monoForSession(session.id) &&
+          (pulseAgentForSession(session.id) &&
             canSteerQueuedHead(session) &&
             canSteerHarness(session.harness) &&
             !consumeOperatorCommand(queued[0].text).matched)
@@ -9387,7 +10697,7 @@ function Workspace({
             head.id !== next.id ||
             !(
               canDispatchQueuedHead(latest) ||
-              (monoForSession(latest.id) &&
+              (pulseAgentForSession(latest.id) &&
                 canSteerQueuedHead(latest) &&
                 canSteerHarness(latest.harness) &&
                 !consumeOperatorCommand(head.text).matched)
@@ -9425,7 +10735,7 @@ function Workspace({
               },
             );
             // A preflight rejection must not repeatedly retry or hide the message.
-            if (!accepted && monoForSession(session.id)) {
+            if (!accepted && pulseAgentForSession(session.id)) {
               const current = sessionsRef.current.find(
                 (entry) => entry.id === session.id,
               );
@@ -9584,18 +10894,18 @@ function Workspace({
       );
       if (
         !session ||
-        (session.busy && !monoForSession(sessionId)) ||
+        (session.busy && !pulseAgentForSession(sessionId)) ||
         session.queueStatus !== "paused" ||
         !session.queuedMessages?.length
       ) {
         return;
       }
-      if (monoForSession(sessionId)) {
+      if (pulseAgentForSession(sessionId)) {
         setSessions((prev) =>
           prev.map((entry) =>
             entry.id === sessionId
               ? entry.usageLimit
-                ? resumeMonoUsageLimit(entry)
+                ? resumePulseAgentUsageLimit(entry)
                 : {
                     ...entry,
                     queueStatus: "active",
@@ -9653,9 +10963,9 @@ function Workspace({
     async (sessionId: string): Promise<boolean> => {
       const session = sessionsRef.current.find((entry) => entry.id === sessionId);
       if (!session?.usageLimit || session.busy) return false;
-      if (isMonoSession(sessionId)) {
+      if (isPulseAgentSession(sessionId)) {
         updateSessionState(sessionsRef, setSessions, (prev) =>
-          prev.map((entry) => entry.id === sessionId ? resumeMonoUsageLimit(entry) : entry),
+          prev.map((entry) => entry.id === sessionId ? resumePulseAgentUsageLimit(entry) : entry),
         );
         return true;
       }
@@ -9690,14 +11000,14 @@ function Workspace({
         usageLimitSwitching.current.has(sessionId)
       )
         return;
-      const mono = isMonoSession(sessionId);
+      const pulseAgent = isPulseAgentSession(sessionId);
       // Copy the native transcript so the other account resumes the very same
       // provider session. Mono Codex threads live in a private store instead.
       let carried = false;
       if (
         session.providerSessionId &&
         (session.harness === "claude" ||
-          (session.harness === "codex" && !mono))
+          (session.harness === "codex" && !pulseAgent))
       ) {
         usageLimitSwitching.current.add(sessionId);
         try {
@@ -9734,11 +11044,11 @@ function Workspace({
         )
           return;
       }
-      if (mono) {
+      if (pulseAgent) {
         updateSessionState(sessionsRef, setSessions, (sessions) =>
           sessions.map((entry) =>
             entry.id === sessionId
-              ? switchMonoUsageLimitAccount(entry, accountId, carried)
+              ? switchPulseAgentUsageLimitAccount(entry, accountId, carried)
               : entry,
           ),
         );
@@ -9900,6 +11210,559 @@ function Workspace({
       onSubmit(session.id, request.prompt, [], request.options);
     },
     [onSubmit, openSessionBeside],
+  );
+
+  const [raceGroups, setRaceGroups] = useState<RaceGroup[]>([]);
+  const [raceMergeDialog, setRaceMergeDialog] = useState<{
+    raceId: string;
+    candidateSessionId?: string;
+  } | null>(null);
+
+  const raceGroupsWithStatus = useMemo(
+    () =>
+      raceGroups.map((group) => ({
+        ...group,
+        entries: group.entries.map((entry) => {
+          const session = sessions.find((s) => s.id === entry.sessionId);
+          return {
+            ...entry,
+            status: deriveRaceEntryStatus(session, entry.status),
+          };
+        }),
+      })),
+    [raceGroups, sessions],
+  );
+
+  useEffect(() => {
+    const activeEntries = raceGroupsWithStatus.flatMap((group) =>
+      group.winnerSessionId
+        ? []
+        : group.entries.map((entry) => ({ group, entry })),
+    );
+    if (activeEntries.length === 0) return;
+
+    let cancelled = false;
+    const refreshStats = async () => {
+      const updates = await Promise.all(
+        activeEntries.map(async ({ group, entry }) => {
+          if (!entry.worktreeCwd) return null;
+          try {
+            if (group.baseSha && entry.worktreeCwd !== group.baseCwd) {
+              const summary = await gitRaceCandidateSummary(
+                group.baseCwd,
+                entry.worktreeCwd,
+                group.baseSha,
+              );
+              return {
+                sessionId: entry.sessionId,
+                stats: raceSummaryToDiffStats(summary),
+                changedFiles: summary.files,
+              };
+            }
+            const stats = await gitDiffStats(entry.worktreeCwd);
+            return { sessionId: entry.sessionId, stats, changedFiles: undefined };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      if (cancelled) return;
+      setRaceGroups((prev) =>
+        prev.map((group) => ({
+          ...group,
+          entries: group.entries.map((entry) => {
+            const hit = updates.find((u) => u?.sessionId === entry.sessionId);
+            return hit
+              ? {
+                  ...entry,
+                  diffStats: hit.stats,
+                  ...(hit.changedFiles !== undefined
+                    ? { changedFiles: hit.changedFiles }
+                    : {}),
+                }
+              : entry;
+          }),
+        })),
+      );
+    };
+
+    void refreshStats();
+    const anyRunning = activeEntries.some(({ entry }) => entry.status === "running");
+    if (!anyRunning) return;
+    const timer = window.setInterval(() => void refreshStats(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [raceGroupsWithStatus]);
+
+  const onStartRace = useCallback(
+    async (
+      sourceId: string,
+      prompt: string,
+      targets: RaceCandidateTarget[],
+      attachments: Attachment[] = [],
+    ) => {
+      const source = sessionsRef.current.find((s) => s.id === sourceId);
+      if (!source || targets.length < 2) return;
+      const raceId = crypto.randomUUID();
+      const baseCwd = source.cwd;
+
+      const prepared = await Promise.all(
+        targets.map(async (target, index) => {
+          const branch = raceBranchName(raceId, target.harness, index);
+          let worktreeCwd = baseCwd;
+          let actualBranch = branch;
+          let baseSha: string | undefined;
+          let errorMessage: string | undefined;
+          try {
+            const tree = await createWorktree(baseCwd, branch, "HEAD", false);
+            worktreeCwd = tree.path;
+            actualBranch = tree.branch ?? branch;
+            baseSha = tree.head || undefined;
+          } catch (error) {
+            errorMessage =
+              error instanceof Error ? error.message : String(error);
+          }
+          const session = {
+            ...newSession(
+              target.harness,
+              baseCwd,
+              target.model,
+              source.runtimeMode,
+            ),
+            worktreeCwd: worktreeCwd !== baseCwd ? worktreeCwd : undefined,
+            branch: worktreeCwd !== baseCwd ? actualBranch : source.branch,
+            modelSettings: mergeModelSettings(
+              resolveModel(target.harness, target.model),
+              target.modelSettings ?? {},
+            ),
+            title: formatSessionTitle(
+              target.harness,
+              `Race · ${(prompt || attachments[0]?.name || "Attachment").slice(0, 32)}`,
+            ),
+          };
+          const entry: RaceEntry = {
+            sessionId: session.id,
+            harness: target.harness,
+            model: target.model,
+            worktreeCwd,
+            branch: actualBranch,
+            status: errorMessage && worktreeCwd === baseCwd ? "error" : "running",
+            errorMessage,
+          };
+          return { session, entry, baseSha };
+        }),
+      );
+
+      const newSessions = prepared.map((p) => p.session);
+      const nextSessions = [...sessionsRef.current, ...newSessions];
+      sessionsRef.current = nextSessions;
+      setSessions(nextSessions);
+
+      const tab = tabsRef.current.find((t) =>
+        leafIds(t.layout).includes(sourceId),
+      );
+      const targetTabId = tab?.id ?? activeTabIdRef.current;
+
+      if (tab) {
+        let nextLayout = tab.layout;
+        let anchorId = sourceId;
+        for (const s of newSessions) {
+          nextLayout = splitPane(nextLayout, anchorId, "right", s.id);
+          anchorId = s.id;
+        }
+        const nextTabs = tabsRef.current.map((entry) =>
+          entry.id === tab.id
+            ? {
+                ...entry,
+                layout: nextLayout,
+                focusedId: newSessions[0]?.id ?? sourceId,
+                diffFocused: false,
+              }
+            : entry,
+        );
+        tabsRef.current = nextTabs;
+        setTabs(nextTabs);
+      }
+
+      if (targetTabId) {
+        const baseSha = prepared.find((p) => p.baseSha)?.baseSha;
+        setRaceGroups((prev) => [
+          ...prev,
+          {
+            raceId,
+            tabId: targetTabId,
+            baseCwd,
+            baseSha,
+            prompt,
+            createdAt: Date.now(),
+            entries: prepared.map((p) => p.entry),
+          },
+        ]);
+      }
+
+      for (const { session, entry } of prepared) {
+        if (entry.status !== "error") {
+          const accepted = harnessSupportsAttachments(session.harness)
+            ? attachments
+            : [];
+          if (prompt.trim() || accepted.length > 0) {
+            onSubmit(session.id, prompt, accepted);
+          }
+        }
+      }
+    },
+    [onSubmit],
+  );
+
+  const onFocusRaceSession = useCallback((sessionId: string) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        leafIds(t.layout).includes(sessionId)
+          ? { ...t, focusedId: sessionId, diffFocused: false }
+          : t,
+      ),
+    );
+  }, []);
+
+  const cleanupLoserWorktrees = useCallback(
+    async (group: RaceGroup, winnerSessionId: string, forceDirty: boolean) => {
+      const plan = planWinnerSelection(group, winnerSessionId);
+      if (!plan) return new Set<string>();
+
+      const dirtyByWorktree: Record<string, boolean> = {};
+      if (!forceDirty) {
+        await Promise.all(
+          plan.losers.map(async (loser) => {
+            if (!loser.worktreeCwd || loser.worktreeCwd === group.baseCwd) {
+              return;
+            }
+            try {
+              const stats = await gitDiffStats(loser.worktreeCwd);
+              if (stats.files > 0) dirtyByWorktree[loser.worktreeCwd] = true;
+            } catch {
+              // Ignore stat error; removeWorktree will still validate cleanly.
+            }
+          }),
+        );
+      }
+
+      const outcomes = await pruneRaceLosers({
+        baseCwd: group.baseCwd,
+        winnerSessionId,
+        entries: group.entries,
+        dirtyByWorktree,
+        forceDirty,
+        removeWorktreeFn: removeWorktree,
+      });
+
+      return new Set(
+        outcomes
+          .filter((o) => o.outcome === "removed")
+          .map((o) => o.sessionId),
+      );
+    },
+    [],
+  );
+
+  const onPickRaceWinner = useCallback(
+    async (
+      raceId: string,
+      winnerSessionId: string,
+      options: { forceDirty: boolean },
+    ) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (!group) return;
+      const removedLoserIds = await cleanupLoserWorktrees(
+        group,
+        winnerSessionId,
+        options.forceDirty,
+      );
+
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== group.tabId) return t;
+          let updated: typeof t | null = t;
+          for (const loserId of removedLoserIds) {
+            if (!updated) break;
+            updated = closeLeaf(updated, loserId) ?? updated;
+          }
+          return updated
+            ? { ...updated, focusedId: winnerSessionId, diffFocused: false }
+            : t;
+        }),
+      );
+
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId === raceId ? { ...g, winnerSessionId } : g,
+        ),
+      );
+    },
+    [raceGroupsWithStatus, cleanupLoserWorktrees],
+  );
+
+  const onOpenRaceMerge = useCallback(
+    (raceId: string, candidateSessionId?: string) => {
+      setRaceMergeDialog({ raceId, candidateSessionId });
+    },
+    [],
+  );
+
+  const onRunRaceCheck = useCallback(
+    async (raceId: string, sessionId: string, command: string) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      const entry = group?.entries.find((e) => e.sessionId === sessionId);
+      if (!group || !entry?.worktreeCwd) return;
+
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId !== raceId
+            ? g
+            : {
+                ...g,
+                verifyCommand: command,
+                entries: g.entries.map((e) =>
+                  e.sessionId === sessionId
+                    ? { ...e, verifyResult: { status: "running" } }
+                    : e,
+                ),
+              },
+        ),
+      );
+
+      try {
+        const res = await gitRaceRunCheck(entry.worktreeCwd, command);
+        setRaceGroups((prev) =>
+          prev.map((g) =>
+            g.raceId !== raceId
+              ? g
+              : {
+                  ...g,
+                  entries: g.entries.map((e) =>
+                    e.sessionId === sessionId
+                      ? {
+                          ...e,
+                          verifyResult: {
+                            status: res.passed ? "passed" : "failed",
+                            exitCode: res.exitCode,
+                            durationMs: res.durationMs,
+                            output: res.output,
+                          },
+                        }
+                      : e,
+                  ),
+                },
+          ),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setRaceGroups((prev) =>
+          prev.map((g) =>
+            g.raceId !== raceId
+              ? g
+              : {
+                  ...g,
+                  entries: g.entries.map((e) =>
+                    e.sessionId === sessionId
+                      ? {
+                          ...e,
+                          verifyResult: {
+                            status: "failed",
+                            exitCode: 1,
+                            output: message,
+                          },
+                        }
+                      : e,
+                  ),
+                },
+          ),
+        );
+      }
+    },
+    [raceGroupsWithStatus],
+  );
+
+  const onMergeRaceWinner = useCallback(
+    async (raceId: string, params: RaceMergeSubmitParams) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (!group) return;
+      const plan = planWinnerSelection(group, params.winnerSessionId);
+      if (!plan) return;
+      const { winner } = plan;
+
+      const result = await gitRaceApplyMerge({
+        raceId: group.raceId,
+        baseCwd: group.baseCwd,
+        baseSha: group.baseSha ?? "",
+        winnerWorktreeCwd: winner.worktreeCwd,
+        winnerLabel: raceCandidateLabel(winner),
+        overrides: params.overrides,
+        mode: params.mode,
+        commitMessage: params.commitMessage,
+      });
+
+      const removedLoserIds = params.pruneLosers
+        ? await cleanupLoserWorktrees(
+            group,
+            winner.sessionId,
+            params.forceDirty,
+          )
+        : new Set<string>();
+
+      let winnerRemoved = false;
+      if (
+        params.pruneWinner &&
+        result.conflictedFiles.length === 0 &&
+        winner.worktreeCwd &&
+        winner.worktreeCwd !== group.baseCwd
+      ) {
+        try {
+          await removeWorktree(
+            group.baseCwd,
+            winner.worktreeCwd,
+            params.forceDirty,
+            false,
+          );
+          winnerRemoved = true;
+        } catch {
+          // Keep winner worktree open if removal has local blockers.
+        }
+      }
+
+      let resolverSessionId: string | undefined;
+      if (result.conflictedFiles.length > 0) {
+        const sourceSession = sessionsRef.current.find(
+          (s) => s.id === winner.sessionId,
+        );
+        const resolver = {
+          ...newSession(
+            winner.harness,
+            group.baseCwd,
+            winner.model,
+            sourceSession?.runtimeMode ?? "auto",
+          ),
+          modelSettings: sourceSession?.modelSettings ?? {},
+          title: formatSessionTitle(
+            winner.harness,
+            `Merge · ${(group.prompt || "Race conflicts").slice(0, 32)}`,
+          ),
+        };
+        const nextSessions = [...sessionsRef.current, resolver];
+        sessionsRef.current = nextSessions;
+        setSessions(nextSessions);
+        resolverSessionId = resolver.id;
+
+        const resolverPrompt = buildRaceConflictPrompt({
+          racePrompt: group.prompt,
+          winnerLabel: raceCandidateLabel(winner),
+          winnerBranch: winner.branch,
+          overrides: params.overrides,
+          appliedFiles: result.appliedFiles,
+          conflicts: result.conflictedFiles,
+          verifyCommand: group.verifyCommand,
+        });
+
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== group.tabId) return t;
+            let updated: typeof t | null = t;
+            for (const loserId of removedLoserIds) {
+              if (!updated) break;
+              updated = closeLeaf(updated, loserId) ?? updated;
+            }
+            if (!updated) return t;
+            const anchorId = leafIds(updated.layout).includes(winner.sessionId)
+              ? winner.sessionId
+              : updated.focusedId;
+            return {
+              ...updated,
+              layout: splitPane(updated.layout, anchorId, "right", resolver.id),
+              focusedId: resolver.id,
+              diffFocused: false,
+            };
+          }),
+        );
+
+        onSubmit(resolver.id, resolverPrompt, []);
+      } else {
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== group.tabId) return t;
+            let updated: typeof t | null = t;
+            for (const loserId of removedLoserIds) {
+              if (!updated) break;
+              updated = closeLeaf(updated, loserId) ?? updated;
+            }
+            if (winnerRemoved && updated) {
+              updated = closeLeaf(updated, winner.sessionId) ?? updated;
+            }
+            if (!updated) return t;
+            const focusTarget =
+              !winnerRemoved && leafIds(updated.layout).includes(winner.sessionId)
+                ? winner.sessionId
+                : (leafIds(updated.layout)[0] ?? updated.focusedId);
+            return { ...updated, focusedId: focusTarget, diffFocused: false };
+          }),
+        );
+      }
+
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId === raceId
+            ? {
+                ...g,
+                winnerSessionId: winner.sessionId,
+                mergeState: {
+                  winnerSessionId: winner.sessionId,
+                  mode: result.conflictedFiles.length > 0 ? "working_tree" : params.mode,
+                  appliedFiles: result.appliedFiles,
+                  conflictedFiles: result.conflictedFiles.map((c) => c.relative),
+                  rollbackRef: result.rollbackRef,
+                  resolverSessionId,
+                  rolledBack: false,
+                },
+              }
+            : g,
+        ),
+      );
+    },
+    [raceGroupsWithStatus, cleanupLoserWorktrees, onSubmit],
+  );
+
+  const onUndoRaceMerge = useCallback(
+    async (raceId: string) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (!group) return;
+      await gitRaceRollback(group.baseCwd, raceId);
+      setRaceGroups((prev) =>
+        prev.map((g) =>
+          g.raceId === raceId
+            ? {
+                ...g,
+                winnerSessionId: undefined,
+                mergeState: g.mergeState
+                  ? { ...g.mergeState, rolledBack: true, rollbackRef: undefined }
+                  : undefined,
+              }
+            : g,
+        ),
+      );
+    },
+    [raceGroupsWithStatus],
+  );
+
+  const onDismissRace = useCallback(
+    (raceId: string) => {
+      const group = raceGroupsWithStatus.find((g) => g.raceId === raceId);
+      if (group?.mergeState?.rollbackRef) {
+        void gitRaceForgetRollback(group.baseCwd, raceId).catch(() => {});
+      }
+      setRaceGroups((prev) => prev.filter((g) => g.raceId !== raceId));
+      setRaceMergeDialog((prev) => (prev?.raceId === raceId ? null : prev));
+    },
+    [raceGroupsWithStatus],
   );
   const updateBtwThread = useCallback(
     (
@@ -10076,7 +11939,7 @@ function Workspace({
         model: model || undefined,
         modelSettings: input.thread.modelSettings ?? input.source.modelSettings,
         ephemeral: false,
-        codexStore: isMonoSession(input.source.id) ? "mono" : undefined,
+        codexStore: isPulseAgentSession(input.source.id) ? "mono" : undefined,
         threadId: input.thread.providerThreadId,
         onThreadId: (providerThreadId) => {
           if (controller.signal.aborted) return;
@@ -10610,9 +12473,9 @@ function Workspace({
               : undefined,
             runtimeMode: current.runtimeMode,
             ephemeral: current.ephemeral === true,
-            codexStore: isMonoSession(sessionId) ? "mono" : undefined,
+            codexStore: isPulseAgentSession(sessionId) ? "mono" : undefined,
             controlsAgents:
-              isMonoSession(sessionId) ||
+              isPulseAgentSession(sessionId) ||
               operatorEnabledInThread(current.blocks) ||
               orchestrator.run(sessionId)?.status === "active",
             onEvent: (event) => {
@@ -10665,6 +12528,12 @@ function Workspace({
         }
       }
       const session = sessionsRef.current.find((s) => s.id === sessionId);
+      const qaCtrl = autoQaControllersRef.current.get(sessionId);
+      if (qaCtrl) qaCtrl.aborted = true;
+      const lspCtrl = lspAutoFixControllersRef.current.get(sessionId);
+      if (lspCtrl) lspCtrl.aborted = true;
+      setAutoFixStatus(sessionId, null);
+      requestAbortAutoQaSession(sessionId);
       turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
       flushHarnessEvents();
       const cancelling = Promise.all(
@@ -10712,7 +12581,7 @@ function Workspace({
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       const focusedBusySessionId = () => {
-        const agentId = monoViewIdRef.current;
+        const agentId = pulseAgentViewIdRef.current;
         if (agentId) {
           return sessionsRef.current.find((session) => session.id === agentId)
             ?.busy
@@ -10762,9 +12631,16 @@ function Workspace({
     (sessionId: string, requestId: number, decision: ApprovalDecision) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
+      dispatchWebhook("approval.resolved", {
+        sessionId,
+        requestId,
+        decision,
+        harness: session.harness,
+        cwd: session.cwd,
+      });
       // An approval a habit's hidden run asked for, put to the user in the
       // Mono's chat: answer the run, and settle the question in the chat.
-      if (isMonoSession(sessionId)) {
+      if (isPulseAgentSession(sessionId)) {
         const asked = session.blocks.find(
           (block) => block.monoHabit && block.approval?.requestId === requestId,
         );
@@ -10780,7 +12656,7 @@ function Workspace({
               relay.requestId,
               decision,
             );
-          decideMonoBlockRef.current(
+          decidePulseAgentBlockRef.current(
             sessionId,
             asked.id,
             relay && run
@@ -11139,6 +13015,52 @@ function Workspace({
         notifyReviewChanged(task.sessionId);
         return true;
       },
+      checkpointState: async (run, task) => {
+        const cwd =
+          task.workspace?.checkoutCwd ?? orchestrationCheckoutCwd(run);
+        const session = sessionsRef.current.find(
+          (entry) => entry.id === task.sessionId,
+        );
+        let worktreeHead = "";
+        if (task.workspace?.kind === "worktree") {
+          const listed = await listWorktrees(orchestrationCheckoutCwd(run));
+          const tree = listed.worktrees.find((entry) =>
+            sameProjectPath(entry.path, cwd),
+          );
+          worktreeHead = tree?.head ?? "";
+        }
+        const status =
+          task.workspace?.kind === "worktree"
+            ? await sessionCheckpointStatus(task.sessionId, cwd)
+            : { files: [] };
+        return {
+          worktreeHead,
+          sessionRevision: session?.blocks.length ?? 0,
+          clean: status.files.every((file) => file.undoable),
+        };
+      },
+      restoreCheckpoint: async (run, task, checkpoint) => {
+        const cwd = task.workspace?.checkoutCwd;
+        if (!cwd)
+          throw new Error("Only isolated worker checkpoints can be restored");
+        const listed = await listWorktrees(orchestrationCheckoutCwd(run));
+        const tree = listed.worktrees.find((entry) =>
+          sameProjectPath(entry.path, cwd),
+        );
+        if (!tree)
+          throw new Error("The worker checkout is no longer available.");
+        if (checkpoint.worktreeHead && tree.head !== checkpoint.worktreeHead)
+          throw new Error(
+            "The worker checkout moved since this checkpoint was captured.",
+          );
+        const status = await sessionCheckpointStatus(task.sessionId, cwd);
+        if (!status.files.every((file) => file.undoable))
+          throw new Error(
+            "This checkpoint is no longer clean, so it cannot be restored safely.",
+          );
+        await undoSessionChanges(task.sessionId, cwd);
+        notifyReviewChanged(task.sessionId);
+      },
       submit: (id, text, done) => {
         void submitWithSettlement({
           submit: (onSettled) => {
@@ -11229,6 +13151,13 @@ function Workspace({
   removeSessionRef.current = onRemoveHistorySession;
 
   useEffect(() => {
+    void daemonPulsesStore.attachFromRuntime();
+    return () => {
+      daemonPulsesStore.detach();
+    };
+  }, []);
+
+  useEffect(() => {
     const listening = listen<{
       id: string;
       namespace: string;
@@ -11257,7 +13186,7 @@ function Workspace({
           source.orchestrationLeadId ||
           orchestrator.run(source.id)
         )
-          throw new Error("This session cannot use the MonoCode app CLI");
+          throw new Error("This session cannot use the PulseCode app CLI");
         const key = `${source.id}:${payload.requestId}`;
         const signature = JSON.stringify([payload.action, payload.input]);
         const previous = appReceipts.current.get(key);
@@ -11266,16 +13195,16 @@ function Workspace({
             throw new Error("Request ID was already used with different input");
           return previous.promise;
         }
-        const sourceMono =
-          monoForSession(source.id) ?? findMono(habitRunMono(source.id) ?? "");
+        const sourcePulseAgent =
+          pulseAgentForSession(source.id) ?? findPulseAgent(habitRunPulseAgent(source.id) ?? "");
         const canAccessProject = (cwd: string) =>
-          canAccessAgentAppProject(source, cwd, sourceMono?.projects);
+          canAccessAgentAppProject(source, cwd, sourcePulseAgent?.projects);
         const sourceTurn = turnGen.current.get(source.id) ?? 0;
-        const sourceTurns = isMonoSession(source.id)
-          ? groupMonoTurns(source.blocks)
+        const sourceTurns = isPulseAgentSession(source.id)
+          ? groupPulseAgentTurns(source.blocks)
           : [];
         const sourceTurnId = sourceTurns[sourceTurns.length - 1]?.[0]?.id;
-        const rememberSession = (entry: MonoSpawnedSession) => {
+        const rememberSession = (entry: PulseAgentSpawnedSession) => {
           // A habit run is thrown away when it ends; its launches go on the
           // report it posts to the Mono's chat instead.
           if (isHabitRun(source.id)) {
@@ -11285,7 +13214,7 @@ function Workspace({
           if (!sourceTurnId) return;
           const next = sessionsRef.current.map((session) =>
             session.id === source.id
-              ? recordMonoSpawnedSession(session, sourceTurnId, entry)
+              ? recordPulseAgentSpawnedSession(session, sourceTurnId, entry)
               : session,
           );
           if (
@@ -11298,14 +13227,14 @@ function Workspace({
           setSessions(next);
         };
         const monitorCompletion = (
-          monoId: string,
+          pulseAgentId: string,
           sessionId: string,
           requestId: string,
           project: string,
           prompt: string,
         ) => {
-          const settle = monoCompletionBatches.current!.watch(
-            { monoId, turn: sourceTurn },
+          const settle = pulseAgentCompletionBatches.current!.watch(
+            { pulseAgentId, turn: sourceTurn },
             requestId,
             sessionId,
             { awaitAcceptance: true },
@@ -11313,7 +13242,7 @@ function Workspace({
           return Object.assign(
             (outcome: ControlOutcome) =>
               settle(
-                monoSessionCompletionResult({
+                pulseAgentSessionCompletionResult({
                   requestId,
                   sessionId,
                   project,
@@ -11328,13 +13257,13 @@ function Workspace({
           );
         };
         const dismissCompletion = (sessionId: string) => {
-          if (!isMonoSession(source.id)) return;
-          monoCompletionBatches.current!.dismissSession(source.id, sessionId);
+          if (!isPulseAgentSession(source.id)) return;
+          pulseAgentCompletionBatches.current!.dismissSession(source.id, sessionId);
           flushSync(() =>
             setSessions((previous) =>
               previous.map((session) =>
                 session.id === source.id
-                  ? dismissQueuedMonoSessionCompletion(session, sessionId)
+                  ? dismissQueuedPulseAgentSessionCompletion(session, sessionId)
                   : session,
               ),
             ),
@@ -11346,7 +13275,7 @@ function Workspace({
           payload.action,
           payload.input,
           {
-            start: async (launch, id, placement, notifyMonoId) => {
+            start: async (launch, id, placement, notifyPulseAgentId) => {
               const rememberLaunch = () => {
                 const created =
                   sessionsRef.current.find((session) => session.id === id) ??
@@ -11390,9 +13319,9 @@ function Workspace({
               }
               if (existing && sessionDraftBlock(existing))
                 throw new Error("Session ID already has a different draft");
-              const onSettled = notifyMonoId
+              const onSettled = notifyPulseAgentId
                 ? monitorCompletion(
-                    notifyMonoId,
+                    notifyPulseAgentId,
                     id,
                     id,
                     launch.cwd,
@@ -11409,7 +13338,7 @@ function Workspace({
                   id,
                   placement,
                   onSettled,
-                  !!placement || (!isMonoSession(source.id) && launch.reveal),
+                  !!placement || (!isPulseAgentSession(source.id) && launch.reveal),
                 );
                 rememberLaunch();
                 onSettled?.accept();
@@ -11463,10 +13392,10 @@ function Workspace({
                 : null;
             },
             readConversation: async (target, options) =>
-              isMonoSession(target.id)
-                ? readMonoConversation(target, options)
+              isPulseAgentSession(target.id)
+                ? readPulseAgentConversation(target, options)
                 : sessionConversationPage(target, options),
-            send: async (id, prompt, requestId, notifyMonoId) => {
+            send: async (id, prompt, requestId, notifyPulseAgentId) => {
               const target = await ensureOpenSessionRef.current(id);
               if (
                 !target ||
@@ -11506,9 +13435,9 @@ function Workspace({
                 throw new Error(
                   "Session already has a draft; send or remove it first",
                 );
-              const onSettled = notifyMonoId
+              const onSettled = notifyPulseAgentId
                 ? monitorCompletion(
-                    notifyMonoId,
+                    notifyPulseAgentId,
                     id,
                     requestId,
                     target.cwd,
@@ -11586,7 +13515,7 @@ function Workspace({
               if (
                 target.orchestrationLeadId ||
                 !canAccessProject(target.cwd) ||
-                isMonoSession(id) ||
+                isPulseAgentSession(id) ||
                 isHabitRun(id)
               )
                 throw new Error("Session is unavailable in this project");
@@ -11600,7 +13529,7 @@ function Workspace({
                 !target ||
                 target.orchestrationLeadId ||
                 !canAccessProject(target.cwd) ||
-                isMonoSession(id) ||
+                isPulseAgentSession(id) ||
                 isHabitRun(id)
               )
                 throw new Error("Session is unavailable in this project");
@@ -11618,7 +13547,9 @@ function Workspace({
             },
             worktrees: (cwd) => listWorktrees(cwd),
             createWorktree: (cwd, branch, base, existing) =>
-              createWorktree(cwd, branch, base, existing),
+              createWorktreeNonInteractive(cwd, branch, base, existing),
+            openPreview: (options) => openAppPreview(options),
+            snapshotPreview: (options) => snapshotAppPreview(options),
             notes: () => invoke("notes_list"),
             note: (id) => invoke("notes_get", { id }),
             saveNote: async (note) => {
@@ -11654,22 +13585,29 @@ function Workspace({
               setSessions(sessionsRef.current);
               if (!isHabitRun(sessionId)) await upsertSession(updated);
             },
-            isMono: (id) => isMonoSession(id),
+            isPulseAgent: (id) => isPulseAgentSession(id),
             isHabitRun: (id) => isHabitRun(id),
-            monoOf: (id) => {
-              const mono =
-                monoForSession(id) ?? findMono(habitRunMono(id) ?? "");
+            reminders: {
+              list: listReminders,
+              set: setReminders,
+              clear: clearReminders,
+            },
+            confirm: (options) =>
+              ask(options.message, { title: options.title, kind: "warning" }),
+            pulseAgentOf: (id) => {
+              const pulseAgent =
+                pulseAgentForSession(id) ?? findPulseAgent(habitRunPulseAgent(id) ?? "");
               return (
-                mono && {
-                  id: mono.id,
-                  projects: mono.projects,
+                pulseAgent && {
+                  id: pulseAgent.id,
+                  projects: pulseAgent.projects,
                   showStartedSessionsInSidebar:
-                    mono.showStartedSessionsInSidebar,
-                  ...(mono.useSidebarFolders
+                    pulseAgent.showStartedSessionsInSidebar,
+                  ...(pulseAgent.useSidebarFolders
                     ? {
                         folder: {
-                          name: monoLook(mono).name,
-                          color: mono.color,
+                          name: pulseAgentLook(pulseAgent).name,
+                          color: pulseAgent.color,
                         },
                       }
                     : {}),
@@ -11677,10 +13615,10 @@ function Workspace({
               );
             },
             habits: { load: loadHabits, update: updateHabits },
-            agentFiles: (monoId) => loadMonoFiles(monoId),
-            readAgentFile: (monoId, path) => readAgentFile(monoId, path),
-            writeAgentFile: (monoId, path, text, hash) =>
-              writeAgentFile(monoId, path, text, hash),
+            agentFiles: (pulseAgentId) => loadPulseAgentFiles(pulseAgentId),
+            readAgentFile: (pulseAgentId, path) => readAgentFile(pulseAgentId, path),
+            writeAgentFile: (pulseAgentId, path, text, hash) =>
+              writeAgentFile(pulseAgentId, path, text, hash),
           },
         );
         appReceipts.current.set(key, { signature, promise });
@@ -11920,9 +13858,10 @@ function Workspace({
 
   const orderedTitleTabs: TitleTab[] = orderByIds(
     [
-      ...deckProjectTabs.map((tab) =>
-        toTitleTab(tab, sessions, dirtyFiles, unseenFinishedIds),
-      ),
+      ...deckProjectTabs.map((tab) => ({
+        ...toTitleTab(tab, sessions, dirtyFiles, unseenFinishedIds),
+        attention: attentionTabs.get(tab.id),
+      })),
       ...(insetLayout
         ? openAppViews
             .filter((view) => view !== "notes" || notesEnabled)
@@ -11938,22 +13877,22 @@ function Workspace({
               files: [],
             }))
         : []),
-      ...shownMonoTabs.flatMap((monoId): TitleTab[] => {
-        const mono = findMono(monoId);
+      ...shownPulseAgentTabs.flatMap((pulseAgentId): TitleTab[] => {
+        const pulseAgent = findPulseAgent(pulseAgentId);
         // Like the sidebar's Monos, a Mono's tab shows in the projects it
         // works on; it keeps its place for when the project comes back.
-        if (!mono || !monoWorksOn(mono, sidebarCwd)) return [];
-        const look = monoLook(mono);
-        const session = mono.sessionId
-          ? sessions.find((entry) => entry.id === mono.sessionId)
+        if (!pulseAgent || !pulseAgentWorksOn(pulseAgent, sidebarCwd)) return [];
+        const look = pulseAgentLook(pulseAgent);
+        const session = pulseAgent.sessionId
+          ? sessions.find((entry) => entry.id === pulseAgent.sessionId)
           : undefined;
         return [
           {
-            id: monoTabId(monoId),
-            mono: {
+            id: pulseAgentTabId(pulseAgentId),
+            pulseAgent: {
               mascot: look.mascot,
               color: look.color,
-              status: session ? monoState(session).status : "idle",
+              status: session ? pulseAgentState(session).status : "idle",
             },
             project: "",
             title: look.name,
@@ -11973,8 +13912,8 @@ function Workspace({
   // last of them shows it again.
   const shownViewTabId = settingsOpen
     ? undefined
-    : monoCovers
-      ? monoViewTabId
+    : pulseAgentCovers
+      ? pulseAgentViewTabId
       : activeAppView
         ? appViewTabId(activeAppView)
         : undefined;
@@ -12075,6 +14014,22 @@ function Workspace({
   const repairSessions = useMemo(
     () => ciRepairSessions(history, sessions),
     [history, sessions],
+  );
+  const boardLiveSessions = useMemo<BoardLiveSessionInfo[]>(
+    () =>
+      sessions
+        .filter((session) => !session.inboxAsk && !session.ephemeral)
+        .map((session) => ({
+          id: session.id,
+          title: session.title,
+          cwd: session.cwd,
+          worktreeCwd: session.worktreeCwd,
+          branch: session.branch,
+          turnStatus: session.busy ? "running" : "idle",
+          pendingPermissionsCount: hasPendingApproval(session.blocks) ? 1 : 0,
+          pendingQuestionsCount: pendingQuestionsOf(session).length,
+        })),
+    [sessions],
   );
   const openProjectSessionRows = useMemo(
     () =>
@@ -12184,7 +14139,7 @@ function Workspace({
     startTransition(() => {
       // With the Mono closed in the same commit, no frame shows the
       // workspace tab between the two views.
-      closeMonoView();
+      closePulseAgentView();
       rememberAppView("search");
       setFilePickerOpen(false);
       setSettingsOpen(false);
@@ -12203,7 +14158,7 @@ function Workspace({
   const onOpenInbox = useCallback(() => {
     workspaceNavigation.cancel();
     startTransition(() => {
-      closeMonoView();
+      closePulseAgentView();
       rememberAppView("inbox");
       setFilePickerOpen(false);
       setSettingsOpen(false);
@@ -12213,6 +14168,28 @@ function Workspace({
       setInboxViewOpen(true);
     });
   }, []);
+
+  const onToggleAttentionQueue = useCallback(() => {
+    setAttentionQueueOpen((open) => !open);
+  }, []);
+
+  const onSelectAttentionTarget = useCallback(
+    (target: AttentionTarget) => {
+      setAttentionQueueOpen(false);
+      setFilePickerOpen(false);
+      setSettingsOpen(false);
+      if (target.kind === "ci_pr") {
+        onOpenInbox();
+        return;
+      }
+      setSearchViewOpen(false);
+      setInboxViewOpen(false);
+      setNotesViewOpen(false);
+      setAutomationsViewOpen(false);
+      onOpenApprovalSession(target.sessionId);
+    },
+    [onOpenApprovalSession, onOpenInbox],
+  );
 
   const onOpenLinkedWorkItem = useCallback(
     (item: LinkedWorkItem, sessionId: string) => {
@@ -12321,7 +14298,7 @@ function Workspace({
     workspaceNavigation.cancel();
     if (!loadNotesEnabled()) return;
     startTransition(() => {
-      closeMonoView();
+      closePulseAgentView();
       rememberAppView("notes");
       setFilePickerOpen(false);
       setSettingsOpen(false);
@@ -12339,7 +14316,7 @@ function Workspace({
   const onOpenAutomations = useCallback(() => {
     workspaceNavigation.cancel();
     startTransition(() => {
-      closeMonoView();
+      closePulseAgentView();
       rememberAppView("automations");
       setFilePickerOpen(false);
       setSettingsOpen(false);
@@ -12418,9 +14395,9 @@ function Workspace({
 
   useEffect(() => {
     const onOpenMcp = () => openSettings("mcp");
-    window.addEventListener("monocode:open-mcp-settings", onOpenMcp);
+    window.addEventListener("pulsecode:open-mcp-settings", onOpenMcp);
     return () =>
-      window.removeEventListener("monocode:open-mcp-settings", onOpenMcp);
+      window.removeEventListener("pulsecode:open-mcp-settings", onOpenMcp);
   }, [openSettings]);
 
   const onOpenNotificationSettings = useCallback(
@@ -12480,8 +14457,8 @@ function Workspace({
       setAutomationsViewOpen(false);
       return;
     }
-    if (monoViewIdRef.current) {
-      closeMonoView();
+    if (pulseAgentViewIdRef.current) {
+      closePulseAgentView();
       setComposerFocused(true);
       return;
     }
@@ -12489,7 +14466,7 @@ function Workspace({
   }, [
     onCloseSettings,
     onVisitBack,
-    closeMonoView,
+    closePulseAgentView,
     searchViewOpen,
     settingsOpen,
     inboxViewOpen,
@@ -12628,9 +14605,9 @@ function Workspace({
 
   const onSelectTitleTab = useCallback(
     (id: string) => {
-      const monoId = monoForTab(id);
-      if (monoId) {
-        void onOpenMono(monoId);
+      const pulseAgentId = pulseAgentForTab(id);
+      if (pulseAgentId) {
+        void onOpenPulseAgent(pulseAgentId);
         return;
       }
       const view = appViewForTab(id);
@@ -12653,7 +14630,7 @@ function Workspace({
     },
     [
       activateTab,
-      onOpenMono,
+      onOpenPulseAgent,
       onOpenSearch,
       onOpenInbox,
       onOpenNotes,
@@ -12665,8 +14642,8 @@ function Workspace({
     tabs: insetLayout ? titleTabs : [],
     activeId: settingsOpen
       ? ""
-      : monoCovers
-        ? (monoViewTabId ?? "")
+      : pulseAgentCovers
+        ? (pulseAgentViewTabId ?? "")
         : activeAppView
           ? appViewTabId(activeAppView)
           : activeTabId,
@@ -12695,34 +14672,34 @@ function Workspace({
     });
   }, []);
   /** Closing a Mono's tab puts its view away when it is the one shown. */
-  const onCloseMonoTab = useCallback(
-    (monoId: string, selectNeighbor = true) => {
+  const onClosePulseAgentTab = useCallback(
+    (pulseAgentId: string, selectNeighbor = true) => {
       const navigation = displayedTabNavigation.current;
-      const id = monoTabId(monoId);
+      const id = pulseAgentTabId(pulseAgentId);
       const showing = navigation.activeId === id;
       const nextId =
         selectNeighbor && showing
           ? nextDisplayedTabAfterClose(navigation.tabs, navigation.activeId, id)
           : undefined;
       startTransition(() => {
-        setOpenMonoTabs((current) =>
-          current.filter((entry) => entry !== monoId),
+        setOpenPulseAgentTabs((current) =>
+          current.filter((entry) => entry !== pulseAgentId),
         );
         setTitleTabOrder((current) => current.filter((entry) => entry !== id));
         if (nextId) navigation.select?.(nextId);
-        else if (showing) closeMonoView();
+        else if (showing) closePulseAgentView();
       });
     },
-    [closeMonoView],
+    [closePulseAgentView],
   );
   const closeViewTab = useCallback(
     (id: string, selectNeighbor?: boolean) => {
       const view = appViewForTab(id);
       if (view) onCloseAppView(view, selectNeighbor);
-      const monoId = monoForTab(id);
-      if (monoId) onCloseMonoTab(monoId, selectNeighbor);
+      const pulseAgentId = pulseAgentForTab(id);
+      if (pulseAgentId) onClosePulseAgentTab(pulseAgentId, selectNeighbor);
     },
-    [onCloseAppView, onCloseMonoTab],
+    [onCloseAppView, onClosePulseAgentTab],
   );
   const onCloseDisplayedTab = useCallback(
     (id: string) => {
@@ -12790,13 +14767,13 @@ function Workspace({
     [onReorderTabs],
   );
   const onCloseVisibleTab = useCallback(() => {
-    if (insetLayout && monoCovers && monoViewTabId) closeViewTab(monoViewTabId);
+    if (insetLayout && pulseAgentCovers && pulseAgentViewTabId) closeViewTab(pulseAgentViewTabId);
     else if (insetLayout && activeAppView) onCloseAppView(activeAppView);
     else onCloseFocused();
   }, [
     insetLayout,
-    monoCovers,
-    monoViewTabId,
+    pulseAgentCovers,
+    pulseAgentViewTabId,
     activeAppView,
     closeViewTab,
     onCloseAppView,
@@ -12809,8 +14786,8 @@ function Workspace({
         return;
       }
       const current =
-        monoCovers && monoViewTabId
-          ? monoViewTabId
+        pulseAgentCovers && pulseAgentViewTabId
+          ? pulseAgentViewTabId
           : activeAppView
             ? appViewTabId(activeAppView)
             : activeTabId;
@@ -12821,8 +14798,8 @@ function Workspace({
     },
     [
       insetLayout,
-      monoCovers,
-      monoViewTabId,
+      pulseAgentCovers,
+      pulseAgentViewTabId,
       activeAppView,
       activeTabId,
       titleTabs,
@@ -12882,12 +14859,13 @@ function Workspace({
     onFocusDir,
     onToggleSidebar,
     onToggleSessionSidebar: onToggleSessionSidebarShortcut,
-    onToggleMono,
+    onTogglePulseAgent,
     onGoToFile,
     onOpenCommandPalette,
     onReload,
     onFindInProject,
     onOpenSearch,
+    onToggleAttentionQueue,
     onOpenInbox,
     onOpenNotes,
     pickProject,
@@ -12914,12 +14892,13 @@ function Workspace({
     onFocusDir,
     onToggleSidebar,
     onToggleSessionSidebar: onToggleSessionSidebarShortcut,
-    onToggleMono,
+    onTogglePulseAgent,
     onGoToFile,
     onOpenCommandPalette,
     onReload,
     onFindInProject,
     onOpenSearch,
+    onToggleAttentionQueue,
     onOpenInbox,
     onOpenNotes,
     pickProject,
@@ -13024,7 +15003,8 @@ function Workspace({
             automationsViewOpenRef.current ||
             settingsOpenRef.current ||
             filePickerOpenRef.current ||
-            Boolean(whatsNewVersionRef.current);
+            Boolean(whatsNewRef.current) ||
+            updateDialogOpenRef.current;
           if (
             !shouldHandleListNavigation({
               blockedTarget,
@@ -13141,14 +15121,19 @@ function Workspace({
           run("toggle_sidebar", a.onToggleSidebar);
         else if (shortcut === "App: Toggle Session Sidebar")
           run("toggle_session_sidebar", a.onToggleSessionSidebar);
-        else if (shortcut === "App: Toggle Mono")
-          run("toggle_mono", a.onToggleMono);
+        else if (
+          shortcut === "App: Toggle Pulse" ||
+          shortcut === "App: Toggle Mono"
+        )
+          run("toggle_mono", a.onTogglePulseAgent);
         else if (shortcut === "App: Go to File")
           run("go_to_file", a.onGoToFile);
         else if (shortcut === "App: Command Palette")
           run("open_command_palette", a.onOpenCommandPalette);
         else if (shortcut === "View: Reload") run("reload", a.onReload);
         else if (shortcut === "App: Search") run("open_search", a.onOpenSearch);
+        else if (shortcut === "App: Attention Queue")
+          run("attention_queue", a.onToggleAttentionQueue);
         else if (shortcut === "App: Settings")
           run("open_settings", () => a.openSettings());
         else if (shortcut === "App: Find in Files")
@@ -13159,6 +15144,22 @@ function Workspace({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [run]);
+
+  useEffect(() => {
+    const unregisterHooks = registerBeforeUpdateInstall({
+      prepare: prepareWorkspaceForUpdateInstall,
+      onInstallError: abortQuit,
+    });
+    const unsubscribeDialog = subscribeUpdateDialogOpen(() => {
+      setUpdateDialogOpen(true);
+    });
+    const stopMonitor = startUpdaterMonitor();
+    return () => {
+      stopMonitor();
+      unsubscribeDialog();
+      unregisterHooks();
+    };
+  }, []);
 
   useEffect(() => {
     const unlisten: Array<Promise<() => void>> = [
@@ -13279,7 +15280,7 @@ function Workspace({
       projectCwdRef.current,
     );
     const el = dockGridRef.current;
-    if (!dock || !el || monoViewIdRef.current) return;
+    if (!dock || !el || pulseAgentViewIdRef.current) return;
     dockDragSize.current = size;
     applyDockGridStyle(el, dock.side, size);
   }, []);
@@ -13298,17 +15299,17 @@ function Workspace({
   const [dockClosing, setDockClosing] = useState<string | null>(null);
   const dockClosingShown =
     dockClosing != null &&
-    !monoCovers &&
+    !pulseAgentCovers &&
     !!currentProjectDock &&
     !currentProjectDock.open &&
     sameProjectPath(dockClosing, projectCwd);
   useLayoutEffect(() => {
-    if (monoCovers) dockDragSize.current = null;
+    if (pulseAgentCovers) dockDragSize.current = null;
     if (dockDragSize.current != null) return;
     const el = dockGridRef.current;
     if (!el) return;
     const dock = currentProjectDock;
-    const open = dockVisible && !monoCovers && !!dock;
+    const open = dockVisible && !pulseAgentCovers && !!dock;
     const side = dock && (open || dockClosingShown) ? dock.side : null;
     const size = dock?.size ?? 0;
     // Only a dock opening or closing in place slides; a project switch or a
@@ -13333,7 +15334,7 @@ function Workspace({
       previous.open &&
       !open &&
       dock &&
-      !monoCovers
+      !pulseAgentCovers
     ) {
       setDockClosing(projectCwd);
       return;
@@ -13402,7 +15403,7 @@ function Workspace({
     currentProjectDock,
     dockVisible,
     dockClosingShown,
-    monoCovers,
+    pulseAgentCovers,
     insetLayout,
     projectCwd,
   ]);
@@ -13448,10 +15449,14 @@ function Workspace({
     () => openSettings("worktrees"),
     [openSettings],
   );
+  const onOpenOptimizerSettings = useCallback(
+    () => openSettings("chat", "composer-prompt-optimizer"),
+    [openSettings],
+  );
 
-  useFloatingMono(sessions, monosSnap, monosEnabled, {
-    open: (monoId) =>
-      ensureMonoSession(monoId, {
+  useFloatingPulseAgent(sessions, pulseAgentsSnap, pulseAgentsEnabled, {
+    open: (pulseAgentId) =>
+      ensurePulseAgentSession(pulseAgentId, {
         home: homeDir,
         load: ensureOpenSession,
         create: newDefaultSession,
@@ -13465,15 +15470,15 @@ function Workspace({
     approval: onApproval,
     question: onQuestionReply,
     questionInteraction: onQuestionInteraction,
-    reveal: onOpenMono,
-    openArtifact: async (monoId, id) => {
-      await onOpenMono(monoId);
-      const sessionId = findMono(monoId)?.sessionId;
-      if (sessionId) onOpenMonoArtifact(sessionId, id);
+    reveal: onOpenPulseAgent,
+    openArtifact: async (pulseAgentId, id) => {
+      await onOpenPulseAgent(pulseAgentId);
+      const sessionId = findPulseAgent(pulseAgentId)?.sessionId;
+      if (sessionId) onOpenPulseAgentArtifact(sessionId, id);
     },
     openFile: onOpenFile,
     resume: onUsageLimitResume,
-    create: () => createMono().id,
+    create: () => createPulseAgent().id,
   });
 
   const sessionPaneProps = {
@@ -13522,8 +15527,10 @@ function Workspace({
     onOpenFile,
     onOpenDiff,
     onOpenPlan,
+    onOpenSubagent,
     onBuildPlan,
     onSecondOpinion,
+    onStartRace,
     onHandoff,
     onBtwSubmit,
     onBtwRetry,
@@ -13531,59 +15538,60 @@ function Workspace({
     onBtwStop,
     onBtwModelChange,
     onNewTerminal: onNewTerminalInSession,
+    onOpenOptimizerSettings,
   };
 
   // Renames, mascot picks and new projects show up on the rail.
-  const monoViewMono = monoViewId ? monoForSession(monoViewId) : undefined;
-  const selectedMonoActivity = resolveMonoActivity(
-    monoActivity,
-    monoViewSession,
+  const pulseAgentViewPulseAgent = pulseAgentViewId ? pulseAgentForSession(pulseAgentViewId) : undefined;
+  const selectedPulseAgentActivity = resolvePulseAgentActivity(
+    pulseAgentActivity,
+    pulseAgentViewSession,
   );
   // The chat marks the turn whose activity the overview is showing.
-  const monoActivityShownTurnId =
-    monoOverviewOpen && monoOverviewTab === "activity"
-      ? selectedMonoActivity?.turnId
+  const pulseAgentActivityShownTurnId =
+    pulseAgentOverviewOpen && pulseAgentOverviewTab === "activity"
+      ? selectedPulseAgentActivity?.turnId
       : undefined;
-  const monoViewBlocks = monoViewSession?.blocks;
-  const monoViewBusy = !!monoViewSession?.busy;
-  const monoViewCwd = monoViewSession ? sessionWorkCwd(monoViewSession) : "";
-  const monoEditedPaths = useMemo(
+  const pulseAgentViewBlocks = pulseAgentViewSession?.blocks;
+  const pulseAgentViewBusy = !!pulseAgentViewSession?.busy;
+  const pulseAgentViewCwd = pulseAgentViewSession ? sessionWorkCwd(pulseAgentViewSession) : "";
+  const pulseAgentEditedPaths = useMemo(
     () =>
-      monoViewBlocks && !monoViewBusy
-        ? sessionEditPaths(monoViewBlocks)
+      pulseAgentViewBlocks && !pulseAgentViewBusy
+        ? sessionEditPaths(pulseAgentViewBlocks)
         : undefined,
-    [monoViewBlocks, monoViewBusy],
+    [pulseAgentViewBlocks, pulseAgentViewBusy],
   );
   // The session's changes, on the overview's tab instead of under a message.
-  const monoChangeTotals = useSessionChangeTotals(
-    monoViewSession?.id ?? "",
-    monoViewCwd,
+  const pulseAgentChangeTotals = useSessionChangeTotals(
+    pulseAgentViewSession?.id ?? "",
+    pulseAgentViewCwd,
     {
-      enabled: !monoViewSession?.worktreeRemoved,
-      busy: monoViewBusy,
-      editedPaths: monoEditedPaths,
+      enabled: !pulseAgentViewSession?.worktreeRemoved,
+      busy: pulseAgentViewBusy,
+      editedPaths: pulseAgentEditedPaths,
     },
   );
-  const monoLaunches = useMemo(
-    () => (monoViewBlocks ? monoSpawnedSessions(monoViewBlocks) : []),
-    [monoViewBlocks],
+  const pulseAgentLaunches = useMemo(
+    () => (pulseAgentViewBlocks ? pulseAgentSpawnedSessions(pulseAgentViewBlocks) : []),
+    [pulseAgentViewBlocks],
   );
-  const monoDocuments = useMemo(
-    () => (monoViewBlocks ? artifactCards(monoViewBlocks) : []),
-    [monoViewBlocks],
+  const pulseAgentDocuments = useMemo(
+    () => (pulseAgentViewBlocks ? artifactCards(pulseAgentViewBlocks) : []),
+    [pulseAgentViewBlocks],
   );
-  const monoActivityView =
-    monoViewSession && selectedMonoActivity ? (
-      <MonoActivityView
-        key={selectedMonoActivity.turnId}
-        blocks={selectedMonoActivity.blocks}
-        live={selectedMonoActivity.live}
-        cwd={sessionWorkCwd(monoViewSession)}
+  const pulseAgentActivityView =
+    pulseAgentViewSession && selectedPulseAgentActivity ? (
+      <PulseAgentActivityView
+        key={selectedPulseAgentActivity.turnId}
+        blocks={selectedPulseAgentActivity.blocks}
+        live={selectedPulseAgentActivity.live}
+        cwd={sessionWorkCwd(pulseAgentViewSession)}
         onApproval={
-          monoViewSession.worktreeRemoved
+          pulseAgentViewSession.worktreeRemoved
             ? undefined
             : (requestId, decision) =>
-                onApproval(monoViewSession.id, requestId, decision)
+                onApproval(pulseAgentViewSession.id, requestId, decision)
         }
         onOpenFile={onOpenFile}
         onOpenDiff={onOpenDiff}
@@ -13599,7 +15607,7 @@ function Workspace({
     ReadonlyMap<string, string>
   >(() => new Map());
   const unopenedLaunchesKey = JSON.stringify(
-    monoLaunches.flatMap((launch) =>
+    pulseAgentLaunches.flatMap((launch) =>
       storedLaunchTitles.has(launch.sessionId) ||
       sessions.some((entry) => entry.id === launch.sessionId)
         ? []
@@ -13626,8 +15634,8 @@ function Workspace({
       current = false;
     };
   }, [unopenedLaunchesKey]);
-  const monoLaunchesKey = JSON.stringify(
-    monoLaunches.map((launch) => {
+  const pulseAgentLaunchesKey = JSON.stringify(
+    pulseAgentLaunches.map((launch) => {
       const live = sessions.find((entry) => entry.id === launch.sessionId);
       return live
         ? [launch.sessionId, launchedSessionState(live), live.title]
@@ -13638,48 +15646,48 @@ function Workspace({
           ];
     }),
   );
-  const monoLaunchedSessions = useMemo(
+  const pulseAgentLaunchedSessions = useMemo(
     () =>
       new Map<string, LaunchedSessionView>(
         (
-          JSON.parse(monoLaunchesKey) as [
+          JSON.parse(pulseAgentLaunchesKey) as [
             string,
             LaunchedSessionState,
             string,
           ][]
         ).map(([id, state, title]) => [id, { state, title }]),
       ),
-    [monoLaunchesKey],
+    [pulseAgentLaunchesKey],
   );
-  const monoShownSessionPane = shownMonoSessionId
-    ? sessions.find((session) => session.id === shownMonoSessionId)
+  const pulseAgentShownSessionPane = shownPulseAgentSessionId
+    ? sessions.find((session) => session.id === shownPulseAgentSessionId)
     : undefined;
-  const monoShownSessionActive =
-    !!monoShownSessionPane && monoShownSessionFocused;
-  const monoShownSessionView = monoShownSessionPane
+  const pulseAgentShownSessionActive =
+    !!pulseAgentShownSessionPane && pulseAgentShownSessionFocused;
+  const pulseAgentShownSessionView = pulseAgentShownSessionPane
     ? {
-        sessionId: monoShownSessionPane.id,
+        sessionId: pulseAgentShownSessionPane.id,
         title: sessionDisplayTitle(
-          monoShownSessionPane.title,
-          monoShownSessionPane.harness,
+          pulseAgentShownSessionPane.title,
+          pulseAgentShownSessionPane.harness,
         ),
         pane: (
           <SessionPane
             {...sessionPaneProps}
-            session={monoShownSessionPane}
+            session={pulseAgentShownSessionPane}
             // The Mono view covers the workspace, so a review opens
             // beside the chat rather than in a hidden tab.
-            onOpenDiff={onOpenMonoDiff}
+            onOpenDiff={onOpenPulseAgentDiff}
             // The Mono runs this session; handing it off or asking for a
             // second opinion belongs in its own tab.
             onSecondOpinion={undefined}
             onHandoff={undefined}
-            visible={monoCovers}
-            focused={monoShownSessionActive && !projectTerminalFocused}
+            visible={pulseAgentCovers}
+            focused={pulseAgentShownSessionActive && !projectTerminalFocused}
             inSplit={false}
             addToChatTarget={false}
             composerFocused={
-              monoShownSessionActive &&
+              pulseAgentShownSessionActive &&
               composerFocused &&
               !projectTerminalFocused
             }
@@ -13688,130 +15696,132 @@ function Workspace({
         ),
       }
     : undefined;
-  const monoOverviewPanel =
-    monoViewMono && monoViewSession ? (
-      <MonoOverview
-        key={monoViewMono.id}
-        open={monoOverviewOpen}
-        monoId={monoViewMono.id}
-        cwd={monoViewSession.cwd}
-        agent={monoLook(monoViewMono)}
-        state={monoState(monoViewSession)}
-        launches={monoLaunches}
+  const pulseAgentOverviewPanel =
+    pulseAgentViewPulseAgent && pulseAgentViewSession ? (
+      <PulseAgentOverview
+        key={pulseAgentViewPulseAgent.id}
+        open={pulseAgentOverviewOpen}
+        pulseAgentId={pulseAgentViewPulseAgent.id}
+        cwd={pulseAgentViewSession.cwd}
+        agent={pulseAgentLook(pulseAgentViewPulseAgent)}
+        state={pulseAgentState(pulseAgentViewSession)}
+        launches={pulseAgentLaunches}
         sessions={sessions}
         history={history}
-        documents={monoDocuments}
-        activity={monoActivityView}
+        documents={pulseAgentDocuments}
+        activity={pulseAgentActivityView}
         changes={{
-          sessionId: monoViewSession.id,
-          cwd: monoViewCwd,
-          totals: monoChangeTotals,
-          request: monoChangesRequest,
-          textHarness: monoViewSession.harness,
-          projects: monoViewMono.projects,
+          sessionId: pulseAgentViewSession.id,
+          cwd: pulseAgentViewCwd,
+          totals: pulseAgentChangeTotals,
+          request: pulseAgentChangesRequest,
+          textHarness: pulseAgentViewSession.harness,
+          projects: pulseAgentViewPulseAgent.projects,
         }}
-        tab={monoOverviewTab}
-        onTabChange={setMonoOverviewTab}
+        tab={pulseAgentOverviewTab}
+        onTabChange={setPulseAgentOverviewTab}
         onOpenSession={(sessionId) =>
-          showMonoLaunchedSession(monoViewSession.id, sessionId)
+          showPulseAgentLaunchedSession(pulseAgentViewSession.id, sessionId)
         }
-        shownSession={monoShownSessionView}
+        shownSession={pulseAgentShownSessionView}
         // Back lands on every session it started.
         onBackFromSession={() => {
-          setMonoShownSession(null);
-          setMonoShownSessionFocused(false);
+          setPulseAgentShownSession(null);
+          setPulseAgentShownSessionFocused(false);
         }}
-        onOpenSessionInWorkspace={onOpenMonoLaunchedSession}
+        onOpenSessionInWorkspace={onOpenPulseAgentLaunchedSession}
         onOpenDocument={(id) => {
-          setMonoShownSession(null);
-          setMonoOverviewDocument(id);
+          setPulseAgentShownSession(null);
+          setPulseAgentOverviewDocument(id);
         }}
-        shownDocumentId={monoOverviewDocument ?? undefined}
-        onBackFromDocument={() => setMonoOverviewDocument(null)}
+        shownDocumentId={pulseAgentOverviewDocument ?? undefined}
+        onBackFromDocument={() => setPulseAgentOverviewDocument(null)}
         onOpenFile={onOpenFile}
-        onClose={() => setMonoOverviewOpen(false)}
-        windowControls={monoCovers && !IS_MAC ? <WindowControls /> : undefined}
+        onClose={() => setPulseAgentOverviewOpen(false)}
+        windowControls={
+          pulseAgentCovers && !IS_MAC && !insetLayout ? <WindowControls /> : undefined
+        }
       />
     ) : null;
-  const monoSettingsDialog =
-    monoCovers &&
-    monoViewMono &&
-    monoViewSession &&
-    monoSettingsFor === monoViewMono.id ? (
-      <MonoSettingsDialog
-        key={monoViewMono.id}
-        monoId={monoViewMono.id}
-        agent={monoLook(monoViewMono)}
-        status={monoState(monoViewSession).status}
-        cwd={monoViewSession.cwd}
-        harness={monoViewSession.harness}
-        model={monoViewSession.model}
-        modelSettings={monoViewSession.modelSettings}
-        runtimeMode={monoViewSession.runtimeMode}
-        busy={!!monoViewSession.busy}
+  const pulseAgentSettingsDialog =
+    pulseAgentCovers &&
+    pulseAgentViewPulseAgent &&
+    pulseAgentViewSession &&
+    pulseAgentSettingsFor === pulseAgentViewPulseAgent.id ? (
+      <PulseAgentSettingsDialog
+        key={pulseAgentViewPulseAgent.id}
+        pulseAgentId={pulseAgentViewPulseAgent.id}
+        agent={pulseAgentLook(pulseAgentViewPulseAgent)}
+        status={pulseAgentState(pulseAgentViewSession).status}
+        cwd={pulseAgentViewSession.cwd}
+        harness={pulseAgentViewSession.harness}
+        model={pulseAgentViewSession.model}
+        modelSettings={pulseAgentViewSession.modelSettings}
+        runtimeMode={pulseAgentViewSession.runtimeMode}
+        busy={!!pulseAgentViewSession.busy}
         onModelChange={(harness, model) =>
-          onModelChange(monoViewSession.id, harness, model)
+          onModelChange(pulseAgentViewSession.id, harness, model)
         }
         onModelSettingsChange={(settings) =>
-          onModelSettingsChange(monoViewSession.id, settings)
+          onModelSettingsChange(pulseAgentViewSession.id, settings)
         }
         onRuntimeModeChange={(mode) =>
-          onRuntimeModeChange(monoViewSession.id, mode)
+          onRuntimeModeChange(pulseAgentViewSession.id, mode)
         }
-        onReset={() => onResetMono(monoViewSession.id)}
-        onClose={() => setMonoSettingsFor(null)}
+        onReset={() => onResetPulseAgent(pulseAgentViewSession.id)}
+        onClose={() => setPulseAgentSettingsFor(null)}
       />
     ) : null;
-  const monoRailState = useMemo(() => {
-    const states = new Map<string, MonoState>();
+  const pulseAgentRailState = useMemo(() => {
+    const states = new Map<string, PulseAgentState>();
     const unseen = new Map<string, number>();
-    for (const mono of listMonos()) {
-      const session = mono.sessionId
-        ? sessions.find((entry) => entry.id === mono.sessionId)
+    for (const pulseAgent of listPulseAgents()) {
+      const session = pulseAgent.sessionId
+        ? sessions.find((entry) => entry.id === pulseAgent.sessionId)
         : undefined;
-      if (session) states.set(mono.id, monoState(session));
-      const count = mono.sessionId
-        ? monoReplies.counts.get(mono.sessionId)
+      if (session) states.set(pulseAgent.id, pulseAgentState(session));
+      const count = pulseAgent.sessionId
+        ? pulseAgentReplies.counts.get(pulseAgent.sessionId)
         : undefined;
-      if (count) unseen.set(mono.id, count);
+      if (count) unseen.set(pulseAgent.id, count);
     }
     return { states, unseen };
     // The roster is read through its snapshot.
-  }, [monosSnap, sessions, monoReplies.counts]);
-  const monoRail = useStableValue(monoRailState);
+  }, [pulseAgentsSnap, sessions, pulseAgentReplies.counts]);
+  const pulseAgentRail = useStableValue(pulseAgentRailState);
   const busyProjectPaths = useStableValue(
     promptableSessions.flatMap((session) =>
       session.busy && session.cwd ? [session.cwd] : [],
     ),
   );
-  const onOpenRailMono = useCallback(
-    (monoId: string) => void onOpenMono(monoId),
-    [onOpenMono],
+  const onOpenRailPulseAgent = useCallback(
+    (pulseAgentId: string) => void onOpenPulseAgent(pulseAgentId),
+    [onOpenPulseAgent],
   );
-  const onDeleteRailMono = useCallback(
-    (monoId: string) => void onDeleteMono(monoId),
-    [onDeleteMono],
+  const onDeleteRailPulseAgent = useCallback(
+    (pulseAgentId: string) => void onDeletePulseAgent(pulseAgentId),
+    [onDeletePulseAgent],
   );
   // The memoized sidebar only skips a streamed batch if this keeps identity.
-  const sidebarMonos = useMemo(
+  const sidebarPulseAgents = useMemo(
     () =>
-      monosEnabled
+      pulseAgentsEnabled
         ? {
-            activeId: monoViewMono?.id,
-            states: monoRail.states,
-            unseenCounts: monoRail.unseen,
-            onOpen: onOpenRailMono,
-            onCreate: onCreateMono,
-            onDelete: onDeleteRailMono,
+            activeId: pulseAgentViewPulseAgent?.id,
+            states: pulseAgentRail.states,
+            unseenCounts: pulseAgentRail.unseen,
+            onOpen: onOpenRailPulseAgent,
+            onCreate: onCreatePulseAgent,
+            onDelete: onDeleteRailPulseAgent,
           }
         : undefined,
     [
-      monosEnabled,
-      monoViewMono?.id,
-      monoRail,
-      onOpenRailMono,
-      onCreateMono,
-      onDeleteRailMono,
+      pulseAgentsEnabled,
+      pulseAgentViewPulseAgent?.id,
+      pulseAgentRail,
+      onOpenRailPulseAgent,
+      onCreatePulseAgent,
+      onDeleteRailPulseAgent,
     ],
   );
   const onDismissUpdate = useCallback(() => setUpdateNotice(null), []);
@@ -13826,7 +15836,7 @@ function Workspace({
   const compactRailActive = compactProjectRail && !projectRailOpen;
   const compactTitleNavigation =
     IS_MAC && compactRailActive && !chromeSurfaceOpen;
-  const compactTitleBar = compactTitleNavigation && !monoCovers;
+  const compactTitleBar = compactTitleNavigation && !pulseAgentCovers;
   // The inset layout keeps its tabs across the top of the window at all
   // times, with the rail and the card below them.
   const titleBarSpansWindow = insetLayout || compactTitleBar;
@@ -13836,7 +15846,7 @@ function Workspace({
     insetLayout &&
     (rightPanelOpen || rightPanelClosing) &&
     !settingsOpen &&
-    !monoCovers &&
+    !pulseAgentCovers &&
     !activeAppView &&
     looksLikeProject(sidebarCwd);
   // The right panel grows from the card's edge and pushes the workspace. Its
@@ -13910,27 +15920,27 @@ function Workspace({
   const showRightPanelToggle =
     insetLayout && !settingsOpen && looksLikeProject(sidebarCwd);
   rightPanelToggleRef.current =
-    showRightPanelToggle && !(monoCovers && monoViewMono) && !activeAppView
+    showRightPanelToggle && !(pulseAgentCovers && pulseAgentViewPulseAgent) && !activeAppView
       ? onToggleRightPanel
       : null;
   const rightPanelChanges = useProjectDiffStats(
     gitCwd || sidebarCwd,
     showRightPanelToggle && isLocalProject(sidebarCwd),
   );
-  const onToggleMonoOverview = () => setMonoOverviewOpen(!monoOverviewOpen);
-  const onOpenMonoViewSettings = monoViewMono
-    ? () => setMonoSettingsFor(monoViewMono.id)
+  const onTogglePulseAgentOverview = () => setPulseAgentOverviewOpen(!pulseAgentOverviewOpen);
+  const onOpenPulseAgentViewSettings = pulseAgentViewPulseAgent
+    ? () => setPulseAgentSettingsFor(pulseAgentViewPulseAgent.id)
     : undefined;
   // A new session takes over from a Mono in view.
   const onNewFromTitleBar = () => {
-    if (monoViewIdRef.current) closeMonoView();
+    if (pulseAgentViewIdRef.current) closePulseAgentView();
     onNew();
   };
   const workspaceTitleBar = (
     <TitleBar
       // A Mono in full view stands apart from the project's tabs, except
       // in the inset layout, where it is one of them.
-      tabs={monoCovers && !insetLayout ? NO_TITLE_TABS : titleTabs}
+      tabs={pulseAgentCovers && !insetLayout ? NO_TITLE_TABS : titleTabs}
       content={
         insetLayout && settingsOpen ? (
           <div
@@ -13940,24 +15950,26 @@ function Workspace({
           />
         ) : undefined
       }
-      mono={
-        monoCovers && monoViewMono && monoViewSession
-          ? { look: monoLook(monoViewMono), state: monoState(monoViewSession) }
+      pulseAgent={
+        pulseAgentCovers && pulseAgentViewPulseAgent && pulseAgentViewSession
+          ? { look: pulseAgentLook(pulseAgentViewPulseAgent), state: pulseAgentState(pulseAgentViewSession) }
           : undefined
       }
       // The inset layout keeps these in the Mono's pane, under its tab.
-      onToggleMonoOverview={
-        monoCovers && !insetLayout ? onToggleMonoOverview : undefined
+      onTogglePulseAgentOverview={
+        pulseAgentCovers && !insetLayout ? onTogglePulseAgentOverview : undefined
       }
-      monoOverviewOpen={monoOverviewOpen}
-      onOpenMonoSettings={
-        monoCovers && !insetLayout ? onOpenMonoViewSettings : undefined
+      pulseAgentOverviewOpen={pulseAgentOverviewOpen}
+      onOpenPulseAgentSettings={
+        pulseAgentCovers && !insetLayout ? onOpenPulseAgentViewSettings : undefined
       }
-      hideWindowControls={monoCovers && monoOverviewOpen && !!monoOverviewPanel}
+      hideWindowControls={
+        pulseAgentCovers && pulseAgentOverviewOpen && !!pulseAgentOverviewPanel && !insetLayout
+      }
       activeId={
-        monoViewSession
+        pulseAgentViewSession
           ? insetLayout
-            ? (monoViewTabId ?? "")
+            ? (pulseAgentViewTabId ?? "")
             : ""
           : insetLayout && activeAppView
             ? appViewTabId(activeAppView)
@@ -13974,7 +15986,7 @@ function Workspace({
       }
       rightPanelDot={(rightPanelChanges?.files ?? 0) > 0}
       rightPanelUnavailable={!!activeAppView}
-      canGoBack={!!monoViewId || tabVisitNav.canBack}
+      canGoBack={!!pulseAgentViewId || tabVisitNav.canBack}
       canGoForward={tabVisitNav.canForward}
       onGoBack={onRailBack}
       onGoForward={onRailForward}
@@ -13982,6 +15994,9 @@ function Workspace({
       onToggleSessionSidebar={onToggleSessionSidebar}
       onSelect={onSelectTitleTab}
       onNewTerminal={onNewTerminal}
+      onOpenPreview={
+        looksLikeProject(sidebarCwd) ? () => void openAppPreview() : undefined
+      }
       onNewSession={
         insetLayout && !settingsOpen && looksLikeProject(sidebarCwd)
           ? onNewFromTitleBar
@@ -14000,6 +16015,43 @@ function Workspace({
       onPinFile={onPinFile}
       recents={recents}
       onSelectProject={onSelectProject}
+      attentionCount={attentionQueue.length}
+      attentionHasUrgent={attentionHasUrgent}
+      onOpenAttentionQueue={onToggleAttentionQueue}
+    />
+  );
+
+  const windowsMenuBar = IS_MAC ? null : (
+    <MenuBar
+      onNew={onNew}
+      onNewTerminal={onNewTerminal}
+      onToggleTerminal={onToggleProjectTerminal}
+      onGoToFile={onGoToFile}
+      onToggleSidebar={onToggleSidebar}
+      onToggleSessionSidebar={onToggleSessionSidebarShortcut}
+      onShowSourceControl={onToggleChanges}
+      onCloseCurrentTab={activeTabId ? () => onCloseTab(activeTabId) : undefined}
+      onCloseOtherTabs={onCloseOtherTabs}
+      onCloseAllTabs={onCloseAllTabs}
+      onPickProject={pickProject}
+      onFindInProject={onFindInProject}
+      onSearch={onOpenSearch}
+      onOpenInbox={onOpenInbox}
+      onOpenNotes={notesEnabled ? onOpenNotes : undefined}
+      onOpenSettings={() => openSettings()}
+      onOpenWhatsNew={onOpenWhatsNewFromMenu}
+      onZoomIn={() => {
+        const next = saveUiScale(zoomInUiScale(loadUiScale()));
+        void applyUiScale(next);
+      }}
+      onZoomOut={() => {
+        const next = saveUiScale(zoomOutUiScale(loadUiScale()));
+        void applyUiScale(next);
+      }}
+      onZoomReset={() => {
+        saveUiScale(UI_SCALE_DEFAULT);
+        void applyUiScale(UI_SCALE_DEFAULT);
+      }}
     />
   );
 
@@ -14022,7 +16074,7 @@ function Workspace({
       tab={insetLayout ? "sessions" : sidebarTab}
       onTabChange={setSidebarTab}
       rightPanel={
-        insetLayout && !settingsOpen && !monoCovers
+        insetLayout && !settingsOpen && !pulseAgentCovers
           ? {
               host: rightPanelHost,
               open: rightPanelOpen || rightPanelClosing,
@@ -14063,7 +16115,7 @@ function Workspace({
       onFileMoved={onFileMoved}
       onFileDeleted={onFileDeleted}
       canGoBack={
-        !!monoViewId ||
+        !!pulseAgentViewId ||
         tabVisitNav.canBack ||
         searchViewOpen ||
         settingsOpen ||
@@ -14090,9 +16142,11 @@ function Workspace({
       onSelectProject={onSelectProject}
       onOpenProject={pickProject}
       onRemoveProject={onRemoveProject}
-      monos={sidebarMonos}
-      monoViewActive={monoCovers}
+      onRelinkProject={relinkProjectFolder}
+      pulseAgents={sidebarPulseAgents}
+      pulseAgentViewActive={pulseAgentCovers}
       onNew={onNew}
+      onImportExternal={() => setExternalSessionsOpen(true)}
       openSessions={openProjectSessions}
       onNewTerminal={onNewTerminal}
       onSearch={onOpenSearch}
@@ -14128,34 +16182,65 @@ function Workspace({
     />
   );
 
+  const lspWorkspaceRoot =
+    isLocalProject(projectCwd) && projectCwd !== "~" ? projectCwd : "";
+  const lspErrorCountsByPath = useWorkspaceErrorCounts(lspWorkspaceRoot);
+  const mergedFileErrorCounts = useMemo(() => {
+    if (lspErrorCountsByPath.size === 0) return fileErrorCounts;
+    const merged = new Map(fileErrorCounts);
+    for (const tab of tabs) {
+      for (const pane of tab.editorPanes) {
+        for (const file of pane.files) {
+          if (!("path" in file) || typeof file.path !== "string") continue;
+          const lspCount = lspErrorCountsByPath.get(
+            normalizeDiagnosticPath(file.path),
+          );
+          if (lspCount !== undefined && lspCount > (merged.get(file.id) ?? 0)) {
+            merged.set(file.id, lspCount);
+          }
+        }
+      }
+    }
+    return merged;
+  }, [fileErrorCounts, lspErrorCountsByPath, tabs]);
+
   const usageFooter =
     (chromeSurfaceOpen && !(insetLayout && activeAppView)) ||
-    (monoCovers && !insetLayout) ? null : (
+    (pulseAgentCovers && !insetLayout) ? null : (
       <UsageFooter
         pressureSlot={setPressureChipHost}
         providers={usageProviders}
         session={usageSession}
         project={usageSource?.cwd ?? projectCwd}
+        problemsWorkspaceRoot={lspWorkspaceRoot || undefined}
+        onOpenFile={(filePath, navigation) => {
+          onOpenFile(filePath, navigation);
+        }}
+        onAskAgentToFix={(diags) => {
+          if (!active?.id || !lspWorkspaceRoot || diags.length === 0) return;
+          const prompt = buildLspFixPrompt(lspWorkspaceRoot, diags, 1, 1);
+          submitSessionRef.current(active.id, prompt, []);
+        }}
         onSelectAccount={onSelectProviderAccount}
         onManageAccounts={() => openSettings("providers", "provider-accounts")}
         // A Mono in full view has no terminal of its own.
-        terminals={monoCovers ? undefined : runningTerminals}
-        terminalOpen={!monoCovers && runningTerminalOpen}
+        terminals={pulseAgentCovers ? undefined : runningTerminals}
+        terminalOpen={!pulseAgentCovers && runningTerminalOpen}
         onToggleTerminal={onToggleRunningTerminal}
         onNewTerminal={
-          !monoCovers && isLocalProject(projectCwd) ? onNewTerminal : undefined
+          !pulseAgentCovers && isLocalProject(projectCwd) ? onNewTerminal : undefined
         }
         onToggleProjectTerminal={
-          !monoCovers && isLocalProject(projectCwd)
+          !pulseAgentCovers && isLocalProject(projectCwd)
             ? onToggleProjectTerminal
             : undefined
         }
         projectTerminalActive={
-          !monoCovers &&
+          !pulseAgentCovers &&
           !!currentProjectDock &&
           currentProjectDock.pane.files.length > 0
         }
-        projectTerminalOpen={!monoCovers && !!currentProjectDock?.open}
+        projectTerminalOpen={!pulseAgentCovers && !!currentProjectDock?.open}
         inset={insetLayout}
       />
     );
@@ -14173,6 +16258,7 @@ function Workspace({
                 : "bg-background-base"
           }`}
         >
+          {insetLayout ? windowsMenuBar : null}
           {titleBarSpansWindow ? workspaceTitleBar : null}
           <div className="flex min-h-0 min-w-0 flex-1">
             {insetLayout ? (
@@ -14206,6 +16292,7 @@ function Workspace({
                     insetLayout ? "" : " body-glass"
                   }`}
                 >
+                  {insetLayout ? null : windowsMenuBar}
                   <div
                     className={
                       searchViewOpen ||
@@ -14232,47 +16319,6 @@ function Workspace({
                       undefined
                     }
                   >
-                    {!IS_MAC ? (
-                      <MenuBar
-                        onNew={onNew}
-                        onNewTerminal={onNewTerminal}
-                        onToggleTerminal={onToggleProjectTerminal}
-                        onGoToFile={onGoToFile}
-                        onToggleSidebar={onToggleSidebar}
-                        onToggleSessionSidebar={
-                          onToggleSessionSidebarShortcut
-                        }
-                        onShowSourceControl={onToggleChanges}
-                        onCloseCurrentTab={
-                          activeTabId
-                            ? () => onCloseTab(activeTabId)
-                            : undefined
-                        }
-                        onCloseOtherTabs={onCloseOtherTabs}
-                        onCloseAllTabs={onCloseAllTabs}
-                        onPickProject={pickProject}
-                        onFindInProject={onFindInProject}
-                        onSearch={onOpenSearch}
-                        onOpenInbox={onOpenInbox}
-                        onOpenNotes={notesEnabled ? onOpenNotes : undefined}
-                        onZoomIn={() => {
-                          const next = saveUiScale(
-                            zoomInUiScale(loadUiScale()),
-                          );
-                          void applyUiScale(next);
-                        }}
-                        onZoomOut={() => {
-                          const next = saveUiScale(
-                            zoomOutUiScale(loadUiScale()),
-                          );
-                          void applyUiScale(next);
-                        }}
-                        onZoomReset={() => {
-                          saveUiScale(UI_SCALE_DEFAULT);
-                          void applyUiScale(UI_SCALE_DEFAULT);
-                        }}
-                      />
-                    ) : null}
                     <div className="flex min-h-0 min-w-0 flex-1">
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                         {titleBarInBody ? workspaceTitleBar : null}
@@ -14285,7 +16331,7 @@ function Workspace({
                             {projectTerminals.map((dock) => {
                               const show =
                                 (dock.open || dockClosingShown) &&
-                                !monoCovers &&
+                                !pulseAgentCovers &&
                                 sameProjectPath(dock.projectPath, projectCwd);
                               return (
                                 <div
@@ -14333,21 +16379,37 @@ function Workspace({
                                     key={tab.id}
                                     data-workspace-tab={tab.id}
                                     aria-hidden={
-                                      tab.id !== activeTabId || monoCovers
+                                      tab.id !== activeTabId || pulseAgentCovers
                                     }
                                     className={
-                                      tab.id === activeTabId && !monoCovers
+                                      tab.id === activeTabId && !pulseAgentCovers
                                         ? "absolute inset-0 flex h-full min-h-0 flex-col"
                                         : "hidden"
                                     }
                                   >
                                     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+                                      {(() => {
+                                        const tabRace = raceGroupsWithStatus.find(
+                                          (g) => g.tabId === tab.id,
+                                        );
+                                        return tabRace ? (
+                                          <RaceCompareBar
+                                            group={tabRace}
+                                            focusedSessionId={tab.focusedId}
+                                            onFocusSession={onFocusRaceSession}
+                                            onPickWinner={onPickRaceWinner}
+                                            onOpenMerge={onOpenRaceMerge}
+                                            onUndoMerge={onUndoRaceMerge}
+                                            onDismiss={onDismissRace}
+                                          />
+                                        ) : null;
+                                      })()}
                                       <PaneTree
                                         {...sessionPaneProps}
                                         visible={
                                           tab.id === activeTabId &&
                                           !inboxViewOpen &&
-                                          !monoCovers
+                                          !pulseAgentCovers
                                         }
                                         layout={tab.layout}
                                         sessions={sessions}
@@ -14356,10 +16418,10 @@ function Workspace({
                                           ...(tab.terminalPanes ?? []),
                                         ]}
                                         dirtyFileIds={dirtyFiles}
-                                        fileErrorCounts={fileErrorCounts}
+                                        fileErrorCounts={mergedFileErrorCounts}
                                         focusedId={
                                           tab.id === activeTabId &&
-                                          !monoViewId &&
+                                          !pulseAgentViewId &&
                                           !inboxViewOpen &&
                                           !tab.diffFocused &&
                                           !projectTerminalFocused
@@ -14374,7 +16436,7 @@ function Workspace({
                                         composerFocused={
                                           composerFocused &&
                                           !projectTerminalFocused &&
-                                          !monoViewId
+                                          !pulseAgentViewId
                                         }
                                         composerFocusToken={composerFocusToken}
                                         onSelectFile={onSelectFileSurface}
@@ -14397,20 +16459,26 @@ function Workspace({
                                         onTerminalMetaChange={
                                           onTerminalMetaChange
                                         }
+                                        onUpdateAppPreviewUrl={
+                                          onUpdateAppPreviewUrl
+                                        }
+                                        onUpdateAppPreviewAutoQa={
+                                          onUpdateAppPreviewAutoQa
+                                        }
                                       />
                                     </div>
                                   </div>
                                 ))}
                                 {sessions
                                   .filter((session) =>
-                                    isMonoSession(session.id),
+                                    isPulseAgentSession(session.id),
                                   )
                                   .map((session) => {
-                                    const visible = monoViewId === session.id;
+                                    const visible = pulseAgentViewId === session.id;
                                     return (
                                       <div
                                         key={session.id}
-                                        data-mono-view={session.id}
+                                        data-pulse-view={session.id}
                                         aria-hidden={!visible}
                                         inert={!visible || undefined}
                                         className={
@@ -14421,15 +16489,15 @@ function Workspace({
                                       >
                                         {insetLayout &&
                                         visible &&
-                                        monoViewMono ? (
-                                          <MonoViewActions
-                                            name={monoLook(monoViewMono).name}
-                                            overviewOpen={monoOverviewOpen}
+                                        pulseAgentViewPulseAgent ? (
+                                          <PulseAgentViewActions
+                                            name={pulseAgentLook(pulseAgentViewPulseAgent).name}
+                                            overviewOpen={pulseAgentOverviewOpen}
                                             onToggleOverview={
-                                              onToggleMonoOverview
+                                              onTogglePulseAgentOverview
                                             }
                                             onOpenSettings={
-                                              onOpenMonoViewSettings
+                                              onOpenPulseAgentViewSettings
                                             }
                                             // The overview header's row, so both share a centre line.
                                             className="absolute right-2.5 top-0 z-10 h-10"
@@ -14442,7 +16510,7 @@ function Workspace({
                                           focused={
                                             visible &&
                                             !projectTerminalFocused &&
-                                            !monoShownSessionActive
+                                            !pulseAgentShownSessionActive
                                           }
                                           inSplit={false}
                                           addToChatTarget={visible}
@@ -14450,30 +16518,30 @@ function Workspace({
                                             visible &&
                                             composerFocused &&
                                             !projectTerminalFocused &&
-                                            !monoShownSessionActive
+                                            !pulseAgentShownSessionActive
                                           }
                                           composerFocusToken={
                                             composerFocusToken
                                           }
-                                          onShowMonoActivity={
-                                            onShowMonoActivity
+                                          onShowPulseAgentActivity={
+                                            onShowPulseAgentActivity
                                           }
-                                          onOpenArtifact={onOpenMonoArtifact}
-                                          onOpenDiff={onOpenMonoDiff}
-                                          onCommitChanges={onCommitMonoChanges}
-                                          monoActivityTurnId={
-                                            monoActivityShownTurnId
+                                          onOpenArtifact={onOpenPulseAgentArtifact}
+                                          onOpenDiff={onOpenPulseAgentDiff}
+                                          onCommitChanges={onCommitPulseAgentChanges}
+                                          pulseAgentActivityTurnId={
+                                            pulseAgentActivityShownTurnId
                                           }
-                                          onOpenMonoSession={onOpenMonoSession}
-                                          monoLaunchedSessions={
+                                          onOpenPulseAgentSession={onOpenPulseAgentSession}
+                                          pulseAgentLaunchedSessions={
                                             visible
-                                              ? monoLaunchedSessions
+                                              ? pulseAgentLaunchedSessions
                                               : undefined
                                           }
-                                          openMonoSessionId={shownMonoSessionId}
+                                          openPulseAgentSessionId={shownPulseAgentSessionId}
                                           // The inset footer stays under a
                                           // Mono and shows its usage.
-                                          monoComposerUsage={!insetLayout}
+                                          pulseAgentComposerUsage={!insetLayout}
                                         />
                                       </div>
                                     );
@@ -14499,7 +16567,7 @@ function Workspace({
                                 !inboxViewOpen &&
                                 !notesViewOpen &&
                                 !automationsViewOpen &&
-                                !monoViewId &&
+                                !pulseAgentViewId &&
                                 activeLinkedWorkItemPanel?.sessionId ===
                                   panel.sessionId
                               }
@@ -14510,8 +16578,8 @@ function Workspace({
                           ))}
                         </main>
                       </div>
-                      {monoCovers ? monoOverviewPanel : null}
-                      {monoSettingsDialog}
+                      {pulseAgentCovers ? pulseAgentOverviewPanel : null}
+                      {pulseAgentSettingsDialog}
                     </div>
                   </div>
                   {searchViewOpen ||
@@ -14586,6 +16654,9 @@ function Workspace({
                         onAskRestart={onRestartInboxAsk}
                         onAskMount={setInboxAskPortal}
                         sessions={inboxRelatedSessions}
+                        liveSessions={boardLiveSessions}
+                        onStartBoardAgent={onStartBoardAgent}
+                        onOpenNote={onOpenBoardNote}
                         repairSessions={repairSessions}
                         onRepairChecks={onRepairChecks}
                         onOpenSession={onOpenInboxSession}
@@ -14633,35 +16704,39 @@ function Workspace({
                     </AppViewSurface>
                   ) : null}
                   {settingsOpen ? (
-                    <SettingsView
-                      section={settingsSection}
-                      anchor={settingsAnchor}
-                      notificationProjectPath={notificationProjectPath}
-                      notificationSettingsRequest={notificationSettingsRequest}
-                      recents={recents}
-                      cwd={sidebarCwd}
-                      sessions={sidebarHistory}
-                      liveSessions={sessions}
-                      onRemoveWorktree={onRemoveWorktree}
-                      onCheckWorktreeRemoval={onCheckWorktreeRemoval}
-                      onDeleteWorktreeSessions={onDeleteWorktreeSessions}
-                      besideRail
-                      headerHost={insetLayout ? settingsHeaderHost : undefined}
-                      onClose={onCloseSettings}
-                      onSelectSection={onSelectSettingsSection}
-                      onOpenSession={onOpenArchivedSession}
-                      onArchiveSession={onArchiveHistorySession}
-                      onDeleteSession={onDeleteHistorySession}
-                      onRestoreProject={onRestoreProject}
-                      onDeleteProject={(path) =>
-                        onRemoveProject(path, { purgeData: true })
-                      }
-                      onOpenWhatsNew={onOpenWhatsNew}
-                      collapsedProjectRailMode={collapsedProjectRailMode}
-                      onCollapsedProjectRailModeChange={
-                        setCollapsedProjectRailMode
-                      }
-                    />
+                    <SettingsErrorBoundary onClose={onCloseSettings}>
+                      <Suspense fallback={null}>
+                        <SettingsView
+                          section={settingsSection}
+                          anchor={settingsAnchor}
+                          notificationProjectPath={notificationProjectPath}
+                          notificationSettingsRequest={notificationSettingsRequest}
+                          recents={recents}
+                          cwd={sidebarCwd}
+                          sessions={sidebarHistory}
+                          liveSessions={sessions}
+                          onRemoveWorktree={onRemoveWorktree}
+                          onCheckWorktreeRemoval={onCheckWorktreeRemoval}
+                          onDeleteWorktreeSessions={onDeleteWorktreeSessions}
+                          besideRail
+                          headerHost={insetLayout ? settingsHeaderHost : undefined}
+                          onClose={onCloseSettings}
+                          onSelectSection={onSelectSettingsSection}
+                          onOpenSession={onOpenArchivedSession}
+                          onArchiveSession={onArchiveHistorySession}
+                          onDeleteSession={onDeleteHistorySession}
+                          onRestoreProject={onRestoreProject}
+                          onDeleteProject={(path) =>
+                            onRemoveProject(path, { purgeData: true })
+                          }
+                          onOpenWhatsNew={onOpenWhatsNew}
+                          collapsedProjectRailMode={collapsedProjectRailMode}
+                          onCollapsedProjectRailModeChange={
+                            setCollapsedProjectRailMode
+                          }
+                        />
+                      </Suspense>
+                    </SettingsErrorBoundary>
                   ) : null}
                   {insetLayout ? null : usageFooter}
                 </div>
@@ -14721,6 +16796,8 @@ function Workspace({
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload();
+                else if (id === "open-preview") void openAppPreview();
+                else if (id === "import-external") setExternalSessionsOpen(true);
               }}
               onClose={() => setFilePickerOpen(false)}
             />
@@ -14738,13 +16815,14 @@ function Workspace({
           )}
           <HarnessUpdateNotice
             topOffset={
-              12 + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
+              TOAST_BASE_TOP +
+              (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
             }
             onHeightChange={setHarnessUpdateHeight}
           />
           <NewLayoutNotice
             topOffset={
-              12 +
+              TOAST_BASE_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0)
             }
@@ -14761,13 +16839,14 @@ function Workspace({
           <ApprovalToasts
             notices={hiddenApprovalToasts}
             topOffset={
-              12 +
+              TOAST_BASE_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0) +
               (newLayoutNoticeHeight ? newLayoutNoticeHeight + 8 : 0)
             }
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
+            onHeightChange={setApprovalToastsHeight}
           />
           <ReminderNotices
             reminders={sessionReminders.due}
@@ -14778,13 +16857,59 @@ function Workspace({
             onRetry={sessionReminders.refresh}
             onOpenSettings={() => openSettings("general", "notifications")}
             onHeightChange={setReminderNoticesHeight}
+            topOffset={TOAST_BASE_TOP}
           />
-          {whatsNewVersion ? (
+          <WorktreeHookStatusBanner
+            topOffset={
+              TOAST_BASE_TOP +
+              (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
+              (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0) +
+              (newLayoutNoticeHeight ? newLayoutNoticeHeight + 8 : 0) +
+              (approvalToastsHeight ? approvalToastsHeight + 8 : 0)
+            }
+          />
+          {whatsNew ? (
             <WhatsNewDialog
-              version={whatsNewVersion}
-              onClose={() => setWhatsNewVersion(null)}
+              version={whatsNew.version}
+              previousVersion={whatsNew.previousVersion}
+              notes={whatsNew.notes}
+              onClose={() => setWhatsNew(null)}
             />
           ) : null}
+          {updateDialogOpen ? (
+            <UpdateDialog onClose={() => setUpdateDialogOpen(false)} />
+          ) : null}
+          {attentionQueueOpen ? (
+            <AttentionQueueModal
+              items={attentionQueue}
+              onSelectTarget={onSelectAttentionTarget}
+              onClose={() => setAttentionQueueOpen(false)}
+            />
+          ) : null}
+          <WorktreeHookTrustDialog />
+          {(() => {
+            if (!raceMergeDialog) return null;
+            const activeRace = raceGroupsWithStatus.find(
+              (g) => g.raceId === raceMergeDialog.raceId,
+            );
+            if (!activeRace) return null;
+            return (
+              <RaceMergeModal
+                group={activeRace}
+                initialWinnerSessionId={raceMergeDialog.candidateSessionId}
+                onClose={() => setRaceMergeDialog(null)}
+                onApplyMerge={(params) =>
+                  onMergeRaceWinner(activeRace.raceId, params)
+                }
+                onPickWithoutMerge={(winnerSessionId, options) =>
+                  onPickRaceWinner(activeRace.raceId, winnerSessionId, options)
+                }
+                onRunCheck={(sessionId, command) =>
+                  onRunRaceCheck(activeRace.raceId, sessionId, command)
+                }
+              />
+            );
+          })()}
           {remoteProjectDialogOpen ? (
             <AddRemoteProjectDialog
               onCancel={() => setRemoteProjectDialogOpen(false)}
@@ -14799,6 +16924,21 @@ function Workspace({
               key={providerSignInRequest.key}
               harness={providerSignInRequest.harness}
               onClose={() => setProviderSignInRequest(null)}
+            />
+          ) : null}
+          {externalSessionsOpen ? (
+            <ExternalSessionsDialog
+              projectCwd={sidebarCwd}
+              activeWorktreeCwd={active?.worktreeCwd}
+              activeBranch={active?.branch}
+              existingSessions={history}
+              recentProjects={recents}
+              onClose={() => setExternalSessionsOpen(false)}
+              onOpenExistingSession={(sessionId) => {
+                setExternalSessionsOpen(false);
+                void onSelectHistorySession(sessionId);
+              }}
+              onSessionImported={onExternalSessionImported}
             />
           ) : null}
         </div>
@@ -15048,7 +17188,7 @@ function trackSessionEdits(
 
 function nudgeWorkspace(cwd?: string) {
   invalidateProjectFiles(cwd);
-  notifyDirsChanged();
+  notifyDirsChanged(cwd);
 }
 
 function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
@@ -15060,7 +17200,7 @@ function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
     if (!completed) return;
     nudgeWatchedFiles();
     window.setTimeout(() => nudgeWatchedFiles(), 150);
-    notifyGitChanged();
+    notifyGitChanged({ cwd });
     nudgeWorkspace(cwd);
     window.setTimeout(() => nudgeWorkspace(cwd), 150);
     return;
@@ -15085,7 +17225,7 @@ function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
       () => nudgeWatchedFiles(resolved.length > 0 ? resolved : undefined),
       150,
     );
-    notifyGitChanged();
+    notifyGitChanged({ cwd });
     nudgeWorkspace(cwd);
   }
 }

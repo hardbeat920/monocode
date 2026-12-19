@@ -58,8 +58,8 @@ it("remembers a skin tone and ignores unknown ones", () => {
   expect(loadEmojiSkinTone()).toBe("none");
   saveEmojiSkinTone("medium-dark");
   expect(loadEmojiSkinTone()).toBe("medium-dark");
-  stored.set("monocode.emojiSkinTone", "purple");
+  stored.set("pulsecode.emojiSkinTone", "purple");
   expect(loadEmojiSkinTone()).toBe("none");
   saveEmojiSkinTone("none");
-  expect(stored.has("monocode.emojiSkinTone")).toBe(false);
+  expect(stored.has("pulsecode.emojiSkinTone")).toBe(false);
 });

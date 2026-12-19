@@ -1345,19 +1345,21 @@ describe("local orchestration", () => {
     const worker = f.sessions.find(
       (session) => session.id === f.tasks()[0].sessionId,
     )!;
-    worker.pendingQuestion = {
-      requestId: 9,
-      title: "Pick a check",
-      questions: [
-        {
-          id: "check",
-          prompt: "Which check?",
-          multiSelect: false,
-          allowCustom: false,
-          options: [{ id: "unit", label: "Unit" }],
-        },
-      ],
-    };
+    worker.pendingQuestions = [
+      {
+        requestId: 9,
+        title: "Pick a check",
+        questions: [
+          {
+            id: "check",
+            prompt: "Which check?",
+            multiSelect: false,
+            allowCustom: false,
+            options: [{ id: "unit", label: "Unit" }],
+          },
+        ],
+      },
+    ];
     const taskId = f.tasks()[0].id;
     await expect(
       f.call("answer", { taskId, requestId: 9, answers: { check: ["e2e"] } }),

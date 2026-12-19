@@ -74,11 +74,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function promptCallIndices() {
+  return animate.mock.contexts.flatMap((element, index) =>
+    (element as HTMLElement).dataset.promptAnchor ? [index] : [],
+  );
+}
+
 function risenPrompts() {
   return [
     ...new Set(
-      animate.mock.contexts.map(
-        (element) => (element as HTMLElement).dataset.promptAnchor,
+      promptCallIndices().map(
+        (index) =>
+          (animate.mock.contexts[index] as HTMLElement).dataset.promptAnchor!,
       ),
     ),
   ];
@@ -89,8 +96,9 @@ describe("prompt rise in the chat layout", () => {
     await render(first);
 
     expect(risenPrompts()).toEqual(["u1"]);
-    const [rise] = animate.mock.calls[0];
-    const [fade] = animate.mock.calls[1];
+    const [riseIdx, fadeIdx] = promptCallIndices();
+    const [rise] = animate.mock.calls[riseIdx];
+    const [fade] = animate.mock.calls[fadeIdx];
     expect(rise[0]).toEqual({ transform: "translateY(240px)" });
     expect(fade).toEqual([{ opacity: 0 }, { opacity: 1 }]);
   });
@@ -101,7 +109,10 @@ describe("prompt rise in the chat layout", () => {
     const turn = container.querySelector<HTMLElement>(".transcript-turn")!;
     expect(turn.dataset.promptRise).toBe("rising");
 
-    const animation = animate.mock.results[0].value as { onfinish: () => void };
+    const [riseIdx] = promptCallIndices();
+    const animation = animate.mock.results[riseIdx].value as {
+      onfinish: () => void;
+    };
     act(() => animation.onfinish());
     expect(turn.dataset.promptRise).toBe("revealing");
 
@@ -120,14 +131,14 @@ describe("prompt rise in the chat layout", () => {
   it("does not replay an existing conversation on mount", async () => {
     await render(second);
 
-    expect(animate).not.toHaveBeenCalled();
+    expect(risenPrompts()).toEqual([]);
   });
 
   it("does not replay a first prompt sent a while ago when remounted mid-reply", async () => {
     sendFirst(Date.now() - 60_000);
     await render(first);
 
-    expect(animate).not.toHaveBeenCalled();
+    expect(risenPrompts()).toEqual([]);
   });
 
   it("does not rise a prompt sent while the tab was hidden when it returns", async () => {
@@ -136,7 +147,7 @@ describe("prompt rise in the chat layout", () => {
     await render(second, true, false);
     await render(second);
 
-    expect(animate).not.toHaveBeenCalled();
+    expect(risenPrompts()).toEqual([]);
   });
 
   it("stays still in the full-width layout", async () => {
@@ -144,7 +155,7 @@ describe("prompt rise in the chat layout", () => {
     await render(first);
     await render(second);
 
-    expect(animate).not.toHaveBeenCalled();
+    expect(risenPrompts()).toEqual([]);
   });
 
   it("stays still when prompts are not anchored to the top", async () => {
@@ -152,6 +163,6 @@ describe("prompt rise in the chat layout", () => {
     await render(first);
     await render(second);
 
-    expect(animate).not.toHaveBeenCalled();
+    expect(risenPrompts()).toEqual([]);
   });
 });

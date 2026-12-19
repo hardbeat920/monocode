@@ -7,10 +7,10 @@ test("gives History a persistent tab and working toolbar while classic keeps its
 }, testInfo) => {
   test.setTimeout(60_000);
   await page.addInitScript(() => {
-    localStorage.setItem("monocode.insetLayout", "1");
-    localStorage.setItem("monocode.rightPanelOpen", "1");
-    if (localStorage.getItem("monocode.rightPanelTab") == null)
-      localStorage.setItem("monocode.rightPanelTab", "changes");
+    localStorage.setItem("pulsecode.insetLayout", "1");
+    localStorage.setItem("pulsecode.rightPanelOpen", "1");
+    if (localStorage.getItem("pulsecode.rightPanelTab") == null)
+      localStorage.setItem("pulsecode.rightPanelTab", "changes");
     const sha = (index: number) => index.toString(16).padStart(40, "0");
     const commits = Array.from({ length: 80 }, (_, index) => ({
       sha: sha(index + 1),

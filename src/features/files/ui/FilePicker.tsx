@@ -23,6 +23,7 @@ import {
 } from "../../projects/model/recents";
 import type { OpenFileFn } from "../../search/model/search";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
+import { useReportNativeOverlayOcclusion } from "../../../shared/hooks/useNativeOverlayOcclusion";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { MatchText } from "../../../shared/ui/MatchText";
 import { MOD, SHIFT } from "../../../platform/tauri/platform";
@@ -38,7 +39,13 @@ export function reloadActionHint(mod = MOD, shift = SHIFT) {
 }
 
 const ACTIONS: Action[] = [
-  { id: "reload", label: "Reload MonoCode", hint: reloadActionHint() },
+  { id: "reload", label: "Reload PulseCode", hint: reloadActionHint() },
+  { id: "open-preview", label: "Open App Preview", hint: "Browser" },
+  {
+    id: "import-external",
+    label: "Import External CLI Session",
+    hint: "Sessions",
+  },
 ];
 
 type Props = {
@@ -60,6 +67,7 @@ export function FilePicker({
   onRunAction,
   onClose,
 }: Props) {
+  useReportNativeOverlayOcclusion(open);
   const peekFiles = () => peekProjectFiles(cwd);
   const search = useRef<HTMLInputElement>(null);
   const onCloseRef = useRef(onClose);

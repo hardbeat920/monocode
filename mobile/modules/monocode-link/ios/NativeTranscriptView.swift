@@ -256,6 +256,7 @@ final class NativeTranscriptView: ExpoView, UIScrollViewDelegate, UIGestureRecog
     }
     for key in [
       "content", "muted", "accent", "bubble", "bubbleText", "surface", "error", "rail", "agent",
+      "agentColor",
     ] {
       guard let value = input[key] as? String else { continue }
       switch key {
@@ -268,6 +269,7 @@ final class NativeTranscriptView: ExpoView, UIScrollViewDelegate, UIGestureRecog
       case "error": style.error = value
       case "rail": style.rail = value
       case "agent": style.agent = value
+      case "agentColor": style.agentColor = value
       default: break
       }
     }

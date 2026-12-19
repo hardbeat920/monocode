@@ -1,8 +1,13 @@
 import { javascript } from "@codemirror/lang-javascript";
 import { describe, expect, it } from "vitest";
 import { buildUnifiedFile } from "../../source-control/model/unifiedDiff";
+import type { ToolPreviewLine } from "../../sessions/model/session";
 import { languageForPath } from "./editorLanguage";
-import { highlightDiffFile, highlightSource } from "./syntaxTokens";
+import {
+  highlightDiffFile,
+  highlightPreviewLines,
+  highlightSource,
+} from "./syntaxTokens";
 
 const KEYWORD = "var(--syntax-keyword)";
 const STRING = "var(--syntax-string)";
@@ -92,6 +97,52 @@ describe("highlightDiffFile", () => {
       blocks: [{ kind: "hunk", lines: [line] }],
     });
     expect(tokens.size).toBe(0);
+  });
+});
+
+describe("highlightPreviewLines", () => {
+  it("highlights JavaScript, Python, Rust, HTML, CSS, and SQL preview snippets", async () => {
+    const cases: Array<[string, string, string, string]> = [
+      [
+        "scratch/offer-workdays.mjs",
+        "import { createClient } from '@supabase/supabase-js';",
+        "'@supabase/supabase-js'",
+        STRING,
+      ],
+      ["app.py", 'def greet(name="world"):', '"world"', STRING],
+      ["src/lib.rs", 'pub fn answer() -> i32 { 42 }', "pub", KEYWORD],
+      ["index.html", '<div class="card">hi</div>', '"card"', STRING],
+      ["styles.css", ".card { color: #fff; }", "color", PROPERTY],
+      ["query.sql", "SELECT name FROM users WHERE id = 1;", "SELECT", KEYWORD],
+    ];
+
+    for (const [path, text, needle, expectedColor] of cases) {
+      const line: ToolPreviewLine = { number: 1, kind: "context", text };
+      const map = await highlightPreviewLines(path, [line]);
+      expect(token(map.get(line), needle)?.color).toBe(expectedColor);
+    }
+  });
+
+  it("highlights added, deleted, and context lines separately in preview diffs", async () => {
+    const del: ToolPreviewLine = {
+      number: 1,
+      kind: "del",
+      text: 'msg = "before"',
+    };
+    const add: ToolPreviewLine = {
+      number: 1,
+      kind: "add",
+      text: 'msg = "after"',
+    };
+    const ctx: ToolPreviewLine = {
+      number: 2,
+      kind: "context",
+      text: "return msg",
+    };
+    const map = await highlightPreviewLines("script.py", [del, add, ctx]);
+    expect(token(map.get(del), '"before"')?.color).toBe(STRING);
+    expect(token(map.get(add), '"after"')?.color).toBe(STRING);
+    expect(token(map.get(ctx), "return")?.color).toBe(KEYWORD);
   });
 });
 

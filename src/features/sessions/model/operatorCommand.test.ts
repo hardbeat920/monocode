@@ -41,7 +41,7 @@ describe("Operator composer command", () => {
   it("keeps access for later turns when a submitted user turn enabled it", () => {
     expect(
       operatorEnabledInThread([
-        { id: "first", role: "user", text: "list notes", monocode: true },
+        { id: "first", role: "user", text: "list notes", pulsecode: true },
         { id: "reply", role: "assistant", text: "Here are your notes." },
         { id: "followup", role: "user", text: "Start two sessions" },
       ]),
@@ -53,7 +53,7 @@ describe("Operator composer command", () => {
           role: "user",
           text: "list notes",
           draft: true,
-          monocode: true,
+          pulsecode: true,
         },
         { id: "other", role: "user", text: "Explain /operator" },
       ]),
@@ -68,5 +68,16 @@ describe("Operator composer command", () => {
       expect(operatorUserPrompt(legacy)).toBe("list notes");
       expect(operatorEnabledInThread([legacy])).toBe(true);
     }
+  });
+
+  it("keeps app access for turns saved with the pre-rename flag", () => {
+    const saved = {
+      id: "saved",
+      role: "user" as const,
+      text: "summarize the repo",
+      monocode: true,
+    };
+    expect(isOperatorUserTurn(saved)).toBe(true);
+    expect(operatorEnabledInThread([saved])).toBe(true);
   });
 });

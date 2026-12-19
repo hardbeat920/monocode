@@ -2,13 +2,13 @@
 import { expect, it, vi } from "vitest";
 import { newSession } from "../../sessions/model/session";
 import {
-  MonoFileConflict,
+  PulseAgentFileConflict,
   type AgentFilePath,
-} from "../../monos/model/monoFiles";
+} from "../../pulses/model/monoFiles";
 import {
   setHabitRunning,
   type Habit,
-} from "../../monos/model/monoHabits";
+} from "../../pulses/model/monoHabits";
 import { handleAgentApp, type AgentAppHost } from "./agentApp";
 
 /** The agent's folder as a map, with a hash that changes on every write. */
@@ -19,18 +19,18 @@ function fixture(agent = true) {
   const versions = new Map<string, number>();
   const hash = (path: string) => `${path}@${versions.get(path) ?? 0}`;
   const write = vi.fn(
-    async (_monoId: string, path: AgentFilePath, text: string, expected: string) => {
-      if (expected !== hash(path)) throw new MonoFileConflict();
+    async (_pulseAgentId: string, path: AgentFilePath, text: string, expected: string) => {
+      if (expected !== hash(path)) throw new PulseAgentFileConflict();
       files.set(path, text);
       versions.set(path, (versions.get(path) ?? 0) + 1);
       return hash(path);
     },
   );
   const host = {
-    isMono: (id: string) => agent && id === "agent",
-    monoOf: (id: string) =>
+    isPulseAgent: (id: string) => agent && id === "agent",
+    pulseAgentOf: (id: string) =>
       agent && id === "agent" ? { id: "mono-1", projects: [] } : undefined,
-    readAgentFile: async (_monoId: string, path: AgentFilePath) => ({
+    readAgentFile: async (_pulseAgentId: string, path: AgentFilePath) => ({
       text: files.get(path) ?? null,
       hash: hash(path),
     }),
@@ -100,7 +100,7 @@ it("redacts secrets and refuses sessions that are not the Mono", async () => {
   await run("memory.add", { fact: "deploy token=abc123secretvalue" });
   expect(files.get("MEMORY.md")).not.toContain("abc123secretvalue");
   await expect(fixture(false).run("memory.read")).rejects.toThrow(
-    "Mono",
+    "Memory belongs to the Pulse's conversation",
   );
 });
 
@@ -118,18 +118,18 @@ it("searches MEMORY.md, topics and the archive", async () => {
   });
 });
 
-function habitsFixture(mono = true) {
+function habitsFixture(pulseAgent = true) {
   const source = newSession("codex", "/tmp/project", "codex:test");
   source.id = "agent";
   let stored: Habit[] = [];
   const host = {
-    isMono: (id: string) => mono && id === "agent",
-    monoOf: (id: string) =>
-      mono && id === "agent" ? { id: "mono-1", projects: [] } : undefined,
+    isPulseAgent: (id: string) => pulseAgent && id === "agent",
+    pulseAgentOf: (id: string) =>
+      pulseAgent && id === "agent" ? { id: "mono-1", projects: [] } : undefined,
     habits: {
       load: async () => stored,
       update: async <T,>(
-        _monoId: string,
+        _pulseAgentId: string,
         change: (list: Habit[]) => { habits: Habit[]; result: T },
       ) => {
         const next = change(stored);
@@ -173,7 +173,7 @@ it("lets the Mono add, pause, try and remove its habits", async () => {
 
 it("keeps habits to the Mono's own conversation", async () => {
   await expect(habitsFixture(false).run("habits.list")).rejects.toThrow(
-    "Only a Mono",
+    "Only a Pulse",
   );
 });
 
@@ -199,8 +199,8 @@ function projectFixture(projects: string[], cwd = "/Users/me") {
   source.id = "agent";
   const sessions = vi.fn(async (_cwd: string) => []);
   const host = {
-    isMono: (id: string) => id === "agent",
-    monoOf: (id: string) =>
+    isPulseAgent: (id: string) => id === "agent",
+    pulseAgentOf: (id: string) =>
       id === "agent" ? { id: "mono-1", projects } : undefined,
     sessions,
   } as unknown as AgentAppHost;

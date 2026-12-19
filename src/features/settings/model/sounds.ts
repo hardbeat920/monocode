@@ -6,15 +6,15 @@ import {
 } from "../../notifications/model/notificationPreferences";
 import { inboxNotificationProject } from "../../notifications/model/notificationProjects";
 
-const KEY = "monocode.sounds";
-const ENABLED_AT_KEY = "monocode.soundsEnabledAt";
+const KEY = "pulsecode.sounds";
+const ENABLED_AT_KEY = "pulsecode.soundsEnabledAt";
 
 export const SOUNDS_DEFAULT = true;
 
 /** Soft enough to sit in the background while a turn runs in another app. */
 export const SOUNDS_VOLUME = 0.55;
 
-export const SOUNDS_CHANGE_EVENT = "monocode:sounds-change";
+export const SOUNDS_CHANGE_EVENT = "pulsecode:sounds-change";
 
 export type SoundCue =
   | "turnFinished"
@@ -27,12 +27,12 @@ export type SoundCue =
 
 const CUES: Record<SoundCue, SoundName> = {
   turnFinished: "success",
-  inputRequested: "arrival",
-  inboxUnseen: "bloom",
-  linkedActivity: "chime",
-  updateAvailable: "arrival",
+  inputRequested: "navigate",
+  inboxUnseen: "open",
+  linkedActivity: "success",
+  updateAvailable: "navigate",
   switch: "toggle",
-  copy: "scan",
+  copy: "select",
 };
 
 export function loadSoundsEnabled(): boolean {

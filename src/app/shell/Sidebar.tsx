@@ -13,6 +13,10 @@ import {
   useProjectLabel,
 } from "../../features/projects/ui/CurrentProjectIcon";
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
+import {
+  daemonPulsesForParent,
+  daemonPulsesStore,
+} from "../../features/orchestration/model/daemonPulses";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Archive,
@@ -212,25 +216,24 @@ import { SessionsEmpty } from "../../features/sessions/ui/SessionsEmpty";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
 import { SourceControl } from "../../features/source-control/ui/SourceControl";
 import { GitHistoryGraph } from "../../features/source-control/ui/GitHistoryGraph";
-import { GithubStarPrompt } from "./GithubStarPrompt";
 import {
-  isMonoSession,
-  listMonos,
-  MONO_STATUS_LABEL,
-  monoLook,
-  monosSnapshot,
-  subscribeMonos,
-  type MonoStatus,
-} from "../../features/monos/model/mono";
-import { MonoRailMascot } from "../../features/monos/ui/MonoRailMascot";
-import { useRailMonosPinned } from "../../features/settings/model/displayPrefs";
-import type { PickerMonos } from "../../features/projects/ui/SearchableProjectPicker";
-import { isHabitRun } from "../../features/monos/model/monoHabits";
+  isPulseAgentSession,
+  listPulseAgents,
+  PULSE_AGENT_STATUS_LABEL,
+  pulseAgentLook,
+  pulseAgentsSnapshot,
+  subscribePulseAgents,
+  type PulseAgentStatus,
+} from "../../features/pulses/model/mono";
+import { PulseAgentRailMascot } from "../../features/pulses/ui/MonoRailMascot";
+import { useRailPulseAgentsPinned } from "../../features/settings/model/displayPrefs";
+import type { PickerPulseAgents } from "../../features/projects/ui/SearchableProjectPicker";
+import { isHabitRun } from "../../features/pulses/model/monoHabits";
 import {
-  MonoRailSection,
+  PulseAgentRailSection,
   unreadBadge,
   unreadLabel,
-  type MonoRailProps,
+  type PulseAgentRailProps,
 } from "./MonoRailSection";
 import {
   refreshRemoteProjectSessions,
@@ -365,7 +368,9 @@ type Props = {
   onSelectProject?: (path: string) => void;
   onOpenProject?: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
+  onRelinkProject?: (path: string) => void;
   onNew?: () => string | void;
+  onImportExternal?: () => void;
   onNewTerminal?: () => void;
   onSearch?: () => void;
   onOpenInbox?: () => void;
@@ -412,9 +417,9 @@ type Props = {
   onOpenWhatsNew?: (version: string) => void;
   onDismissUpdate?: () => void;
   /** The Monos on the rail; absent while Monos are off. */
-  monos?: MonoRailProps;
+  pulseAgents?: PulseAgentRailProps;
   /** A Mono fills the main area, which has no project sidebar. */
-  monoViewActive?: boolean;
+  pulseAgentViewActive?: boolean;
 };
 
 function SidebarComponent({
@@ -478,7 +483,9 @@ function SidebarComponent({
   onSelectProject,
   onOpenProject,
   onRemoveProject,
+  onRelinkProject,
   onNew,
+  onImportExternal,
   onSearch,
   onOpenInbox,
   onOpenInboxItem,
@@ -508,8 +515,8 @@ function SidebarComponent({
   updateNotice = null,
   onOpenWhatsNew,
   onDismissUpdate,
-  monos,
-  monoViewActive = false,
+  pulseAgents,
+  pulseAgentViewActive = false,
 }: Props) {
   const trafficLightsVisible = useTrafficLightsVisible();
   const remoteProject = isRemoteProjectPath(cwd);
@@ -774,14 +781,14 @@ function SidebarComponent({
     : pending && sessions.length === 0;
   const worktreeFocus = useWorktreeFocus(cwd);
   const focusedWorktree = remoteProject ? undefined : worktreeFocus;
-  useSyncExternalStore(subscribeMonos, monosSnapshot);
+  useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
   const listableSessions = mergeFolderSessionSummaries(
     projectSessions,
     remoteProject ? [] : openSessions,
     sessionFolders,
   ).filter(
     (session) =>
-      !isMonoSession(session.id) &&
+      !isPulseAgentSession(session.id) &&
       !("ephemeral" in session && session.ephemeral) &&
       !isHabitRun(session.id) &&
       !session.orchestrationLeadId &&
@@ -985,19 +992,19 @@ function SidebarComponent({
     automationsActive ||
     settingsOpen;
   // A remembered Mono sits underneath these views; select it only while visible.
-  const railMonos = monos
-    ? { ...monos, activeId: otherViewActive ? undefined : monos.activeId }
+  const railPulseAgents = pulseAgents
+    ? { ...pulseAgents, activeId: otherViewActive ? undefined : pulseAgents.activeId }
     : undefined;
   // Likewise the session they cover stays current but isn't shown selected.
   const highlightedSessionId =
-    otherViewActive || monoViewActive ? undefined : activeListedSessionId;
+    otherViewActive || pulseAgentViewActive ? undefined : activeListedSessionId;
   // The inset sidebar holds the links to search, inbox, notes and
   // automations, and lets new users open their first project and Settings.
   // It stays available without a project; only settings take its place.
   // The classic sidebar only has project-scoped tools and sessions.
   const sidebarAvailable = inset
     ? !settingsOpen
-    : !otherViewActive && !monoViewActive && inProject;
+    : !otherViewActive && !pulseAgentViewActive && inProject;
   const sidebarVisible = open && sidebarAvailable;
   // With the sidebar collapsed beside the compact rail, its tab shortcuts
   // open the sidebar temporarily until the user clicks away.
@@ -1530,7 +1537,7 @@ function SidebarComponent({
               {
                 kind: "item" as const,
                 id: "copy-monocode-session-id",
-                label: "MonoCode session ID",
+                label: "PulseCode session ID",
               },
             ],
           },
@@ -2122,6 +2129,7 @@ function SidebarComponent({
   }, [inset, panelOpen, sidebarAvailable]);
   const headerProjectMenu = useProjectMenu({
     onRemoveProject,
+    onRelinkProject,
     onOpenNotificationSettings,
     onOpen: () => setInsetInboxMenu(null),
     // Only the inset layout uses this menu, and it has no project rail.
@@ -2415,6 +2423,15 @@ function SidebarComponent({
 
   // The inset list names its loose sessions like the groups above them, and
   // carries the filter the search row holds elsewhere.
+  const importExternalButton =
+    onImportExternal && !remoteProject ? (
+      <SessionsHeaderButton
+        label="Import external CLI session"
+        onClick={onImportExternal}
+      >
+        <Clock className="size-3" strokeWidth={1.75} />
+      </SessionsHeaderButton>
+    ) : null;
   const sessionsFilterButton = (
     <SessionsHeaderButton
       label="Filter sessions"
@@ -2430,6 +2447,7 @@ function SidebarComponent({
   // filter stays reachable.
   const sessionsLabel = inset ? (
     <SidebarSectionLabel label="Sessions">
+      {importExternalButton}
       {sessionsFilterButton}
     </SidebarSectionLabel>
   ) : null;
@@ -2498,6 +2516,11 @@ function SidebarComponent({
               onFileMoved={onFileMoved}
               onFileDeleted={onFileDeleted}
               onSearch={onOpenFilesSearch}
+              onRelinkProject={
+                !remoteProject && onRelinkProject
+                  ? () => onRelinkProject(explorer.current!.cwd)
+                  : undefined
+              }
               gitStatuses={gitStatuses}
             />
           ) : null}
@@ -2637,6 +2660,7 @@ function SidebarComponent({
               <Search className="pointer-events-none absolute left-2 size-3 shrink-0 opacity-50" />
               {sessionSearchInput}
             </div>
+            {importExternalButton}
             <SessionsHeaderButton
               label="Filter sessions"
               active={filtersActive}
@@ -2671,8 +2695,8 @@ function SidebarComponent({
         >
           {navList}
           {/* The project's Monos, above its folders. */}
-          {inset && railMonos && inProject ? (
-            <MonoRailSection {...railMonos} project={cwd} />
+          {inset && railPulseAgents && inProject ? (
+            <PulseAgentRailSection {...railPulseAgents} project={cwd} />
           ) : null}
           {!cwd || cwd === "~" ? (
             <div className="px-3 py-2 text-[12px] text-content/50">
@@ -3093,7 +3117,6 @@ function SidebarComponent({
               onDismissUpdate={onDismissUpdate}
             />
             <div className="flex shrink-0 flex-col gap-px p-2 empty:hidden">
-              <GithubStarPrompt />
               {/* Without a project, the inset header has no Settings menu. */}
               {(inset ? !inProject : !compactProjectRail) ? (
                 <RailAction
@@ -3238,8 +3261,8 @@ function SidebarComponent({
           onTogglePanel={onToggleProjectRail}
           onLeaveActive={onGoBack}
           titleBarAbove={titleBarAbove}
-          monos={railMonos}
-          monoViewActive={monoViewActive}
+          pulseAgents={railPulseAgents}
+          pulseAgentViewActive={pulseAgentViewActive}
         />
       ) : null}
       {railMounted.current && onSelectProject && onOpenProject ? (
@@ -3281,7 +3304,7 @@ function SidebarComponent({
           updateNotice={updateNotice}
           onOpenWhatsNew={onOpenWhatsNew}
           onDismissUpdate={onDismissUpdate}
-          monos={railMonos}
+          pulseAgents={railPulseAgents}
         />
       ) : null}
     </>
@@ -3553,8 +3576,8 @@ function CompactProjectRail({
   onTogglePanel,
   onLeaveActive,
   titleBarAbove,
-  monos,
-  monoViewActive = false,
+  pulseAgents,
+  pulseAgentViewActive = false,
 }: {
   cwd: string;
   recents: RecentProject[];
@@ -3587,31 +3610,31 @@ function CompactProjectRail({
   onLeaveActive?: () => void;
   titleBarAbove: boolean;
   /** Monos have no row here, so the project button lists them too. */
-  monos?: MonoRailProps;
+  pulseAgents?: PulseAgentRailProps;
   /** A Mono fills the main area: no workspace tab is the current one. */
-  monoViewActive?: boolean;
+  pulseAgentViewActive?: boolean;
 }) {
-  const monosSnap = useSyncExternalStore(subscribeMonos, monosSnapshot);
-  const monosPinned = useRailMonosPinned();
-  const monoItems = useMemo(() => {
-    if (!monos) return [];
-    return listMonos().map((mono) => ({
-      id: mono.id,
-      ...monoLook(mono),
-      status: monos.states.get(mono.id)?.status ?? "idle",
+  const pulseAgentsSnap = useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
+  const pulseAgentsPinned = useRailPulseAgentsPinned();
+  const pulseAgentItems = useMemo(() => {
+    if (!pulseAgents) return [];
+    return listPulseAgents().map((pulseAgent) => ({
+      id: pulseAgent.id,
+      ...pulseAgentLook(pulseAgent),
+      status: pulseAgents.states.get(pulseAgent.id)?.status ?? "idle",
     }));
     // The roster is read through its snapshot.
-  }, [monos, monosSnap]);
-  const pickerMonos = useMemo((): PickerMonos | undefined => {
-    if (!monos) return undefined;
+  }, [pulseAgents, pulseAgentsSnap]);
+  const pickerPulseAgents = useMemo((): PickerPulseAgents | undefined => {
+    if (!pulseAgents) return undefined;
     return {
       // Pinned Monos have their own buttons; the picker keeps "New mono".
-      items: monosPinned ? [] : monoItems,
-      activeId: monos.activeId,
-      onOpen: monos.onOpen,
-      onCreate: monos.onCreate,
+      items: pulseAgentsPinned ? [] : pulseAgentItems,
+      activeId: pulseAgents.activeId,
+      onOpen: pulseAgents.onOpen,
+      onCreate: pulseAgents.onCreate,
     };
-  }, [monos, monoItems, monosPinned]);
+  }, [pulseAgents, pulseAgentItems, pulseAgentsPinned]);
   const [inboxMenu, setInboxMenu] = useState<{ x: number; y: number } | null>(
     null,
   );
@@ -3623,7 +3646,7 @@ function CompactProjectRail({
     !inboxActive &&
     !notesActive &&
     !automationsActive &&
-    !monoViewActive;
+    !pulseAgentViewActive;
   const openWorkspaceTab = (nextTab: SidebarTab) => {
     if (!workspaceActive) onLeaveActive?.();
     onTabChange(nextTab);
@@ -3660,28 +3683,28 @@ function CompactProjectRail({
           icon={PanelLeft}
           onClick={onTogglePanel}
         />
-        {monos && monosPinned && monoItems.length ? (
+        {pulseAgents && pulseAgentsPinned && pulseAgentItems.length ? (
           <>
             <div
               role="group"
-              aria-label="Monos"
+              aria-label="Pulses"
               data-compact-rail-monos
               className="flex flex-col items-center gap-1.5"
             >
-              {monoItems.map((mono) => (
-                <CompactRailMono
-                  key={mono.id}
-                  name={mono.name}
-                  mascot={mono.mascot}
-                  color={mono.color}
-                  status={mono.status}
-                  active={mono.id === monos.activeId}
+              {pulseAgentItems.map((pulseAgent) => (
+                <CompactRailPulseAgent
+                  key={pulseAgent.id}
+                  name={pulseAgent.name}
+                  mascot={pulseAgent.mascot}
+                  color={pulseAgent.color}
+                  status={pulseAgent.status}
+                  active={pulseAgent.id === pulseAgents.activeId}
                   unseen={
-                    mono.id === monos.activeId
+                    pulseAgent.id === pulseAgents.activeId
                       ? 0
-                      : (monos.unseenCounts?.get(mono.id) ?? 0)
+                      : (pulseAgents.unseenCounts?.get(pulseAgent.id) ?? 0)
                   }
-                  onClick={() => monos.onOpen(mono.id)}
+                  onClick={() => pulseAgents.onOpen(pulseAgent.id)}
                 />
               ))}
             </div>
@@ -3703,7 +3726,7 @@ function CompactProjectRail({
             onOpenProject={onOpenProject}
             onRemoveProject={onRemoveProject}
             onOpenNotificationSettings={onOpenNotificationSettings}
-            monos={pickerMonos}
+            pulseAgents={pickerPulseAgents}
           />
         ) : null}
         <div
@@ -3801,7 +3824,7 @@ function CompactProjectRail({
   );
 }
 
-function CompactRailMono({
+function CompactRailPulseAgent({
   name,
   mascot,
   color,
@@ -3813,21 +3836,21 @@ function CompactRailMono({
   name: string;
   mascot: string;
   color: string;
-  status: MonoStatus;
+  status: PulseAgentStatus;
   active: boolean;
   /** Replies the user has not read. */
   unseen: number;
   onClick: () => void;
 }) {
-  const label = `${name}, ${MONO_STATUS_LABEL[status]}`;
+  const label = `${name}, ${PULSE_AGENT_STATUS_LABEL[status]}`;
   return (
     <button
       type="button"
       data-rail-tip={name}
       data-rail-tip-detail={
         unseen
-          ? `${MONO_STATUS_LABEL[status]} · ${unreadLabel(unseen)}`
-          : MONO_STATUS_LABEL[status]
+          ? `${PULSE_AGENT_STATUS_LABEL[status]} · ${unreadLabel(unseen)}`
+          : PULSE_AGENT_STATUS_LABEL[status]
       }
       aria-label={unseen ? `${label}, ${unreadLabel(unseen)}` : label}
       aria-current={active ? "true" : undefined}
@@ -3839,11 +3862,11 @@ function CompactRailMono({
           : "opacity-65 hover:bg-content/10 hover:opacity-100"
       }`}
     >
-      <MonoRailMascot name={mascot} color={color} status={status} />
+      <PulseAgentRailMascot name={mascot} color={color} status={status} />
       {unseen ? (
         <span
           aria-hidden
-          data-mono-unread={unseen}
+          data-pulse-unread={unseen}
           className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-background-base px-0.5 text-[9px] font-medium tabular-nums leading-none text-content/80 ring-1 ring-content/15"
         >
           {unreadBadge(unseen)}
@@ -4909,15 +4932,24 @@ export const SessionCard = memo(function SessionCard({
     previewCloseTimer.current = window.setTimeout(closePreview, 120);
   };
   useEffect(() => cancelPreviewClose, [cancelPreviewClose]);
+  const daemonPulsesSnap = useSyncExternalStore(
+    daemonPulsesStore.subscribe,
+    daemonPulsesStore.snapshot,
+    daemonPulsesStore.snapshot,
+  );
+  const hasDaemonChildren =
+    daemonPulsesForParent(daemonPulsesSnap.nodes, session.id).length > 0;
   const orchestration = session.orchestration;
+  const hasOrchestrationGroup = !!orchestration || hasDaemonChildren;
   const draft = !!session.draft;
   const orchestrationExpanded =
-    !!orchestration && (isActive || isSelected || busy);
+    hasOrchestrationGroup &&
+    (isActive || isSelected || busy || hasDaemonChildren);
   // An orchestrator or /operator thread opens a rail of work below it.
   const expandable =
     dense &&
     !nested &&
-    ((!!orchestration && !orchestrationExpanded) ||
+    ((hasOrchestrationGroup && !orchestrationExpanded) ||
       (startedCount > 0 && !startedOpen));
   const markHover = expandable ? " group-hover:hidden" : "";
   // Marked on the right like a linked issue or PR, in its mode's colour.
@@ -5459,7 +5491,7 @@ export const SessionCard = memo(function SessionCard({
           {orchestrationExpanded && !dense ? (
             <OrchestrationSidebarAgents
               leadId={session.id}
-              summary={orchestration!}
+              summary={orchestration ?? { status: "active", live: false, tasks: [] }}
             />
           ) : null}
           {dense ? null : (
@@ -5645,7 +5677,7 @@ export const SessionCard = memo(function SessionCard({
       </div>
       {/* Under the row, outside its highlight and its hover actions, like a
           tool step's rail. */}
-      {orchestration && dense ? (
+      {hasOrchestrationGroup && dense ? (
         // Opening under a row already on screen grows in and pushes the
         // list down; one the list loads with is simply there.
         <RevealHeight
@@ -5656,7 +5688,7 @@ export const SessionCard = memo(function SessionCard({
           <div>
             <OrchestrationSidebarAgents
               leadId={session.id}
-              summary={orchestration}
+              summary={orchestration ?? { status: "active", live: false, tasks: [] }}
               variant="tree"
             />
           </div>

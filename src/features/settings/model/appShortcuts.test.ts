@@ -28,9 +28,9 @@ describe("resolveAppShortcut", () => {
     });
   });
 
-  it("toggles the mono with Mod+I", () => {
+  it("toggles the pulse with Mod+I", () => {
     expect(resolveAppShortcut(key({ key: "i", metaKey: true }))).toBe(
-      "App: Toggle Mono",
+      "App: Toggle Pulse",
     );
     expect(
       resolveAppShortcut(key({ key: "I", metaKey: true, shiftKey: true })),
@@ -50,6 +50,9 @@ describe("resolveAppShortcut", () => {
     expect(
       resolveAppShortcut(key({ key: "b", metaKey: true, shiftKey: true })),
     ).toBe("App: Toggle Session Sidebar");
+    expect(
+      resolveAppShortcut(key({ key: "u", metaKey: true, shiftKey: true })),
+    ).toBe("App: Attention Queue");
   });
 
   it("ignores a chord while an IME is composing", () => {

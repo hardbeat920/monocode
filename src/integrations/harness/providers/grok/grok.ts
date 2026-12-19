@@ -1,5 +1,10 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { AcpSubagents } from "../../core/acpSubagents";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+} from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import {
@@ -37,7 +42,15 @@ import type {
   SendTurnInput,
   SteerTurnInput,
 } from "../../core/types";
-import { questionPromptTitle, type UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
+import {
+  questionPromptTitle,
+  type UserQuestionReply,
+} from "../../../../features/sessions/model/userQuestion";
+
+type PendingQuestion = {
+  event: Extract<HarnessEvent, { type: "question.asked" }>;
+  resolve: (reply: UserQuestionReply) => void;
+};
 
 type Live = {
   subagents: AcpSubagents;
@@ -53,7 +66,8 @@ type Live = {
   runtimeMode: RuntimeMode;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, (decision: ApprovalDecision) => void>;
-  questions: Map<number, (reply: UserQuestionReply) => void>;
+  questions: Map<number, PendingQuestion>;
+  visibleQuestionId: number | null;
   turns: Promise<void>;
 };
 
@@ -163,7 +177,7 @@ export function respondGrokQuestion(
   requestId: number,
   reply: UserQuestionReply,
 ) {
-  liveByThread.get(sessionId)?.questions.get(requestId)?.(reply);
+  liveByThread.get(sessionId)?.questions.get(requestId)?.resolve(reply);
 }
 
 export async function cancelGrokTurn(sessionId: string): Promise<void> {
@@ -174,10 +188,7 @@ export async function cancelGrokTurn(sessionId: string): Promise<void> {
   }
   live.cancelled = true;
   live.muteUpdates = true;
-  for (const [, resolve] of live.approvals) resolve("deny");
-  live.approvals.clear();
-  for (const [, resolve] of live.questions) resolve({ kind: "skipped" });
-  live.questions.clear();
+  clearPendingInteractions(live);
   await live.acp
     .notify("session/cancel", { sessionId: live.acpSessionId })
     .catch(() => undefined);
@@ -190,10 +201,7 @@ export async function stopGrokSession(sessionId: string): Promise<void> {
   liveByThread.delete(sessionId);
   if (live) {
     live.muteUpdates = true;
-    for (const [, resolve] of live.approvals) resolve("deny");
-    live.approvals.clear();
-    for (const [, resolve] of live.questions) resolve({ kind: "skipped" });
-    live.questions.clear();
+    clearPendingInteractions(live);
   }
   live?.acp.close();
   unwatchChild(sessionId);
@@ -262,7 +270,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
         .catch(() => undefined);
       return;
     }
-    void handleRequest(live, id, method, params);
+    void handleRequest(live, id, method, params).catch(() => undefined);
   };
 
   const emit = (event: HarnessEvent) => {
@@ -273,6 +281,8 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.sessionId,
     (line) => acp.pushLine(line),
     (code) => {
+      const live = liveRef.current;
+      if (live) clearPendingInteractions(live);
       acp.close(new Error("Grok Build exited"));
       liveByThread.delete(input.sessionId);
       emit({ type: "session.ended", code });
@@ -291,12 +301,15 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    grokSpawnArgs({
-      model: input.model,
-      effort: grokEffort(input.modelSettings),
-      fullAccess: wantFullAccess,
-      plan: wantPlanning,
-    }),
+    [
+      ...grokSpawnArgs({
+        model: input.model,
+        effort: grokEffort(input.modelSettings),
+        fullAccess: wantFullAccess,
+        plan: wantPlanning,
+      }),
+      ...resolveProviderLaunchArgs("grok"),
+    ],
     input.cwd,
     undefined,
     "grok",
@@ -372,7 +385,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       try {
         setup = await acp.request(
           "session/new",
-          grokSessionNewParams(input.cwd, input.runtimeMode),
+          grokSessionNewParams(input.cwd, input.runtimeMode, wantPlanning),
           SESSION_TIMEOUT_MS,
         );
       } catch (error) {
@@ -399,6 +412,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       onEvent: input.onEvent,
       approvals: new Map(),
       questions: new Map(),
+      visibleQuestionId: null,
       turns: Promise.resolve(),
     };
     liveRef.current = live;
@@ -464,6 +478,10 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      {
+        idle: true,
+        held: () => live.approvals.size > 0 || live.questions.size > 0,
+      },
     );
     if (live.cancelled) return;
     live.onEvent({ type: "message.completed" });
@@ -496,7 +514,10 @@ function handleNotification(live: Live, method: string, params: unknown) {
         ? unwrapSessionNotification(params)
         : null;
   if (!updateParams) return;
-  for (const event of live.subagents.route(updateParams, eventsFromAcpUpdate(updateParams))) {
+  for (const event of live.subagents.route(
+    updateParams,
+    eventsFromAcpUpdate(updateParams),
+  )) {
     if (
       event.type === "context" &&
       event.window == null &&
@@ -566,25 +587,54 @@ async function handlePermission(live: Live, id: number, params: unknown) {
 
   if (live.planning) {
     const readOnly = request.kind === "read" || request.kind === "search";
-    const optionId = permissionOptionId(
-      readOnly ? "allow" : "deny",
-      request.optionIds,
-    );
-    await live.acp.respond(id, {
-      outcome: { outcome: "selected", optionId },
+    const decision = readOnly ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "grok",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
     });
+    const optionId = permissionOptionId(decision, request.optionIds);
+    await live.acp
+      .respond(id, {
+        outcome: { outcome: "selected", optionId },
+      })
+      .catch(() => undefined);
     return;
   }
 
-  const auto = pickAutoOption(
+  const policyDecision = evaluateAgentPolicyForRuntime(
+    "grok",
     live.runtimeMode,
-    request.kind,
-    request.optionIds,
+    {
+      kind: request.kind,
+      title: request.title,
+      path: request.preview?.path,
+      cwd: live.cwd,
+    },
   );
+  const auto =
+    policyDecision === "allow"
+      ? pickAutoOption(live.runtimeMode, request.kind, request.optionIds)
+      : null;
   if (auto) {
-    await live.acp.respond(id, {
-      outcome: { outcome: "selected", optionId: auto },
+    auditPermissionDecision({
+      harness: "grok",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
     });
+    await live.acp
+      .respond(id, {
+        outcome: { outcome: "selected", optionId: auto },
+      })
+      .catch(() => undefined);
     return;
   }
 
@@ -603,32 +653,60 @@ async function handlePermission(live: Live, id: number, params: unknown) {
   live.approvals.delete(id);
   live.onEvent({ type: "approval.resolved", requestId: id, decision });
 
-  await live.acp.respond(id, {
-    outcome: {
-      outcome: "selected",
-      optionId: permissionOptionId(decision, request.optionIds),
-    },
-  });
+  await live.acp
+    .respond(id, {
+      outcome: {
+        outcome: "selected",
+        optionId: permissionOptionId(decision, request.optionIds),
+      },
+    })
+    .catch(() => undefined);
+}
+
+function clearPendingInteractions(live: Live): void {
+  for (const [, resolve] of live.approvals) resolve("deny");
+  live.approvals.clear();
+  for (const [, pending] of live.questions) pending.resolve({ kind: "skipped" });
+  live.questions.clear();
+  live.visibleQuestionId = null;
+}
+
+function showNextQuestion(live: Live): void {
+  if (live.muteUpdates || live.cancelled) return;
+  if (live.visibleQuestionId != null && live.questions.has(live.visibleQuestionId))
+    return;
+  const next = live.questions.entries().next().value;
+  live.visibleQuestionId = next?.[0] ?? null;
+  if (next) live.onEvent(next[1].event);
 }
 
 async function handleAskQuestion(live: Live, id: number, params: unknown) {
   const questions = askQuestionsFromAcp(params);
-  live.onEvent({
+  if (live.cancelled || live.muteUpdates) {
+    await live.acp
+      .respond(id, askQuestionResponse({ kind: "skipped" }, questions))
+      .catch(() => undefined);
+    return;
+  }
+
+  const event: Extract<HarnessEvent, { type: "question.asked" }> = {
     type: "question.asked",
     requestId: id,
     title: questionPromptTitle(questions),
     questions,
-  });
-
+  };
   const reply = await new Promise<UserQuestionReply>((resolve) => {
-    live.questions.set(id, resolve);
+    live.questions.set(id, { event, resolve });
+    showNextQuestion(live);
   });
   live.questions.delete(id);
+  if (live.visibleQuestionId === id) live.visibleQuestionId = null;
   live.onEvent({
     type: "question.resolved",
     requestId: id,
     decision: reply.kind,
   });
+  showNextQuestion(live);
 
   await live.acp
     .respond(id, askQuestionResponse(reply, questions))

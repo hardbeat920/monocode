@@ -2,29 +2,29 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import {
   getSession,
-  getMonoTranscriptPage,
+  getPulseAgentTranscriptPage,
   upsertSession,
   persistFingerprint,
 } from "./sessionStore";
 import type { Session } from "../model/session";
 import {
-  monoSessionCompletionMessage,
-  monoSessionCompletionResult,
-  MonoSessionCompletionBatches,
-} from "../../monos/model/monoSessionCompletion";
+  pulseAgentSessionCompletionMessage,
+  pulseAgentSessionCompletionResult,
+  PulseAgentSessionCompletionBatches,
+} from "../../pulses/model/monoSessionCompletion";
 import { canSteerQueuedHead } from "../model/messageQueue";
 import { recordArtifactCard } from "../../artifacts/artifacts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("../../monos/model/mono", () => ({
-  isMonoSession: (id: string) => id.startsWith("mono"),
+vi.mock("../../pulses/model/mono", () => ({
+  isPulseAgentSession: (id: string) => id.startsWith("mono"),
 }));
 const call = vi.mocked(invoke);
 let id = 0;
 
-function record(mono = true) {
+function record(pulseAgent = true) {
   return {
-    id: `${mono ? "mono" : "normal"}-${++id}`,
+    id: `${pulseAgent ? "mono" : "normal"}-${++id}`,
     cwd: "/tmp",
     harness: "codex",
     model: "model",
@@ -37,13 +37,13 @@ function record(mono = true) {
       { id: "u", role: "user", text: "Recent question" },
       { id: "a", role: "assistant", text: "Recent answer" },
     ],
-    ...(mono ? { monoTranscript: { before: 1000, firstBlockId: "u" } } : {}),
+    ...(pulseAgent ? { pulseAgentTranscript: { before: 1000, firstBlockId: "u" } } : {}),
   };
 }
 
 beforeEach(() => call.mockReset());
-async function load(mono = true): Promise<Session> {
-  const stored = record(mono);
+async function load(pulseAgent = true): Promise<Session> {
+  const stored = record(pulseAgent);
   call.mockResolvedValueOnce(stored);
   return (await getSession(stored.id))!;
 }
@@ -79,15 +79,15 @@ describe("Mono database pagination and writes", () => {
   });
   it("preserves all results and the session count in a combined report across queue and transcript saves", async () => {
     const session = await load();
-    const batches = new MonoSessionCompletionBatches((_, message) => {
+    const batches = new PulseAgentSessionCompletionBatches((_, message) => {
       session.queuedMessages = [message];
     });
     for (const id of ["first", "second"]) {
       batches.watch(
-        { monoId: session.id, turn: 1 },
+        { pulseAgentId: session.id, turn: 1 },
         id,
       )(
-        monoSessionCompletionResult({
+        pulseAgentSessionCompletionResult({
           requestId: id,
           sessionId: id,
           project: "/tmp",
@@ -128,7 +128,7 @@ describe("Mono database pagination and writes", () => {
 
   it("keeps completion notifications idle-only across persistence and reload", async () => {
     const session = await load();
-    const notification = monoSessionCompletionMessage({
+    const notification = pulseAgentSessionCompletionMessage({
       sessionId: "worker",
       requestId: "app-mono-monitor",
       project: "/tmp",
@@ -257,7 +257,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(restored));
     await upsertSession(restored);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         session: expect.not.objectContaining({
           queuedMessages: expect.anything(),
@@ -266,26 +266,26 @@ describe("Mono database pagination and writes", () => {
     );
   });
   it("keeps habit identity and posting time through saves, reloads and older pages", async () => {
-    const monoHabit = { id: "habit", name: "Morning check", at: 1_000 };
+    const pulseAgentHabit = { id: "habit", name: "Morning check", at: 1_000 };
     const report = {
       id: "report",
       role: "assistant" as const,
       text: "CI failed.",
-      monoHabit,
+      monoHabit: pulseAgentHabit,
     };
     const stored = { ...record(), blocks: [report] };
     call.mockResolvedValueOnce(stored);
     const session = (await getSession(stored.id))!;
-    expect(session.blocks[0].monoHabit).toEqual(monoHabit);
+    expect(session.blocks[0].monoHabit).toEqual(pulseAgentHabit);
 
     session.blocks = [...session.blocks, { ...report, id: "next-report" }];
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         session: expect.objectContaining({
-          blocks: [expect.objectContaining({ id: "next-report", monoHabit })],
+          blocks: [expect.objectContaining({ id: "next-report", monoHabit: pulseAgentHabit })],
         }),
       }),
     );
@@ -295,8 +295,8 @@ describe("Mono database pagination and writes", () => {
       before: null,
       hasNewer: true,
     });
-    const page = await getMonoTranscriptPage(session.id, { before: 1_000 });
-    expect(page.blocks[0].monoHabit).toEqual(monoHabit);
+    const page = await getPulseAgentTranscriptPage(session.id, { before: 1_000 });
+    expect(page.blocks[0].monoHabit).toEqual(pulseAgentHabit);
   });
 
   it("preserves a Mono after removing its only loaded draft and appends to the saved tail", async () => {
@@ -305,7 +305,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         fromBlockId: "u",
         appendOnly: false,
@@ -316,20 +316,20 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({ fromBlockId: null, appendOnly: true }),
     );
   });
 
   it("uses the Mono command and requests older pages by cursor", async () => {
     const session = await load();
-    expect(call).toHaveBeenCalledWith("mono_session_get", {
+    expect(call).toHaveBeenCalledWith("pulse_agent_session_get", {
       sessionId: session.id,
     });
-    expect(session.monoTranscript?.before).toBe(1000);
+    expect(session.pulseAgentTranscript?.before).toBe(1000);
     call.mockResolvedValueOnce({ blocks: [], before: 980, hasNewer: true });
-    await getMonoTranscriptPage(session.id, { before: 1000 });
-    expect(call).toHaveBeenLastCalledWith("mono_session_page", {
+    await getPulseAgentTranscriptPage(session.id, { before: 1000 });
+    expect(call).toHaveBeenLastCalledWith("pulse_agent_session_page", {
       sessionId: session.id,
       before: 1000,
       beforeBlockId: null,
@@ -346,7 +346,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         afterBlockId: "a",
         fromBlockId: null,
@@ -363,7 +363,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         afterBlockId: null,
         fromBlockId: "u",
@@ -396,7 +396,7 @@ describe("Mono database pagination and writes", () => {
         .map(([, args]) => (args as { afterBlockId: string }).afterBlockId),
     ).toEqual(["a", "one"]);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         session: expect.objectContaining({
           blocks: [expect.objectContaining({ id: "two" })],
@@ -413,7 +413,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         afterBlockId: "u",
         blocksChanged: true,
@@ -424,7 +424,7 @@ describe("Mono database pagination and writes", () => {
     call.mockResolvedValueOnce(saved(session));
     await upsertSession(session);
     expect(call).toHaveBeenLastCalledWith(
-      "mono_session_upsert",
+      "pulse_agent_session_upsert",
       expect.objectContaining({
         blocksChanged: false,
         session: expect.objectContaining({ title: "Renamed", blocks: [] }),

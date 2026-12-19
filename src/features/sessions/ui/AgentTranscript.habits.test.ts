@@ -8,11 +8,11 @@ import {
   stopStreaming,
 } from "../../../integrations/harness/core/apply";
 import { copyMessage } from "../../../platform/tauri/clipboard";
-import { acknowledgeMonoMessage } from "../../monos/model/monoMessaging";
+import { acknowledgePulseAgentMessage } from "../../pulses/model/monoMessaging";
 import {
-  enqueueMonoSessionCompletion,
-  monoSessionCompletionMessage,
-} from "../../monos/model/monoSessionCompletion";
+  enqueuePulseAgentSessionCompletion,
+  pulseAgentSessionCompletionMessage,
+} from "../../pulses/model/monoSessionCompletion";
 import { sanitizeSessionForPersist } from "../data/sessionStore";
 import { newSession, type Block } from "../model/session";
 import { AgentTranscript } from "./AgentTranscript";
@@ -112,15 +112,15 @@ it.each(["current", "older"])(
       text: "I have started the review. I will let you know when it finishes.",
     });
     session = stopStreaming(session);
-    const notification = monoSessionCompletionMessage({
+    const notification = pulseAgentSessionCompletionMessage({
       requestId: "review",
       sessionId: "worker",
       project: "/tmp",
       prompt: "Review the API",
       outcome: { status: "completed", text: "The API fix passed all tests." },
     });
-    session = enqueueMonoSessionCompletion(session, notification);
-    session = acknowledgeMonoMessage(session, notification, {
+    session = enqueuePulseAgentSessionCompletion(session, notification);
+    session = acknowledgePulseAgentMessage(session, notification, {
       mode: "new-turn",
       cards: {
         internal: true,
@@ -149,7 +149,7 @@ it.each(["current", "older"])(
     expect(turns[0].textContent).toContain("I have started the review.");
     expect(turns[0].textContent).toContain("The API fix passed all tests.");
     expect(
-      turns[0].querySelectorAll("[data-mono-work]"),
+      turns[0].querySelectorAll("[data-pulse-work]"),
     ).toHaveLength(1);
     expect(container.textContent).not.toContain(notification.text);
     expect(session.queuedMessages).toBeUndefined();
@@ -213,15 +213,15 @@ it.each(["current", "older"])(
       expect(previousTurn.textContent).toContain("Captain Awesome");
       expect(previousTurn.textContent).not.toContain("worked for");
     };
-    const notification = monoSessionCompletionMessage({
+    const notification = pulseAgentSessionCompletionMessage({
       requestId: "review",
       sessionId: "worker",
       project: "/tmp",
       prompt: "Quick review",
       outcome: { status: "completed", text: "The checkout is clean." },
     });
-    session = acknowledgeMonoMessage(
-      enqueueMonoSessionCompletion(session, notification),
+    session = acknowledgePulseAgentMessage(
+      enqueuePulseAgentSessionCompletion(session, notification),
       notification,
       {
         mode: "new-turn",
@@ -244,7 +244,7 @@ it.each(["current", "older"])(
       completionTurn.querySelector('[role="status"]')?.textContent,
     ).toContain("Thinking…");
     expect(
-      completionTurn.querySelector("[data-mono-work]")?.textContent,
+      completionTurn.querySelector("[data-pulse-work]")?.textContent,
     ).toContain("Captain Awesome");
     const events = [
       { type: "reasoning.delta", text: "Checking the session report" },
@@ -308,7 +308,7 @@ it("keeps a posted report actionable while the conversation is still running", a
   );
   const chat = container.querySelector('[data-transcript-turn="user"]')!;
   const habit = container.querySelector('[data-transcript-turn="report"]')!;
-  expect(chat.querySelector("[data-mono-work]")?.textContent).toContain(
+  expect(chat.querySelector("[data-pulse-work]")?.textContent).toContain(
     "Captain Awesome",
   );
   expect(chat.querySelector('[role="status"]')?.textContent).toContain(

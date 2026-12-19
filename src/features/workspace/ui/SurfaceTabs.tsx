@@ -1,5 +1,6 @@
 import {
   GitCompare,
+  Globe,
   GripVertical,
   Terminal,
   X,
@@ -14,6 +15,7 @@ import {
 } from "../../../platform/tauri/fs";
 import {
   isAgentTab,
+  isAppPreviewTab,
   isChangesTab,
   isCommitTab,
   isFilesystemTab,
@@ -21,6 +23,7 @@ import {
   isReleaseNotesTab,
   isReviewTab,
   isSessionChangesTab,
+  isSubagentTab,
   isTerminalTab,
   type FilePaneTab,
 } from "../model/layout";
@@ -151,6 +154,33 @@ export function surfaceTabPresentation(
       label: name,
       iconName: "AGENT",
       tooltip: `${name} — orchestration agent`,
+    };
+  }
+
+  if (isSubagentTab(file)) {
+    const name = file.subagent.title.trim() || "Subagent";
+    return {
+      name,
+      label: name,
+      iconName: "AGENT",
+      tooltip: `${name} — subagent tasks`,
+    };
+  }
+
+  if (isAppPreviewTab(file)) {
+    let host = file.appPreview.url;
+    try {
+      const parsed = new URL(file.appPreview.url);
+      host = parsed.host || parsed.toString();
+    } catch {
+      // Keep raw string fallback.
+    }
+    const name = file.appPreview.title?.trim() || host || "App Preview";
+    return {
+      name,
+      label: name,
+      iconName: "PREVIEW",
+      tooltip: `${name} — ${file.appPreview.url}`,
     };
   }
 
@@ -302,6 +332,7 @@ export function SurfaceTabs({
           const commit = isCommitTab(file);
           const review = isReviewTab(file) && !changes;
           const terminal = isTerminalTab(file);
+          const appPreview = isAppPreviewTab(file);
           const agent = isAgentTab(file) ? file.agent : null;
           const { label, iconName, tooltip } = surfaceTabPresentation(file);
           const tab = (
@@ -371,6 +402,8 @@ export function SurfaceTabs({
               >
                 {terminal ? (
                   <Terminal className="size-3.5 shrink-0" strokeWidth={1.75} />
+                ) : appPreview ? (
+                  <Globe className="size-3.5 shrink-0" strokeWidth={1.75} />
                 ) : agent ? (
                   <HarnessIcon
                     harness={agent.harness}

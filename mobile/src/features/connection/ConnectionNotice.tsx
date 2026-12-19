@@ -63,7 +63,9 @@ export function ReconnectingStatus() {
     >
       <PulsingDot />
       <Text style={styles.statusLabel} numberOfLines={1}>
-        Reconnecting to desktop
+        {connection.transport === "relay"
+          ? "Reconnecting via E2EE Relay"
+          : "Reconnecting to desktop"}
       </Text>
     </LiquidView>
   );

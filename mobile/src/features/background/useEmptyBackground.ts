@@ -1,10 +1,10 @@
 import { File } from "expo-file-system";
 import { launchImageLibraryAsync } from "expo-image-picker";
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ImageSourcePropType } from "react-native";
 
-import { BACKGROUNDS, forgetRenders, prepareImage, renderDither } from "./render";
+import { backgrounds, forgetRenders, prepareImage, renderDither } from "./render";
 
 /** A project's empty-session background, as set on this phone. */
 export type BackgroundSettings = {
@@ -91,7 +91,7 @@ export function useEmptyBackground(projectId: string) {
   useEffect(() => {
     if (!image) return;
     let cancelled = false;
-    const source = new File(BACKGROUNDS, image).uri;
+    const source = new File(backgrounds(), image).uri;
     const key = renderKey(projectId, image);
     (async () => {
       // Lets the spinner show before the dither takes the JS thread for a moment.
@@ -118,7 +118,7 @@ export function useEmptyBackground(projectId: string) {
     setPicking(true);
     try {
       const name = `${encodeURIComponent(projectId)}-${Date.now()}.jpg`;
-      await prepareImage(picked.uri, new File(BACKGROUNDS, name));
+      await prepareImage(picked.uri, new File(backgrounds(), name));
       removeImageFile(projectId, image);
       update({ image: name });
       return true;
@@ -149,6 +149,6 @@ export function useEmptyBackground(projectId: string) {
 function removeImageFile(projectId: string, image: string | null) {
   if (!image) return;
   forgetRenders(renderKey(projectId, image));
-  const file = new File(BACKGROUNDS, image);
+  const file = new File(backgrounds(), image);
   if (file.exists) file.delete();
 }

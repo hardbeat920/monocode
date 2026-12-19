@@ -16,7 +16,12 @@ import type { RankedFile } from "../../files/model/fileIndex";
 import type { ProjectSearchMatch } from "./search";
 import { transcriptBlockText } from "../../sessions/model/transcriptFind";
 
-export type SearchScope = "all" | "conversations" | "files" | "projects";
+export type SearchScope =
+  | "all"
+  | "conversations"
+  | "files"
+  | "symbols"
+  | "projects";
 
 export type ConversationHit = {
   id: string;
@@ -111,6 +116,13 @@ const SCOPE_LIMITS: Record<SearchScope, Record<keyof GroupedHits, number>> = {
     messages: 0,
     files: 40,
     content: 48,
+    projects: 0,
+  },
+  symbols: {
+    conversations: 0,
+    messages: 0,
+    files: 0,
+    content: 40,
     projects: 0,
   },
   projects: {

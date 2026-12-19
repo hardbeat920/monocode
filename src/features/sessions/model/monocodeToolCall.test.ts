@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "./session";
-import { monoCodeToolCall, monoCodeWorkSummary } from "./monocodeToolCall";
+import { pulseAgentCodeToolCall, pulseAgentCodeWorkSummary } from "./monocodeToolCall";
 
 function shell(text: string): Block {
   return { id: text, role: "tool", text, tool: { kind: "shell" } };
@@ -9,35 +9,35 @@ function shell(text: string): Block {
 describe("MonoCode CLI tool calls", () => {
   it("recognizes app actions with absolute, quoted, or bare executables", () => {
     expect(
-      monoCodeToolCall(
+      pulseAgentCodeToolCall(
         shell(
           "/repo/target/debug/MonoCode.app/Contents/MacOS/monocode app notes.list --json '{}'",
         ),
       )?.label,
     ).toBe("List notes");
     expect(
-      monoCodeToolCall(
+      pulseAgentCodeToolCall(
         shell(
           "'/Applications/MonoCode App/monocode' app folders.move --input -",
         ),
       )?.label,
     ).toBe("Move a session");
     expect(
-      monoCodeToolCall(
+      pulseAgentCodeToolCall(
         shell('"C:\\Program Files\\MonoCode\\monocode.exe" app notes.list'),
       )?.label,
     ).toBe("List notes");
-    expect(monoCodeToolCall(shell("monocode app --help"))?.label).toBe(
+    expect(pulseAgentCodeToolCall(shell("monocode app --help"))?.label).toBe(
       "View CLI commands",
     );
     expect(
-      monoCodeToolCall(shell("monocode app sessions.read --json '{}'"))?.label,
+      pulseAgentCodeToolCall(shell("monocode app sessions.read --json '{}'"))?.label,
     ).toBe("Read a session");
     expect(
-      monoCodeToolCall(shell("monocode app sessions.send --json '{}'"))?.label,
+      pulseAgentCodeToolCall(shell("monocode app sessions.send --json '{}'"))?.label,
     ).toBe("Continue a session");
     expect(
-      monoCodeToolCall(shell("monocode app sessions.draft --json '{}'"))?.label,
+      pulseAgentCodeToolCall(shell("monocode app sessions.draft --json '{}'"))?.label,
     ).toBe("Save a draft");
     for (const [action, label] of [
       ["sessions.stop", "Stop a session"],
@@ -45,14 +45,14 @@ describe("MonoCode CLI tool calls", () => {
       ["sessions.delete", "Delete a session"],
     ]) {
       expect(
-        monoCodeToolCall(shell(`monocode app ${action} --json '{}'`))?.label,
+        pulseAgentCodeToolCall(shell(`monocode app ${action} --json '{}'`))?.label,
       ).toBe(label);
     }
     expect(
-      monoCodeToolCall(shell("monocode app notes.write --input -"))?.label,
+      pulseAgentCodeToolCall(shell("monocode app notes.write --input -"))?.label,
     ).toBe("Write a note");
     expect(
-      monoCodeToolCall({
+      pulseAgentCodeToolCall({
         id: "generic",
         role: "tool",
         text: "Run command:",
@@ -60,7 +60,7 @@ describe("MonoCode CLI tool calls", () => {
       })?.label,
     ).toBe("Start a session");
     expect(
-      monoCodeToolCall({
+      pulseAgentCodeToolCall({
         id: "codex-action",
         role: "tool",
         text: "List",
@@ -74,11 +74,11 @@ describe("MonoCode CLI tool calls", () => {
 
   it("does not restyle unrelated commands or text mentioning the CLI", () => {
     expect(
-      monoCodeToolCall(shell("echo monocode app notes.list")),
+      pulseAgentCodeToolCall(shell("echo monocode app notes.list")),
     ).toBeUndefined();
-    expect(monoCodeToolCall(shell("monocode control list"))).toBeUndefined();
+    expect(pulseAgentCodeToolCall(shell("monocode control list"))).toBeUndefined();
     expect(
-      monoCodeToolCall({
+      pulseAgentCodeToolCall({
         id: "prose",
         role: "assistant",
         text: "monocode app notes.list",
@@ -94,10 +94,10 @@ describe("MonoCode CLI tool calls", () => {
       "monocode app notes.list\necho extra",
       "monocode app notes.list --json \"$(echo extra)\"",
     ]) {
-      expect(monoCodeToolCall(shell(command))).toBeUndefined();
+      expect(pulseAgentCodeToolCall(shell(command))).toBeUndefined();
     }
     expect(
-      monoCodeToolCall({
+      pulseAgentCodeToolCall({
         id: "short-title",
         role: "tool",
         text: "monocode app notes.list",
@@ -112,7 +112,7 @@ describe("MonoCode CLI tool calls", () => {
       }),
     ).toBeUndefined();
     expect(
-      monoCodeToolCall(
+      pulseAgentCodeToolCall(
         shell("monocode app sessions.send --json '{\"prompt\":\"a; b\"}'"),
       )?.command,
     ).toBe("monocode app sessions.send --json '{\"prompt\":\"a; b\"}'");
@@ -123,10 +123,10 @@ describe("MonoCode CLI tool calls", () => {
       shell("monocode app --help"),
       shell("monocode app notes.list"),
     ];
-    expect(monoCodeWorkSummary(calls, true)).toBe("Using MonoCode");
-    expect(monoCodeWorkSummary(calls, false)).toBe("Used MonoCode");
+    expect(pulseAgentCodeWorkSummary(calls, true)).toBe("Using PulseCode");
+    expect(pulseAgentCodeWorkSummary(calls, false)).toBe("Used PulseCode");
     expect(
-      monoCodeWorkSummary([...calls, shell("git status")], true),
+      pulseAgentCodeWorkSummary([...calls, shell("git status")], true),
     ).toBeUndefined();
   });
 });

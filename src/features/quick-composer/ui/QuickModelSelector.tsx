@@ -1,4 +1,5 @@
 import "./QuickModelSelector.css";
+import { EffortSlider } from "../../sessions/ui/EffortSlider";
 import {
   useEffect,
   useId,
@@ -65,13 +66,23 @@ export function QuickModelSelector({
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const providers = HARNESSES.filter((id) =>
+  const providers: HarnessId[] = HARNESSES.filter((id) =>
     showProviderInModelPicker(
       id,
       availableHarnesses?.includes(id) ?? false,
       availableHarnesses != null,
     ),
   );
+  if (
+    showProviderInModelPicker(
+      "custom",
+      availableHarnesses?.includes("custom") ?? false,
+      availableHarnesses != null,
+    ) &&
+    modelsFor("custom").length > 0
+  ) {
+    providers.push("custom");
+  }
   const tabs: ModelPickerTab[] = ["favorites", ...providers];
   const visibleTab = tabs.includes(tab) ? tab : "favorites";
   const pool =
@@ -177,7 +188,7 @@ export function QuickModelSelector({
       <nav
         role="tablist"
         aria-label="Providers"
-        className="grid h-11 shrink-0 grid-flow-col auto-cols-fr items-center gap-1 border-b border-stroke px-2"
+        className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-stroke px-2"
       >
         {tabs.map((id, index) => {
           const title = id === "favorites" ? "Favorites" : HARNESS_TITLE[id];
@@ -206,7 +217,7 @@ export function QuickModelSelector({
                   ?.querySelectorAll<HTMLButtonElement>("button")
                   [next]?.focus({ preventScroll: true });
               }}
-              className={`flex h-8 w-full min-w-0 items-center justify-center rounded-lg transition-colors ${visibleTab === id ? "bg-selection-emphasis text-content" : "text-content/40 hover:text-content hover:bg-selection-hover"}`}
+              className={`flex h-8 min-w-8 flex-1 shrink-0 items-center justify-center rounded-lg px-1.5 transition-colors ${visibleTab === id ? "bg-selection-emphasis text-content" : "text-content/40 hover:text-content hover:bg-selection-hover"}`}
             >
               {id === "favorites" ? (
                 <Star
@@ -374,45 +385,14 @@ export function QuickModelSelector({
                 <RotateCcw className="size-4" />
               </button>
             </div>
-            <div className="relative h-6">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 rounded-full"
-                style={{
-                  background: `linear-gradient(to right, var(--color-accent) ${(effortIndex / Math.max(1, effort.options.length - 1)) * 100}%, color-mix(in srgb, var(--color-content) 15%, transparent) 0%)`,
-                }}
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-2.5 top-1/2"
-              >
-                {effort.options.map((option, index) => (
-                  <span
-                    key={option.value}
-                    className={`absolute size-1 -translate-x-1/2 -translate-y-1/2 rounded-full ${index <= effortIndex ? "bg-white/45" : "bg-content/25"}`}
-                    style={{
-                      left: `${(index / Math.max(1, effort.options.length - 1)) * 100}%`,
-                    }}
-                  />
-                ))}
-              </div>
-              <input
-                type="range"
-                aria-label={effort.label}
-                min={0}
-                max={effort.options.length - 1}
-                step={1}
-                value={effortIndex}
-                aria-valuetext={effort.options[effortIndex]?.label}
-                onChange={(event) =>
-                  changeSetting(
-                    effort.id,
-                    effort.options[Number(event.target.value)].value,
-                  )
-                }
-                className="quick-reasoning-slider relative z-10 block h-6 w-full"
-              />
-            </div>
+            <EffortSlider
+              showHeader={false}
+              title={effort.label}
+              options={effort.options}
+              value={valueFor(effort.id, effort.value)}
+              onChange={(nextValue) => changeSetting(effort.id, nextValue)}
+              sparkColor="var(--color-accent)"
+            />
           </div>
         ) : null}
       </div>

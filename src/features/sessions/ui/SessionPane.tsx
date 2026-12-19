@@ -33,6 +33,8 @@ import {
   type RecentProject,
 } from "../../projects/model/recents";
 import {
+  firstPendingQuestion,
+  hasPendingQuestions,
   sessionDisplayTitle,
   sessionDraftBlock,
   sessionWorkCwd,
@@ -50,6 +52,7 @@ import {
 import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
+import type { OpenUiActionHandler } from "../../openui/openuiContext";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -63,36 +66,39 @@ import {
 } from "../model/transcriptJump";
 import { EmptySession } from "./EmptySession";
 import {
-  monoForSession,
-  monoLook,
-  monosSnapshot,
-  subscribeMonos,
-} from "../../monos/model/mono";
-import { MonoHeader } from "../../monos/ui/MonoHeader";
-import { MonoComposer } from "../../monos/ui/MonoComposer";
-import type { LaunchedSessionView } from "../../monos/model/monoSpawnedSessions";
+  pulseAgentForSession,
+  pulseAgentLook,
+  pulseAgentState,
+  pulseAgentsSnapshot,
+  subscribePulseAgents,
+} from "../../pulses/model/mono";
+import { PulseAgentHeader } from "../../pulses/ui/MonoHeader";
+import { PulseAgentComposer } from "../../pulses/ui/MonoComposer";
+import type { LaunchedSessionView } from "../../pulses/model/monoSpawnedSessions";
 import { ModelControlPills, ModelPicker } from "./ModelPicker";
 import { ContextMeter } from "./ContextMeter";
 import { UsageChips } from "../../../app/shell/UsageFooter";
 import type { RateLimitProvider } from "../../providers/model/rateLimits";
-import { MonoUsageLimitNotice } from "../../monos/ui/MonoUsageLimitNotice";
+import { PulseAgentUsageLimitNotice } from "../../pulses/ui/MonoUsageLimitNotice";
 import { QuestionForm } from "./QuestionForm";
 import {
-  monoMessageDeliveries,
-  monoPendingTranscriptBlocks,
-  visibleMonoCompletionMessages,
-} from "../../monos/model/monoMessaging";
+  pulseAgentMessageDeliveries,
+  pulseAgentPendingTranscriptBlocks,
+  visiblePulseAgentCompletionMessages,
+} from "../../pulses/model/monoMessaging";
 import { MessageQueue } from "./MessageQueue";
-import { useMonoTranscript } from "../../monos/hooks/useMonoTranscript";
-import { MONO_PAGE_TURNS } from "../data/sessionStore";
+import { usePulseAgentTranscript } from "../../pulses/hooks/useMonoTranscript";
+import { PULSE_AGENT_PAGE_TURNS } from "../data/sessionStore";
 import { useComposerDockMotion } from "./useComposerDockMotion";
 import { MOD } from "../../../platform/tauri/platform";
 import {
   acknowledgeQuoteRequest,
+  ADD_ELEMENT_TO_CHAT_EVENT,
   ADD_TO_CHAT_EVENT,
   type AddToChatRequest,
   type QuoteRequest,
 } from "../model/quoteDraft";
+import type { UiElementContext } from "../../preview/model/elementContext";
 import { createNote, noteTitle } from "../../notes";
 import {
   loadNotesEnabled,
@@ -100,6 +106,7 @@ import {
 } from "../../settings/model/settings";
 import { getComposerDraft, setComposerDraft } from "../model/draftCache";
 import { resolveModel } from "../model/models";
+import { summarizeRecentTurns } from "../model/promptOptimizer";
 import { isAstraModel } from "../model/astraWelcome";
 import { isOpus55Model } from "../model/opusWelcome";
 import { AstraWelcome } from "./AstraWelcome";
@@ -113,7 +120,7 @@ import {
   subscribeProjectChatBackground,
 } from "../../projects/model/projectChatBackground";
 import { useProjectBackgroundEffect } from "../../projects/ui/useProjectBackgroundEffect";
-import { monoChatBackground } from "../../monos/model/monoBackground";
+import { pulseAgentChatBackground } from "../../pulses/model/monoBackground";
 import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground";
 import {
   loadChatBackgroundPath,
@@ -136,25 +143,25 @@ export type SessionPaneProps = {
   inSplit: boolean;
   composerFocused: boolean;
   composerFocusToken?: number;
-  onShowMonoActivity?: (
+  onShowPulseAgentActivity?: (
     sessionId: string,
     turnId: string,
     blocks: Block[],
   ) => void;
-  monoActivityTurnId?: string;
+  pulseAgentActivityTurnId?: string;
   /** Open a session a Mono's turn launched, in the Mono's sidebar. */
-  onOpenMonoSession?: (
+  onOpenPulseAgentSession?: (
     sessionId: string,
     turnId: string,
     blocks: Block[],
     launchedId: string,
   ) => void;
   /** Live status of the sessions this Mono launched, by id. */
-  monoLaunchedSessions?: ReadonlyMap<string, LaunchedSessionView>;
+  pulseAgentLaunchedSessions?: ReadonlyMap<string, LaunchedSessionView>;
   /** The launched session open in the Mono's sidebar. */
-  openMonoSessionId?: string;
+  openPulseAgentSessionId?: string;
   /** Shows plan usage by a Mono's composer; off where a footer shows it. */
-  monoComposerUsage?: boolean;
+  pulseAgentComposerUsage?: boolean;
   recents: RecentProject[];
   hideProjectPicker?: boolean;
   onFocus: (sessionId: string) => void;
@@ -234,6 +241,7 @@ export type SessionPaneProps = {
   /** Offer committing a settled turn's changes from its review card. */
   onCommitChanges?: (session: { sessionId: string; cwd: string }) => void;
   onOpenPlan: (sessionId: string, blockId: string) => void;
+  onOpenSubagent?: (sessionId: string, blockId: string) => void;
   onBuildPlan: (
     sessionId: string,
     blockId: string,
@@ -243,6 +251,12 @@ export type SessionPaneProps = {
     sessionId: string,
     target: ModelTarget,
     turn: Block[],
+  ) => void;
+  onStartRace?: (
+    sessionId: string,
+    prompt: string,
+    targets: { harness: HarnessId; model: string; modelSettings?: Record<string, string> }[],
+    attachments?: Attachment[],
   ) => void;
   onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void;
   onBtwSubmit?: (
@@ -265,6 +279,7 @@ export type SessionPaneProps = {
     modelSettings: Record<string, string>,
   ) => void;
   onNewTerminal: (sessionId: string) => void;
+  onOpenOptimizerSettings?: () => void;
 
   onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void;
   /** Keeps this transcript mounted after the pane closes. */
@@ -358,15 +373,17 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onOpenFile,
   onOpenDiff,
   onCommitChanges,
-  onShowMonoActivity,
-  monoActivityTurnId,
-  onOpenMonoSession,
-  monoLaunchedSessions,
-  openMonoSessionId,
-  monoComposerUsage = true,
+  onShowPulseAgentActivity,
+  pulseAgentActivityTurnId,
+  onOpenPulseAgentSession,
+  pulseAgentLaunchedSessions,
+  openPulseAgentSessionId,
+  pulseAgentComposerUsage = true,
   onOpenPlan,
+  onOpenSubagent,
   onBuildPlan,
   onSecondOpinion,
+  onStartRace,
   onHandoff,
   onBtwSubmit,
   onBtwRetry,
@@ -374,6 +391,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onBtwStop,
   onBtwModelChange,
   onNewTerminal,
+  onOpenOptimizerSettings,
   onPaneDragStart,
   transcriptPool,
 }: Props) {
@@ -394,14 +412,14 @@ const LocalSessionPane = memo(function LocalSessionPane({
     [session.blocks, session.busy],
   );
   const messageDeliveries = useMemo(
-    () => monoMessageDeliveries(session),
+    () => pulseAgentMessageDeliveries(session),
     [session.queuedMessages, session.queueStatus],
   );
   const recallLastTurnRef = useRef<(() => void) | null>(null);
   const remote = remoteSession;
   // A Mono's chat is a running conversation; what was said stays said.
   const editLastTurnSupported =
-    !remote && !monoForSession(session.id) && canEditLastTurn(session);
+    !remote && !pulseAgentForSession(session.id) && canEditLastTurn(session);
   const turnRecall = editLastTurnSupported ? lastTurnRecall(session) : null;
   const draftBlock = sessionDraftBlock(session);
   useSyncExternalStore(
@@ -420,12 +438,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
     loadNewThreadBackgroundEffect,
   );
   // Renames, instructions and mascot picks re-render the agent's look.
-  useSyncExternalStore(subscribeMonos, monosSnapshot);
-  const mono = monoForSession(session.id);
-  const agent = mono ? monoLook(mono) : undefined;
+  useSyncExternalStore(subscribePulseAgents, pulseAgentsSnapshot);
+  const pulseAgent = pulseAgentForSession(session.id);
+  const agent = pulseAgent ? pulseAgentLook(pulseAgent) : undefined;
+  const agentState = pulseAgent ? pulseAgentState(session) : undefined;
   // A Mono shows only its own background, never the project's or the app's.
-  const projectBackground = mono
-    ? monoChatBackground(mono.id)
+  const projectBackground = pulseAgent
+    ? pulseAgentChatBackground(pulseAgent.id)
     : loadProjectChatBackgroundSettings(projectKey(session.cwd));
   const projectBackgroundUrl = useProjectBackgroundEffect(
     projectBackground?.path ?? null,
@@ -459,6 +478,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
     (blockId: string) => onOpenPlan(session.id, blockId),
     [onOpenPlan, session.id],
   );
+  const openSubagent = useCallback(
+    (blockId: string) => onOpenSubagent?.(session.id, blockId),
+    [onOpenSubagent, session.id],
+  );
   const buildPlan = useCallback(
     (blockId: string, target?: PlanBuildTarget) =>
       onBuildPlan(session.id, blockId, target),
@@ -473,6 +496,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
     [onFocus, session.id],
   );
   const quoteRequestId = useRef(0);
+  const elementRequestId = useRef(0);
   const jumpVisibility = useTranscriptJumpVisibility();
   const [editingLastTurn, setEditingLastTurn] = useState(false);
   useEffect(() => {
@@ -493,6 +517,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
       void orchestrator.hydrate(session.id).catch(console.error);
   }, [remote, session.id, session.inboxAsk, session.worktreeRemoved]);
   const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>();
+  const [elementContextRequest, setElementContextRequest] = useState<{
+    id: number;
+    element: UiElementContext;
+  }>();
   const btw = useBtwConversation({
     available:
       !remote &&
@@ -528,9 +556,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const onJumpToBottomReady = useCallback((jump: () => void) => {
     jumpToBottomRef.current = jump;
   }, []);
-  const monoTranscript = useMonoTranscript(
+  const pulseAgentTranscript = usePulseAgentTranscript(
     session,
-    !!monoForSession(session.id),
+    !!pulseAgentForSession(session.id),
   );
   const revealBlockRef = useRef<((blockId: string) => boolean) | null>(null);
   const onRevealReady = useCallback((reveal: (blockId: string) => boolean) => {
@@ -555,13 +583,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
     async (blockId: string | null, query?: string) => {
       if (navigateBlockRef.current?.(blockId, query)) return true;
       if (!blockId) return false;
-      if (!(await monoTranscript.reveal(blockId))) return false;
+      if (!(await pulseAgentTranscript.reveal(blockId))) return false;
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
       );
       return navigateBlockRef.current?.(blockId, query) ?? false;
     },
-    [monoTranscript.reveal],
+    [pulseAgentTranscript.reveal],
   );
   const jumpRequest = useSyncExternalStore(
     subscribeTranscriptJump,
@@ -593,6 +621,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
   );
   const acknowledgeQuote = useCallback((handledId: number) => {
     setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId));
+  }, []);
+  const acknowledgeElementContext = useCallback((handledId: number) => {
+    setElementContextRequest((current) =>
+      current?.id === handledId ? undefined : current,
+    );
   }, []);
   const notesEnabled = useSyncExternalStore(
     subscribeNotesEnabled,
@@ -633,15 +666,57 @@ const LocalSessionPane = memo(function LocalSessionPane({
       if (!detail?.text) return;
       addSelectionToChat(detail.text, detail.mode);
     };
+    const onElement = (event: Event) => {
+      const custom = event as CustomEvent<UiElementContext>;
+      if (!custom.detail || custom.defaultPrevented) return;
+      custom.preventDefault();
+      elementRequestId.current += 1;
+      setElementContextRequest({
+        id: elementRequestId.current,
+        element: custom.detail,
+      });
+    };
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd);
-    return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
+    window.addEventListener(ADD_ELEMENT_TO_CHAT_EVENT, onElement);
+    return () => {
+      window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
+      window.removeEventListener(ADD_ELEMENT_TO_CHAT_EVENT, onElement);
+    };
   }, [addSelectionToChat, addToChatTarget]);
   const workCwd = sessionWorkCwd(session);
+  const optimizeContext = useMemo(
+    () =>
+      remoteSession
+        ? undefined
+        : { recentTurns: summarizeRecentTurns(session.blocks, workCwd) },
+    [remoteSession, session.blocks, workCwd],
+  );
+  const handleOpenUiAction = useCallback<OpenUiActionHandler>(
+    (request) => {
+      if (session.inboxAsk || session.worktreeRemoved) return "unavailable";
+      if (!session.busy) {
+        const accepted = onSubmit(session.id, request.prompt, [], {
+          openUi: true,
+        });
+        if (accepted !== false) return "sent";
+      }
+      addSelectionToChat(request.prompt, "plain");
+      return "drafted";
+    },
+    [
+      addSelectionToChat,
+      onSubmit,
+      session.busy,
+      session.id,
+      session.inboxAsk,
+      session.worktreeRemoved,
+    ],
+  );
   const reviewHidden =
     remote ||
     !!session.inboxAsk ||
     !!session.worktreeRemoved ||
-    monoTranscript.viewingOlderPage ||
+    pulseAgentTranscript.viewingOlderPage ||
     !!draftBlock;
   const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd);
   // The agent's input always sits at the bottom, like a chat.
@@ -650,6 +725,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
     (!draftBlock && (!isEmpty || inSplit || !!session.inboxAsk || !!agent));
   const composerDockMotion = useComposerDockMotion(dockComposer);
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
+  const pendingQuestion = firstPendingQuestion(session);
   const composer = (
     <Composer
       key={session.id}
@@ -679,6 +755,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
       hideTopBar={!!session.inboxAsk}
       context={session.context}
       quoteRequest={quoteRequest}
+      elementContextRequest={elementContextRequest}
+      onElementContextConsumed={acknowledgeElementContext}
       initialDraft={
         draftRef.current ??
         (session.inboxCard || session.noteCard || session.handoffCard
@@ -692,7 +770,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       inboxCard={session.inboxCard}
       noteCard={session.noteCard}
       handoffCard={session.handoffCard}
-      question={session.pendingQuestion}
+      question={pendingQuestion}
       onQuoteRequestConsumed={acknowledgeQuote}
       onInboxCardDismiss={() => onInboxCardDismiss?.(session.id)}
       onNoteCardDismiss={() => onNoteCardDismiss?.(session.id)}
@@ -755,6 +833,12 @@ const LocalSessionPane = memo(function LocalSessionPane({
         if (!dockComposer) composerDockMotion.captureLaunch();
         return onSubmit(session.id, text, attachments, options);
       }}
+      onStartRace={
+        onStartRace
+          ? (prompt, targets, attachments) =>
+              onStartRace(session.id, prompt, targets, attachments)
+          : undefined
+      }
       onBtwCommand={btw.openWith}
       onStop={() => onStop(session.id)}
       onCompactContext={() => onCompactContext(session.id)}
@@ -794,6 +878,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
         recallLastTurnRef.current = recall;
       }}
       onEditingLastTurnChange={setEditingLastTurn}
+      optimizeContext={optimizeContext}
+      onOpenOptimizerSettings={onOpenOptimizerSettings}
     />
   );
 
@@ -914,7 +1000,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
             {remoteSessionLoading ? null : isEmpty ? (
               agent ? (
                 <div className="scrollbar-none h-full min-h-0 overflow-y-auto">
-                  <MonoHeader agent={agent} greeting />
+                  <PulseAgentHeader agent={agent} state={agentState} greeting />
                 </div>
               ) : session.inboxAsk ? (
                 <div className="scrollbar-none h-full min-h-0 overflow-y-auto">
@@ -947,28 +1033,28 @@ const LocalSessionPane = memo(function LocalSessionPane({
                 >
                   <AgentTranscript
                     blocks={
-                      agent && !monoTranscript.viewingOlderPage
-                        ? monoPendingTranscriptBlocks(
+                      agent && !pulseAgentTranscript.viewingOlderPage
+                        ? pulseAgentPendingTranscriptBlocks(
                             session,
-                            monoTranscript.blocks,
+                            pulseAgentTranscript.blocks,
                           )
-                        : monoTranscript.blocks
+                        : pulseAgentTranscript.blocks
                     }
                     sessionId={remoteSession ? undefined : session.id}
-                    historicalBlockIds={monoTranscript.historicalBlockIds}
-                    initialTurns={agent ? MONO_PAGE_TURNS : undefined}
-                    pageSize={agent ? MONO_PAGE_TURNS : undefined}
-                    hasEarlier={monoTranscript.hasEarlier}
+                    historicalBlockIds={pulseAgentTranscript.historicalBlockIds}
+                    initialTurns={agent ? PULSE_AGENT_PAGE_TURNS : undefined}
+                    pageSize={agent ? PULSE_AGENT_PAGE_TURNS : undefined}
+                    hasEarlier={pulseAgentTranscript.hasEarlier}
                     loadEarlierOnScroll={!!agent}
                     onLoadEarlier={
-                      agent ? monoTranscript.loadEarlier : undefined
+                      agent ? pulseAgentTranscript.loadEarlier : undefined
                     }
                     onReturnToLatest={
-                      monoTranscript.viewingOlderPage
-                        ? monoTranscript.latest
+                      pulseAgentTranscript.viewingOlderPage
+                        ? pulseAgentTranscript.latest
                         : undefined
                     }
-                    busy={!!session.busy && !monoTranscript.viewingOlderPage}
+                    busy={!!session.busy && !pulseAgentTranscript.viewingOlderPage}
                     visible={visible}
                     cwd={workCwd}
                     agentName={agent?.name}
@@ -985,16 +1071,16 @@ const LocalSessionPane = memo(function LocalSessionPane({
                       agent ? () => onResumeQueue(session.id) : undefined
                     }
                     onShowWork={
-                      agent && onShowMonoActivity
+                      agent && onShowPulseAgentActivity
                         ? (turnId, blocks) =>
-                            onShowMonoActivity(session.id, turnId, blocks)
+                            onShowPulseAgentActivity(session.id, turnId, blocks)
                         : undefined
                     }
-                    activeWorkTurnId={monoActivityTurnId}
+                    activeWorkTurnId={pulseAgentActivityTurnId}
                     onOpenSession={
-                      agent && onOpenMonoSession
+                      agent && onOpenPulseAgentSession
                         ? (turnId, blocks, launchedId) =>
-                            onOpenMonoSession(
+                            onOpenPulseAgentSession(
                               session.id,
                               turnId,
                               blocks,
@@ -1002,18 +1088,19 @@ const LocalSessionPane = memo(function LocalSessionPane({
                             )
                         : undefined
                     }
-                    launchedSessions={monoLaunchedSessions}
-                    openSessionId={openMonoSessionId}
+                    launchedSessions={pulseAgentLaunchedSessions}
+                    openSessionId={openPulseAgentSessionId}
                     // A Mono's turn keeps copy, save as note and the time.
                     daySeparators={!!agent}
                     hideTurnMetrics={!!agent}
                     harness={session.harness}
                     model={session.model}
                     modelSettings={session.modelSettings}
-                    pendingQuestion={!!session.pendingQuestion}
+                    pendingQuestion={hasPendingQuestions(session)}
                     backgroundTasks={session.backgroundTasks}
                     onApproval={session.worktreeRemoved ? undefined : approve}
                     onAddToChat={addSelectionToChat}
+                    onOpenUiAction={handleOpenUiAction}
                     onSaveNote={notesEnabled ? saveNote : undefined}
                     onSendDraft={
                       draftBlock
@@ -1042,6 +1129,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onOpenFile={onOpenFile}
                     onOpenDiff={onOpenDiff}
                     onOpenPlan={openPlan}
+                    onOpenSubagent={onOpenSubagent ? openSubagent : undefined}
                     onBuildPlan={
                       session.worktreeRemoved ? undefined : buildPlan
                     }
@@ -1070,7 +1158,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onScrollerChange={setTranscriptScroller}
                     editingLastTurn={editingLastTurn}
                     onEditLastTurn={
-                      editLastTurnSupported && !monoTranscript.viewingOlderPage
+                      editLastTurnSupported && !pulseAgentTranscript.viewingOlderPage
                         ? () => {
                             onFocus(session.id);
                             recallLastTurnRef.current?.();
@@ -1110,7 +1198,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     visible={visible}
                     focused={focused}
                     onNavigate={navigateBlock}
-                    onSearch={monoTranscript.search}
+                    onSearch={pulseAgentTranscript.search}
                     side={
                       session.linkedWorkItemUpdateCard &&
                       session.linkedWorkItemUpdateCard.status !== "loading"
@@ -1132,8 +1220,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
                 <TranscriptJumpToBottom
                   visibility={jumpVisibility}
                   onJump={() => {
-                    if (monoTranscript.viewingOlderPage) {
-                      monoTranscript.latest();
+                    if (pulseAgentTranscript.viewingOlderPage) {
+                      pulseAgentTranscript.latest();
                       requestAnimationFrame(() => jumpToBottomRef.current?.());
                     } else jumpToBottomRef.current?.();
                   }}
@@ -1151,7 +1239,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
               {agent ? (
                 <>
                   <MessageQueue
-                    messages={visibleMonoCompletionMessages(session)}
+                    messages={visiblePulseAgentCompletionMessages(session)}
                     status={session.queueStatus}
                     sendingId={session.sendingQueuedMessageId}
                     onDelete={(messageId) =>
@@ -1160,9 +1248,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onResume={() => onResumeQueue(session.id)}
                     variant="messages"
                   />
-                  {session.pendingQuestion ? (
+                  {pendingQuestion ? (
                     <QuestionForm
-                      prompt={session.pendingQuestion}
+                      prompt={pendingQuestion}
                       onReply={replyQuestion}
                       onInteraction={(id) =>
                         onQuestionInteraction?.(session.id, id)
@@ -1170,7 +1258,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     />
                   ) : null}
                   {session.usageLimit ? (
-                    <MonoUsageLimitNotice
+                    <PulseAgentUsageLimitNotice
                       session={session}
                       onModelChange={(harness, model) =>
                         onModelChange(session.id, harness, model)
@@ -1187,7 +1275,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                       }
                     />
                   ) : null}
-                  <MonoComposer
+                  <PulseAgentComposer
                     key={session.id}
                     sessionId={session.id}
                     name={agent.name}
@@ -1211,10 +1299,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     // with the usage-limit notice, not here. A narrow chat
                     // drops it first, then shows the model controls as icons.
                     tools={
-                      monoComposerUsage ? (
+                      pulseAgentComposerUsage ? (
                         <div className="flex shrink-0 items-center gap-0.5 text-[11px] text-content/55 @max-md:hidden">
                           <UsageChips
-                            providers={monoUsageProviders(session.harness)}
+                            providers={pulseAgentUsageProviders(session.harness)}
                             session={{
                               id: session.id,
                               harness: session.harness,
@@ -1295,7 +1383,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
 });
 
 /** The providers whose plan usage a Mono on `harness` shows by its composer. */
-function monoUsageProviders(harness: HarnessId): RateLimitProvider[] {
+function pulseAgentUsageProviders(harness: HarnessId): RateLimitProvider[] {
   return harness === "claude" ||
     harness === "codex" ||
     harness === "opencode" ||

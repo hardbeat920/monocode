@@ -1,6 +1,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { schedulePreferencesMirror } from "./kvPreferences";
 
-const UI_SCALE_KEY = "monocode.uiScale";
+const UI_SCALE_KEY = "pulsecode.uiScale";
 
 export const UI_SCALE_DEFAULT = 1;
 export const UI_SCALE_MIN = 0.5;
@@ -12,7 +13,7 @@ export const UI_SCALE_PERCENTS = Array.from(
 );
 
 /** Fired on `window` whenever the UI scale changes (detail: number). */
-export const UI_SCALE_CHANGE_EVENT = "monocode:uiscalechange";
+export const UI_SCALE_CHANGE_EVENT = "pulsecode:uiscalechange";
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -44,6 +45,7 @@ export function saveUiScale(value: number) {
   const next = normalizeUiScale(value);
   try {
     localStorage.setItem(UI_SCALE_KEY, String(next));
+    schedulePreferencesMirror();
   } catch {
     // private mode / quota
   }

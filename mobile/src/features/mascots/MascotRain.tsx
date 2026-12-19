@@ -1,6 +1,6 @@
 import { Accelerometer } from "expo-sensors";
 import { memo, useEffect, useState } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useFrameCallback,
@@ -79,6 +79,9 @@ function Rain({ colliders }: { colliders: SharedValue<Collider[]> }) {
   const time = useSharedValue(0);
 
   useEffect(() => {
+    // The browser reports no tilt listener, and asks for one it cannot give:
+    // the mascots fall straight down there.
+    if (Platform.OS === "web") return;
     let subscription: { remove: () => void } | null = null;
     let cancelled = false;
     void Accelerometer.isAvailableAsync().then((available) => {
@@ -148,7 +151,7 @@ function Falling({
 const Sprite = memo(function Sprite({ name, color, size }: Mascot) {
   return (
     <View shouldRasterizeIOS renderToHardwareTextureAndroid>
-      <PixelMascot name={name} color={color} size={size} />
+      <PixelMascot name={name} color={color} size={size} still />
     </View>
   );
 });

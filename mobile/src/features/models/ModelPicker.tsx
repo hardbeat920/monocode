@@ -615,7 +615,7 @@ export function EffortControl({
       </View>
       {/* The native slider, so a drag along it is not taken by the scroll.
           SwiftUI's has no Android view, so Android takes the universal one. */}
-      {Platform.OS === "android" ? (
+      {Platform.OS !== "ios" ? (
         <UniversalHost style={styles.effortSlider}>
           <UniversalSlider
             value={index}

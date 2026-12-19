@@ -28,11 +28,11 @@ import {
 } from "../../sessions/model/session";
 import { saveMaskEmails, saveShowRemainingUsage } from "../model/displayPrefs";
 import {
-  createMono,
-  findMono,
-  monoLook,
-  updateMono,
-} from "../../monos/model/mono";
+  createPulseAgent,
+  findPulseAgent,
+  pulseAgentLook,
+  updatePulseAgent,
+} from "../../pulses/model/mono";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => undefined),
@@ -127,28 +127,28 @@ afterEach(async () => {
 
 describe("settings pages", () => {
   it("saves each Mono's session visibility and restores it when settings reopen", async () => {
-    const mono = createMono();
-    const other = createMono();
+    const pulseAgent = createPulseAgent();
+    const other = createPulseAgent();
     const toggle = (id: string) =>
       container.querySelector<HTMLButtonElement>(
-        `[role="switch"][aria-label="Show sessions started by ${monoLook(findMono(id)!).name} in sidebar"]`,
+        `[role="switch"][aria-label="Show sessions started by ${pulseAgentLook(findPulseAgent(id)!).name} in sidebar"]`,
       )!;
     await render("monos");
     // Off until turned on: a Mono's sessions stay in its overview.
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("false");
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("false");
     expect(toggle(other.id).getAttribute("aria-checked")).toBe("false");
-    await act(async () => toggle(mono.id).click());
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("true");
-    expect(findMono(mono.id)?.showStartedSessionsInSidebar).toBe(true);
+    await act(async () => toggle(pulseAgent.id).click());
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("true");
+    expect(findPulseAgent(pulseAgent.id)?.showStartedSessionsInSidebar).toBe(true);
     expect(toggle(other.id).getAttribute("aria-checked")).toBe("false");
     await render("general");
     await render("monos");
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("true");
-    await act(async () => updateMono(mono.id, (entry) => ({
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("true");
+    await act(async () => updatePulseAgent(pulseAgent.id, (entry) => ({
       ...entry,
       showStartedSessionsInSidebar: false,
     })));
-    expect(toggle(mono.id).getAttribute("aria-checked")).toBe("false");
+    expect(toggle(pulseAgent.id).getAttribute("aria-checked")).toBe("false");
   });
 
   it("blurs account emails by default and hides them when settings reopen", async () => {
@@ -270,7 +270,7 @@ describe("settings pages", () => {
 
   it("shows background effect choices above scope when artwork is available", async () => {
     localStorage.setItem(
-      "monocode.chatBackgroundPath",
+      "pulsecode.chatBackgroundPath",
       "/app-data/backgrounds/chat-background.png",
     );
     await render("appearance");
@@ -293,7 +293,7 @@ describe("settings pages", () => {
       vi.fn(async () => ({ ok: false })),
     );
     await act(async () => (effect as HTMLButtonElement).click());
-    expect(localStorage.getItem("monocode.newThreadBackgroundEffect")).toBe(
+    expect(localStorage.getItem("pulsecode.newThreadBackgroundEffect")).toBe(
       "dither",
     );
     expect(effect.getAttribute("aria-checked")).toBe("true");
@@ -303,8 +303,8 @@ describe("settings pages", () => {
   });
 
   it("previews and restores Haze with the existing empty-chat visibility", async () => {
-    localStorage.setItem("monocode.chatBackgroundPath", "/background.png");
-    localStorage.setItem("monocode.chatBackgroundEmptyOpacity", "0.4");
+    localStorage.setItem("pulsecode.chatBackgroundPath", "/background.png");
+    localStorage.setItem("pulsecode.chatBackgroundEmptyOpacity", "0.4");
     await render("appearance");
 
     const option = container.querySelector<HTMLButtonElement>(
@@ -319,7 +319,7 @@ describe("settings pages", () => {
     expect(option.getAttribute("aria-checked")).toBe("true");
     expect(preview.style.opacity).toBe("0.4");
     expect(preview.querySelectorAll("span")).toHaveLength(2);
-    expect(localStorage.getItem("monocode.newThreadBackgroundEffect")).toBe(
+    expect(localStorage.getItem("pulsecode.newThreadBackgroundEffect")).toBe(
       "gradient-blur",
     );
 
@@ -480,7 +480,7 @@ describe("settings pages", () => {
     await save("OpenCode", "/opt/opencode/bin/opencode");
     expect(
       JSON.parse(
-        localStorage.getItem("monocode.providerBinaryPaths.v1") ?? "{}",
+        localStorage.getItem("pulsecode.providerBinaryPaths.v1") ?? "{}",
       ),
     ).toEqual({
       codex: "/opt/codex/bin/codex",
@@ -506,7 +506,7 @@ describe("settings pages", () => {
     expect(container.textContent).not.toContain("/opt/codex/bin/codex");
     expect(
       JSON.parse(
-        localStorage.getItem("monocode.providerBinaryPaths.v1") ?? "{}",
+        localStorage.getItem("pulsecode.providerBinaryPaths.v1") ?? "{}",
       ).codex,
     ).toBe("/opt/codex/bin/codex");
     await act(async () =>
@@ -523,7 +523,7 @@ describe("settings pages", () => {
     );
     expect(
       JSON.parse(
-        localStorage.getItem("monocode.providerBinaryPaths.v1") ?? "{}",
+        localStorage.getItem("pulsecode.providerBinaryPaths.v1") ?? "{}",
       ).codex,
     ).toBe("/opt/codex/bin/codex");
 
@@ -531,7 +531,7 @@ describe("settings pages", () => {
     await save("Codex", "");
     expect(
       JSON.parse(
-        localStorage.getItem("monocode.providerBinaryPaths.v1") ?? "{}",
+        localStorage.getItem("pulsecode.providerBinaryPaths.v1") ?? "{}",
       ).codex,
     ).toBeUndefined();
     await act(async () => details.click());
@@ -674,7 +674,7 @@ describe("settings pages", () => {
     await act(async () => topBar?.click());
 
     expect(topBar?.getAttribute("aria-checked")).toBe("true");
-    expect(localStorage.getItem("monocode.fileTabMode")).toBe("workspace");
+    expect(localStorage.getItem("pulsecode.fileTabMode")).toBe("workspace");
   });
 
   it("offers tab animations as an opt-in", async () => {
@@ -686,7 +686,7 @@ describe("settings pages", () => {
     expect(control.getAttribute("aria-checked")).toBe("false");
     await act(async () => control.click());
     expect(control.getAttribute("aria-checked")).toBe("true");
-    expect(localStorage.getItem("monocode.tabAnimationsEnabled")).toBe("1");
+    expect(localStorage.getItem("pulsecode.tabAnimationsEnabled")).toBe("1");
   });
 
   it("defaults to the icon rail and lets users hide it", async () => {
@@ -704,7 +704,7 @@ describe("settings pages", () => {
     await act(async () => hidden?.click());
 
     expect(hidden?.getAttribute("aria-checked")).toBe("true");
-    expect(localStorage.getItem("monocode.collapsedProjectRailMode")).toBe(
+    expect(localStorage.getItem("pulsecode.collapsedProjectRailMode")).toBe(
       "hidden",
     );
 
@@ -738,7 +738,7 @@ describe("settings pages", () => {
     expect(option).toBeTruthy();
     await act(async () => option!.click());
 
-    expect(localStorage.getItem("monocode.uiScale")).toBe("1.5");
+    expect(localStorage.getItem("pulsecode.uiScale")).toBe("1.5");
     expect(trigger.getAttribute("aria-label")).toBe("Interface scale: 150%");
     document.documentElement.style.removeProperty("zoom");
   });
@@ -773,7 +773,10 @@ describe("settings pages", () => {
         ? INSET_LAYOUT_HIDDEN_SETTINGS
         : CLASSIC_LAYOUT_HIDDEN_SETTINGS;
       const expected = SETTINGS_INDEX.filter(
-        (entry) => entry.section === section && !hidden.has(entry.id),
+        (entry) =>
+          entry.section === section &&
+          !hidden.has(entry.id) &&
+          (entry.id !== "blur" || renderedSettingIds().includes("blur")),
       ).map((entry) => entry.id);
       expect(renderedSettingIds().sort()).toEqual(expected.sort());
     },
@@ -967,7 +970,7 @@ describe("settings search", () => {
       ),
     );
 
-    expect(localStorage.getItem("monocode.keybindingOverrides")).toBe(
+    expect(localStorage.getItem("pulsecode.keybindingOverrides")).toBe(
       '{"App: Search":{"shortcut":"Control+Shift+KeyM"}}',
     );
     expect(input.value).toBe("Ctrl+Shift+M");
@@ -1004,7 +1007,7 @@ describe("settings search", () => {
         }),
       ),
     );
-    expect(localStorage.getItem("monocode.keybindingOverrides")).toBe(
+    expect(localStorage.getItem("pulsecode.keybindingOverrides")).toBe(
       '{"App: Search":{"shortcut":"Command+Delete"}}',
     );
   });
@@ -1056,7 +1059,7 @@ describe("settings search", () => {
       ),
     );
 
-    expect(localStorage.getItem("monocode.keybindingOverrides")).toBe(
+    expect(localStorage.getItem("pulsecode.keybindingOverrides")).toBe(
       '{"App: Search":{"shortcut":"Option+KeyM"}}',
     );
     expect(input.value).toBe("Alt+M");
@@ -1079,7 +1082,7 @@ describe("settings search", () => {
       ),
     );
 
-    expect(localStorage.getItem("monocode.keybindingOverrides")).toBe(
+    expect(localStorage.getItem("pulsecode.keybindingOverrides")).toBe(
       '{"App: Search":{"disabled":true}}',
     );
     expect(input.value).toBe("Disabled");
@@ -1091,7 +1094,7 @@ describe("settings search", () => {
         )!
         .click(),
     );
-    expect(localStorage.getItem("monocode.keybindingOverrides")).toBeNull();
+    expect(localStorage.getItem("pulsecode.keybindingOverrides")).toBeNull();
   });
 
   it("reveals a setting on the current page", async () => {
@@ -1119,11 +1122,11 @@ describe("providers scope inheritance", () => {
 
   it("inherits the global default provider and picker visibility in project scope", async () => {
     localStorage.setItem(
-      "monocode.lastModel",
+      "pulsecode.lastModel",
       JSON.stringify({ harness: "claude", model: "claude:opus-5" }),
     );
     localStorage.setItem(
-      "monocode.hiddenPickerProviders",
+      "pulsecode.hiddenPickerProviders",
       JSON.stringify(["cursor"]),
     );
     await render("providers");

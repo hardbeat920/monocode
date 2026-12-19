@@ -1,6 +1,17 @@
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { findModel } from "../../sessions/model/models";
-import { orchestrator } from "../model/orchestration";
+import {
+  canRestoreCheckpoint,
+  gateLabel,
+  orchestrator,
+  pendingDecisionGate,
+} from "../model/orchestration";
+import {
+  daemonPulseStatusLabel,
+  daemonPulsesForParent,
+  daemonPulsesStore,
+  isDaemonPulseBlocked,
+} from "../model/daemonPulses";
 import {
   orchestrationTaskLabel,
   type OrchestrationSummary,
@@ -40,8 +51,17 @@ export function OrchestrationSidebarAgents({
     orchestrator.snapshot,
     orchestrator.snapshot,
   );
+  const daemonPulses = useSyncExternalStore(
+    daemonPulsesStore.subscribe,
+    daemonPulsesStore.snapshot,
+    daemonPulsesStore.snapshot,
+  );
+  const daemonChildren = daemonPulsesForParent(daemonPulses.nodes, leadId);
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [daemonDraftByPulse, setDaemonDraftByPulse] = useState<
+    Record<string, string>
+  >({});
   // Rows expand independently, so several agents can be watched side by side.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -65,13 +85,21 @@ export function OrchestrationSidebarAgents({
   };
   // A saved run has no live entry, so the card stays read-only after a reload.
   const run = runs.find((entry) => entry.leadId === leadId);
+  const gate = pendingDecisionGate(run);
+  const gateCheckpoint = gate?.checkpointId
+    ? run?.checkpoints?.find(
+        (checkpoint) => checkpoint.id === gate.checkpointId,
+      )
+    : undefined;
   const stopping = !!run?.tasks.some(
     (task) => task.status === "running" || task.status === "cancelling",
   );
   const resumeBlocker =
-    run?.status === "paused" ? orchestrator.resumeBlocker(leadId) : undefined;
+    run?.status === "paused" && !gate
+      ? orchestrator.resumeBlocker(leadId)
+      : undefined;
   const leadBusy =
-    run?.status === "paused" && orchestrator.resumeLeadBusy(leadId);
+    run?.status === "paused" && !gate && orchestrator.resumeLeadBusy(leadId);
   const perform = async (operation: () => Promise<void>) => {
     setPending(true);
     setError(undefined);
@@ -279,6 +307,215 @@ export function OrchestrationSidebarAgents({
             </div>
           );
         })}
+        {daemonChildren.map((pulse) => {
+          const blocked = isDaemonPulseBlocked(pulse);
+          const unreadCount = daemonPulses.unreadByPulse[pulse.id]?.length ?? 0;
+          const label = daemonPulseStatusLabel(pulse);
+          return (
+            <div
+              key={`daemon:${pulse.id}`}
+              data-daemon-pulse={pulse.id}
+              className="mt-1 rounded-md border border-content/8 bg-content/3 px-2 py-1.5 text-[11px]"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate font-medium text-content/85">
+                  {pulse.title}
+                </span>
+                {pulse.leasedPort ? (
+                  <span
+                    className="rounded bg-content/10 px-1 py-0.5 font-mono text-[10px] text-content/60"
+                    title={`Leased localhost port ${pulse.leasedPort}`}
+                  >
+                    :{pulse.leasedPort}
+                  </span>
+                ) : null}
+                {unreadCount > 0 ? (
+                  <span className="rounded bg-accent/20 px-1 py-0.5 text-[10px] font-medium text-accent">
+                    {unreadCount} msg
+                  </span>
+                ) : null}
+                <span
+                  className={`shrink-0 ${
+                    blocked || pulse.status === "failed"
+                      ? "text-amber-400"
+                      : pulse.status === "working"
+                        ? "text-accent"
+                        : pulse.status === "completed"
+                          ? "text-emerald-400"
+                          : "text-content/45"
+                  }`}
+                >
+                  {label}
+                </span>
+              </div>
+              {pulse.blockedReason?.kind === "approval" ? (
+                <div className="mt-1.5 flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    className={solidAction}
+                    disabled={pending}
+                    onClick={() =>
+                      void perform(async () => {
+                        await daemonPulsesStore.respondApproval(
+                          pulse.id,
+                          pulse.blockedReason?.kind === "approval"
+                            ? pulse.blockedReason.request_id
+                            : undefined,
+                          "allow",
+                        );
+                      })
+                    }
+                  >
+                    Allow
+                  </button>
+                  <button
+                    type="button"
+                    className={action}
+                    disabled={pending}
+                    onClick={() =>
+                      void perform(async () => {
+                        await daemonPulsesStore.respondApproval(
+                          pulse.id,
+                          pulse.blockedReason?.kind === "approval"
+                            ? pulse.blockedReason.request_id
+                            : undefined,
+                          "deny",
+                        );
+                      })
+                    }
+                  >
+                    Deny
+                  </button>
+                </div>
+              ) : pulse.blockedReason?.kind === "question" ? (
+                <div className="mt-1.5 space-y-1">
+                  <p className="text-[11px] leading-snug text-content/75">
+                    {pulse.blockedReason.prompt}
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={daemonDraftByPulse[pulse.id] ?? ""}
+                      onChange={(e) => {
+                        const value = e.currentTarget.value;
+                        setDaemonDraftByPulse((prev) => ({
+                          ...prev,
+                          [pulse.id]: value,
+                        }));
+                      }}
+                      placeholder="Reply to question…"
+                      disabled={pending}
+                      className="h-6 min-w-0 flex-1 rounded border border-stroke bg-background px-1.5 text-[11px] text-content outline-none focus:border-accent"
+                    />
+                    <button
+                      type="button"
+                      className={solidAction}
+                      disabled={
+                        pending || !(daemonDraftByPulse[pulse.id] ?? "").trim()
+                      }
+                      onClick={() => {
+                        const reply = (daemonDraftByPulse[pulse.id] ?? "").trim();
+                        if (!reply) return;
+                        const reqId =
+                          pulse.blockedReason?.kind === "question"
+                            ? pulse.blockedReason.request_id
+                            : undefined;
+                        void perform(async () => {
+                          await daemonPulsesStore.answer(pulse.id, reqId, [
+                            [reply],
+                          ]);
+                          setDaemonDraftByPulse((prev) => ({
+                            ...prev,
+                            [pulse.id]: "",
+                          }));
+                        });
+                      }}
+                    >
+                      Answer
+                    </button>
+                    <button
+                      type="button"
+                      className={action}
+                      disabled={pending}
+                      onClick={() =>
+                        void perform(async () => {
+                          await daemonPulsesStore.stop(pulse.id);
+                        })
+                      }
+                    >
+                      Stop
+                    </button>
+                  </div>
+                </div>
+              ) : pulse.blockedReason?.kind === "loop_detected" ||
+                pulse.blockedReason?.kind === "budget_exceeded" ? (
+                <div className="mt-1.5 flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={daemonDraftByPulse[pulse.id] ?? ""}
+                    onChange={(e) => {
+                      const value = e.currentTarget.value;
+                      setDaemonDraftByPulse((prev) => ({
+                        ...prev,
+                        [pulse.id]: value,
+                      }));
+                    }}
+                    placeholder="Send guidance to resume…"
+                    disabled={pending}
+                    className="h-6 min-w-0 flex-1 rounded border border-stroke bg-background px-1.5 text-[11px] text-content outline-none focus:border-accent"
+                  />
+                  <button
+                    type="button"
+                    className={solidAction}
+                    disabled={
+                      pending || !(daemonDraftByPulse[pulse.id] ?? "").trim()
+                    }
+                    onClick={() => {
+                      const guidance = (daemonDraftByPulse[pulse.id] ?? "").trim();
+                      if (!guidance) return;
+                      void perform(async () => {
+                        await daemonPulsesStore.steer(pulse.id, guidance);
+                        setDaemonDraftByPulse((prev) => ({
+                          ...prev,
+                          [pulse.id]: "",
+                        }));
+                      });
+                    }}
+                  >
+                    Steer
+                  </button>
+                  <button
+                    type="button"
+                    className={action}
+                    disabled={pending}
+                    onClick={() =>
+                      void perform(async () => {
+                        await daemonPulsesStore.stop(pulse.id);
+                      })
+                    }
+                  >
+                    Stop
+                  </button>
+                </div>
+              ) : pulse.status === "working" || pulse.status === "blocked" ? (
+                <div className="mt-1 flex justify-end">
+                  <button
+                    type="button"
+                    className={action}
+                    disabled={pending}
+                    onClick={() =>
+                      void perform(async () => {
+                        await daemonPulsesStore.stop(pulse.id);
+                      })
+                    }
+                  >
+                    Stop
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
       {(error || run?.error) && (
         <p role="alert" className="py-1 text-[11px] text-red-400">
@@ -287,7 +524,82 @@ export function OrchestrationSidebarAgents({
       )}
       {/* Stopping a run belongs to the composer, which stops the lead and its
           agents together. Resume has no other home, so it stays. */}
-      {run?.status === "paused" && (
+      {run?.status === "paused" && gate ? (
+        <div
+          role="region"
+          aria-label="Decision gate"
+          className="mt-1.5 space-y-1.5 border-t border-stroke pt-1.5"
+        >
+          <p className="px-0.5 text-[11px] font-medium text-amber-400">
+            Decision gate · {gateLabel(gate.kind)}
+          </p>
+          <p className="px-0.5 text-[11px] leading-snug text-content/70">
+            <span className="text-content/90">{gate.taskTitle}</span>:{" "}
+            {gate.action}
+          </p>
+          {gateCheckpoint ? (
+            <p className="px-0.5 font-mono text-[10px] text-content/45">
+              Checkpoint{" "}
+              {gateCheckpoint.worktreeHead
+                ? gateCheckpoint.worktreeHead.slice(0, 8)
+                : "no worktree"}{" "}
+              · rev {String(gateCheckpoint.sessionRevision)} ·{" "}
+              {gateCheckpoint.clean ? "clean" : "not clean"}
+            </p>
+          ) : null}
+          <div className="-mr-1.5 flex flex-wrap items-center justify-end gap-1">
+            {gateCheckpoint ? (
+              <button
+                type="button"
+                className={action}
+                disabled={pending || !canRestoreCheckpoint(gateCheckpoint)}
+                title={
+                  canRestoreCheckpoint(gateCheckpoint)
+                    ? "Restore the worker to this clean checkpoint and cancel this task"
+                    : "Only a clean, unrestored checkpoint can be restored"
+                }
+                onClick={() =>
+                  void perform(async () => {
+                    await orchestrator.restoreCheckpoint(
+                      leadId,
+                      gateCheckpoint.id,
+                    );
+                  })
+                }
+              >
+                Restore checkpoint
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={solidAction}
+              disabled={pending}
+              onClick={() =>
+                void perform(async () => {
+                  await orchestrator.respondGate(leadId, gate.id, "allow");
+                })
+              }
+            >
+              Allow
+            </button>
+            <button
+              type="button"
+              className={action}
+              disabled={pending}
+              onClick={() =>
+                void perform(async () => {
+                  await orchestrator.respondGate(leadId, gate.id, "deny");
+                })
+              }
+            >
+              Deny
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {/* Stopping a run belongs to the composer, which stops the lead and its
+          agents together. Resume has no other home, so it stays. */}
+      {run?.status === "paused" && !gate && (
         <div className="mt-1.5 space-y-1.5 border-t border-stroke pt-1.5">
           <p className="px-0.5 text-[11px] leading-relaxed text-content/45">
             {stopping

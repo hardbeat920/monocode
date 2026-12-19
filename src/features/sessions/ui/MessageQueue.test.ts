@@ -2,11 +2,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { monoSessionCompletionMessage } from "../../monos/model/monoSessionCompletion";
+import { pulseAgentSessionCompletionMessage } from "../../pulses/model/monoSessionCompletion";
 import { MessageQueue } from "./MessageQueue";
 
 it("labels a pending completion and offers removal without editing or steering it", () => {
-  const message = monoSessionCompletionMessage({
+  const message = pulseAgentSessionCompletionMessage({
     sessionId: "worker",
     requestId: "app-mono-monitor",
     project: "/code/project",
@@ -26,7 +26,7 @@ it("labels a pending completion and offers removal without editing or steering i
   );
   expect(container.textContent).toContain("Session completed: Agent session");
   expect(container.textContent).not.toContain(
-    "MonoCode completion notification",
+    "PulseCode completion notification",
   );
   expect(container.textContent).not.toContain("Steer");
   expect(
@@ -40,7 +40,7 @@ it("labels a pending completion and offers removal without editing or steering i
 });
 
 it("labels a combined report without exposing the app prompt", () => {
-  const message = monoSessionCompletionMessage({
+  const message = pulseAgentSessionCompletionMessage({
     sessionId: "worker",
     requestId: "request",
     project: "/code/project",
@@ -52,5 +52,5 @@ it("labels a combined report without exposing the app prompt", () => {
     createElement(MessageQueue, { messages: [message] }),
   );
   expect(markup).toContain("3 sessions finished");
-  expect(markup).not.toContain("MonoCode completion notification");
+  expect(markup).not.toContain("PulseCode completion notification");
 });

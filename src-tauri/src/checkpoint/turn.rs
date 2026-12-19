@@ -127,7 +127,7 @@ impl CheckpointStore {
                 run_git(&root, &["update-ref", &reference, before])?;
                 Ok(before.clone())
             } else {
-                capture_workspace(&root, &reference)
+                capture_workspace(&self.root, &root, &reference)
             }
         })();
         match capture {
@@ -151,7 +151,11 @@ impl CheckpointStore {
             return Ok(());
         };
         if turn.before.is_some() {
-            match capture_workspace(Path::new(&review.cwd), &turn_ref(session_id, id, "after")) {
+            match capture_workspace(
+                &self.root,
+                Path::new(&review.cwd),
+                &turn_ref(session_id, id, "after"),
+            ) {
                 Ok(oid) => turn.after = Some(oid),
                 Err(error) => turn.error = Some(error),
             }
@@ -626,39 +630,159 @@ fn checked_output(command: &mut Command) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+fn checked_output_with_input(command: &mut Command, input: &[u8]) -> Result<Vec<u8>, String> {
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).map_err(|e| e.to_string())?;
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(output.stdout)
+}
+
 fn run_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     checked_output(&mut git_command(root, args))
 }
 
-struct PrivateIndex(PathBuf);
-impl Drop for PrivateIndex {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let _ = std::fs::remove_file(self.0.with_extension("lock"));
+fn lock_path_for(index: &Path) -> PathBuf {
+    let mut path = index.as_os_str().to_os_string();
+    path.push(".lock");
+    PathBuf::from(path)
+}
+
+fn worktree_index_key(root: &Path) -> String {
+    let normalized = path_to_js(root);
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for byte in normalized.as_bytes() {
+        h1 ^= u64::from(*byte);
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 ^= u64::from(*byte);
+    }
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn worktree_index_dir(store_root: &Path, root: &Path) -> PathBuf {
+    store_root
+        .join(".worktree-indexes")
+        .join(worktree_index_key(root))
+}
+
+fn parse_index_generation(name: &str) -> Option<u64> {
+    name.strip_prefix("index-")?.parse().ok()
+}
+
+fn latest_worktree_index(dir: &Path) -> Option<(u64, PathBuf)> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let gen = parse_index_generation(name.to_str()?)?;
+            let path = entry.path();
+            path.is_file().then_some((gen, path))
+        })
+        .max_by_key(|(gen, _)| *gen)
+}
+
+fn prune_old_worktree_indexes(dir: &Path, keep_name: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        if name.to_str() == Some(keep_name) {
+            continue;
+        }
+        let _ = std::fs::remove_file(entry.path());
     }
 }
 
-fn capture_workspace(root: &Path, reference: &str) -> Result<String, String> {
-    if run_git(root, &["config", "--bool", "core.sparseCheckout"])
-        .ok()
-        .is_some_and(|bytes| bytes.starts_with(b"true"))
-    {
-        return Err("Workspace checkpoints are unavailable for sparse checkouts".into());
+struct StagingIndex {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for StagingIndex {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        let _ = std::fs::remove_file(lock_path_for(&self.path));
     }
-    let index = PrivateIndex(
-        std::env::temp_dir().join(format!("monocode-checkpoint-{}", uuid::Uuid::new_v4())),
-    );
+}
+
+fn prune_newly_ignored_from_index(root: &Path, index_path: &Path) -> Result<(), String> {
+    let ignored = checked_output(
+        git_command(
+            root,
+            &[
+                "ls-files",
+                "-c",
+                "-i",
+                "--exclude-standard",
+                "-z",
+                "--",
+                ".",
+            ],
+        )
+        .env("GIT_INDEX_FILE", index_path),
+    )?;
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    let tracked = run_git(root, &["ls-files", "-z", "--", "."])?;
+    let tracked_set: HashSet<&[u8]> = tracked
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    let mut to_remove = Vec::new();
+    for entry in ignored
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
+        if !tracked_set.contains(entry) {
+            to_remove.extend_from_slice(entry);
+            to_remove.push(0);
+        }
+    }
+    if !to_remove.is_empty() {
+        checked_output_with_input(
+            git_command(root, &["update-index", "--force-remove", "-z", "--stdin"])
+                .env("GIT_INDEX_FILE", index_path),
+            &to_remove,
+        )?;
+    }
+    Ok(())
+}
+
+fn run_capture_with_index(
+    root: &Path,
+    reference: &str,
+    index_path: &Path,
+    reused: bool,
+) -> Result<String, String> {
     let run = |args: &[&str]| {
         checked_output(
             git_command(root, args)
-                .env("GIT_INDEX_FILE", &index.0)
-                .env("GIT_AUTHOR_NAME", "MonoCode")
-                .env("GIT_AUTHOR_EMAIL", "checkpoint@monocode.local")
-                .env("GIT_COMMITTER_NAME", "MonoCode")
-                .env("GIT_COMMITTER_EMAIL", "checkpoint@monocode.local"),
+                .env("GIT_INDEX_FILE", index_path)
+                .env("GIT_AUTHOR_NAME", "PulseCode")
+                .env("GIT_AUTHOR_EMAIL", "checkpoint@pulsecode.local")
+                .env("GIT_COMMITTER_NAME", "PulseCode")
+                .env("GIT_COMMITTER_EMAIL", "checkpoint@pulsecode.local"),
         )
     };
-    if run_git(root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+    if reused {
+        prune_newly_ignored_from_index(root, index_path)?;
+    } else if run_git(root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
         run(&["read-tree", "HEAD"])?;
     } else {
         run(&["read-tree", "--empty"])?;
@@ -678,7 +802,7 @@ fn capture_workspace(root: &Path, reference: &str) -> Result<String, String> {
             "commit-tree",
             tree.trim(),
             "-m",
-            "MonoCode workspace checkpoint",
+            "PulseCode workspace checkpoint",
         ],
     ]
     .concat())?)
@@ -689,6 +813,43 @@ fn capture_workspace(root: &Path, reference: &str) -> Result<String, String> {
     ]
     .concat())?;
     Ok(commit.trim().to_string())
+}
+
+fn capture_workspace(store_root: &Path, root: &Path, reference: &str) -> Result<String, String> {
+    if run_git(root, &["config", "--bool", "core.sparseCheckout"])
+        .ok()
+        .is_some_and(|bytes| bytes.starts_with(b"true"))
+    {
+        return Err("Workspace checkpoints are unavailable for sparse checkouts".into());
+    }
+    let index_dir = worktree_index_dir(store_root, root);
+    std::fs::create_dir_all(&index_dir).map_err(|e| e.to_string())?;
+    let prev = latest_worktree_index(&index_dir);
+    let next_gen = prev.as_ref().map_or(1, |(gen, _)| gen.saturating_add(1));
+    let keep_name = format!("index-{next_gen}");
+    let next_path = index_dir.join(&keep_name);
+    let reused = prev
+        .as_ref()
+        .is_some_and(|(_, prev_path)| std::fs::copy(prev_path, &next_path).is_ok());
+
+    let mut staging = StagingIndex {
+        path: next_path,
+        keep: false,
+    };
+    let result = match run_capture_with_index(root, reference, &staging.path, reused) {
+        Ok(oid) => Ok(oid),
+        Err(_) if reused => {
+            let _ = std::fs::remove_file(&staging.path);
+            let _ = std::fs::remove_file(lock_path_for(&staging.path));
+            run_capture_with_index(root, reference, &staging.path, false)
+        }
+        Err(error) => Err(error),
+    };
+    if result.is_ok() {
+        staging.keep = true;
+        prune_old_worktree_indexes(&index_dir, &keep_name);
+    }
+    result
 }
 
 fn changes(root: &Path, turn: &RecordedTurn) -> Result<Vec<Change>, String> {

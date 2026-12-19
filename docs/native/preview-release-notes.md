@@ -1,6 +1,6 @@
-# Monocode Native 0.16.0-preview.14
+# PulseCode Native 0.16.0-preview.14
 
-This experimental Monocode Native preview is built with Rust + GPUI. React/Tauri remains the production app.
+This experimental PulseCode Native preview is built with Rust + GPUI. React/Tauri remains the production app.
 
 ## Changes since preview 13
 
@@ -17,12 +17,12 @@ This experimental Monocode Native preview is built with Rust + GPUI. React/Tauri
 ### Composers, sidebar, and settings
 
 - Session composers start **one line tall** and grow with the message. Transcript text lines up with the composer, and clicking its toolbar keeps the input focused.
-- Mono chats use the same composer layout and action button as sessions. Model, model settings, and access controls sit inside the toolbar; attachment and emoji controls remain beneath it, with the context meter aligned below the action button.
-- An **amber bolt** on model controls shows when a supported model's fast mode is active, including Mono chats and Quick Composer.
+- Pulse chats use the same composer layout and action button as sessions. Model, model settings, and access controls sit inside the toolbar; attachment and emoji controls remain beneath it, with the context meter aligned below the action button.
+- An **amber bolt** on model controls shows when a supported model's fast mode is active, including Pulse chats and Quick Composer.
 - The Focused sidebar has a **New** navigation row, a live **Notes count**, and a compact **Search** button beside Sidebar options. New is highlighted while an empty chat is open, and hints, counts, unread dots, and section controls have consistent alignment.
 - A collapsed sidebar now **peeks in the boxy Focused layout** as well as the rounded layout when hovering at the left edge or sidebar toggle. Glass blur eases with the slide animation.
 - Settings keeps **Search at the top** of its navigation and **Back to app at the bottom**, with the pages scrolling between them.
-- Mono transcript signatures use mascot tiles. Menu text has more line height to prevent clipped letter descenders on Windows.
+- Pulse transcript signatures use mascot tiles. Menu text has more line height to prevent clipped letter descenders on Windows.
 
 ### Claude sign-in and resumed replies
 
@@ -55,13 +55,13 @@ Thanks to @keyCat and @Kaloyanes for their contributions since preview 13.
 
 ## Installation and testing
 
-Choose the download for your platform: macOS Apple Silicon or Intel, Windows x64, or Linux x64 (AppImage, Debian/Ubuntu `.deb`, or Fedora/Enterprise Linux `.rpm`). Install it alongside your existing Monocode application.
+Choose the download for your platform: macOS Apple Silicon or Intel, Windows x64, or Linux x64 (AppImage, Debian/Ubuntu `.deb`, or Fedora/Enterprise Linux `.rpm`). Install it alongside your existing PulseCode application.
 
 **Testing status:** macOS is the primary tested platform. A Linux ARM64 source build was exercised in an Ubuntu VM with a graphics workaround, and a Windows 10 source build passed manual title-bar checks. The downloadable Linux x64 and Windows packages still need broader runtime testing. Native system notifications currently support macOS only. HTML panels and media support remain limited on Linux and Windows.
 
 Local automated checks, the native dependency audit, and the long-history CPU comparison are recorded in [verification](https://github.com/hardbeat920/monocode/blob/native-v0.16.0-preview.14/docs/native/verification.md).
 
-**Data:** this preview uses your existing Monocode database and saves changes there. Back up your Monocode data with the app closed before testing. Native preferences are stored separately. Avoid editing the same conversations in both apps at once.
+**Data:** this preview uses your existing PulseCode database and saves changes there. Back up your PulseCode data with the app closed before testing. Native preferences are stored separately. Avoid editing the same conversations in both apps at once.
 
 **Updates:** use Settings → General → About to check for updates and install the next native preview. Packaged upgrades still need runtime testing; if updating fails, download the new installer manually. Linux `.deb`/`.rpm` installs use the system authentication prompt (`pkexec`) to install the downloaded package. Cancelling authentication leaves the current version installed. Native previews receive native preview updates; production Tauri releases use their own feed.
 

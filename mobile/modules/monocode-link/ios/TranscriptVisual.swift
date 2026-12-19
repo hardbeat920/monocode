@@ -15,7 +15,7 @@ struct TranscriptVisualPaint {
 }
 
 /// A visual's component tree laid out for the transcript, as the desktop's
-/// VisualView draws it (crates/monocode-gpui/src/visuals): Bayer-dithered 3pt
+/// VisualView draws it (crates/pulsecode-gpui/src/visuals): Bayer-dithered 3pt
 /// cells, the same scales, curves and tones, without hover or motion. Its
 /// controls show their state only; the visual runs on the desktop.
 final class TranscriptVisualLayout {

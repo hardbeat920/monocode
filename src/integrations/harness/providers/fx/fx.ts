@@ -1,6 +1,14 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
+import {
+  auditPermissionDecision,
+  evaluateAgentPolicyForRuntime,
+  policyActionForTool,
+  type AgentPolicyAction,
+  type AgentPolicyDecision,
+} from "../../../../features/settings/model/agentPolicy";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
 import {
   killChild,
@@ -10,7 +18,6 @@ import {
   watchChild,
 } from "../../core/child";
 import {
-  autoPermissionOption,
   eventsFromAcpUpdate,
   extractModelConfigId,
   fxModeId,
@@ -47,6 +54,7 @@ type Live = {
   runtimeMode: RuntimeMode;
   planning: boolean;
   onEvent: (event: HarnessEvent) => void;
+  approvals: Map<number, (decision: ApprovalDecision) => void>;
   turns: Promise<void>;
 };
 
@@ -145,12 +153,19 @@ export async function steerFxTurn(_input: SteerTurnInput): Promise<void> {
   throw new Error("fx does not support steering an in-flight turn");
 }
 
-/** fx auto-approves in `code` mode, so there is never a pending approval. */
 export function respondFxApproval(
-  _sessionId: string,
-  _requestId: number,
-  _decision: ApprovalDecision,
-) {}
+  sessionId: string,
+  requestId: number,
+  decision: ApprovalDecision,
+) {
+  liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
+}
+
+function resolveApprovals(live: Live | null | undefined) {
+  if (!live) return;
+  for (const resolve of live.approvals.values()) resolve("deny");
+  live.approvals.clear();
+}
 
 export async function cancelFxTurn(sessionId: string): Promise<void> {
   const live = liveByThread.get(sessionId);
@@ -160,6 +175,7 @@ export async function cancelFxTurn(sessionId: string): Promise<void> {
   }
   live.cancelled = true;
   live.muteUpdates = true;
+  resolveApprovals(live);
   await live.acp
     .notify("session/cancel", { sessionId: live.acpSessionId })
     .catch(() => undefined);
@@ -170,7 +186,10 @@ export async function stopFxSession(sessionId: string): Promise<void> {
   cancelledThreads.delete(sessionId);
   const live = liveByThread.get(sessionId);
   liveByThread.delete(sessionId);
-  if (live) live.muteUpdates = true;
+  if (live) {
+    live.muteUpdates = true;
+    resolveApprovals(live);
+  }
   live?.acp.close();
   unwatchChild(sessionId);
   await killChild(sessionId).catch(() => undefined);
@@ -232,7 +251,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
         .catch(() => undefined);
       return;
     }
-    void handleRequest(live, id, method, params);
+    void handleRequest(live, id, method, params).catch(() => undefined);
   };
 
   // ensureLive runs once per session, so these handlers outlive the turn that
@@ -249,6 +268,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
     (line) => acp.pushLine(line),
     (code) => {
       acp.close(new Error("fx exited"));
+      resolveApprovals(liveRef.current);
       liveByThread.delete(input.sessionId);
       emit({ type: "session.ended", code });
     },
@@ -263,7 +283,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    fxSpawnArgs(input.model),
+    [...fxSpawnArgs(input.model), ...resolveProviderLaunchArgs("fx")],
     input.cwd,
     undefined,
     "fx",
@@ -344,6 +364,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
       runtimeMode: input.runtimeMode,
       planning: input.intent === "plan",
       onEvent: input.onEvent,
+      approvals: new Map(),
       turns: Promise.resolve(),
     };
     liveRef.current = live;
@@ -479,7 +500,10 @@ function ignoreUnsupportedControl(method: string, error: unknown): void {
 
 function handleNotification(live: Live, method: string, params: unknown) {
   if (method !== "session/update") return;
-  for (const event of live.subagents.route(params, eventsFromAcpUpdate(params))) {
+  for (const event of live.subagents.route(
+    params,
+    eventsFromAcpUpdate(params),
+  )) {
     live.onEvent(event);
   }
 }
@@ -502,11 +526,20 @@ async function handleRequest(
     .catch(() => undefined);
 }
 
-/**
- * fx polices its own permissions in `code` mode, so anything that still reaches
- * us is answered immediately. We never park a turn on an approval — that is
- * what left sessions stuck on "Working…" with an empty transcript.
- */
+function shouldAutoAllowFx(
+  runtimeMode: RuntimeMode,
+  action: AgentPolicyAction,
+  policyDecision: AgentPolicyDecision,
+): boolean {
+  if (policyDecision !== "allow") return false;
+  if (action === "read") return true;
+  if (runtimeMode === "full-access") return true;
+  if (runtimeMode === "auto-accept-edits" || runtimeMode === "auto") {
+    return action === "write";
+  }
+  return false;
+}
+
 async function handlePermission(live: Live, id: number, params: unknown) {
   const request = permissionRequestFromAcp(params);
   if (request.callId) {
@@ -518,14 +551,85 @@ async function handlePermission(live: Live, id: number, params: unknown) {
       preview: request.preview,
     });
   }
-  const optionId = live.planning
-    ? permissionOptionId(
-        request.kind === "read" || request.kind === "search" ? "allow" : "deny",
-        request.optionIds,
-      )
-    : (autoPermissionOption(live.runtimeMode, request.optionIds) ??
-      permissionOptionId("allow", request.optionIds));
-  await live.acp.respond(id, {
-    outcome: { outcome: "selected", optionId },
+  if (live.planning) {
+    const decision =
+      request.kind === "read" || request.kind === "search" ? "allow" : "deny";
+    auditPermissionDecision({
+      harness: "fx",
+      runtimeMode: live.runtimeMode,
+      decision,
+      source: "plan",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
+    const optionId = permissionOptionId(decision, request.optionIds);
+    await live.acp
+      .respond(id, { outcome: { outcome: "selected", optionId } })
+      .catch(() => undefined);
+    return;
+  }
+
+  const policyDecision = evaluateAgentPolicyForRuntime("fx", live.runtimeMode, {
+    kind: request.kind,
+    title: request.title,
+    path: request.preview?.path,
+    cwd: live.cwd,
   });
+  if (policyDecision === "deny") {
+    auditPermissionDecision({
+      harness: "fx",
+      runtimeMode: live.runtimeMode,
+      decision: "deny",
+      source: "policy",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
+    const optionId = permissionOptionId("deny", request.optionIds);
+    await live.acp
+      .respond(id, { outcome: { outcome: "selected", optionId } })
+      .catch(() => undefined);
+    return;
+  }
+
+  const action = policyActionForTool(request.kind, request.title);
+  if (shouldAutoAllowFx(live.runtimeMode, action, policyDecision)) {
+    auditPermissionDecision({
+      harness: "fx",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: request.kind,
+      title: request.title,
+      callId: request.callId,
+    });
+    const optionId = permissionOptionId("allow", request.optionIds);
+    await live.acp
+      .respond(id, { outcome: { outcome: "selected", optionId } })
+      .catch(() => undefined);
+    return;
+  }
+
+  live.onEvent({
+    type: "approval.requested",
+    requestId: id,
+    title: request.title,
+    kind: request.kind,
+    callId: request.callId,
+    preview: request.preview,
+  });
+  const decision = await new Promise<ApprovalDecision>((resolve) => {
+    live.approvals.set(id, resolve);
+  });
+  live.approvals.delete(id);
+  live.onEvent({ type: "approval.resolved", requestId: id, decision });
+  await live.acp
+    .respond(id, {
+      outcome: {
+        outcome: "selected",
+        optionId: permissionOptionId(decision, request.optionIds),
+      },
+    })
+    .catch(() => undefined);
 }

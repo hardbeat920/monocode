@@ -31,6 +31,13 @@ beforeEach(() => {
         openRouter: false,
         remoteAddress: "",
         routerStatus: "Off",
+        relayEnabled: false,
+        relayUrl: "",
+        relayConnected: false,
+        relayRoomId: null,
+        relayPairingUri: null,
+        webCompanionEnabled: true,
+        webCompanionUrl: "http://192.168.1.5:38420/#p=secret",
         addresses: [],
         devices: [...devices],
       };
@@ -39,7 +46,11 @@ beforeEach(() => {
       return;
     }
     if (command === "mobile_invite")
-      return { url: "monocode://pair?i=x", expires: Date.now() / 1000 + 900 };
+      return {
+        url: "pulsecode://pair?i=x",
+        webUrl: "http://192.168.1.5:38420/#p=secret",
+        expires: Date.now() / 1000 + 900,
+      };
     if (command === "mobile_revoke") {
       devices = devices.filter(
         (device) => device.id !== (args as { deviceId: string }).deviceId,
@@ -47,6 +58,12 @@ beforeEach(() => {
       return;
     }
     if (command === "mobile_cancel_invite") return;
+    if (command === "fetch_latest_android_manifest") {
+      return {
+        version: "0.1.4",
+        url: "https://github.com/Xenonesis/monocode/releases/download/v0.1.4/PulseCode-0.1.4-android.apk",
+      };
+    }
     throw new Error(`Unexpected command ${command}`);
   });
   container = document.createElement("div");
@@ -104,4 +121,37 @@ it("asks before removing a paired phone", async () => {
   await settle();
   expect(invoke).toHaveBeenCalledWith("mobile_revoke", { deviceId: "p1" });
   expect(container.textContent).toContain("Pixel was removed.");
+});
+
+it("supports E2EE Relay settings and switches to Browser / Web QR", async () => {
+  await act(async () => root.render(createElement(MobileSettings)));
+  await settle();
+
+  const relayInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Relay server URL"]',
+  )!;
+  expect(relayInput).toBeTruthy();
+
+  await act(async () => button("Pair phone").click());
+  await settle();
+  const webTab = button("Browser / Web QR");
+  expect(webTab).toBeTruthy();
+  await act(async () => webTab.click());
+  await settle();
+  expect(document.body.textContent).toContain("#p=");
+});
+
+it("renders the Android APK QR card from fetch_latest_android_manifest", async () => {
+  await act(async () => root.render(createElement(MobileSettings)));
+  await settle();
+  expect(invoke).toHaveBeenCalledWith("fetch_latest_android_manifest");
+  expect(container.textContent).toContain("Android Companion APK v0.1.4");
+  expect(
+    container.querySelector('img[alt*="PulseCode Android v0.1.4"]')?.getAttribute("src"),
+  ).toContain("qr");
+  const QRCode = (await import("qrcode")).default;
+  expect(QRCode.toDataURL).toHaveBeenCalledWith(
+    "https://pulsecode-one.vercel.app/api/download?platform=android",
+    expect.any(Object),
+  );
 });

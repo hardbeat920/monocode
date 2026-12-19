@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   cancelAnimation,
@@ -33,6 +33,7 @@ import {
   usePopStyle,
 } from "@/ui/LiquidView";
 import { GLASS_MIN_OPACITY } from "@/ui/SceneFade";
+import { showAlert } from "@/ui/alert";
 import { Ticker, type TickerHandle } from "@/ui/Ticker";
 import { radii, themedStyles, useColors, withAlpha } from "@/ui/theme";
 
@@ -234,7 +235,7 @@ function NowWorking({
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     markStoppedHere(picked.id);
     stop(picked.id).catch((reason) =>
-      Alert.alert("Could not stop", String(reason)),
+      showAlert("Could not stop", String(reason)),
     );
   };
 

@@ -6,6 +6,7 @@ import {
   buildPiPrompt,
   buildPiSpawnArgs,
   buildPiSteer,
+  closestPiThinkingLevel,
   forkMessagesFromRpcData,
   contextFromSessionStats,
   contextFromUsage,
@@ -16,11 +17,13 @@ import {
   mergeToolInput,
   modelsFromRpcData,
   needsExtensionUiReply,
+  parseAllowedThinkingLevelsFromError,
   parseExtensionUiRequest,
   parseJsonLine,
   parsePiModelRef,
   parsePiVersion,
   parseRpcResponse,
+  piThinkingSpecFromModel,
   previewFromTool,
   providerSessionIdFromState,
   toolCallStartFromEvent,
@@ -79,6 +82,30 @@ describe("buildPiSpawnArgs", () => {
       "--tools",
       "read,grep,find,ls",
     ]);
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, {
+        plan: true,
+        runtimeMode: "full-access",
+      }),
+    ).toContain("--approval-mode");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, {
+        plan: true,
+        runtimeMode: "full-access",
+      }),
+    ).toContain("always-ask");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, { runtimeMode: "supervised" }),
+    ).toContain("always-ask");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, { runtimeMode: "auto-accept-edits" }),
+    ).toContain("write");
+    expect(
+      buildPiSpawnArgs(OMP_FLAVOR, { runtimeMode: "full-access" }),
+    ).toContain("yolo");
+    expect(
+      buildPiSpawnArgs(PI_FLAVOR, { runtimeMode: "full-access" }),
+    ).not.toContain("--approval-mode");
     expect(buildPiSpawnArgs(OMP_FLAVOR, { plan: true })).toEqual([
       "--mode",
       "rpc",
@@ -633,5 +660,100 @@ describe("turnErrorFromEvent", () => {
         },
       }),
     ).toBeNull();
+  });
+});
+
+describe("dynamic Pi/OMP thinking levels", () => {
+  it("parses explicit thinking.efforts, defaultLevel, and requiresEffort", () => {
+    const models = modelsFromRpcData(PI_FLAVOR, {
+      models: [
+        {
+          id: "Ultimate",
+          name: "Ultimate",
+          provider: "qoder",
+          reasoning: true,
+          thinking: {
+            mode: "effort",
+            efforts: ["low", "medium", "high", "xhigh", "max"],
+            defaultLevel: "high",
+            requiresEffort: true,
+          },
+        },
+      ],
+    });
+    const thinking = models[0].settings?.find((s) => s.id === "thinking");
+    expect(thinking?.value).toBe("high");
+    expect(thinking?.options.map((o) => o.value)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+  });
+
+  it("parses full and partial thinkingLevelMap and deduplicates aliased levels", () => {
+    const deepseekFlash = piThinkingSpecFromModel({
+      reasoning: true,
+      thinkingLevelMap: {
+        off: null,
+        minimal: null,
+        low: "low",
+        medium: null,
+        high: "high",
+        xhigh: null,
+        max: "max",
+      },
+    });
+    expect(deepseekFlash).toEqual({
+      levels: ["low", "high", "max"],
+      defaultLevel: "high",
+    });
+
+    const gpt6Luna = piThinkingSpecFromModel({
+      reasoning: true,
+      thinkingLevelMap: {
+        off: "none",
+        minimal: "low",
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+        max: "max",
+      },
+    });
+    expect(gpt6Luna).toEqual({
+      levels: ["off", "low", "medium", "high", "xhigh", "max"],
+      defaultLevel: "medium",
+    });
+
+    const opus46 = piThinkingSpecFromModel({
+      reasoning: true,
+      thinkingLevelMap: { max: "max" },
+    });
+    expect(opus46).toEqual({
+      levels: ["off", "minimal", "low", "medium", "high", "max"],
+      defaultLevel: "medium",
+    });
+
+    const fable5 = piThinkingSpecFromModel({
+      reasoning: true,
+      thinkingLevelMap: { xhigh: "xhigh", max: "max", off: null },
+    });
+    expect(fable5).toEqual({
+      levels: ["minimal", "low", "medium", "high", "xhigh", "max"],
+      defaultLevel: "medium",
+    });
+  });
+
+  it("learns allowed levels from upstream reasoning_effort 400 errors and picks closest fallback", () => {
+    const allowed = parseAllowedThinkingLevelsFromError(
+      '400: {"message":"reasoning_effort must be one of: none, low, high, max (request id: 20261217155312300831594StA1KScg)","type":"invalid_request_error","param":"reasoning_effort","code":"invalid_parameter"}',
+    );
+    expect(allowed).toEqual(["off", "low", "high", "max"]);
+    expect(closestPiThinkingLevel("medium", allowed!)).toBe("high");
+    expect(closestPiThinkingLevel("xhigh", allowed!)).toBe("max");
+    expect(closestPiThinkingLevel("minimal", allowed!)).toBe("low");
+    expect(closestPiThinkingLevel("off", allowed!)).toBe("off");
   });
 });

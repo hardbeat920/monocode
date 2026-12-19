@@ -13,6 +13,7 @@ import {
   replaceProjectPath,
   savePinnedProjects,
   saveProjectRailOrder,
+  setBlockedProjectDirs,
   syncProjectRailOrder,
 } from "./recents";
 
@@ -224,5 +225,35 @@ describe("archiveProject", () => {
     forgetProject("/tmp/gone");
     expect(loadArchivedProjects()).toEqual([]);
     expect(loadRecents()).toEqual([]);
+  });
+});
+
+describe("install folder", () => {
+  beforeEach(() => {
+    mockLocalStorage();
+    setBlockedProjectDirs([]);
+  });
+
+  afterEach(() => {
+    mockLocalStorage();
+    setBlockedProjectDirs([]);
+  });
+
+  it("is never a project, even when a launch saved it as recent", () => {
+    const install = "C:/Users/me/AppData/Local/PulseCode";
+    rememberProject("/tmp/work");
+    rememberProject(install);
+    expect(loadRecents().map((item) => item.path)).toEqual([
+      "C:/Users/me/AppData/Local/PulseCode",
+      "/tmp/work",
+    ]);
+
+    setBlockedProjectDirs([install]);
+    expect(looksLikeProject(install)).toBe(false);
+    expect(looksLikeProject(`${install}/resources`)).toBe(false);
+    expect(loadRecents().map((item) => item.path)).toEqual(["/tmp/work"]);
+    expect(rememberProject(install).map((item) => item.path)).toEqual([
+      "/tmp/work",
+    ]);
   });
 });

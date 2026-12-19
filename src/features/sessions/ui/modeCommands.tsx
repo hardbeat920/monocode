@@ -2,6 +2,7 @@ import {
   AiIdea,
   CircleDashed,
   CursorMagicSelection,
+  DashboardSquare,
   MessageSquare,
   Share,
   X,
@@ -11,6 +12,7 @@ import { DRAFT_COMMAND } from "../model/draftCommand";
 import { OPERATOR_COMMAND } from "../model/operatorCommand";
 import { ORCHESTRATOR_COMMAND } from "../model/orchestratorCommand";
 import { PLAN_COMMAND } from "../model/plan";
+import { UI_COMMAND } from "../../openui/openuiCommand";
 
 type ModeCommandStyle = {
   Icon: typeof AiIdea;
@@ -49,7 +51,7 @@ export const MODE_COMMAND_STYLES: Record<string, ModeCommandStyle> = {
     },
     menu: {
       label: "Operator",
-      description: "Give this thread access to MonoCode",
+      description: "Give this thread access to PulseCode",
       iconClassName: "text-sky-300/80",
     },
   },
@@ -87,6 +89,21 @@ export const MODE_COMMAND_STYLES: Record<string, ModeCommandStyle> = {
     Icon: MessageSquare,
     className: "text-emerald-700 dark:text-emerald-200/90",
   },
+  [UI_COMMAND.name]: {
+    Icon: DashboardSquare,
+    className: "text-cyan-700 dark:text-cyan-200/90",
+    pill: {
+      label: "UI",
+      title: "Interactive OpenUI mode",
+      className:
+        "bg-cyan-500/15 font-medium text-cyan-700 hover:bg-cyan-500/20 dark:bg-cyan-400/10 dark:text-cyan-200/90 dark:hover:bg-cyan-400/15",
+    },
+    menu: {
+      label: "Interactive UI",
+      description: "Reply with interactive OpenUI blocks",
+      iconClassName: "text-cyan-300/80",
+    },
+  },
 };
 
 /** First-line indent that, with the `/`, makes room for a mode icon. */
@@ -103,8 +120,8 @@ export function leadingModeCommand(
   text: string,
   names: ReadonlySet<string>,
 ): ModeCommandToken | null {
-  const match = text.match(/^\/([a-z]+)(?=\s|$)/);
-  const name = match?.[1];
+  const match = text.match(/^\s*\/([a-z]+)(?=\s|$)/i);
+  const name = match?.[1]?.toLowerCase();
   if (!match || !name || !names.has(name)) return null;
   const style = MODE_COMMAND_STYLES[name];
   if (!style) return null;

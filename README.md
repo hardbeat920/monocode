@@ -1,98 +1,67 @@
-<h1 align="center">Monocode</h1>
+<div align="center">
 
-<p align="center">
-  <strong>A GUI for your coding agents.</strong>
-</p>
+<img src="./public/pulsecode.png" alt="PulseCode" width="96" height="96" />
 
-<p align="center">
-  <img width="1680" height="1050" alt="MonoCode with agent sessions open side by side" src="https://github.com/user-attachments/assets/89e04066-69de-473d-9aab-88b9ca3e3b7b" />
-</p>
+# PulseCode
 
-> [!NOTE]
-> **Try the new [Monocode Native preview](https://github.com/hardbeat920/monocode/releases)**, our experimental Rust + GPUI app for macOS, Linux and Windows. Read the [preview details](#monocode-native-preview) before installing.
+**Tabs are sessions.**  
+*The Windows-native, approval-first workspace for all your coding agents.*
 
-Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Hermes Agent, and Devin. If they’re installed and logged in, MonoCode can run them. Tabs are sessions. The composer is the input. MonoCode does not sell tokens.
+[![Website](https://img.shields.io/badge/Website-pulsecode--one.vercel.app-22C55E?style=flat-square)](https://pulsecode-one.vercel.app)
+[![Desktop](https://img.shields.io/badge/Desktop-Windows%20x64-38BDF8?style=flat-square)](https://pulsecode-one.vercel.app/api/download?platform=windows)
+[![Android](https://img.shields.io/badge/Companion-Android%20APK-22C55E?style=flat-square)](https://pulsecode-one.vercel.app/api/download?platform=android)
 
-## Install
+[Download Desktop & Android](https://pulsecode-one.vercel.app/#download) · [Documentation](https://pulsecode-one.vercel.app/docs) · [Changelog](https://pulsecode-one.vercel.app/changelog) · [Security](https://pulsecode-one.vercel.app/security)
 
-Install and sign in to at least one supported agent first. See [provider setup](docs/providers.md) for instructions.
+<br />
 
-| Platform | Native | Tauri |
-| --- | --- | --- |
-| macOS, Apple Silicon | [MonocodeNative_aarch64.dmg](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_aarch64.dmg) | [MonoCode.dmg](https://dl.usemono.dev/MonoCode.dmg) |
-| macOS, Intel | [MonocodeNative_x64.dmg](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_x64.dmg) | [MonoCode_x64.dmg](https://dl.usemono.dev/MonoCode_x64.dmg) |
-| Linux, x86_64 | [.deb, .rpm, or AppImage](https://github.com/hardbeat920/monocode/releases/tag/native-v0.16.0-preview.14) | [.deb, .rpm, or AppImage](https://github.com/hardbeat920/monocode/releases/latest) |
-| Windows, x86_64 | [Installer](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_x64-setup.exe) | [Installer](https://github.com/hardbeat920/monocode/releases/latest) |
+<img src="./website/public/images/pulsecode-workspace.jpg" alt="PulseCode Desktop Workspace" width="100%" />
 
-On macOS, open the DMG and drag MonoCode to Applications. On Windows, run the installer. See [Linux setup](docs/install.md) for dependencies and package instructions.
+</div>
 
-## Get started
+---
 
-Open a project folder, choose an agent, and send a message. Each tab is a session. Split panes to work with sessions side by side.
+## Brand & Design System
 
-- Keep conversations organized by project.
-- Use separate Git worktrees for parallel tasks.
-- Edit files and review changes in the app.
-- Start a message with `/operator` to let an agent open sessions and manage worktrees and notes.
+PulseCode pairs the **Living Core Prism** mark with an obsidian-and-emerald architectural workspace (`Geist Sans` + `JetBrains Mono`).
 
-Monos are experimental agents that work across your projects. They keep a memory and can run scheduled tasks you set up with them.
+<img src="./docs/pulsecode-brandkit.jpg" alt="PulseCode Brand Kit & System Overview" width="100%" />
 
-MonoCode is still early. If something breaks, [report a bug](https://github.com/hardbeat920/monocode/issues).
+---
 
-## Guides
+## What PulseCode Does
 
-- [Provider setup](docs/providers.md)
-- [Linux installation](docs/install.md)
-- [Agent access with /operator](docs/agent-access.md)
-- [Remote sessions, experimental](docs/remote-access.md)
+PulseCode is a native desktop workspace (Tauri 2 + Rust daemon + React/TypeScript UI) and E2EE mobile companion for running coding agents side by side without losing track of what each session is doing.
 
-## Build from source
+**Why teams pick it:**
 
-You’ll need Node.js 20+ and a stable Rust toolchain. See [build setup](docs/building.md) for platform dependencies and packaging.
+- **Windows-native deployment** — a native Tauri 2 app with signed updater artifacts and a Windows-first workflow.
+- **Approval-first remote operation** — answer pending tool prompts from Android over a self-hosted E2EE relay, with per-CLI access modes.
+- **One workspace, many agents** — 26+ providers, isolated Git worktrees, and an issue-to-PR flow without per-agent tool sprawl.
+- **Portable skill packs** — export `.agents/skills` as a ZIP, then import on another machine with preview, collision checks, and secret exclusion.
 
-The mobile app is a separate Expo project in [`mobile/`](mobile/README.md). Run it with `cd mobile && npm install && npm start`.
+### Supported Agents (26+ & Custom ACP/CLI)
 
-```bash
-npm install
-npm run tauri dev
-```
+- **Claude Code** · **Codex** · **Cursor** · **Gemini CLI** · **GitHub Copilot**
+- **Aider** · **Goose** · **Qwen Code** · **Amp** · **Cline** · **Kiro** · **Roo Code**
+- **Crush** · **Mistral Vibe** · **Kimi** · **Junie** · **Auggie** · **Qoder**
+- **Grok Build** · **OpenCode** · **Antigravity** · **Pi** · **omp** · **fx** · **Hermes Agent** · **Devin**
 
-Small, focused contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+### Core Capabilities
 
-## Monocode Native preview
+- **Composer & Controls:** `VoicePill` voice-to-prompt input, `EffortSlider` reasoning effort control, and expandable `ThoughtLine` reasoning traces.
+- **Pulses Orchestration:** Spawn and coordinate parallel sub-tasks across isolated Git worktrees with live starburst status indicators.
+- **Embedded Preview & Element Picker:** Inspect live local web apps inside the workspace and click any DOM element to send its context straight into the composer.
+- **Remote Daemons & E2EE Web Relay:** Connect to SSH remote daemons or pair the **PulseCode Android Companion** via QR code over end-to-end encrypted relay, and answer a pending tool prompt from the phone with Allow or Deny.
+- **Silent Auto-Updater & Version Comparison:** Background updates on Windows with post-update *What's New* version comparison (`v0.1.1+`), plus in-app Android updates that check the release feed, download the APK in place with progress, and hand it to the system installer.
+- **Public CLI & MCP:** `pulsecode-cli status`, `sessions`, `worktrees`, approvals and preview commands over the local daemon, plus `pulsecode-cli mcp` for Claude Code, Codex and other MCP clients.
 
-The Rust + GPUI app is an experimental preview. React/Tauri remains the
-production app.
+---
 
-Download a packaged preview for macOS, Linux or Windows from the
-[releases page](https://github.com/hardbeat920/monocode/releases). See
-[known limitations](docs/native/parity.md) before testing.
+## Downloads & Support
 
-You can install it alongside MonoCode, but **the preview uses your existing
-MonoCode database and saves changes there**. Back up your data with the app
-closed before testing, and avoid editing the same conversations in both apps
-at once.
+Grab the latest Windows installer (`PulseCode_<version>_x64-setup.exe`), the installer-free portable ZIP (`PulseCode-<version>-portable.zip`), and Android companion (`PulseCode-<version>-android.apk`) from [pulsecode-one.vercel.app](https://pulsecode-one.vercel.app/#download).
 
-To try GPUI from this checkout with Node.js 22+, Rust and Xcode on macOS:
+The portable ZIP includes `bin\pulsecode-cli.exe` and the `bin\pulsecode.cmd` shim. See [`docs/integrations/mcp.md`](docs/integrations/mcp.md) for MCP client setup.
 
-```sh
-npm run native:dev     # launch with a separate development database
-npm run native:build   # create an optimized app using installed MonoCode data
-```
-
-Type `r` then Enter in the development terminal to rebuild and restart; there is
-no hot reload. The release app saves changes to your installed MonoCode data.
-See the [native guide](docs/native/README.md) for prerequisites, build output,
-checks and preview limitations.
-
-## Contributors
-
-Thanks to everyone who contributes to MonoCode!
-
-[![MonoCode contributors](https://contrib.rocks/image?repo=hardbeat920/monocode)](https://github.com/hardbeat920/monocode/graphs/contributors)
-
-Contributor image by [contrib.rocks](https://contrib.rocks).
-
-## License
-
-[MIT](LICENSE). Provider names and logos are trademarks of their owners. See [NOTICE](NOTICE).
+For support, bug reports, or enterprise builds, reach out to `itisaddy7@gmail.com`.

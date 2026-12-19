@@ -9,12 +9,14 @@ import {
   leaf,
   leafIds,
   newAgentTab,
+  newAppPreviewTab,
   newChangesTab,
   newCommitTab,
   newFileTab,
   newEditorWorkspaceTab,
   newReleaseNotesWorkspaceTab,
   newSessionChangesTab,
+  newSubagentTab,
   newTab,
   newTerminalFile,
   splitPane,
@@ -241,6 +243,30 @@ describe("collectWorkspaceSnapshot", () => {
     ]);
     expect("blocks" in snapshot.sessions[0]!).toBe(false);
     expect(snapshot.projectTerminals).toEqual([]);
+  });
+
+  it("round-trips a subagent tab in workspace snapshots", () => {
+    const subagent = newSubagentTab("s1", "b1", "Security audit", "/tmp/a");
+    const tab = {
+      ...newTab("s1"),
+      id: "t1",
+      editorPanes: [{ id: "e1", files: [subagent], activeFileId: subagent.id }],
+    };
+    const snapshot = collectWorkspaceSnapshot(
+      [tab],
+      [],
+      "t1",
+      "/tmp/a",
+      new Map(),
+    );
+    const parsed = parseWorkspaceSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    expect(parsed?.tabs[0]?.editorPanes[0]?.files[0]).toMatchObject({
+      subagent: {
+        sessionId: "s1",
+        blockId: "b1",
+        title: "Security audit",
+      },
+    });
   });
 
   it("drops agent tabs, and the pane holding only them", () => {
@@ -743,5 +769,36 @@ describe("worktree tab cleanup", () => {
     );
     expect(snapshot.tabs.map((tab) => tab.id)).toEqual(["tab-main"]);
     expect(snapshot.sessions.map((stub) => stub.id)).toEqual(["main"]);
+  });
+
+  it("round-trips and validates appPreview workspace tabs", () => {
+    const previewFile = newAppPreviewTab("http://localhost:4100/app", "/repo", {
+      id: "prev-1",
+      title: "Local App",
+      worktreeCwd: "/repo/wt-a",
+      device: "mobile",
+      autoQa: true,
+    });
+    const tab = newEditorWorkspaceTab(previewFile);
+    const snapshot = collectWorkspaceSnapshot(
+      [tab],
+      [],
+      tab.id,
+      "/repo",
+      new Map(),
+    );
+    const restored = parseWorkspaceSnapshot(snapshot);
+    expect(restored?.tabs[0].editorPanes[0].files[0]?.appPreview).toEqual({
+      id: "prev-1",
+      url: "http://localhost:4100/app",
+      title: "Local App",
+      worktreeCwd: "/repo/wt-a",
+      device: "mobile",
+      autoQa: true,
+    });
+
+    const malformed = JSON.parse(JSON.stringify(snapshot));
+    malformed.tabs[0].editorPanes[0].files[0].appPreview.url = "javascript:alert(1)";
+    expect(parseWorkspaceSnapshot(malformed)).toBeNull();
   });
 });

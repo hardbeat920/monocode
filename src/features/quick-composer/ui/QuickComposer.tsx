@@ -46,6 +46,11 @@ import {
   type RuntimeMode,
   harnessSupportsAttachments,
 } from "../../sessions/model/session";
+import {
+  effectiveRuntimeModeForAgentPolicy,
+  loadAgentPolicy,
+  subscribeAgentPolicy,
+} from "../../settings/model/agentPolicy";
 import { Popover } from "../../../shared/ui/Popover";
 import { AttachmentChip } from "../../sessions/ui/AttachmentChip";
 import { quickLaunchAttachments } from "../model/quickAttachments";
@@ -69,6 +74,16 @@ import {
   slashTokenAt,
   type SlashToken,
 } from "../../skills/model/slashCommands";
+import { VoicePill, type VoicePillHandle } from "../../../shared/ui/VoicePill";
+import { useVoiceDictation } from "../../sessions/model/useVoiceDictation";
+import {
+  MicPermissionModal,
+  type MicPermissionModalMode,
+} from "../../sessions/ui/MicPermissionModal";
+import {
+  loadVoiceDictation,
+  subscribeVoiceDictation,
+} from "../../settings/model/settings";
 import {
   applyQuickCatalog,
   filterQuickProjects,
@@ -145,6 +160,15 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
   const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [micModalMode, setMicModalMode] = useState<MicPermissionModalMode | null>(
+    null,
+  );
+  const voiceDictationEnabled = useSyncExternalStore(
+    subscribeVoiceDictation,
+    loadVoiceDictation,
+    () => true,
+  );
+  const voicePillRef = useRef<VoicePillHandle | null>(null);
   const attachmentsSupported = harnessSupportsAttachments(choice.harness);
   const attachments = useQuickAttachments(
     attachmentsSupported && !busy,
@@ -157,6 +181,24 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
   const highlightRef = useRef<HTMLDivElement>(null);
   const queryRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  const voice = useVoiceDictation({
+    getText: () => promptRef.current?.value ?? "",
+    getSelection: () => ({
+      start: promptRef.current?.selectionStart ?? (promptRef.current?.value.length ?? 0),
+      end: promptRef.current?.selectionEnd ?? (promptRef.current?.value.length ?? 0),
+    }),
+    setText: (nextText, caret) => {
+      const field = promptRef.current;
+      if (field) {
+        field.value = nextText;
+        field.setSelectionRange(caret, caret);
+        syncPromptCommand(field);
+      }
+      setPrompt(nextText);
+    },
+    onAbort: () => voicePillRef.current?.stop(),
+  });
 
   const focusPrompt = useCallback(() => {
     requestAnimationFrame(() => {
@@ -271,6 +313,15 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
     id: choice.model,
     name: "Loading model…",
   };
+  const policyProfile = useSyncExternalStore(
+    subscribeAgentPolicy,
+    () => loadAgentPolicy(model.harness),
+    () => "standard" as const,
+  );
+  const effectiveRuntimeMode = policyProfile
+    ? effectiveRuntimeModeForAgentPolicy(model.harness, runtimeMode)
+    : runtimeMode;
+  const runtimeModeCapped = effectiveRuntimeMode !== runtimeMode;
   const settings = mergeModelSettings(model, modelSettings);
   const optionCount =
     picker === "commands" ? commandOptions.length : projectOptions.length;
@@ -491,6 +542,10 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
+        if (micModalMode) {
+          setMicModalMode(null);
+          return;
+        }
         if (picker) closePicker();
         else dismiss();
       }}
@@ -613,7 +668,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           placeholder={
             cwd
               ? `Start a ${HARNESS_TITLE[model.harness]} session in ${projectName(cwd)}…`
-              : "Open a project in MonoCode first"
+              : "Open a project in PulseCode first"
           }
           disabled={!cwd}
           aria-label="Prompt"
@@ -678,19 +733,29 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
             className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] ${picker === "permissions" ? "bg-selection-emphasis text-content" : "text-content/70 hover:bg-selection-hover hover:text-content"}`}
           >
             <QuickPermissionIcon
-              mode={runtimeMode}
+              mode={effectiveRuntimeMode}
               className="size-3.5 shrink-0"
             />
-            <span className="truncate">{RUNTIME_MODE_LABEL[runtimeMode]}</span>
+            <span className="truncate">
+              {RUNTIME_MODE_LABEL[effectiveRuntimeMode]}
+            </span>
+            {runtimeModeCapped ? (
+              <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-medium text-amber-300">
+                capped
+              </span>
+            ) : null}
             <ChevronDown className="size-3 shrink-0 opacity-60" />
           </button>
         ) : null}
-        <span className="ml-auto flex shrink-0 items-center gap-3 text-[11px] text-content/45">
+        <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-content/45">
           {attachments.loading ? (
             <span role="status">Adding attachment…</span>
-          ) : error ? (
-            <span className="max-w-72 truncate text-red-400" title={error}>
-              {error}
+          ) : error || voice.error ? (
+            <span
+              className="max-w-72 truncate text-red-400"
+              title={error ?? voice.error ?? undefined}
+            >
+              {error ?? voice.error}
             </span>
           ) : (
             <>
@@ -702,16 +767,77 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
               </span>
             </>
           )}
-          <button
-            type="button"
-            onClick={() => void submit(false)}
-            disabled={!canSubmit}
-            className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-40"
-          >
-            {leadingMode?.name === DRAFT_COMMAND.name ? "Save draft" : "Start"}
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {voiceDictationEnabled && cwd ? (
+              <VoicePill
+                pillRef={voicePillRef}
+                accentColor="var(--color-accent, #22C55E)"
+                iconColor="currentColor"
+                background="color-mix(in srgb, currentColor 10%, var(--color-surface, #18181b))"
+                size={26}
+                shape="rounded"
+                reach={8}
+                showTime
+                waveform
+                slideToCancel
+                cancelDistance={64}
+                mode="auto"
+                holdAfter={300}
+                reactive="mic"
+                disabled={busy}
+                ariaLabel="Voice dictation"
+                beforeStart={() => {
+                  try {
+                    if (
+                      localStorage.getItem("pulsecode.voiceMicPermission") ===
+                      "granted"
+                    ) {
+                      return true;
+                    }
+                  } catch {
+                    // ignore storage errors
+                  }
+                  setMicModalMode("prompt");
+                  return false;
+                }}
+                onStart={({ stream }) => {
+                  voice.clearError();
+                  voice.start(stream);
+                }}
+                onStop={({ reason }) => {
+                  voice.stop(reason);
+                  if (reason === "mic-denied") {
+                    setMicModalMode("blocked");
+                  }
+                }}
+              />
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void submit(false)}
+              disabled={!canSubmit}
+              className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-40"
+            >
+              {leadingMode?.name === DRAFT_COMMAND.name ? "Save draft" : "Start"}
+            </button>
+          </div>
         </span>
       </div>
+      {micModalMode ? (
+        <MicPermissionModal
+          mode={micModalMode}
+          onAllow={() => {
+            try {
+              localStorage.setItem("pulsecode.voiceMicPermission", "granted");
+            } catch {
+              // ignore storage errors
+            }
+            setMicModalMode(null);
+            queueMicrotask(() => voicePillRef.current?.start());
+          }}
+          onDeny={() => setMicModalMode(null)}
+        />
+      ) : null}
 
       {picker === "attachments" ? (
         <Popover
@@ -811,6 +937,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
               value={runtimeMode}
               onChange={setRuntimeMode}
               onClose={closePicker}
+              harness={model.harness}
             />
           ) : null}
 

@@ -1,59 +1,54 @@
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import type { BundledLanguage } from "shiki";
+import type { HighlightResult } from "@streamdown/code";
 import { CircleDashed, X } from "../../../shared/ui/icons";
 import { MAX_PREVIEW_LINES } from "../../../integrations/harness/core/preview";
 import { formatInteger } from "../../../shared/lib/numbers";
 import { displayPath, resolveWorkspacePath } from "../../../shared/lib/paths";
 import type { ToolPreview, ToolPreviewLine } from "../../sessions/model/session";
+import {
+  boundedCode,
+  requestCodeHighlight,
+} from "../editor/codeHighlightPlugin";
+import { cachedLanguageForPath, languageForPath } from "../editor/editorLanguage";
+import {
+  highlightPreviewLinesWithLanguage,
+  type SyntaxToken,
+} from "../editor/syntaxTokens";
 import { FileTypeIcon } from "./FileTypeIcon";
 
 type Status = "pending" | "accepted" | "rejected";
 
-const KEYWORDS = new Set([
-  "import",
-  "export",
-  "from",
-  "type",
-  "interface",
-  "const",
-  "let",
-  "var",
-  "function",
-  "return",
-  "if",
-  "else",
-  "for",
-  "while",
-  "switch",
-  "case",
-  "class",
-  "struct",
-  "enum",
-  "extends",
-  "implements",
-  "new",
-  "async",
-  "await",
-  "try",
-  "catch",
-  "throw",
-  "true",
-  "false",
-  "null",
-  "undefined",
-  "this",
-  "in",
-  "of",
-  "as",
-  "is",
-  "void",
-  "public",
-  "private",
-  "protected",
-  "static",
-  "default",
-  "package",
-  "def",
-  "func",
-]);
+type PreviewToken =
+  | SyntaxToken
+  | { text: string; lightColor?: string; darkColor?: string };
+
+const SHIKI_BY_NAME: Record<string, string> = {
+  makefile: "makefile",
+  gnumakefile: "makefile",
+  justfile: "just",
+  caddyfile: "caddy",
+  jenkinsfile: "groovy",
+  vagrantfile: "ruby",
+};
+
+const SHIKI_BY_EXT: Record<string, string> = {
+  bat: "bat",
+  cmd: "bat",
+  ex: "elixir",
+  exs: "elixir",
+  fish: "fish",
+  gql: "graphql",
+  graphql: "graphql",
+  hcl: "hcl",
+  mk: "makefile",
+  nix: "nix",
+  prisma: "prisma",
+  sol: "solidity",
+  tf: "terraform",
+  tfvars: "terraform",
+  zig: "zig",
+};
 
 type Props = {
   preview: ToolPreview;
@@ -73,20 +68,31 @@ export function FilePreview({
   const path = preview.path;
   const filePath = path ? (resolveWorkspacePath(path, cwd) ?? path) : undefined;
   const fileName = preview.fileName || fileNameOf(path);
-  const lines = (preview.lines ?? [])
-    .filter(
-      (line) =>
-        line.kind === "add" || line.kind === "del" || line.kind === "context",
-    )
-    .slice(0, MAX_PREVIEW_LINES);
-  const showDiff =
-    preview.contentOnly ||
-    lines.some((line) => line.kind === "add" || line.kind === "del");
+  const lines = useMemo(
+    () =>
+      (preview.lines ?? [])
+        .filter(
+          (line) =>
+            line.kind === "add" ||
+            line.kind === "del" ||
+            line.kind === "context",
+        )
+        .slice(0, MAX_PREVIEW_LINES),
+    [preview.lines],
+  );
+  const hasDiffChanges = lines.some(
+    (line) => line.kind === "add" || line.kind === "del",
+  );
+  const showDiff = preview.contentOnly || hasDiffChanges;
   const added = preview.additions ?? 0;
   const deleted = preview.deletions ?? 0;
   const label = path
     ? displayPath(path, cwd)
     : fileName || preview.title || "File";
+  const tokensByLine = usePreviewTokens(
+    showDiff ? path || fileName : undefined,
+    lines,
+  );
 
   return (
     <div
@@ -150,6 +156,8 @@ export function FilePreview({
               <PreviewLine
                 key={`${line.number ?? index}-${line.kind}-${index}`}
                 line={line}
+                tokens={tokensByLine?.get(line)}
+                dimmed={!preview.contentOnly && line.kind === "context"}
                 showGutter
                 scrollable={variant === "popover"}
               />
@@ -163,10 +171,14 @@ export function FilePreview({
 
 function PreviewLine({
   line,
+  tokens,
+  dimmed,
   showGutter,
   scrollable = false,
 }: {
   line: ToolPreviewLine;
+  tokens?: readonly PreviewToken[];
+  dimmed: boolean;
   showGutter: boolean;
   scrollable?: boolean;
 }) {
@@ -206,9 +218,9 @@ function PreviewLine({
         </span>
       ) : null}
       <span
-        className={`min-w-0 flex-1 pr-2 font-mono text-[11px] leading-4.5 ${scrollable ? "whitespace-pre" : "truncate"}`}
+        className={`min-w-0 flex-1 pr-2 font-mono text-[11px] leading-4.5 text-content/85 ${dimmed ? "opacity-70" : ""} ${scrollable ? "whitespace-pre" : "truncate"}`}
       >
-        {highlight(line.text, line.kind === "context")}
+        {tokens ? renderTokens(tokens) : line.text}
       </span>
     </div>
   );
@@ -229,49 +241,163 @@ function StatusIcon({ status }: { status: Status }) {
   return null;
 }
 
-function highlight(text: string, dimmed: boolean) {
-  const dim = dimmed ? "opacity-70" : "";
-  const trimmed = text.trimStart();
-  if (
-    trimmed.startsWith("//") ||
-    trimmed.startsWith("///") ||
-    trimmed.startsWith("#")
-  ) {
-    return <span className={`text-content/45 ${dim}`}>{text}</span>;
-  }
-
-  const parts: { text: string; color: string }[] = [];
-  const regex = /\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text))) {
-    if (match.index > last) {
-      parts.push({ text: text.slice(last, match.index), color: "" });
+function renderTokens(tokens: readonly PreviewToken[]) {
+  return tokens.map((token, index) => {
+    if ("color" in token) {
+      return token.color ? (
+        <span key={index} style={{ color: token.color }}>
+          {token.text}
+        </span>
+      ) : (
+        <span key={index}>{token.text}</span>
+      );
     }
-    const token = match[1];
-    const color = KEYWORDS.has(token)
-      ? "text-teal-300"
-      : /^[A-Z]/.test(token)
-        ? "text-amber-200/90"
-        : "";
-    parts.push({ text: token, color });
-    last = match.index + token.length;
-  }
-  if (last < text.length) parts.push({ text: text.slice(last), color: "" });
+    if ("lightColor" in token || "darkColor" in token) {
+      const style: Record<string, string> = {};
+      if (token.lightColor) style["--sdm-c"] = token.lightColor;
+      if (token.darkColor) style["--shiki-dark"] = token.darkColor;
+      return (
+        <span
+          key={index}
+          className="markdown-code-token"
+          style={style as CSSProperties}
+        >
+          {token.text}
+        </span>
+      );
+    }
+    return <span key={index}>{token.text}</span>;
+  });
+}
+
+function usePreviewTokens(
+  targetPath: string | undefined,
+  lines: readonly ToolPreviewLine[],
+): Map<ToolPreviewLine, PreviewToken[]> | null {
+  const cachedLanguage = useMemo(
+    () => (targetPath ? cachedLanguageForPath(targetPath) : undefined),
+    [targetPath],
+  );
+  const syncTokens = useMemo(
+    () =>
+      cachedLanguage
+        ? highlightPreviewLinesWithLanguage(cachedLanguage, lines)
+        : null,
+    [cachedLanguage, lines],
+  );
+  const highlightKey = useMemo(
+    () =>
+      targetPath && lines.length
+        ? `${targetPath}\u0000${lines.map((l) => `${l.kind}:${l.text}`).join("\n")}`
+        : "",
+    [targetPath, lines],
+  );
+  const [asyncTokens, setAsyncTokens] = useState<{
+    key: string;
+    tokens: Map<ToolPreviewLine, PreviewToken[]>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!targetPath || !lines.length || cachedLanguage) return;
+    let cancelled = false;
+    const cleanups: (() => void)[] = [];
+
+    const runShikiFallback = (path: string) => {
+      const shikiLang = shikiLanguageForPath(path);
+      if (!shikiLang) return;
+      const themes = boundedCode.getThemes();
+      const map = new Map<ToolPreviewLine, PreviewToken[]>();
+      const original = lines.filter((line) => line.kind !== "add");
+      const current = lines.filter((line) => line.kind !== "del");
+
+      const applySide = (
+        sideLines: readonly ToolPreviewLine[],
+        result: HighlightResult,
+        take: (line: ToolPreviewLine) => boolean,
+      ) => {
+        if (cancelled) return;
+        for (let i = 0; i < sideLines.length; i += 1) {
+          const line = sideLines[i];
+          if (!take(line)) continue;
+          const rawTokens = result.tokens[i];
+          const converted: PreviewToken[] | undefined = rawTokens?.map((t) => ({
+            text: t.content,
+            lightColor: t.color ?? t.htmlStyle?.color,
+            darkColor: t.htmlStyle?.["--shiki-dark"],
+          }));
+          const text = converted?.map((t) => t.text).join("");
+          map.set(
+            line,
+            converted && text === line.text
+              ? converted
+              : [{ text: line.text }],
+          );
+        }
+        setAsyncTokens({ key: highlightKey, tokens: new Map(map) });
+      };
+
+      if (original.some((line) => line.kind === "del")) {
+        cleanups.push(
+          requestCodeHighlight(
+            {
+              code: original.map((l) => l.text).join("\n"),
+              language: shikiLang,
+              themes,
+            },
+            (res) => applySide(original, res, (line) => line.kind === "del"),
+          ),
+        );
+      }
+      if (current.length) {
+        cleanups.push(
+          requestCodeHighlight(
+            {
+              code: current.map((l) => l.text).join("\n"),
+              language: shikiLang,
+              themes,
+            },
+            (res) => applySide(current, res, (line) => line.kind !== "del"),
+          ),
+        );
+      }
+    };
+
+    if (cachedLanguage === null) {
+      runShikiFallback(targetPath);
+    } else {
+      void languageForPath(targetPath).then((language) => {
+        if (cancelled) return;
+        if (language) {
+          setAsyncTokens({
+            key: highlightKey,
+            tokens: highlightPreviewLinesWithLanguage(language, lines),
+          });
+          return;
+        }
+        runShikiFallback(targetPath);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [targetPath, lines, cachedLanguage, highlightKey]);
 
   return (
-    <span className={`text-content/80 ${dim}`}>
-      {parts.map((part, index) =>
-        part.color ? (
-          <span key={index} className={part.color}>
-            {part.text}
-          </span>
-        ) : (
-          <span key={index}>{part.text}</span>
-        ),
-      )}
-    </span>
+    syncTokens ?? (asyncTokens?.key === highlightKey ? asyncTokens.tokens : null)
   );
+}
+
+function shikiLanguageForPath(path: string): BundledLanguage | undefined {
+  const name = fileNameOf(path)?.toLowerCase();
+  if (!name) return undefined;
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1) : "";
+  const candidate = SHIKI_BY_NAME[name] ?? (ext ? (SHIKI_BY_EXT[ext] ?? ext) : "");
+  return candidate && boundedCode.supportsLanguage(candidate as BundledLanguage)
+    ? (candidate as BundledLanguage)
+    : undefined;
 }
 
 function fileNameOf(path?: string): string | undefined {

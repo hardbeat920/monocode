@@ -1,7 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { Link, router, Stack, useIsFocused, useNavigation } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+type TextInputInstance = TextInput;
+import { showAlert } from "@/ui/alert";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -17,6 +20,7 @@ import { HeaderBlur } from "@/features/files/codeScreen";
 import { plainText } from "@/features/sessions/markdownParser";
 import { useKeyboardLift } from "@/features/sessions/SessionScreen";
 import { MONOCODE_MARK } from "@/ui/brand";
+import { PulseCodeBrand } from "@/ui/PulseCodeBrand";
 import { CircleButton } from "@/ui/CircleButton";
 import { GradualBlur } from "@/ui/GradualBlur";
 import { Icon } from "@/ui/Icon";
@@ -55,6 +59,8 @@ const PREVIEW_HEIGHT = 260;
  */
 export function MonoHome() {
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 4 : undefined;
   const colors = useColors();
   const styles = useStyles();
   const { monos: roster } = useWorkspace();
@@ -93,7 +99,7 @@ export function MonoHome() {
       // As the chat starts to slide over: iOS takes the list off screen the
       // moment the push ends, and with the blurs still on it that stalls.
       navigation.addListener("transitionStart" as never, (event: { data?: { closing?: boolean } }) => {
-        if (event.data?.closing) setCovered(true);
+        if (!event.data?.closing) setCovered(true);
       }),
     [navigation],
   );
@@ -139,7 +145,7 @@ export function MonoHome() {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await refresh();
     } catch (reason) {
-      Alert.alert("Couldn’t do that", reason instanceof Error ? reason.message : String(reason));
+      showAlert("Couldn’t do that", reason instanceof Error ? reason.message : String(reason));
     }
   };
   // Out of the list now, and back if the desktop refuses.
@@ -150,7 +156,7 @@ export function MonoHome() {
       .then(() => refresh())
       .catch((reason: unknown) => {
         setGoneId(mono.id, false);
-        Alert.alert("Couldn’t do that", reason instanceof Error ? reason.message : String(reason));
+        showAlert("Couldn’t do that", reason instanceof Error ? reason.message : String(reason));
       });
   };
   const handlers: RowActions = {
@@ -161,7 +167,7 @@ export function MonoHome() {
       : undefined,
     reset: tools
       ? (mono) =>
-          Alert.alert(
+          showAlert(
             "Reset conversation?",
             `The chat with ${mono.name} will be cleared. Its soul, memory and habits stay.`,
             [
@@ -183,7 +189,7 @@ export function MonoHome() {
       : undefined,
     remove: tools
       ? (mono) =>
-          Alert.alert(
+          showAlert(
             `Delete ${mono.name}?`,
             "Its scheduled habits stop. Sessions and notes it created stay saved.",
             [
@@ -214,7 +220,7 @@ export function MonoHome() {
   const footerBottom = Math.max(insets.bottom, 12);
   const footerTop = footerBottom + FOOTER_HEIGHT + 12;
   // The search rides its own keyboard, resting just above it.
-  const search = useRef<TextInput>(null);
+  const search = useRef<TextInputInstance>(null);
   const lift = useKeyboardLift(footerBottom - 10, search);
   const scheme = useScheme();
 
@@ -229,8 +235,8 @@ export function MonoHome() {
         onScrollBeginDrag={() => hideScrollEdgeEffects(LIST_ID)}
         style={StyleSheet.absoluteFill}
         // Clear of the native header, which it runs under, and of the foot.
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingTop: 4, paddingBottom: footerTop + FADE }}
+        contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
+        contentContainerStyle={{ paddingTop: contentTop ?? 4, paddingBottom: footerTop + FADE }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
@@ -258,42 +264,63 @@ export function MonoHome() {
         {monos.length ? null : (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>
-              {needle ? "Nothing matches." : "No Monos on this phone yet."}
+              {needle ? "Nothing matches." : "No Pulses on this phone yet."}
             </Text>
             {needle ? null : (
               <Text style={styles.emptyLink} onPress={() => router.push("/settings/workspace")}>
-                Choose Monos
+                Choose Pulses
               </Text>
             )}
           </View>
         )}
       </ScrollView>
 
-      {/* The stack's native header: the Monocode mark and a new Mono as
-          native items, so they morph into a chat's back and ⋯ as one is
-          pushed. */}
-      <Stack.Screen options={{ headerTitle: "" }} />
-      <Stack.Toolbar placement="left">
-        <Stack.Toolbar.View hidesSharedBackground>
-          <View style={styles.markBox}>
-            <Image
-              source={MONOCODE_MARK}
-              style={[styles.mark, { tintColor: colors.content }]}
-              accessibilityLabel="Monocode"
-              accessibilityIgnoresInvertColors
-            />
-          </View>
-        </Stack.Toolbar.View>
-      </Stack.Toolbar>
-      {/* The older desktop app can't make a Mono from the phone. */}
-      {tools ? (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="plus"
-            accessibilityLabel="New Mono"
-            onPress={() => router.push("/mono-new")}
-          />
-        </Stack.Toolbar>
+      {/* The stack's native header: the PulseCode brand mark & title on Android,
+          and iOS's native morphing toolbar on iOS. */}
+      <Stack.Screen
+        options={
+          Platform.OS === "ios"
+            ? { headerTitle: "" }
+            : {
+                headerTitle: () => <PulseCodeBrand size={28} fontSize={18} />,
+                headerRight: tools
+                  ? () => (
+                      <CircleButton
+                        icon="add"
+                        label="New Pulse"
+                        onPress={() => router.push("/mono-new")}
+                        size={38}
+                      />
+                    )
+                  : undefined,
+              }
+        }
+      />
+      {Platform.OS === "ios" ? (
+        <>
+          <Stack.Toolbar placement="left">
+            <Stack.Toolbar.View hidesSharedBackground>
+              <View style={styles.markBox}>
+                <Image
+                  source={MONOCODE_MARK}
+                  style={[styles.mark, { tintColor: colors.content }]}
+                  accessibilityLabel="PulseCode"
+                  accessibilityIgnoresInvertColors
+                />
+              </View>
+            </Stack.Toolbar.View>
+          </Stack.Toolbar>
+          {/* The older desktop app can't make a Mono from the phone. */}
+          {tools ? (
+            <Stack.Toolbar placement="right">
+              <Stack.Toolbar.Button
+                icon="plus"
+                accessibilityLabel="New Pulse"
+                onPress={() => router.push("/mono-new")}
+              />
+            </Stack.Toolbar>
+          ) : null}
+        </>
       ) : null}
 
       {/* The app's own gradual blur under the header and the foot, as
@@ -452,7 +479,7 @@ const MonoRow = memo(function MonoRow({
         </Link.MenuAction>
         {tools ? (
           <Link.MenuAction icon="trash" destructive onPress={() => actions.remove?.(mono)}>
-            Delete Mono
+            Delete Pulse
           </Link.MenuAction>
         ) : null}
       </Link.Menu>

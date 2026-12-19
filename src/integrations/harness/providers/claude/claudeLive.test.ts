@@ -1012,7 +1012,7 @@ describe("claude subagents", () => {
         applyHarnessEvent,
         newSession("claude", "/repo"),
       );
-      const request = session.pendingQuestion!;
+      const request = session.pendingQuestions![0];
       expect(request.questions[0].prompt).toBe(`Question from ${id}`);
       respondClaudeQuestion(
         "s1",
@@ -1047,7 +1047,7 @@ describe("claude subagents", () => {
     }
     expect(
       events.reduce(applyHarnessEvent, newSession("claude", "/repo"))
-        .pendingQuestion,
+        .pendingQuestions,
     ).toBeUndefined();
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
     await turn;
@@ -1081,8 +1081,8 @@ describe("claude subagents", () => {
         newSession("claude", "/repo"),
       );
       const remaining = cancelled === "child_a" ? "child_b" : "child_a";
-      expect(session.pendingQuestion?.questions[0].prompt).toBe(remaining);
-      respondClaudeQuestion("s1", session.pendingQuestion!.requestId, {
+      expect(session.pendingQuestions?.[0]?.questions[0].prompt).toBe(remaining);
+      respondClaudeQuestion("s1", session.pendingQuestions![0].requestId, {
         kind: "skipped",
       });
       await waitFor(
@@ -2034,14 +2034,30 @@ describe("claude manual compaction", () => {
       type: "system",
       subtype: "compact_boundary",
       session_id: "sess_1",
+      compact_metadata: { trigger: "manual", post_tokens: 6316 },
     });
-    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    emit({
+      type: "result",
+      subtype: "success",
+      session_id: "sess_1",
+      usage: {
+        input_tokens: 140_000,
+        output_tokens: 500,
+      },
+      modelUsage: {
+        "claude-sonnet-5": { contextWindow: 1_000_000 },
+      },
+    });
     await compact;
 
     expect(events).toContainEqual({
       type: "status",
       text: "Compacted context",
     });
+    expect(events.filter((event) => event.type === "context")).toEqual([
+      { type: "context", used: 6316 },
+      { type: "context", window: 1_000_000 },
+    ]);
     expect(events.some((event) => event.type === "message.delta")).toBe(false);
   });
 });

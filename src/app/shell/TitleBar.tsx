@@ -7,6 +7,7 @@ import {
   Inbox,
   PanelLeft,
   GitBranch,
+  Globe,
   Plus,
   Search,
   Settings,
@@ -15,6 +16,7 @@ import {
   X,
   Zap,
 } from "../../shared/ui/icons";
+import { requestOpenUpdateDialog, useUpdaterSnapshot } from "../model/updater";
 import {
   memo,
   useCallback,
@@ -43,13 +45,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { TabLabel } from "../../shared/ui/TabLabel";
 import { WindowControls } from "./WindowControls";
+import { AttentionQueueButton } from "../../features/notifications/ui/AttentionQueueModal";
 import { PixelMascot } from "../../features/projects/ui/PixelMascot";
-import { MonoRailMascot } from "../../features/monos/ui/MonoRailMascot";
+import { PulseAgentRailMascot } from "../../features/pulses/ui/MonoRailMascot";
 import {
-  MONO_STATUS_LABEL,
-  type MonoLook,
-  type MonoState,
-} from "../../features/monos/model/mono";
+  PULSE_AGENT_STATUS_LABEL,
+  type PulseAgentLook,
+  type PulseAgentState,
+} from "../../features/pulses/model/mono";
 import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform";
 import { useTrafficLightsVisible } from "../../platform/tauri/useTrafficLightsVisible";
 import type { RecentProject } from "../../features/projects/model/recents";
@@ -79,7 +82,7 @@ export type Tab = {
   id: string;
   appView?: AppView;
   /** A Mono open as a tab; its name is the title. */
-  mono?: { mascot: string; color: string; status: MonoState["status"] };
+  pulseAgent?: { mascot: string; color: string; status: PulseAgentState["status"] };
   /** Project folder name, e.g. `agent-terminal`. */
   project: string;
   /** Focused conversation title; empty for a fresh session. */
@@ -92,6 +95,8 @@ export type Tab = {
   busyHarnesses: HarnessId[];
   /** Harnesses with a finished response that has not been focused yet. */
   doneHarnesses?: HarnessId[];
+  /** Highest-priority pending human input in this tab, if any. */
+  attention?: "approval" | "question";
   /** Open file basenames, active files first. */
   files: string[];
   /** Split layout with more than one pane in this tab. */
@@ -119,16 +124,16 @@ type Props = {
    * The Mono filling the main area. It takes the tabs' place, and nothing
    * project-scoped belongs beside it.
    */
-  mono?: { look: MonoLook; state: MonoState };
+  pulseAgent?: { look: PulseAgentLook; state: PulseAgentState };
   /**
    * Takes the tabs' place, as the inset layout's Settings does with its
    * breadcrumb and actions.
    */
   content?: ReactNode;
   /** Shows or hides the Mono's overview panel beside its chat. */
-  onToggleMonoOverview?: () => void;
-  monoOverviewOpen?: boolean;
-  onOpenMonoSettings?: () => void;
+  onTogglePulseAgentOverview?: () => void;
+  pulseAgentOverviewOpen?: boolean;
+  onOpenPulseAgentSettings?: () => void;
   /** The full-height Mono panel owns these while it is open. */
   hideWindowControls?: boolean;
   projectRailOpen?: boolean;
@@ -155,6 +160,7 @@ type Props = {
   onToggleSessionSidebar?: () => void;
   onSelect: (id: string) => void;
   onNewTerminal?: () => void;
+  onOpenPreview?: () => void;
   /** Inset layout: a new session, from the end of the tabs. */
   onNewSession?: () => void;
   onOpenSettings?: () => void;
@@ -171,6 +177,9 @@ type Props = {
   onPinFile?: (fileId: string) => void;
   recents?: RecentProject[];
   onSelectProject?: (path: string) => void;
+  attentionCount?: number;
+  attentionHasUrgent?: boolean;
+  onOpenAttentionQueue?: () => void;
 };
 
 function sessionMeta(tab: Tab): string {
@@ -188,7 +197,7 @@ export function tabCopy(tab: Tab): {
     const headline = APP_VIEW_LABELS[tab.appView];
     return { headline, meta: "", tooltip: headline };
   }
-  if (tab.mono) return { headline: tab.title, meta: "", tooltip: tab.title };
+  if (tab.pulseAgent) return { headline: tab.title, meta: "", tooltip: tab.title };
   const project = tab.project.trim() || "~";
   const conversation = tab.title.trim();
   const file = tab.files[0] ?? "";
@@ -358,9 +367,19 @@ function TitleTabItem({
   const fileIcon = tab.files[0];
   const AppViewIcon = tab.appView ? APP_VIEW_ICONS[tab.appView] : null;
   const accessibleTooltip =
-    (tab.doneHarnesses?.length ?? 0) > 0
-      ? `${tooltip} · Response complete`
-      : tooltip;
+    tab.attention === "approval"
+      ? `${tooltip} · Awaiting approval`
+      : tab.attention === "question"
+        ? `${tooltip} · Question waiting`
+        : (tab.doneHarnesses?.length ?? 0) > 0
+          ? `${tooltip} · Response complete`
+          : tooltip;
+  const attentionRingClass =
+    tab.attention === "approval"
+      ? "ring-1 ring-amber-400/65"
+      : tab.attention === "question"
+        ? "ring-1 ring-accent/65"
+        : "";
 
   return (
     <div
@@ -412,15 +431,15 @@ function TitleTabItem({
           active
             ? "bg-selection text-content"
             : "text-content/50 hover:bg-content/5 hover:text-content"
-        }`}
+        } ${attentionRingClass}`}
       >
         {AppViewIcon ? (
           <AppViewIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
-        ) : tab.mono ? (
-          <MonoRailMascot
-            name={tab.mono.mascot}
-            color={tab.mono.color}
-            status={tab.mono.status}
+        ) : tab.pulseAgent ? (
+          <PulseAgentRailMascot
+            name={tab.pulseAgent.mascot}
+            color={tab.pulseAgent.color}
+            status={tab.pulseAgent.status}
             className="size-3.5 shrink-0"
           />
         ) : tab.harnesses.length > 0 ? (
@@ -671,7 +690,7 @@ export function TabVisitNav({
 }
 
 /** A Mono's overview toggle and settings, beside its conversation. */
-export function MonoViewActions({
+export function PulseAgentViewActions({
   name,
   overviewOpen,
   onToggleOverview,
@@ -744,11 +763,11 @@ function TitleBarComponent({
   tabs,
   activeId,
   cwd,
-  mono,
+  pulseAgent,
   content,
-  onToggleMonoOverview,
-  monoOverviewOpen = false,
-  onOpenMonoSettings,
+  onTogglePulseAgentOverview,
+  pulseAgentOverviewOpen = false,
+  onOpenPulseAgentSettings,
   hideWindowControls = false,
   projectRailOpen = true,
   sessionSidebarOpen = true,
@@ -766,6 +785,7 @@ function TitleBarComponent({
   onToggleSessionSidebar,
   onSelect,
   onNewTerminal,
+  onOpenPreview,
   onNewSession,
   onOpenSettings,
   onOpenInbox,
@@ -780,6 +800,9 @@ function TitleBarComponent({
   onPinFile,
   recents = [],
   onSelectProject,
+  attentionCount = 0,
+  attentionHasUrgent = false,
+  onOpenAttentionQueue,
 }: Props) {
   const trafficLightsVisible = useTrafficLightsVisible();
   const tabIds = tabs.map((tab) => tab.id);
@@ -788,7 +811,7 @@ function TitleBarComponent({
   const paneDropArmed = useRef(false);
   const appTabIds = useRef(new Set<string>());
   appTabIds.current = new Set(
-    tabs.filter((tab) => tab.appView || tab.mono).map((tab) => tab.id),
+    tabs.filter((tab) => tab.appView || tab.pulseAgent).map((tab) => tab.id),
   );
   const externalTabDrop = useMemo<
     ReorderExternalDrop<string> | undefined
@@ -901,7 +924,7 @@ function TitleBarComponent({
     const activeName = activeTab
       ? activeTab.appView
         ? APP_VIEW_LABELS[activeTab.appView]
-        : activeTab.mono
+        : activeTab.pulseAgent
           ? activeTab.title
           : activeTab.files[0]
             ? basename(activeTab.files[0])
@@ -909,12 +932,12 @@ function TitleBarComponent({
       : "";
     const project = cwd ? basename(cwd) : "";
     if (activeName && project && activeName !== project) {
-      return `${activeName} — ${project} — MonoCode`;
+      return `${activeName} — ${project} — PulseCode`;
     }
     if (project) {
-      return `${project} — MonoCode`;
+      return `${project} — PulseCode`;
     }
-    return "MonoCode";
+    return "PulseCode";
   }, [activeTab, cwd]);
 
   useEffect(() => {
@@ -1044,20 +1067,53 @@ function TitleBarComponent({
     !inset && railClosed && Boolean(onSelectProject) && !showCurrentProject;
   const showTrailingActions =
     !inset &&
-    !mono &&
+    !pulseAgent &&
     projectless &&
     railClosed &&
     Boolean(onOpenInbox || onOpenNotes || onOpenSettings);
   const showRightPanelToggle = inset && Boolean(onToggleRightPanel);
   // A Mono's own overview holds its changes; app views have none beside them.
-  const rightPanelOff = !!mono || rightPanelUnavailable;
+  const rightPanelOff = !!pulseAgent || rightPanelUnavailable;
   const changesDot = rightPanelDot && !rightPanelOff;
+  const showAttentionPill =
+    Boolean(onOpenAttentionQueue) && attentionCount > 0;
+  const updater = useUpdaterSnapshot();
+  const hasPendingUpdate =
+    updater.phase === "available" ||
+    updater.phase === "downloading" ||
+    updater.phase === "ready";
+  const updateLabel =
+    updater.phase === "downloading"
+      ? `Downloading PulseCode ${updater.availableVersion ?? "update"}...`
+      : updater.phase === "ready"
+        ? `PulseCode ${updater.availableVersion ?? "update"} ready — Click to install`
+        : `PulseCode ${updater.availableVersion ?? "update"} available — Click to view`;
+
   const trailingControls =
+    hasPendingUpdate ||
+    showAttentionPill ||
+    Boolean(onOpenPreview) ||
     showTrailingActions ||
     showRightPanelToggle ||
-    (mono && (onToggleMonoOverview || onOpenMonoSettings)) ||
+    (pulseAgent && (onTogglePulseAgentOverview || onOpenPulseAgentSettings)) ||
     (!IS_MAC && !hideWindowControls) ? (
       <div className="flex h-full shrink-0 items-stretch">
+        {onOpenPreview ? (
+          <div className="flex items-center px-1">
+            <IconButton label="Open App Preview" onClick={onOpenPreview}>
+              <Globe className="size-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        ) : null}
+        {showAttentionPill && onOpenAttentionQueue ? (
+          <div className="flex items-center px-1.5">
+            <AttentionQueueButton
+              count={attentionCount}
+              hasUrgent={attentionHasUrgent}
+              onClick={onOpenAttentionQueue}
+            />
+          </div>
+        ) : null}
         {showRightPanelToggle ? (
           // Clear of the window's right edge, like the traffic lights' inset
           // on the left.
@@ -1087,14 +1143,34 @@ function TitleBarComponent({
             </IconButton>
           </div>
         ) : null}
-        {mono && (onToggleMonoOverview || onOpenMonoSettings) ? (
-          <MonoViewActions
-            name={mono.look.name}
-            overviewOpen={monoOverviewOpen}
-            onToggleOverview={onToggleMonoOverview}
-            onOpenSettings={onOpenMonoSettings}
+        {pulseAgent && (onTogglePulseAgentOverview || onOpenPulseAgentSettings) ? (
+          <PulseAgentViewActions
+            name={pulseAgent.look.name}
+            overviewOpen={pulseAgentOverviewOpen}
+            onToggleOverview={onTogglePulseAgentOverview}
+            onOpenSettings={onOpenPulseAgentSettings}
             className="px-3"
           />
+        ) : null}
+        {hasPendingUpdate ? (
+          <div className="flex items-center px-1">
+            <IconButton label={updateLabel} onClick={requestOpenUpdateDialog}>
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={`size-3.5 text-sky-400 ${updater.phase === "downloading" ? "animate-pulse" : ""}`}
+                aria-hidden="true"
+              >
+                <path d="M8 2.5v7.5" />
+                <path d="M4.75 7.25 8 10.5l3.25-3.25" />
+                <path d="M3 13.25h10" />
+              </svg>
+            </IconButton>
+          </div>
         ) : null}
         {showTrailingActions ? (
           <div className="flex items-center gap-0.5 px-2">
@@ -1127,7 +1203,7 @@ function TitleBarComponent({
       data-inset-title-bar={inset || undefined}
       className={`flex h-10 shrink-0 select-none items-stretch${
         inset ? "" : " border-b border-stroke"
-      }${compactRail && !mono && !inset ? " body-glass" : ""}`}
+      }${compactRail && !pulseAgent && !inset ? " body-glass" : ""}`}
       data-tauri-drag-region="deep"
     >
       {inset ? (
@@ -1169,7 +1245,7 @@ function TitleBarComponent({
           data-compact-title-nav
           // A full Mono's title bar starts beside the 48px compact rail.
           className={`flex shrink-0 items-center ${
-            trafficLightsVisible ? (mono ? "pl-[22px]" : "pl-[70px]") : "pl-1.5"
+            trafficLightsVisible ? (pulseAgent ? "pl-[22px]" : "pl-[70px]") : "pl-1.5"
           }`}
         >
           <TabVisitNav
@@ -1231,8 +1307,8 @@ function TitleBarComponent({
       >
         {content ? (
           content
-        ) : mono && !inset ? (
-          <MonoTitle look={mono.look} state={mono.state} />
+        ) : pulseAgent && !inset ? (
+          <PulseAgentTitle look={pulseAgent.look} state={pulseAgent.state} />
         ) : (
           <div
             className="relative h-full min-w-0 flex-1 overflow-hidden"
@@ -1369,10 +1445,10 @@ function TitleBarComponent({
 export const TitleBar = memo(TitleBarComponent);
 
 /** In a Mono's view the title bar names it and shows its status. */
-function MonoTitle({ look, state }: { look: MonoLook; state: MonoState }) {
+function PulseAgentTitle({ look, state }: { look: PulseAgentLook; state: PulseAgentState }) {
   return (
     <div
-      data-mono-title
+      data-pulse-title
       className="flex min-w-0 flex-1 items-center gap-2 px-4"
     >
       <PixelMascot
@@ -1386,12 +1462,12 @@ function MonoTitle({ look, state }: { look: MonoLook; state: MonoState }) {
         {look.name}
       </span>
       <span
-        data-mono-status={state.status}
+        data-pulse-status={state.status}
         className={`shrink-0 text-[12px] ${
           state.status === "needs-you" ? "text-accent" : "text-content/45"
         }`}
       >
-        {MONO_STATUS_LABEL[state.status]}
+        {PULSE_AGENT_STATUS_LABEL[state.status]}
       </span>
     </div>
   );

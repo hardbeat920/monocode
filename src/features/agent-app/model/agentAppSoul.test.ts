@@ -2,9 +2,9 @@
 import { expect, it, vi } from "vitest";
 import { newSession } from "../../sessions/model/session";
 import {
-  MonoFileConflict,
+  PulseAgentFileConflict,
   type AgentFilePath,
-} from "../../monos/model/monoFiles";
+} from "../../pulses/model/monoFiles";
 import { handleAgentApp, type AgentAppHost } from "./agentApp";
 
 function fixture(kind: "mono" | "habit" | "session" = "mono") {
@@ -15,30 +15,30 @@ function fixture(kind: "mono" | "habit" | "session" = "mono") {
   const hash = () => `soul@${version}`;
   const agentFiles = vi.fn(async () => ({
     id: "mono-1",
-    dir: "/data/monos/mono-1",
+    dir: "/data/pulses/mono-1",
     soul,
     soulHash: hash(),
     memory: "",
     memoryHash: "memory@0",
-    memoryPath: "/data/monos/mono-1/MEMORY.md",
+    memoryPath: "/data/pulses/mono-1/MEMORY.md",
     topics: [],
   }));
   const write = vi.fn(
     async (
-      _monoId: string,
+      _pulseAgentId: string,
       _path: AgentFilePath,
       text: string,
       expected: string,
     ) => {
-      if (expected !== hash()) throw new MonoFileConflict();
+      if (expected !== hash()) throw new PulseAgentFileConflict();
       soul = text;
       version++;
       return hash();
     },
   );
   const host = {
-    isMono: (id: string) => kind === "mono" && id === source.id,
-    monoOf: () =>
+    isPulseAgent: (id: string) => kind === "mono" && id === source.id,
+    pulseAgentOf: () =>
       kind === "session" ? undefined : { id: "mono-1", projects: [] },
     agentFiles,
     writeAgentFile: write,
@@ -107,14 +107,14 @@ it.each(["habit", "session"] as const)(
   async (kind) => {
     const { run, write, agentFiles } = fixture(kind);
     await expect(run("soul.read")).rejects.toThrow(
-      "Only a Mono's own conversation",
+      "Only a Pulse's own conversation",
     );
     await expect(
       run("soul.update", {
         text: "# Soul\n",
         expectedHash: "soul@0",
       }),
-    ).rejects.toThrow("Only a Mono's own conversation");
+    ).rejects.toThrow("Only a Pulse's own conversation");
     expect(agentFiles).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
   },
@@ -128,7 +128,7 @@ it.each([
   [{ text: null, expectedHash: "soul@0" }, "text"],
   [{ text: "x".repeat(240_001), expectedHash: "soul@0" }, "text"],
   [
-    { text: "# Soul", expectedHash: "soul@0", monoId: "other" },
+    { text: "# Soul", expectedHash: "soul@0", pulseAgentId: "other" },
     "Unknown soul.update fields",
   ],
   [

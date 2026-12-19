@@ -77,15 +77,20 @@ fn fetch_opencode_go_usage_sync() -> Result<OpencodeGoUsageFetch, String> {
             Some("OpenCode Go not connected".into()),
         ));
     };
-    let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(5)
+        .build()
+        .new_agent();
     let result = agent
         .get(OPENCODE_GO_USAGE_URL)
-        .set("Authorization", &format!("Bearer {api_key}"))
+        .header_raw("Authorization", format!("Bearer {api_key}").as_bytes())
         .call();
     match result {
         Ok(response) => {
-            let http_status = response.status();
-            let body = response.into_string().unwrap_or_default();
+            let http_status = response.status().as_u16();
+            let body = response.into_body().read_to_string().unwrap_or_default();
             if (200..300).contains(&http_status) {
                 Ok(opencode_go_result(
                     "ok",
@@ -97,10 +102,7 @@ fn fetch_opencode_go_usage_sync() -> Result<OpencodeGoUsageFetch, String> {
                 Ok(opencode_go_error(http_status))
             }
         }
-        Err(ureq::Error::Status(status, response)) => {
-            let _ = response.into_string();
-            Ok(opencode_go_error(status))
-        }
+        Err(ureq::Error::StatusCode(status)) => Ok(opencode_go_error(status)),
         Err(error) => Ok(opencode_go_result(
             "error",
             None,
@@ -398,28 +400,30 @@ fn renews_on_next_message() -> ClaudeUsageFetch {
 }
 
 fn fetch_usage_with_token(token: &str) -> ClaudeUsageFetch {
-    let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(5)
+        .build()
+        .new_agent();
     let result = agent
         .get(OAUTH_USAGE_URL)
-        .set("Authorization", &format!("Bearer {token}"))
-        .set("anthropic-beta", OAUTH_BETA)
-        .set("User-Agent", USER_AGENT)
+        .header_raw("Authorization", format!("Bearer {token}").as_bytes())
+        .header_raw("anthropic-beta", OAUTH_BETA.as_bytes())
+        .header_raw("User-Agent", USER_AGENT.as_bytes())
         .call();
 
     match result {
         Ok(response) => {
-            let http_status = response.status();
-            let body = response.into_string().unwrap_or_default();
+            let http_status = response.status().as_u16();
+            let body = response.into_body().read_to_string().unwrap_or_default();
             if (200..300).contains(&http_status) {
                 usage_result("ok", Some(http_status), Some(body), None)
             } else {
                 usage_error(http_status)
             }
         }
-        Err(ureq::Error::Status(status, response)) => {
-            let _ = response.into_string();
-            usage_error(status)
-        }
+        Err(ureq::Error::StatusCode(status)) => usage_error(status),
         Err(error) => usage_result(
             "error",
             None,
@@ -576,7 +580,7 @@ fn claude_keychain_service(config_dir: Option<&std::path::Path>) -> String {
     // the first eight lowercase hex characters as its Keychain service suffix.
     let selector: String = config_dir.to_string_lossy().nfc().collect();
     let digest = Sha256::digest(selector.as_bytes());
-    let suffix = format!("{digest:x}");
+    let suffix = crate::worktree_hooks::hex_digest(&digest);
     format!("{LEGACY_KEYCHAIN_SERVICE}-{}", &suffix[..8])
 }
 
@@ -836,13 +840,13 @@ mod tests {
                 .unwrap();
         assert_eq!(config_go_api_key(&value), None);
 
-        std::env::set_var("MONOCODE_TEST_GO_KEY", "sk-go-env");
+        std::env::set_var("PULSECODE_TEST_GO_KEY", "sk-go-env");
         let value: Value = serde_json::from_str(
-            r#"{"provider":{"opencode-go":{"options":{"apiKey":"{env:MONOCODE_TEST_GO_KEY}"}}}}"#,
+            r#"{"provider":{"opencode-go":{"options":{"apiKey":"{env:PULSECODE_TEST_GO_KEY}"}}}}"#,
         )
         .unwrap();
         assert_eq!(config_go_api_key(&value).as_deref(), Some("sk-go-env"));
-        std::env::remove_var("MONOCODE_TEST_GO_KEY");
+        std::env::remove_var("PULSECODE_TEST_GO_KEY");
     }
 
     #[test]

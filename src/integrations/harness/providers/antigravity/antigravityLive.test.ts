@@ -23,6 +23,7 @@ const mock = vi.hoisted(() => {
     blockWrites: false,
     resolveGates: null as Array<() => void> | null,
     setupConfigOptions: null as unknown[] | null,
+    setupModes: null as unknown[] | null,
     setConfigResult: null as unknown,
   };
 });
@@ -66,6 +67,7 @@ vi.mock("../../core/child", () => ({
       }
       const setup = {
         sessionId: "provider-session",
+        ...(mock.setupModes ? { modes: { availableModes: mock.setupModes } } : {}),
         configOptions: mock.setupConfigOptions ?? [
           { id: "model", category: "model", currentValue: "m1", options: [
             { value: "m1", name: "Model One" }, { value: "m2", name: "Model Two" },
@@ -94,7 +96,7 @@ const providers = [
   { id: "antigravity", send: agy.sendAntigravityTurn, cancel: agy.cancelAntigravityTurn,
     stop: agy.stopAntigravitySession, forget: agy.forgetAntigravitySession,
     bind: agy.bindAntigravitySession, respond: agy.respondAntigravityApproval,
-    refresh: refreshAntigravityCatalog, path: "/fake/agy_acp_server.par", args: ["--uid="] as string[], plan: "default", auth: "agy` once" },
+    refresh: refreshAntigravityCatalog, path: "/fake/agy_acp_server.par", args: ["--uid="] as string[], plan: "plan", auth: "agy` once" },
 ] as const;
 
 // Each spawned generation registers under a scoped child key `thread#n`.
@@ -134,6 +136,7 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     mock.blockWrites = false;
     mock.resolveGates = null;
     mock.setupConfigOptions = null;
+    mock.setupModes = null;
     mock.setConfigResult = null;
     mock.spawn.mockClear();
     mock.kill.mockClear();
@@ -854,5 +857,25 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
       vi.useRealTimers();
       mock.blockWrites = false;
     }
+  });
+
+  it("selects session modes from setup availableModes for both modern and legacy Antigravity servers", async () => {
+    mock.autoPrompt = true;
+    mock.setupModes = [
+      { id: "default" },
+      { id: "accept-edits" },
+      { id: "auto" },
+      { id: "plan" },
+    ];
+    await provider.send({ ...input, runtimeMode: "full-access" });
+    expect(mock.sent.findLast((m) => m.method === "session/set_mode")?.params?.modeId).toBe("auto");
+    await provider.send({ ...input, runtimeMode: "auto-accept-edits" });
+    expect(mock.sent.findLast((m) => m.method === "session/set_mode")?.params?.modeId).toBe("accept-edits");
+
+    await provider.forget("thread");
+    mock.sent.length = 0;
+    mock.setupModes = [{ id: "default" }, { id: "auto_edit" }, { id: "yolo" }];
+    await provider.send({ ...input, runtimeMode: "full-access" });
+    expect(mock.sent.findLast((m) => m.method === "session/set_mode")?.params?.modeId).toBe("yolo");
   });
 });

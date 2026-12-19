@@ -8,7 +8,12 @@ import type { Element, Root } from "hast";
  * puts it back afterwards. Links are still hardened as usual.
  */
 
-const heldSources = new WeakMap<Element, string>();
+/*
+ * Newer harden versions clone the tree, so a WeakMap keyed by the original
+ * element would lose the held path. Keep it on the node itself as a temporary
+ * property that harden preserves, and remove it when restoring.
+ */
+const HELD_SOURCE_PROPERTY = "dataDocumentImageSource";
 
 /** A source harden keeps, so the image is still there to take its path back. */
 const PLACEHOLDER_SRC = "/";
@@ -26,7 +31,8 @@ export function rehypeHoldImageSources() {
   return (tree: Root) =>
     eachImage(tree, (image) => {
       const src = image.properties.src;
-      heldSources.set(image, typeof src === "string" ? src : "");
+      image.properties[HELD_SOURCE_PROPERTY] =
+        typeof src === "string" ? src : "";
       image.properties.src = PLACEHOLDER_SRC;
     });
 }
@@ -35,9 +41,9 @@ export function rehypeHoldImageSources() {
 export function rehypeRestoreImageSources() {
   return (tree: Root) =>
     eachImage(tree, (image) => {
-      const src = heldSources.get(image);
-      if (src === undefined) return;
-      heldSources.delete(image);
+      const src = image.properties[HELD_SOURCE_PROPERTY];
+      if (typeof src !== "string") return;
+      delete image.properties[HELD_SOURCE_PROPERTY];
       image.properties.src = src;
     });
 }

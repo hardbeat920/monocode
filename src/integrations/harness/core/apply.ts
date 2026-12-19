@@ -108,32 +108,61 @@ export function applyHarnessEvent(
       );
       return { ...session, blocks };
     }
-    case "question.asked":
+    case "question.asked": {
+      const prompt = {
+        requestId: event.requestId,
+        questions: event.questions,
+        ...(event.title ? { title: event.title } : {}),
+        ...(event.autoResolveAt != null
+          ? { autoResolveAt: event.autoResolveAt }
+          : {}),
+      };
+      const pending = session.pendingQuestions ?? [];
+      const existing = pending.findIndex(
+        (question) => question.requestId === event.requestId,
+      );
       return {
         ...session,
-        pendingQuestion: {
-          requestId: event.requestId,
-          questions: event.questions,
-          ...(event.title ? { title: event.title } : {}),
-          ...(event.autoResolveAt != null
-            ? { autoResolveAt: event.autoResolveAt }
-            : {}),
-        },
+        pendingQuestions:
+          existing >= 0
+            ? pending.map((question, index) =>
+                index === existing ? prompt : question,
+              )
+            : [...pending, prompt],
       };
-    case "question.updated":
-      return session.pendingQuestion?.requestId === event.requestId
-        ? {
-            ...session,
-            pendingQuestion: {
-              ...session.pendingQuestion,
-              autoResolveAt: event.autoResolveAt,
-            },
-          }
-        : session;
-    case "question.resolved":
-      return session.pendingQuestion?.requestId === event.requestId
-        ? { ...session, pendingQuestion: undefined }
-        : session;
+    }
+    case "question.updated": {
+      const pending = session.pendingQuestions ?? [];
+      if (
+        !pending.some((question) => question.requestId === event.requestId)
+      ) {
+        return session;
+      }
+      return {
+        ...session,
+        pendingQuestions: pending.map((question) =>
+          question.requestId === event.requestId
+            ? { ...question, autoResolveAt: event.autoResolveAt }
+            : question,
+        ),
+      };
+    }
+    case "question.resolved": {
+      const pending = session.pendingQuestions ?? [];
+      if (
+        !pending.some((question) => question.requestId === event.requestId)
+      ) {
+        return session;
+      }
+      const remaining = pending.filter(
+        (question) => question.requestId !== event.requestId,
+      );
+      if (remaining.length === 0) {
+        const { pendingQuestions: _cleared, ...rest } = session;
+        return rest;
+      }
+      return { ...session, pendingQuestions: remaining };
+    }
     case "context":
       return {
         ...session,
@@ -205,6 +234,12 @@ export function applyHarnessEvent(
             }
           : {}),
       };
+    case "session.started":
+    case "session.ended": {
+      if (!session.extensionStatuses) return session;
+      const { extensionStatuses: _cleared, ...rest } = session;
+      return rest;
+    }
     case "status":
       return event.key
         ? upsertKeyedStatus(session, event.key, event.text)
@@ -448,7 +483,7 @@ type UserTurnExtra = {
   noteCard?: Block["noteCard"];
   ciContext?: string;
   internal?: boolean;
-  monocode?: boolean;
+  pulsecode?: boolean;
   intent?: Block["intent"];
   appRequestId?: string;
   monoSessionCompletion?: Block["monoSessionCompletion"];
@@ -460,7 +495,7 @@ function userTurnFields(extra?: UserTurnExtra) {
     ...(extra?.noteCard ? { noteCard: extra.noteCard } : {}),
     ...(extra?.ciContext ? { ciContext: extra.ciContext } : {}),
     ...(extra?.internal ? { internal: true } : {}),
-    ...(extra?.monocode ? { monocode: true } : {}),
+    ...(extra?.pulsecode ? { pulsecode: true, monocode: true } : {}),
     ...(extra?.intent ? { intent: extra.intent } : {}),
     ...(extra?.appRequestId ? { appRequestId: extra.appRequestId } : {}),
     ...(extra?.monoSessionCompletion
@@ -533,7 +568,7 @@ export function stopStreaming(session: Session, endedAt = Date.now()): Session {
     ...settled,
     busy: false,
     turnReady: false,
-    pendingQuestion: undefined,
+    pendingQuestions: undefined,
     blocks: stampTurnDuration(
       settled.blocks
         .filter((block) => !isBareProseStream(block))
@@ -751,32 +786,22 @@ function upsertKeyedStatus(
   text: string,
 ): Session {
   const trimmed = text.trim();
-  const turnStart = lastMatchingBlock(
-    session.blocks,
-    // Mono outbox bubbles and mid-turn follow-ups do not start a new turn.
-    (block) =>
-      block.role === "user" &&
-      (block.sentAt == null || block.startedAt != null) &&
-      !session.queuedMessages?.some((message) => message.blockId === block.id),
-  );
-  const index = lastMatchingBlock(
-    session.blocks,
-    (block, at) => at > turnStart && block.statusKey === key,
-  );
-  if (index < 0) {
-    if (!trimmed) return session;
-    return appendBlock(session, {
-      id: crypto.randomUUID(),
-      role: "system",
-      text: trimmed,
-      statusKey: key,
-    });
+  const current = session.extensionStatuses;
+  if (!trimmed) {
+    if (!current || !(key in current)) return session;
+    const next = { ...current };
+    delete next[key];
+    if (Object.keys(next).length === 0) {
+      const { extensionStatuses: _cleared, ...rest } = session;
+      return rest;
+    }
+    return { ...session, extensionStatuses: next };
   }
-  if (session.blocks[index].text === trimmed) return session;
-  const blocks = session.blocks.slice();
-  if (trimmed) blocks[index] = { ...blocks[index], text: trimmed };
-  else blocks.splice(index, 1);
-  return { ...session, blocks };
+  if (current?.[key] === trimmed) return session;
+  return {
+    ...session,
+    extensionStatuses: { ...(current ?? {}), [key]: trimmed },
+  };
 }
 
 function appendImage(

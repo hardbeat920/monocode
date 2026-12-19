@@ -1,22 +1,28 @@
 import { invoke } from "@tauri-apps/api/core";
-import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
+import {
+  HARNESS_TITLE,
+  pendingQuestionsOf,
+  sessionDisplayTitle,
+  type Session,
+} from "../../sessions/model/session";
 import { loadSoundsEnabled, playCue } from "../../settings/model/sounds";
 import {
   allowsProjectNotification,
   type NotificationSubject,
 } from "./notificationPreferences";
-import { monoReplyText } from "../../monos/model/monoReaction";
+import { pulseAgentReplyText } from "../../pulses/model/monoReaction";
 import { knownNotificationProject } from "./notificationProjects";
+import { dispatchWebhook } from "../../webhooks/model/webhooks";
 
-const KEY = "monocode.notifications";
+const KEY = "pulsecode.notifications";
 
 /** Off until the user opts in; enabling asks the OS for permission. */
 export const NOTIFICATIONS_DEFAULT = false;
 
-export const NOTIFICATIONS_CHANGE_EVENT = "monocode:notifications-change";
+export const NOTIFICATIONS_CHANGE_EVENT = "pulsecode:notifications-change";
 
 /** Rust emits this with the session id when a notification is clicked. */
-export const NOTIFICATION_CLICK_EVENT = "monocode:notification-click";
+export const NOTIFICATION_CLICK_EVENT = "pulsecode:notification-click";
 
 export type NotificationPermission =
   "prompt" | "granted" | "denied" | "unsupported";
@@ -88,6 +94,10 @@ export function setWindowFocused(focused: boolean) {
   windowFocused = focused;
 }
 
+export function isNotificationWindowFocused(): boolean {
+  return windowFocused;
+}
+
 /**
  * A banner only earns its place while the user is looking elsewhere: another
  * app, or another session. The transcript already shows the change on the
@@ -137,19 +147,12 @@ export function pendingInputNotifications(
         );
       }
     }
-    if (session.pendingQuestion) {
+    for (const question of pendingQuestionsOf(session)) {
       pending.set(
-        JSON.stringify([
-          session.id,
-          "question",
-          session.pendingQuestion.requestId,
-        ]),
+        JSON.stringify([session.id, "question", question.requestId]),
         {
           session,
-          event: {
-            kind: "question",
-            requestId: session.pendingQuestion.requestId,
-          },
+          event: { kind: "question", requestId: question.requestId },
         },
       );
     }
@@ -170,15 +173,14 @@ export function notificationText(
   session: Session,
   event: NotificationEvent,
 ): NotificationText {
-  const title = "MonoCode";
+  const title = "PulseCode";
   const subtitle = sessionDisplayTitle(session.title, session.harness);
   const harness = HARNESS_TITLE[session.harness];
   if (event !== "finished") {
     if (event.kind === "question") {
-      const question =
-        session.pendingQuestion?.requestId === event.requestId
-          ? session.pendingQuestion
-          : undefined;
+      const question = pendingQuestionsOf(session).find(
+        (prompt) => prompt.requestId === event.requestId,
+      );
       const prompt = question?.title || question?.questions[0]?.prompt;
       return {
         title,
@@ -204,7 +206,9 @@ export function notificationText(
   return {
     title,
     subtitle,
-    body: clip((reply && monoReplyText(reply.text)) || `${harness} finished`),
+    body: clip(
+      (reply && pulseAgentReplyText(reply.text)) || `${harness} finished`,
+    ),
   };
 }
 
@@ -245,6 +249,12 @@ export function announceSessionFinished(
   session: Session,
   sessionVisible: boolean,
 ): Promise<void> {
+  dispatchWebhook("session.finished", {
+    sessionId: session.id,
+    title: sessionDisplayTitle(session.title, session.harness),
+    harness: session.harness,
+    cwd: session.cwd,
+  });
   return announceSession(session, "finished", sessionVisible);
 }
 
@@ -253,6 +263,15 @@ export function announceSessionInput(
   event: InputNotificationEvent,
   sessionVisible: boolean,
 ): Promise<void> {
+  if (event.kind === "approval") {
+    dispatchWebhook("approval.requested", {
+      sessionId: session.id,
+      requestId: event.requestId,
+      title: sessionDisplayTitle(session.title, session.harness),
+      harness: session.harness,
+      cwd: session.cwd,
+    });
+  }
   return announceSession(session, event, sessionVisible);
 }
 

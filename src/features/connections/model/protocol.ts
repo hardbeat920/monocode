@@ -16,6 +16,21 @@ export const REMOTE_PROVIDERS = [
   "hermes",
   "antigravity",
   "devin",
+  "gemini",
+  "copilot",
+  "aider",
+  "goose",
+  "qwen",
+  "amp",
+  "cline",
+  "kiro",
+  "roo",
+  "crush",
+  "vibe",
+  "kimi",
+  "junie",
+  "auggie",
+  "qoder",
 ] as const;
 export type RemoteProvider = (typeof REMOTE_PROVIDERS)[number];
 export type HostDescriptor = {
@@ -241,7 +256,7 @@ export function requireHostDescriptor(value: HostDescriptor): HostDescriptor {
     !Array.isArray(value.providers) ||
     !value.providers.every(isRemoteProvider)
   ) {
-    throw new Error("This machine is running an incompatible MonoCode Host");
+    throw new Error("This machine is running an incompatible PulseCode Host");
   }
   return value;
 }

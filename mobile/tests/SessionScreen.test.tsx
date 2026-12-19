@@ -23,10 +23,12 @@ const layout = vi.hoisted(() => ({
 }));
 vi.mock("expo-sqlite/kv-store", () => ({ default: { getItemSync: () => null } }));
 vi.mock("expo-blur", () => ({
-  BlurTargetView: forwardRef<HTMLDivElement, { children?: ReactNode; onLayout?: () => void }>(({ children, onLayout }, ref) => {
-    layout.onTargetLayout = onLayout;
-    return <div ref={ref} data-blur-target>{children}</div>;
-  }),
+  BlurTargetView: forwardRef<HTMLDivElement, { children?: ReactNode; onLayout?: () => void }>(
+    function MockBlurTargetView({ children, onLayout }, ref) {
+      layout.onTargetLayout = onLayout;
+      return <div ref={ref} data-blur-target>{children}</div>;
+    },
+  ),
 }));
 
 vi.mock("react-native", () => {

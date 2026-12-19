@@ -126,7 +126,7 @@ let deletedSessions: string[];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
-  localStorage.setItem("monocode.modelControls", "beside");
+  localStorage.setItem("pulsecode.modelControls", "beside");
   commands = [];
   host = undefined;
   syncDelay = undefined;
@@ -401,11 +401,15 @@ async function send(text: string) {
 }
 async function chooseEffort(label: string) {
   await act(async () => byLabel("Reasoning:")!.click());
-  const option = [
-    ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="menuitemradio"]',
-    ),
-  ].find((item) => item.textContent?.includes(label))!;
+  const option =
+    [
+      ...document.body.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitemradio"]',
+      ),
+    ].find((item) => item.textContent?.includes(label)) ??
+    document.body.querySelector<HTMLButtonElement>(
+      `.effort-slider__dot[aria-label="${label}"]`,
+    )!;
   await act(async () => option.click());
   await settle();
 }

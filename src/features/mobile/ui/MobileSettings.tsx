@@ -2,6 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { Plus, SmartPhone, Trash2 } from "../../../shared/ui/icons";
+import {
+  PULSECODE_ANDROID_DOWNLOAD_URL,
+  sanitizePublicAndroidUrl,
+  useUpdaterSnapshot,
+  type AndroidUpdateMetadata,
+} from "../../../app/model/updater";
 import { PairPhoneDialog } from "./PairPhoneDialog";
 
 type Device = { id: string; name: string; fingerprint: string };
@@ -13,10 +19,22 @@ type Status = {
   openRouter: boolean;
   remoteAddress: string;
   routerStatus: string;
+  relayEnabled?: boolean;
+  relayUrl?: string;
+  relayConnected?: boolean;
+  relayRoomId?: string | null;
+  relayPairingUri?: string | null;
+  webCompanionEnabled?: boolean;
+  webCompanionUrl?: string | null;
   addresses: { host: string; port: number }[];
   devices: Device[];
 };
-type Invite = { url: string; expires: number };
+type Invite = {
+  url: string;
+  webUrl?: string | null;
+  relayUrl?: string | null;
+  expires: number;
+};
 
 const input =
   "w-full rounded-lg border border-content/15 bg-content/3 px-3 py-2 text-[13px] outline-none focus:border-content/35";
@@ -26,10 +44,15 @@ const quiet =
   "px-3 py-2 text-[13px] text-content/50 hover:text-content disabled:opacity-40";
 
 export function MobileSettings() {
+  const updaterSnapshot = useUpdaterSnapshot();
   const [status, setStatus] = useState<Status | null>(null);
   const [remote, setRemote] = useState("");
+  const [relayUrl, setRelayUrl] = useState("");
   const [invite, setInvite] = useState<Invite | null>(null);
   const [image, setImage] = useState("");
+  const [fetchedAndroid, setFetchedAndroid] =
+    useState<AndroidUpdateMetadata | null>(null);
+  const [apkQrImage, setApkQrImage] = useState("");
   const [now, setNow] = useState(() => Date.now() / 1000);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -46,9 +69,18 @@ export function MobileSettings() {
         const next = await invoke<Status>("mobile_status");
         if (!next) throw new Error("Desktop mobile service is unavailable");
         if (!disposed) {
-          if (initial) setRemote(next.remoteAddress);
+          const normalized: Status = {
+            ...next,
+            remoteAddress: next.remoteAddress ?? "",
+            devices: Array.isArray(next.devices) ? next.devices : [],
+          };
+          if (initial) {
+            setRemote(normalized.remoteAddress);
+            setRelayUrl(normalized.relayUrl ?? "");
+          }
           initial = false;
-          setStatus(next);
+          setStatus(normalized);
+          setError("");
         }
       } catch (reason) {
         if (!disposed) setError(String(reason));
@@ -59,7 +91,7 @@ export function MobileSettings() {
     return () => {
       disposed = true;
       clearInterval(timer);
-      void invoke("mobile_cancel_invite");
+      void invoke("mobile_cancel_invite").catch(() => undefined);
     };
   }, []);
 
@@ -73,7 +105,7 @@ export function MobileSettings() {
     known.current = null;
     setInvite(null);
     setNotice(`${paired.name} is paired.`);
-    void invoke("mobile_cancel_invite");
+    void invoke("mobile_cancel_invite").catch(() => undefined);
   }, [invite, status]);
 
   useEffect(() => {
@@ -96,6 +128,39 @@ export function MobileSettings() {
     };
   }, [invite]);
 
+  const androidMeta = updaterSnapshot.android ?? fetchedAndroid;
+  const apkUrl =
+    sanitizePublicAndroidUrl(androidMeta?.url) || PULSECODE_ANDROID_DOWNLOAD_URL;
+
+  useEffect(() => {
+    if (updaterSnapshot.android) return;
+    let disposed = false;
+    void invoke<AndroidUpdateMetadata | null>("fetch_latest_android_manifest")
+      .then((value) => {
+        if (!disposed && value?.url) setFetchedAndroid(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+    };
+  }, [updaterSnapshot.android]);
+
+  useEffect(() => {
+    let disposed = false;
+    void QRCode.toDataURL(apkUrl, {
+      width: 360,
+      margin: 2,
+      errorCorrectionLevel: "M",
+    })
+      .then((value) => {
+        if (!disposed) setApkQrImage(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+    };
+  }, [apkUrl]);
+
   useEffect(() => {
     if (!invite) return;
     setNow(Date.now() / 1000);
@@ -116,8 +181,24 @@ export function MobileSettings() {
       setBusy(false);
     }
   };
-  const configure = (enabled: boolean, openRouter: boolean) =>
-    invoke("mobile_configure", { enabled, openRouter, remoteAddress: remote });
+  const configure = (
+    enabled: boolean,
+    openRouter: boolean,
+    overrides?: {
+      relayEnabled?: boolean;
+      relayUrl?: string;
+      webCompanionEnabled?: boolean;
+    },
+  ) =>
+    invoke("mobile_configure", {
+      enabled,
+      openRouter,
+      remoteAddress: remote,
+      relayEnabled: overrides?.relayEnabled ?? status?.relayEnabled ?? false,
+      relayUrl: overrides?.relayUrl ?? relayUrl,
+      webCompanionEnabled:
+        overrides?.webCompanionEnabled ?? status?.webCompanionEnabled ?? false,
+    });
   // The desktop only listens while a phone is paired or being paired.
   const stopListening = () => configure(false, status?.openRouter ?? false);
   const pair = () =>
@@ -140,6 +221,7 @@ export function MobileSettings() {
 
   return (
     <div
+      id="setting-mobile-access"
       data-setting-id="mobile-access"
       className="mt-10 flex flex-col gap-5 border-t border-stroke pt-8"
     >
@@ -150,15 +232,12 @@ export function MobileSettings() {
               Your phones
             </h2>
             <span className="rounded-md border border-content/10 bg-content/5 px-1.5 py-0.5 text-[10px] font-medium text-content/60">
-              Invite-only beta
+              LAN + E2EE Relay + Web
             </span>
           </div>
           <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-            Check on projects and conversations from the MonoCode mobile
-            app. Your phone connects straight to this desktop.
-          </p>
-          <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-            The iPhone app currently requires a TestFlight invitation.
+            Check on projects, live turns, and Pulses from iOS, Android APK, or
+            the E2EE Web Companion hosted by your daemon.
           </p>
         </div>
         <button
@@ -174,6 +253,7 @@ export function MobileSettings() {
         <PairPhoneDialog
           image={image}
           url={invite.url}
+          webUrl={invite.webUrl}
           left={left}
           busy={busy}
           onNewCode={() => void pair()}
@@ -290,10 +370,90 @@ export function MobileSettings() {
           <summary className="cursor-pointer">Connect away from home</summary>
           <div className="mt-4 flex flex-col gap-3 leading-relaxed">
             <p>
-              On the same Wi-Fi, phones connect without any setup. To reach this
-              desktop from anywhere else, it needs a public address. Keep the
-              desktop awake.
+              On the same Wi-Fi, phones connect without any setup. Away from
+              home, enable the zero-knowledge E2EE Relay or configure a public
+              address.
             </p>
+            <label className="flex items-center gap-2 text-[13px] text-content/70">
+              <input
+                type="checkbox"
+                checked={status.relayEnabled ?? false}
+                disabled={busy}
+                onChange={(event) =>
+                  void act(() =>
+                    configure(status.enabled, status.openRouter, {
+                      relayEnabled: event.target.checked,
+                    }),
+                  )
+                }
+              />
+              Enable E2EE Relay (connect anywhere via WebSocket)
+            </label>
+            <div className="flex flex-col gap-1.5 text-content/65">
+              Relay server URL (wss://)
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  aria-label="Relay server URL"
+                  className={input}
+                  value={relayUrl}
+                  onChange={(event) => setRelayUrl(event.target.value)}
+                  placeholder="wss://relay.example.com/ws"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <button
+                  className={`${button} shrink-0`}
+                  disabled={busy || relayUrl.trim() === (status.relayUrl ?? "")}
+                  onClick={() =>
+                    void act(() =>
+                      configure(status.enabled, status.openRouter, {
+                        relayUrl: relayUrl.trim(),
+                      }),
+                    )
+                  }
+                >
+                  Save Relay
+                </button>
+              </div>
+              {status.relayConnected ? (
+                <span className="text-[11px] text-emerald-500">
+                  Relay room active: {status.relayRoomId}
+                </span>
+              ) : null}
+            </div>
+            <label className="flex items-center gap-2 text-[13px] text-content/70">
+              <input
+                type="checkbox"
+                checked={status.webCompanionEnabled ?? false}
+                disabled={busy}
+                onChange={(event) =>
+                  void act(() =>
+                    configure(status.enabled, status.openRouter, {
+                      webCompanionEnabled: event.target.checked,
+                    }),
+                  )
+                }
+              />
+              Host Web Companion in local daemon
+            </label>
+            {status.webCompanionUrl ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-content/10 bg-content/3 px-3 py-2 text-[12px] text-content/70">
+                <span className="truncate font-mono">{status.webCompanionUrl}</span>
+                <button
+                  type="button"
+                  className={`${button} shrink-0`}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(status.webCompanionUrl ?? "")
+                      .then(() => setNotice("Copied Web Companion URL."))
+                      .catch((reason) => setError(String(reason)))
+                  }
+                >
+                  Copy Web URL
+                </button>
+              </div>
+            ) : null}
             <label className="flex items-center gap-2 text-[13px] text-content/70">
               <input
                 type="checkbox"
@@ -323,7 +483,10 @@ export function MobileSettings() {
                 />
                 <button
                   className={`${button} shrink-0`}
-                  disabled={busy || remote.trim() === status.remoteAddress}
+                  disabled={
+                    busy ||
+                    (remote ?? "").trim() === (status.remoteAddress ?? "")
+                  }
                   onClick={() =>
                     void act(() => configure(status.enabled, status.openRouter))
                   }
@@ -340,6 +503,48 @@ export function MobileSettings() {
           </div>
         </details>
       ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-stroke bg-content/2 px-4 py-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5">
+          {apkQrImage ? (
+            <div className="size-20 shrink-0 overflow-hidden rounded-lg bg-white p-1.5 shadow-sm">
+              <img
+                src={apkQrImage}
+                alt={
+                  androidMeta
+                    ? `QR code to download PulseCode Android v${androidMeta.version} APK`
+                    : "QR code for PulseCode Android releases"
+                }
+                className="size-full object-contain"
+              />
+            </div>
+          ) : null}
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-content">
+              {androidMeta
+                ? `Android Companion APK v${androidMeta.version}`
+                : "Get Android Companion APK"}
+            </div>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-content/50">
+              {androidMeta
+                ? "Scan with your phone camera to download the latest Android APK directly."
+                : "Scan with your phone camera to download the latest PulseCode Android APK."}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className={`${button} shrink-0`}
+          onClick={() =>
+            void navigator.clipboard
+              .writeText(apkUrl)
+              .then(() => setNotice("Copied Android APK download link."))
+              .catch((reason) => setError(String(reason)))
+          }
+        >
+          Copy APK link
+        </button>
+      </div>
     </div>
   );
 }

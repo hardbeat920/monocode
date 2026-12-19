@@ -1,0 +1,51 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: #08090c;
+      font-family: Inter, sans-serif;
+      color: #f4f5f7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .opening-line {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 132px;
+      font-weight: 900;
+      letter-spacing: -0.045em;
+      text-align: center;
+    }
+    .opening-line span {
+      display: block;
+    }
+    #opening-third {
+      color: #3ddc84;
+    }
+  </style>
+  <div id="root" data-composition-id="opening" data-width="1920" data-height="1080">
+    <div id="opening-first" class="opening-line clip" data-start="0" data-duration="1.2" data-track-index="1">
+      <span>Same task.</span>
+    </div>
+    <div id="opening-second" class="opening-line clip" data-start="1.2" data-duration="1.0" data-track-index="1">
+      <span>Three agents.</span>
+    </div>
+    <div id="opening-third" class="opening-line clip" data-start="2.2" data-duration="1.2" data-track-index="1">
+      <span>One cockpit.</span>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#opening-first span", { y: 26 }, { y: 0, duration: 0.3, ease: "power3.out" }, 0);
+    tl.to("#opening-first span", { opacity: 0, y: -22, duration: 0.26, ease: "power2.in" }, 1.12);
+    tl.fromTo("#opening-second span", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.32, ease: "power3.out" }, 1.3);
+    tl.to("#opening-second span", { opacity: 0, y: -22, duration: 0.24, ease: "power2.in" }, 2.16);
+    tl.fromTo("#opening-third span", { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.4, ease: "power3.out" }, 2.32);
+    window.__timelines["opening"] = tl;
+  </script>
+</template>

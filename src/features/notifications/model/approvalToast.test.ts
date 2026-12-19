@@ -4,6 +4,7 @@ import {
   hiddenApprovalNotices,
   isSessionConversationFocused,
   pendingApprovalForSession,
+  pendingApprovalNoticesForSession,
 } from "./approvalToast";
 import { newSession, type Block } from "../../sessions/model/session";
 
@@ -53,23 +54,61 @@ describe("pendingApprovalForSession", () => {
   it("prefers a parked clarifying question over a tool approval", () => {
     const session = newSession();
     session.blocks = [block("tool", { requestId: 2 })];
-    session.pendingQuestion = {
-      requestId: 9,
-      title: "Which file?",
-      questions: [
-        {
-          id: "q1",
-          prompt: "Which file?",
-          multiSelect: false,
-          allowCustom: true,
-          options: [{ id: "a.ts", label: "a.ts" }],
-        },
-      ],
-    };
+    session.pendingQuestions = [
+      {
+        requestId: 9,
+        title: "Which file?",
+        questions: [
+          {
+            id: "q1",
+            prompt: "Which file?",
+            multiSelect: false,
+            allowCustom: true,
+            options: [{ id: "a.ts", label: "a.ts" }],
+          },
+        ],
+      },
+    ];
     const pending = pendingApprovalForSession(session);
     expect(pending?.requestId).toBe(9);
     expect(pending?.kind).toBe("question");
     expect(pending?.label).toBe("Which file?");
+  });
+
+  it("lists queued questions in order before pending approvals, latest first", () => {
+    const session = newSession();
+    session.blocks = [
+      block("tool", { requestId: 2 }),
+      block("tool", { requestId: 1 }),
+      block("tool", { requestId: 3, decided: "allow" }),
+    ];
+    session.pendingQuestions = [
+      { requestId: 9, title: "First?", questions: [] },
+      {
+        requestId: 10,
+        questions: [
+          {
+            id: "q1",
+            prompt: "Second?",
+            multiSelect: false,
+            allowCustom: false,
+            options: [],
+          },
+        ],
+      },
+    ];
+    const notices = pendingApprovalNoticesForSession(session);
+    expect(notices.map((notice) => [notice.kind, notice.requestId])).toEqual([
+      ["question", 9],
+      ["question", 10],
+      ["approval", 1],
+      ["approval", 2],
+    ]);
+    expect(notices[1].label).toBe("Second?");
+    expect(pendingApprovalForSession(session)).toMatchObject({
+      kind: "question",
+      requestId: 9,
+    });
   });
 });
 
@@ -107,6 +146,27 @@ describe("hiddenApprovalNotices", () => {
         true,
       ).map((notice) => notice.sessionId),
     ).toEqual([hidden.id]);
+  });
+
+  it("emits all pending notices for an unfocused session", () => {
+    const session = newSession();
+    session.blocks = [
+      block("tool", { requestId: 1 }),
+      block("tool", { requestId: 2 }),
+    ];
+    session.pendingQuestions = [
+      { requestId: 9, title: "Which file?", questions: [] },
+    ];
+    const otherTab = newTab("other");
+    expect(
+      hiddenApprovalNotices([session], otherTab.id, [otherTab], true).map(
+        (notice) => [notice.sessionId, notice.kind, notice.requestId],
+      ),
+    ).toEqual([
+      [session.id, "question", 9],
+      [session.id, "approval", 2],
+      [session.id, "approval", 1],
+    ]);
   });
 
   it("shows approvals in another pane on the same tab", () => {

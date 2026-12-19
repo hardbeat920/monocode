@@ -223,7 +223,11 @@ fn set_launch_background(window: &WebviewWindow, r: u8, g: u8, b: u8) {
         return;
     };
     set_glass_backing(&ns_window, false);
-    ns_window.setOpaque(!window.label().starts_with(crate::window::MONO_CHAT_PREFIX));
+    ns_window.setOpaque(
+        !window
+            .label()
+            .starts_with(crate::window::PULSE_AGENT_CHAT_PREFIX),
+    );
     set_native_background(
         window,
         &ns_window,
@@ -315,7 +319,10 @@ fn floating_corner_mask() -> Retained<NSImage> {
 }
 
 fn set_native_background(window: &WebviewWindow, native: &NSWindow, color: &NSColor) {
-    if window.label().starts_with(crate::window::MONO_CHAT_PREFIX) {
+    if window
+        .label()
+        .starts_with(crate::window::PULSE_AGENT_CHAT_PREFIX)
+    {
         if let Some(layer) = native.contentView().and_then(|view| {
             view.subviews()
                 .iter()
@@ -570,7 +577,10 @@ fn set_glass_backing(window: &NSWindow, enabled: bool) {
 fn apply_blur(window: &WebviewWindow, radius: u8) {
     // This API blurs the window rectangle independently of CALayer clipping.
     // The floating panel's masked AppKit material owns its backdrop instead.
-    let radius = if window.label().starts_with(crate::window::MONO_CHAT_PREFIX) {
+    let radius = if window
+        .label()
+        .starts_with(crate::window::PULSE_AGENT_CHAT_PREFIX)
+    {
         0
     } else {
         radius
@@ -842,7 +852,7 @@ pub(crate) fn install_dock_menu(app: &AppHandle) {
 #[cfg(debug_assertions)]
 pub(crate) fn ensure_dev_bundle(version: &str, bundle_version: &str) {
     if let Err(err) = relaunch_from_dev_bundle(version, bundle_version) {
-        eprintln!("monocode: macos dev bundle: {err}");
+        eprintln!("pulsecode: macos dev bundle: {err}");
     }
 }
 
@@ -930,7 +940,7 @@ fn relaunch_from_dev_bundle(version: &str, bundle_version: &str) -> Result<(), S
         .map(|status| status.success())
         .unwrap_or(false);
     if !signed {
-        eprintln!("monocode: macos dev bundle: codesign failed; notifications stay off");
+        eprintln!("pulsecode: macos dev bundle: codesign failed; notifications stay off");
     }
 
     let err = Command::new(&bundled)
@@ -963,11 +973,11 @@ fn write_dev_bundle_icons(
 
 /// Must match `CFBundleIdentifier` in the generated dev bundle plist and tauri.conf.json.
 #[cfg(debug_assertions)]
-const DEV_BUNDLE_DEFAULT_NAME: &str = "MonoCode";
+const DEV_BUNDLE_DEFAULT_NAME: &str = "PulseCode";
 #[cfg(debug_assertions)]
-const DEV_BUNDLE_NAME_ENV: &str = "MONOCODE_DEV_APP_NAME";
+const DEV_BUNDLE_NAME_ENV: &str = "PULSECODE_DEV_APP_NAME";
 #[cfg(debug_assertions)]
-const DEV_BUNDLE_ID: &str = "com.monocode.desktop";
+const DEV_BUNDLE_ID: &str = "com.pulsecode.desktop";
 #[cfg(debug_assertions)]
 const DEV_ICNS: &[u8] = include_bytes!("../icons/icon.icns");
 #[cfg(debug_assertions)]
@@ -1036,7 +1046,7 @@ fn dev_bundle_plist(app_name: &str, version: &str, bundle_version: &str) -> Vec<
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.monocode.desktop</string>
+	<string>com.pulsecode.desktop</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -1179,6 +1189,6 @@ mod tests {
     fn dev_bundle_plist_uses_the_provided_app_name() {
         let plist = String::from_utf8(dev_bundle_plist("MonoCode Dev", "1.2.3", "1.2.3")).unwrap();
         assert!(plist.contains("<string>MonoCode Dev</string>"));
-        assert!(!plist.contains("<string>MonoCode</string>"));
+        assert!(!plist.contains("<string>PulseCode</string>"));
     }
 }

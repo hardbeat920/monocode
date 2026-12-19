@@ -1,10 +1,12 @@
 import { TurnNotReadyError } from "../../core/types";
+import { resolveProviderLaunchArgs } from "../../../../features/providers/model/providerLaunchArgs";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
 import {
   exhaustedWindowResetAt,
   parseCodexRateLimits,
 } from "../../../../features/providers/model/rateLimits";
+import { auditPermissionDecision } from "../../../../features/settings/model/agentPolicy";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import {
   questionPromptTitle,
@@ -13,7 +15,7 @@ import {
 import {
   killChild,
   resolveCodexBinary,
-  restoreMonoCodexAgentState,
+  restorePulseAgentCodexAgentState,
   spawnChild,
   unwatchChild,
   watchChild,
@@ -48,7 +50,7 @@ import {
 } from "./codexQuestions";
 import { codexMcpConfirmation } from "./codexElicitation";
 import { snapshotRemainder } from "../../core/streamText";
-import { prepareCodexMonoContext } from "./codexStore";
+import { prepareCodexPulseAgentContext } from "./codexStore";
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -473,14 +475,14 @@ export function bindCodexSession(
   });
 }
 
-export async function migrateMonoCodexSession(input: {
+export async function migratePulseAgentCodexSession(input: {
   sessionId: string;
   threadId: string;
   cwd: string;
   providerAccountId?: string;
 }): Promise<void> {
   const { path } = await resolveCodexBinaryImpl();
-  await prepareCodexMonoContext({ ...input, path, migrationOnly: true });
+  await prepareCodexPulseAgentContext({ ...input, path, migrationOnly: true });
 }
 
 /** Ephemeral context exists only while its app-server is alive. */
@@ -555,7 +557,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   const { path } = await resolveCodexBinaryImpl();
   const store =
     codexStore === "mono"
-      ? await prepareCodexMonoContext({
+      ? await prepareCodexPulseAgentContext({
           sessionId: input.sessionId,
           path,
           cwd: input.cwd,
@@ -650,7 +652,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    ["app-server"],
+    ["app-server", ...resolveProviderLaunchArgs("codex")],
     input.cwd,
     {
       provider: "codex",
@@ -664,7 +666,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     await rpc.request("initialize", {
       clientInfo: {
         name: "monocode",
-        title: "MonoCode",
+        title: "PulseCode",
         version: "0.1.0",
       },
       capabilities: {
@@ -675,7 +677,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     });
     await rpc.notify("initialized", undefined);
     if (store?.hasThread && canResume && resume) {
-      await restoreMonoCodexAgentState(
+      await restorePulseAgentCodexAgentState(
         input.providerAccountId,
         resume.threadId,
       );
@@ -717,7 +719,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       } catch (error) {
         if (store?.hasThread)
           throw new Error(
-            "The saved Mono Codex context could not be resumed. Retry to keep its saved context.",
+            "The saved Pulse Codex context could not be resumed. Retry to keep its saved context.",
           );
         if (!isRecoverableThreadResumeError(error)) throw error;
         threadId = undefined;
@@ -1452,7 +1454,7 @@ async function handleServerRequest(
       if (!live.cancelled && !live.muteUpdates)
         live.onEvent({
           type: "status",
-          text: "This MCP server requested a form or browser sign-in that MonoCode does not support yet. Complete it in the server's own interface.",
+          text: "This MCP server requested a form or browser sign-in that PulseCode does not support yet. Complete it in the server's own interface.",
         });
       await live.rpc.respond(id, {
         action: "cancel",
@@ -1462,6 +1464,14 @@ async function handleServerRequest(
       return;
     }
     if (!live.planning && live.runtimeMode === "full-access") {
+      auditPermissionDecision({
+        harness: "codex",
+        runtimeMode: live.runtimeMode,
+        decision: "allow",
+        source: "auto",
+        kind: "other",
+        title: confirmation.title,
+      });
       await live.rpc.respond(id, {
         action: "accept",
         content: confirmation.content,
@@ -1508,6 +1518,17 @@ async function handleServerRequest(
     // Plan turns run in a non-escalating read-only sandbox. If an older
     // app-server still asks for broader access, deny it silently instead of
     // leaking a Supervised approval prompt into the user's selected mode.
+    if (live.planning) {
+      auditPermissionDecision({
+        harness: "codex",
+        runtimeMode: live.runtimeMode,
+        decision: "deny",
+        source: "plan",
+        kind: mapped.kind,
+        title: mapped.event.title,
+        callId: mapped.event.callId,
+      });
+    }
     if (method === "item/permissions/requestApproval") {
       await live.rpc.respond(id, { permissions: {} }).catch(() => undefined);
     } else {
@@ -1523,6 +1544,15 @@ async function handleServerRequest(
   if (method === "item/permissions/requestApproval") {
     // Auto-deny extra permission grants in supervised; allow in full-access.
     if (live.runtimeMode === "full-access") {
+      auditPermissionDecision({
+        harness: "codex",
+        runtimeMode: live.runtimeMode,
+        decision: "allow",
+        source: "auto",
+        kind: mapped.kind,
+        title: mapped.event.title,
+        callId: mapped.event.callId,
+      });
       const rec = asRecord(params);
       const permissions = rec?.permissions ?? {};
       await live.rpc.respond(id, {
@@ -1531,7 +1561,10 @@ async function handleServerRequest(
       });
       return;
     }
-    if (live.runtimeMode === "supervised") {
+    if (
+      live.runtimeMode === "supervised" ||
+      live.runtimeMode === "auto-accept-edits"
+    ) {
       const pending = waitApproval(live, uiId, id, mapped.kind, threadId);
       live.onEvent(mapped.event);
       const decision = await pending;
@@ -1552,7 +1585,16 @@ async function handleServerRequest(
       }
       return;
     }
-    // auto / auto-accept: grant requested permissions for the turn.
+    // auto (Full policy) grants requested permissions for the turn.
+    auditPermissionDecision({
+      harness: "codex",
+      runtimeMode: live.runtimeMode,
+      decision: "allow",
+      source: "auto",
+      kind: mapped.kind,
+      title: mapped.event.title,
+      callId: mapped.event.callId,
+    });
     const rec = asRecord(params);
     await live.rpc.respond(id, {
       scope: "turn",
@@ -1563,6 +1605,15 @@ async function handleServerRequest(
 
   const auto = autoApproval(live.runtimeMode, mapped.kind);
   if (auto) {
+    auditPermissionDecision({
+      harness: "codex",
+      runtimeMode: live.runtimeMode,
+      decision: auto === "allow" ? "allow" : "deny",
+      source: "auto",
+      kind: mapped.kind,
+      title: mapped.event.title,
+      callId: mapped.event.callId,
+    });
     await live.rpc.respond(id, {
       decision: toCodexApprovalDecision(auto, mapped.kind),
     });

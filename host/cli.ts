@@ -75,7 +75,7 @@ async function main() {
     return;
   }
   if (command === "help" || command === "--help") {
-    console.log(`MonoCode Host (experimental; Node 24+; Windows/Linux/macOS)
+    console.log(`PulseCode Host (experimental; Node 24+; Windows/Linux/macOS)
   serve                 Run in foreground on 127.0.0.1
   start                 Run detached from this terminal
   service install       Install/start the persistent user service
@@ -297,15 +297,19 @@ Connect another computer using an SSH forward to the loopback port.`);
       void stop();
     });
     console.log(
-      `MonoCode Host ${store.environmentId} listening on 127.0.0.1:${port}`,
+      `PulseCode Host ${store.environmentId} listening on 127.0.0.1:${port}`,
     );
     console.log(
       `Providers: ${available.join(", ") || "none found; install and authenticate a supported provider on this host"}`,
     );
     cleanup = () => {
-      rmSync(statePath, { force: true });
-      store.close();
+      try {
+        store.close();
+      } catch {
+        /* already closed */
+      }
       releaseOwner();
+      rmSync(statePath, { force: true });
     };
   } catch (error) {
     await backend.close();

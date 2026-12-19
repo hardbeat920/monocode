@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CircleDashed,
   Copy,
+  ExternalLink,
   FilePlusCorner,
   ListBullet,
   Minus,
@@ -34,7 +35,7 @@ import {
 import { flushSync } from "react-dom";
 import { AttachmentChip } from "./AttachmentChip";
 import { GeneratedImage } from "./GeneratedImage";
-import { MonocodeSparkles } from "./MonocodeSparkles";
+import { PulsecodeSparkles } from "./MonocodeSparkles";
 import { OrchestratorConstellation } from "./OrchestratorConstellation";
 import { PlanStepsBurst } from "./PlanStepsBurst";
 import { settleCatchUpFades } from "./wordFade";
@@ -44,7 +45,7 @@ import {
   onLayoutTransitionEnd,
 } from "../../../shared/lib/layoutTransition";
 import {
-  ownStepBlock,
+  agentStepBlock,
   ToolDetailSession,
   useToolDetail,
 } from "./useToolDetail";
@@ -64,19 +65,20 @@ import { ArtifactCard } from "../../artifacts/ui/ArtifactCard";
 import { artifactCards } from "../../artifacts/artifacts";
 
 import { TerminalSpinner } from "./TerminalSpinner";
+import { ThoughtLine } from "../../../shared/ui/ThoughtLine";
 import { Popover } from "../../../shared/ui/Popover";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { PixelMascot } from "../../projects/ui/PixelMascot";
-import type { MonoLook } from "../../monos/model/mono";
+import type { PulseAgentLook } from "../../pulses/model/mono";
 import {
   launchAnchors,
-  monoSpawnedSessions,
+  pulseAgentSpawnedSessions,
   type LaunchedSessionView,
-} from "../../monos/model/monoSpawnedSessions";
-import type { MonoSpawnedSession } from "../model/session";
-import { LaunchedSessionCard } from "../../monos/ui/LaunchedSessionCard";
-import type { MessageDelivery } from "../../monos/model/monoMessaging";
-import { monoReactionBlocks } from "../../monos/model/monoReaction";
+} from "../../pulses/model/monoSpawnedSessions";
+import type { PulseAgentSpawnedSession } from "../model/session";
+import { LaunchedSessionCard } from "../../pulses/ui/LaunchedSessionCard";
+import type { MessageDelivery } from "../../pulses/model/monoMessaging";
+import { pulseAgentReactionBlocks } from "../../pulses/model/monoReaction";
 import type { ApprovalDecision } from "../../../integrations/harness";
 import {
   isHarnessAuthError,
@@ -84,6 +86,7 @@ import {
 } from "../../../integrations/harness/core/authSupport";
 import {
   isEditTool,
+  isExecuteTool,
   isReadTool,
   isSearchTool,
   stubFilePreview,
@@ -97,6 +100,7 @@ import { resolveModel } from "../model/models";
 import { harnessForTurn } from "../model/secondOpinion";
 import { TranscriptTurnCache } from "../model/transcriptTurnCache";
 import { Shimmer } from "../../../shared/ui/Shimmer";
+import { PulseCodeLogo } from "../../../shared/ui/PulseCodeLogo";
 import {
   hasPendingApproval,
   HARNESS_TITLE,
@@ -121,8 +125,8 @@ import { useBottomChatMotion } from "../hooks/useBottomChatMotion";
 import { useTranscriptSelection } from "../hooks/useTranscriptSelection";
 import type { TranscriptLayout } from "../../settings/model/appearance";
 import { AgentMarkdown } from "./AgentMarkdown";
-import { MonoWorkTicker } from "./MonoWorkTicker";
-import { monoWorkStatus } from "../model/monoWorkStatus";
+import { PulseAgentWorkTicker } from "./MonoWorkTicker";
+import { pulseAgentWorkStatus } from "../model/monoWorkStatus";
 import { isEmojiOnlyMessage } from "../model/emojiMessage";
 import { attachmentPreviewSrc } from "../model/attachments";
 import { TranscriptSelectionMenu } from "./TranscriptSelectionMenu";
@@ -156,8 +160,8 @@ import {
   workKind,
   workSummaryLine,
   joinedTurnStart,
-  monoTurnLatestStart,
-  monoTurnRuns,
+  pulseAgentTurnLatestStart,
+  pulseAgentTurnRuns,
   opensNewStretch,
   type ActivityPhase,
   type ActivityPhaseKind,
@@ -166,14 +170,22 @@ import {
 } from "../model/transcriptActivity";
 import { lastUserTurnBlock } from "../model/editLastTurn";
 import {
-  monoCodeToolCall,
-  monoCodeWorkSummary,
-  type MonoCodeToolCall,
+  pulseAgentCodeToolCall,
+  pulseAgentCodeWorkSummary,
+  type PulseCodeToolCall,
 } from "../model/monocodeToolCall";
 import {
   isOperatorUserTurn,
   operatorUserPrompt,
 } from "../model/operatorCommand";
+import {
+  isUiUserTurn,
+  uiUserPrompt,
+} from "../../openui/openuiCommand";
+import {
+  OpenUiHostContext,
+  type OpenUiActionHandler,
+} from "../../openui/openuiContext";
 import {
   clearTranscriptHighlights,
   paintTranscriptHighlights,
@@ -226,7 +238,7 @@ type Props = {
   /** Who the turns are by, in place of the model: a Mono's name. */
   agentName?: string;
   /** A Mono's mascot and color, in place of the provider's mark. */
-  agentMascot?: Pick<MonoLook, "mascot" | "color">;
+  agentMascot?: Pick<PulseAgentLook, "mascot" | "color">;
   /** Keeps short conversations at the bottom and skips prompt-to-top anchoring. */
   bottomAligned?: boolean;
   /** Keeps process in the activity trail, with live progress in the header. */
@@ -254,6 +266,7 @@ type Props = {
   backgroundTasks?: string[];
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onAddToChat?: (text: string) => void;
+  onOpenUiAction?: OpenUiActionHandler;
   onSaveNote?: (text: string) => void | Promise<void>;
   onSendDraft?: (block: Block) => boolean | void;
   onRemoveDraft?: (block: Block) => boolean | void;
@@ -262,6 +275,7 @@ type Props = {
   onOpenArtifact?: (id: string) => void;
   onOpenDiff?: (path: string) => void;
   onOpenPlan?: (blockId: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
   onBuildPlan?: (blockId: string, target?: PlanBuildTarget) => void;
   planBuildTargets?: boolean;
   onSecondOpinion?: (target: ModelTarget, turn: Block[]) => void;
@@ -328,6 +342,7 @@ function AgentTranscriptComponent({
   onOpenArtifact,
   onOpenDiff,
   onOpenPlan,
+  onOpenSubagent,
   onBuildPlan,
   planBuildTargets = true,
   onSecondOpinion,
@@ -345,11 +360,11 @@ function AgentTranscriptComponent({
   onScrollerChange,
   managed = false,
 }: Props) {
-  const isMonoChat = !!agentMascot;
+  const isPulseAgentChat = !!agentMascot;
   const blocks = useMemo(() => {
     // A Mono's reaction sits on the message it answers, not in a bubble.
-    const chatBlocks = isMonoChat
-      ? monoReactionBlocks(sourceBlocks)
+    const chatBlocks = isPulseAgentChat
+      ? pulseAgentReactionBlocks(sourceBlocks)
       : sourceBlocks;
     if (!harness || !supportsHarnessLogin(harness)) return chatBlocks;
     const visibleBlocks = chatBlocks.filter(
@@ -363,7 +378,7 @@ function AgentTranscriptComponent({
     return visibleBlocks.length === chatBlocks.length
       ? chatBlocks
       : visibleBlocks;
-  }, [harness, isMonoChat, sourceBlocks]);
+  }, [harness, isPulseAgentChat, sourceBlocks]);
   const editableUserBlockId = useMemo(
     () => lastUserTurnBlock(blocks)?.id,
     [blocks],
@@ -753,13 +768,6 @@ function AgentTranscriptComponent({
   }, [visible, pinTranscript, rememberScroll, setShowJump]);
 
   useLayoutEffect(() => {
-    if (!visible || !stickToBottom.current) return;
-    const el = scroller.current;
-    syncTranscriptViewport(el);
-    followTranscript(el);
-  }, [blocks, busy, followTranscript, visible]);
-
-  useLayoutEffect(() => {
     const el = scrollerEl;
     const inner = el?.firstElementChild;
     if (!visible || !el || !inner) return;
@@ -878,9 +886,9 @@ function AgentTranscriptComponent({
   // the rest of the window arriving later would then push everything down.
   // Top up before painting until the viewport is covered.
   useLayoutEffect(() => {
+    if (visibleTurnCount >= Math.min(initialTurns, turns.length)) return;
     const el = scroller.current;
     if (!el || el.clientHeight === 0) return;
-    if (visibleTurnCount >= Math.min(initialTurns, turns.length)) return;
     if (el.scrollHeight > el.clientHeight) return;
     setVisibleTurnCount((count) =>
       Math.min(initialTurns, count + FIRST_PAINT_TURNS),
@@ -1128,7 +1136,7 @@ function AgentTranscriptComponent({
   return (
     <div
       ref={setScroller}
-      className={`agent-transcript h-full overflow-y-auto overscroll-none [overflow-anchor:none] font-mono text-[13px] leading-5${bottomAligned ? " mono-transcript-fades scrollbar-none" : ""}`}
+      className={`agent-transcript h-full overflow-y-auto overscroll-none [overflow-anchor:none] font-mono text-[13px] leading-5${bottomAligned ? " pulse-transcript-fades scrollbar-none" : ""}`}
     >
       <TranscriptContent bottomAligned={bottomAligned}>
         {onReturnToLatest ? (
@@ -1181,13 +1189,13 @@ function AgentTranscriptComponent({
           const isLastTurn = firstVisibleTurn + turnIndex === turns.length - 1;
           // A Mono's own follow-up replies join the turn they follow; each
           // run keeps its prompt, but the turn reads as one message.
-          const runs = inlineWork ? monoTurnRuns(turn) : [turn];
+          const runs = inlineWork ? pulseAgentTurnRuns(turn) : [turn];
           const userBlock = inlineWork
-            ? monoTurnUserBlock(runs[0], messageDeliveries)
+            ? pulseAgentTurnUserBlock(runs[0], messageDeliveries)
             : turnUserBlock(turn, managed);
           const lastRun =
             runs.length > 1
-              ? monoTurnUserBlock(runs[runs.length - 1], messageDeliveries)
+              ? pulseAgentTurnUserBlock(runs[runs.length - 1], messageDeliveries)
               : userBlock;
           const habit = turn[0].monoHabit;
           // Older saved reports may have lost their habit tag. A Mono's
@@ -1199,7 +1207,7 @@ function AgentTranscriptComponent({
               ? sumDurations(
                   runs.map(
                     (run) =>
-                      monoTurnUserBlock(run, messageDeliveries)?.durationMs,
+                      pulseAgentTurnUserBlock(run, messageDeliveries)?.durationMs,
                   ),
                 )
               : userBlock?.durationMs;
@@ -1230,7 +1238,7 @@ function AgentTranscriptComponent({
           const previousAt = !previousTurn
             ? undefined
             : inlineWork
-              ? monoTurnLatestStart(previousTurn)
+              ? pulseAgentTurnLatestStart(previousTurn)
               : (turnUserBlock(previousTurn, managed)?.startedAt ??
                 previousTurn[0].monoHabit?.at ??
                 previousTurn[0].startedAt);
@@ -1260,10 +1268,10 @@ function AgentTranscriptComponent({
           // Work the turn has already answered for folds away behind one line,
           // leaving the prompt and the answer to it.
           const turnId = turn[0].id;
-          const spawnedSessions = inlineWork ? monoSpawnedSessions(turn) : [];
+          const spawnedSessions = inlineWork ? pulseAgentSpawnedSessions(turn) : [];
           const launchCards = launchAnchors(items, spawnedSessions);
           const renderLaunches = (
-            launches: readonly MonoSpawnedSession[],
+            launches: readonly PulseAgentSpawnedSession[],
             key: string,
             spacing: string,
           ) => (
@@ -1411,10 +1419,11 @@ function AgentTranscriptComponent({
                 live={live}
                 onOpenFile={onOpenFile}
                 onOpenDiff={onOpenDiff}
+                onOpenSubagent={onOpenSubagent}
               />
             ) : item.type !== "block" ? (
               inlineWork ? (
-                <MonoWorkApprovals
+                <PulseAgentWorkApprovals
                   key={item.blocks[0].id}
                   blocks={item.blocks}
                   cwd={cwd}
@@ -1426,6 +1435,10 @@ function AgentTranscriptComponent({
                 <InitialThinking
                   key={item.blocks[0].id}
                   live={visible && !settled}
+                  blocks={item.blocks}
+                  cwd={cwd}
+                  backgroundTasks={backgroundTasks}
+                  onOpenFile={onOpenFile}
                 />
               ) : (
                 <ActivityPhases
@@ -1440,6 +1453,7 @@ function AgentTranscriptComponent({
                   onApproval={onApproval}
                   onOpenFile={onOpenFile}
                   onOpenDiff={onOpenDiff}
+                  onOpenSubagent={onOpenSubagent}
                 />
               )
             ) : (
@@ -1454,7 +1468,7 @@ function AgentTranscriptComponent({
                 }
                 layout={transcriptLayout}
                 bubbleTail={!!agentMascot}
-                localMedia={isMonoChat}
+                localMedia={isPulseAgentChat}
                 compactFollowUp={isCompactFollowUp(item, itemIndex)}
                 stackedOnPrevious={
                   itemIndex === 0
@@ -1520,7 +1534,7 @@ function AgentTranscriptComponent({
           const foldLineRow = (
             <TurnRow key="work-fold" folded={!showFoldLine}>
               {inlineWork ? (
-                <MonoTurnHeader
+                <PulseAgentTurnHeader
                   blocks={turn}
                   title={foldTitle}
                   name={turnModelName}
@@ -1671,7 +1685,25 @@ function AgentTranscriptComponent({
                   if (itemIndex !== foldLineAt) return [row, ...cards];
                   return [foldLineRow, row, ...cards];
                 })
-                .concat(foldLineAt >= items.length ? [foldLineRow] : [])}
+                .concat(
+                  foldLineAt >= items.length
+                    ? [
+                        foldLineRow,
+                        ...(live && !inlineWork && initialThinkingAt < 0
+                          ? [
+                              <InitialThinking
+                                key="live-initial-thinking"
+                                live={true}
+                                blocks={turn.filter(isThinkingBlock)}
+                                cwd={cwd}
+                                backgroundTasks={backgroundTasks}
+                                onOpenFile={onOpenFile}
+                              />,
+                            ]
+                          : []),
+                      ]
+                    : [],
+                )}
               {settled &&
                 proposals
                   .filter((block) => block.orchestration?.status !== "planning")
@@ -1810,11 +1842,22 @@ function TranscriptContent({
 // Keep hidden panes' local state, and catch up with current props on activation.
 export const AgentTranscript = memo(
   function VisibleTranscript(props: Props) {
+    const openUiHost = useMemo(
+      () => ({
+        cwd: props.cwd,
+        busy: props.busy,
+        onOpenFile: props.onOpenFile,
+        onAction: props.onOpenUiAction,
+      }),
+      [props.cwd, props.busy, props.onOpenFile, props.onOpenUiAction],
+    );
     return (
       <TranscriptVisibility.Provider value={props.visible ?? true}>
         <TranscriptPacing.Provider value={!props.bottomAligned}>
           <ToolDetailSession.Provider value={props.sessionId}>
-            <AgentTranscriptComponent {...props} />
+            <OpenUiHostContext.Provider value={openUiHost}>
+              <AgentTranscriptComponent {...props} />
+            </OpenUiHostContext.Provider>
           </ToolDetailSession.Provider>
         </TranscriptPacing.Provider>
       </TranscriptVisibility.Provider>
@@ -1874,19 +1917,135 @@ function DaySeparator({ at }: { at: number }) {
   );
 }
 
+function cleanThinkingStep(raw: string): string {
+  const cleaned = raw
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^[-*•]\s+/, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
+  if (cleaned.length <= 88) return cleaned;
+  return `${cleaned.slice(0, 85).trimEnd()}…`;
+}
+
+function extractDynamicThinking(
+  blocks: readonly Block[] = [],
+  cwd?: string,
+  backgroundTasks?: readonly string[],
+): { steps: string[]; reasoningMarkdown: string } {
+  const steps: string[] = [];
+  const seen = new Set<string>();
+  const pushStep = (candidate: string) => {
+    const step = cleanThinkingStep(candidate);
+    if (!step || seen.has(step)) return;
+    seen.add(step);
+    steps.push(step);
+  };
+
+  const reasoningParts: string[] = [];
+  for (const block of blocks) {
+    if (isThinkingBlock(block)) {
+      const trimmed = block.text.trim();
+      if (!trimmed) continue;
+      reasoningParts.push(trimmed);
+      const lines = trimmed
+        .split(/\r?\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const structured = lines.filter(
+        (line) =>
+          /^#{1,6}\s+/.test(line) ||
+          /^\*\*[^*]+\*\*/.test(line) ||
+          /^[-*•]\s+/.test(line) ||
+          /^\d+\.\s+/.test(line),
+      );
+      const sourceLines = structured.length > 0 ? structured : lines;
+      for (const line of sourceLines) {
+        pushStep(line);
+        if (steps.length >= 8) break;
+      }
+    } else if (block.tool) {
+      pushStep(toolCallLabel(block, cwd));
+    }
+    if (steps.length >= 8) break;
+  }
+
+  if (steps.length === 0 && backgroundTasks?.length) {
+    for (const task of backgroundTasks) {
+      pushStep(task);
+      if (steps.length >= 4) break;
+    }
+  }
+
+  return {
+    steps,
+    reasoningMarkdown: reasoningParts.join("\n\n"),
+  };
+}
+
 /** Placeholder for private reasoning before the first assistant text arrives. */
 function InitialThinking({
   live,
   embedded = false,
+  blocks = [],
+  cwd,
+  backgroundTasks,
+  onOpenFile,
 }: {
   live: boolean;
   embedded?: boolean;
+  blocks?: readonly Block[];
+  cwd?: string;
+  backgroundTasks?: readonly string[];
+  onOpenFile?: (path: string) => void;
 }) {
+  const [wasLive, setWasLive] = useState(live);
+  useEffect(() => {
+    if (live) setWasLive(true);
+  }, [live]);
+
+  const { steps, reasoningMarkdown } = extractDynamicThinking(
+    blocks,
+    cwd,
+    backgroundTasks,
+  );
+  const hasLongBody =
+    Boolean(reasoningMarkdown) &&
+    (reasoningMarkdown.includes("\n") || reasoningMarkdown.length > 100);
+  const hasDetails = steps.length > 0 || Boolean(reasoningMarkdown);
+  const activeStep = steps[steps.length - 1];
+  const liveLabel =
+    activeStep && !hasLongBody && steps.length === 1 ? activeStep : "Thinking…";
+
   return (
     <div
-      className={`min-w-0 pt-3 pb-1 font-sans text-sm text-content/50 ${embedded ? "" : "px-4"}`}
+      className={`min-w-0 pt-3 pb-1 font-sans text-content/70 ${embedded ? "" : "px-4"}`}
     >
-      {live ? <Shimmer duration={1.6}>Thinking…</Shimmer> : "Thinking…"}
+      <ThoughtLine
+        working={live}
+        label={liveLabel}
+        doneLabel="Thought for"
+        glyph="pulsecode"
+        steps={steps}
+        collapsible={hasDetails}
+        defaultOpen={hasDetails}
+        collapseOnSettle
+        showTimer={live || wasLive}
+        fontSize={13.5}
+        breathPeriod={1.6}
+        breathDepth={0.4}
+        settleDuration={350}
+      >
+        {hasLongBody ? (
+          <AgentMarkdown
+            className="agent-reasoning"
+            text={reasoningMarkdown}
+            cwd={cwd}
+            onOpenFile={onOpenFile}
+          />
+        ) : null}
+      </ThoughtLine>
     </div>
   );
 }
@@ -2517,13 +2676,13 @@ const TranscriptBlock = memo(function TranscriptBlock({
  * A Mono's emoji answer, on the corner of the message it answers. The top
  * left keeps it clear of the hover actions below.
  */
-function MonoReactionBadge({ emoji, live }: { emoji: string; live: boolean }) {
+function PulseAgentReactionBadge({ emoji, live }: { emoji: string; live: boolean }) {
   return (
     <span
       role="img"
       aria-label={`Reacted ${emoji}`}
-      data-mono-reaction={emoji}
-      className={`${live ? "mono-reaction-in " : ""}mono-reaction-badge absolute -top-2.5 -left-2.5 z-[1] grid h-[22px] place-items-center rounded-[8px] px-[7px] font-sans text-[11px] leading-none`}
+      data-pulse-reaction={emoji}
+      className={`${live ? "pulse-reaction-in " : ""}pulse-reaction-badge absolute -top-2.5 -left-2.5 z-[1] grid h-[22px] place-items-center rounded-[8px] px-[7px] font-sans text-[11px] leading-none`}
     >
       {emoji}
     </span>
@@ -2571,11 +2730,17 @@ function UserMessageBlock({
   const textRef = useRef<HTMLElement>(null);
   const card = block.secondOpinion;
   const note = block.noteCard;
-  const monocode = isOperatorUserTurn(block);
+  const pulsecode = isOperatorUserTurn(block);
+  const uiTurn = isUiUserTurn(block);
+  const rawPrompt = pulsecode
+    ? operatorUserPrompt(block)
+    : uiTurn
+      ? uiUserPrompt(block)
+      : block.text;
   const text =
     card && card.kind !== "handoff"
       ? ""
-      : visibleUserPrompt(monocode ? operatorUserPrompt(block) : block.text);
+      : visibleUserPrompt(rawPrompt);
   const messageLink = text ? parseUserMessageLink(text) : null;
   const displayText = messageLink
     ? `${messageLink.beforeText}${messageLink.afterText}`
@@ -2703,7 +2868,7 @@ function UserMessageBlock({
     bubbleTail &&
     chat &&
     textOnly &&
-    !monocode &&
+    !pulsecode &&
     !messageLink &&
     isEmojiOnlyMessage(displayText)
   ) {
@@ -2721,7 +2886,7 @@ function UserMessageBlock({
         >
           {displayText.trim()}
           {block.monoReaction ? (
-            <MonoReactionBadge
+            <PulseAgentReactionBadge
               emoji={block.monoReaction}
               live={block.monoReaction !== reactionAtMount}
             />
@@ -2767,7 +2932,7 @@ function UserMessageBlock({
           {bubbleEmpty ? null : (
             <div
               data-draft={block.draft ? "true" : undefined}
-              data-monocode={monocode ? "true" : undefined}
+              data-monocode={pulsecode ? "true" : undefined}
               data-chat-message={photos.length ? undefined : block.id}
               data-chat-message-role={photos.length ? undefined : "user"}
               className={`user-message-bubble relative min-w-0 px-3 py-2 font-sans text-content transition-[background-color] duration-200 ${
@@ -2881,8 +3046,8 @@ function UserMessageBlock({
                   </span>
                 </div>
               ) : null}
-              {monocode ? (
-                <MonocodeSparkles
+              {pulsecode ? (
+                <PulsecodeSparkles
                   blockId={block.id}
                   startedAt={block.startedAt}
                 />
@@ -2898,7 +3063,7 @@ function UserMessageBlock({
                 />
               ) : null}
               {block.monoReaction ? (
-                <MonoReactionBadge
+                <PulseAgentReactionBadge
                   emoji={block.monoReaction}
                   live={block.monoReaction !== reactionAtMount}
                 />
@@ -3051,7 +3216,13 @@ function WorkFoldLine({
             <PixelMascot
               name={agentMascot.mascot}
               color={agentMascot.color}
-              still
+              status={live ? "working" : "idle"}
+              still={!live}
+              className={`size-3.5 shrink-0 ${expandable ? "group-hover:opacity-0" : ""}`}
+            />
+          ) : live ? (
+            <PulseCodeLogo
+              variant="loader"
               className={`size-3.5 shrink-0 ${expandable ? "group-hover:opacity-0" : ""}`}
             />
           ) : harness ? (
@@ -3087,10 +3258,10 @@ function WorkFoldLine({
   // A settled Mono turn signs off in a pill, like the day separators.
   const content =
     agentMascot && !live ? (
-      <MonoSignaturePill>
+      <PulseAgentSignaturePill>
         {icon}
         {label}
-      </MonoSignaturePill>
+      </PulseAgentSignaturePill>
     ) : (
       <>
         {icon}
@@ -3126,7 +3297,7 @@ function WorkFoldLine({
   );
 }
 
-function MonoSignaturePill({ children }: { children: ReactNode }) {
+function PulseAgentSignaturePill({ children }: { children: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-content/[0.07] py-0.5 pr-3 pl-2">
       {children}
@@ -3149,6 +3320,7 @@ type ActivityPhasesProps = {
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 };
 
 const ActivityPhases = memo(function ActivityPhases({
@@ -3159,6 +3331,7 @@ const ActivityPhases = memo(function ActivityPhases({
   onApproval,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: ActivityPhasesProps) {
   const phases = useMemo(() => buildActivityPhases(blocks), [blocks]);
 
@@ -3173,6 +3346,7 @@ const ActivityPhases = memo(function ActivityPhases({
           onApproval={onApproval}
           onOpenFile={onOpenFile}
           onOpenDiff={onOpenDiff}
+          onOpenSubagent={onOpenSubagent}
         />
       ))}
     </div>
@@ -3192,6 +3366,7 @@ function sameActivity(a: ActivityPhasesProps, b: ActivityPhasesProps): boolean {
     a.onApproval === b.onApproval &&
     a.onOpenFile === b.onOpenFile &&
     a.onOpenDiff === b.onOpenDiff &&
+    a.onOpenSubagent === b.onOpenSubagent &&
     a.blocks.length === b.blocks.length &&
     a.blocks.every((block, index) => block === b.blocks[index])
   );
@@ -3347,7 +3522,7 @@ function markScrollEdges(el: HTMLElement) {
 }
 
 /** The live ticker shares the identity line instead of adding a work row. */
-function MonoTurnHeader({
+function PulseAgentTurnHeader({
   blocks,
   title,
   name,
@@ -3379,7 +3554,7 @@ function MonoTurnHeader({
     [blocks],
   );
   let status = useMemo(
-    () => monoWorkStatus(activity, active),
+    () => pulseAgentWorkStatus(activity, active),
     [activity, active],
   );
   if (active && waitingForAnswers && !activity.some(needsApproval)) {
@@ -3398,7 +3573,8 @@ function MonoTurnHeader({
     <PixelMascot
       name={agentMascot.mascot}
       color={agentMascot.color}
-      still
+      status={live ? "working" : "idle"}
+      still={!live}
       className="size-3.5 shrink-0"
     />
   ) : harness ? (
@@ -3407,11 +3583,11 @@ function MonoTurnHeader({
     <ActivityPhaseIcon kind={status.kind} />
   );
   const ticker = (
-    <MonoWorkTicker status={{ ...status, active: live }} showIcon={false} />
+    <PulseAgentWorkTicker status={{ ...status, active: live }} showIcon={false} />
   );
   return (
     <div
-      data-mono-work
+      data-pulse-work
       data-transcript-search-item
       data-transcript-search-current={searchCurrent || undefined}
       className="flex min-w-0 items-center gap-1.5 px-4 py-1 font-sans text-sm text-content/50"
@@ -3423,14 +3599,14 @@ function MonoTurnHeader({
             // the ticker runs beside it.
             <>
               <span className="max-w-[45%] shrink-0">
-                <MonoSignaturePill>
+                <PulseAgentSignaturePill>
                   {mark}
                   {name ? (
                     <span className="min-w-0 truncate font-medium text-content/80">
                       {name}
                     </span>
                   ) : null}
-                </MonoSignaturePill>
+                </PulseAgentSignaturePill>
               </span>
               <span aria-hidden className="shrink-0 text-content/25">
                 ·
@@ -3465,10 +3641,10 @@ function MonoTurnHeader({
           )}
         </>
       ) : agentMascot ? (
-        <MonoSignaturePill>
+        <PulseAgentSignaturePill>
           {mark}
           <span className="min-w-0 truncate">{title}</span>
-        </MonoSignaturePill>
+        </PulseAgentSignaturePill>
       ) : (
         <>
           {mark}
@@ -3479,19 +3655,19 @@ function MonoTurnHeader({
   );
 }
 
-type MonoWorkApprovalsProps = Pick<
+type PulseAgentWorkApprovalsProps = Pick<
   ActivityPhasesProps,
   "blocks" | "cwd" | "onApproval" | "onOpenFile" | "onOpenDiff"
 >;
 
 /** Pending approvals stay actionable while the rest of the work is hidden. */
-const MonoWorkApprovals = memo(function MonoWorkApprovals({
+const PulseAgentWorkApprovals = memo(function PulseAgentWorkApprovals({
   blocks,
   cwd,
   onApproval,
   onOpenFile,
   onOpenDiff,
-}: MonoWorkApprovalsProps) {
+}: PulseAgentWorkApprovalsProps) {
   return (
     <div className="flex min-w-0 flex-col px-4">
       {blocks.filter(needsApproval).map((block) => (
@@ -3510,7 +3686,7 @@ const MonoWorkApprovals = memo(function MonoWorkApprovals({
 }, sameActivity);
 
 /** Full turn activity in transcript order, without the chat's work folding. */
-export function MonoActivityTrail({
+export function PulseAgentActivityTrail({
   blocks,
   live = false,
   cwd,
@@ -3549,26 +3725,26 @@ export function MonoActivityTrail({
           return (
             <li
               key={first.id}
-              data-mono-activity-block={first.id}
-              className="mono-activity-prose min-w-0 px-1 text-content/80"
+              data-pulse-activity-block={first.id}
+              className="pulse-activity-prose min-w-0 px-1 text-content/80"
             >
               <AgentMarkdown
                 text={first.text}
                 cwd={cwd}
                 onOpenFile={onOpenFile}
-                className="mono-run-report"
+                className="pulse-run-report"
               />
             </li>
           );
         return (
           <li
             key={first.id}
-            className="mono-activity-steps flex min-w-0 flex-col px-1"
+            className="pulse-activity-steps flex min-w-0 flex-col px-1"
           >
             {segment.blocks.map((block, step) => (
               <div
                 key={block.id}
-                data-mono-activity-block={block.id}
+                data-pulse-activity-block={block.id}
                 className="relative min-w-0 pl-4"
               >
                 {/* The rail runs between the steps' dots, not past the ends. */}
@@ -3628,6 +3804,7 @@ function ActivityPhaseGroup({
   onApproval,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   phase: ActivityPhase;
   cwd?: string;
@@ -3635,6 +3812,7 @@ function ActivityPhaseGroup({
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   const [override, setOverride] = useState<boolean | null>(null);
   const waiting = phase.steps.some(needsApproval);
@@ -3667,7 +3845,7 @@ function ActivityPhaseGroup({
   }, [phase.steps]);
   const turnFor = useStepQueue();
   const title = activityPhaseTitle(phase, active);
-  const monoCodePhase = !!monoCodeWorkSummary(phase.steps, active);
+  const pulseAgentCodePhase = !!pulseAgentCodeWorkSummary(phase.steps, active);
   // Opening a group on purpose is also how you read the line that titled it,
   // whole. The auto-open while it runs is a live view, not a reading one, and
   // a one-line note the header already shows in full has nothing to add.
@@ -3682,7 +3860,7 @@ function ActivityPhaseGroup({
   if (!phase.headline && phase.steps.length === 1) {
     return (
       <div className="flex min-w-0 items-start gap-1.5">
-        {monoCodePhase ? null : (
+        {pulseAgentCodePhase ? null : (
           <ActivityPhaseIcon kind={phase.kind} className="mt-[7px]" />
         )}
         <div className="min-w-0 flex-1">
@@ -3693,6 +3871,7 @@ function ActivityPhaseGroup({
             onApproval={onApproval}
             onOpenFile={onOpenFile}
             onOpenDiff={onOpenDiff}
+            onOpenSubagent={onOpenSubagent}
           />
         </div>
       </div>
@@ -3730,29 +3909,22 @@ function ActivityPhaseGroup({
           open ? `Hide the steps for ${title}` : `Show the steps for ${title}`
         }
         onClick={() => setOverride(!open)}
-        className="group flex w-full min-w-0 items-center gap-1.5 py-1 text-left"
+        className="group flex w-full min-w-0 items-center gap-1.5 rounded py-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
       >
-        {/*
-         * The two icons share one 14px box, so the swap is instant: fading
-         * between them leaves both half-drawn on top of each other.
-         */}
-        <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          {monoCodePhase ? (
-            <MonoCodeMark className="size-3.5 group-hover:opacity-0" />
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          {pulseAgentCodePhase ? (
+            <PulseCodeMark className="size-3.5" />
           ) : (
-            <ActivityPhaseIcon
-              kind={phase.kind}
-              className="group-hover:opacity-0"
-            />
+            <ActivityPhaseIcon kind={phase.kind} />
           )}
-          <ChevronRight
-            className={`absolute size-3.5 text-content/45 opacity-0 transition-transform duration-200 group-hover:opacity-100 ${
-              open ? "rotate-90" : ""
-            }`}
-            strokeWidth={1.75}
-          />
         </span>
         {label}
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-content/40 transition-transform duration-200 group-hover:text-content/70 ${
+            open ? "rotate-90 text-content/60" : ""
+          }`}
+          strokeWidth={1.75}
+        />
       </button>
       <div className="zen-phase-body" data-open={open}>
         {open ? (
@@ -3791,6 +3963,7 @@ function ActivityPhaseGroup({
                       onApproval={onApproval}
                       onOpenFile={onOpenFile}
                       onOpenDiff={onOpenDiff}
+                      onOpenSubagent={onOpenSubagent}
                     />
                   </PhaseStep>
                 );
@@ -3912,6 +4085,7 @@ function SubagentStack({
   embedded = false,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   blocks: Block[];
   cwd?: string;
@@ -3919,6 +4093,7 @@ function SubagentStack({
   embedded?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   return (
     <div className={`flex min-w-0 flex-col ${embedded ? "" : "px-4"}`}>
@@ -3930,6 +4105,7 @@ function SubagentStack({
           live={live}
           onOpenFile={onOpenFile}
           onOpenDiff={onOpenDiff}
+          onOpenSubagent={onOpenSubagent}
         />
       ))}
     </div>
@@ -3949,12 +4125,14 @@ function SubagentRow({
   live = false,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   block: Block;
   cwd?: string;
   live?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? toolCallState(block) === "rejected";
@@ -3967,6 +4145,7 @@ function SubagentRow({
       onToggle={() => setOverride(!open)}
       onOpenFile={onOpenFile}
       onOpenDiff={onOpenDiff}
+      onOpenTab={onOpenSubagent ? () => onOpenSubagent(block.id) : undefined}
     />
   );
 }
@@ -3985,6 +4164,7 @@ function SubagentPanel({
   onToggle,
   onOpenFile,
   onOpenDiff,
+  onOpenTab,
 }: {
   block: Block;
   cwd?: string;
@@ -3993,6 +4173,7 @@ function SubagentPanel({
   onToggle: () => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenTab?: () => void;
 }) {
   const name = subagentName(block);
   const brief = subagentBrief(block);
@@ -4047,9 +4228,42 @@ function SubagentPanel({
     </span>
   );
 
-  // A run that has not reported a step yet has nothing to open into. The row
-  // still holds its place, so the chevron arriving does not move anything.
+  const openTabButton = onOpenTab ? (
+    <button
+      type="button"
+      aria-label={`Open ${name} in tab`}
+      title="Open tasks in new tab"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenTab();
+      }}
+      className="shrink-0 rounded p-0.5 text-content/45 opacity-75 transition-all hover:bg-content/10 hover:text-content hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
+    >
+      <ExternalLink className="size-3" strokeWidth={1.75} />
+    </button>
+  ) : null;
+
+  // A run that has not reported a step yet has nothing to open into. When tab
+  // view is wired, clicking still opens its live tab; otherwise hold the slot.
   if (steps.length === 0 && !report && !output.omitted) {
+    if (onOpenTab) {
+      return (
+        <button
+          type="button"
+          aria-label={`Open ${name} in tab`}
+          title={`${brief} — Open tasks in new tab`}
+          onClick={onOpenTab}
+          className="group -mx-1.5 flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors duration-200 hover:bg-content/8 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
+        >
+          <SubagentMascot name={name} state={state} active={active} />
+          {label}
+          <ExternalLink
+            className="size-3 shrink-0 text-content/45 opacity-75 transition-opacity group-hover:text-content/80 group-hover:opacity-100"
+            strokeWidth={1.75}
+          />
+        </button>
+      );
+    }
     return (
       <div
         aria-label={`Subagent: ${name}`}
@@ -4065,27 +4279,32 @@ function SubagentPanel({
 
   return (
     <div className="flex min-w-0 flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? `Hide ${name}'s work` : `Show ${name}'s work`}
-        title={brief}
-        onClick={onToggle}
+      <div
         // An open row keeps the wash it lit up under the cursor, so the panel
         // below reads as hanging off it rather than off the transcript.
-        className={`group -mx-1.5 flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors duration-200 hover:bg-content/8 ${
+        className={`group -mx-1.5 flex w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-1 transition-colors duration-200 hover:bg-content/8 ${
           open ? "bg-content/8" : ""
         }`}
       >
-        <SubagentMascot name={name} state={state} active={active} />
-        {label}
-        <ChevronRight
-          className={`size-3.5 shrink-0 text-content/35 transition-transform duration-200 group-hover:text-content/60 ${
-            open ? "rotate-90" : ""
-          }`}
-          strokeWidth={1.75}
-        />
-      </button>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={open ? `Hide ${name}'s work` : `Show ${name}'s work`}
+          title={brief}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40 rounded"
+        >
+          <SubagentMascot name={name} state={state} active={active} />
+          {label}
+          <ChevronRight
+            className={`size-3.5 shrink-0 text-content/35 transition-transform duration-200 group-hover:text-content/60 ${
+              open ? "rotate-90" : ""
+            }`}
+            strokeWidth={1.75}
+          />
+        </button>
+        {openTabButton}
+      </div>
       <div className="zen-phase-body" data-open={open}>
         {open ? (
           /*
@@ -4158,35 +4377,6 @@ function SubagentMascot({
   );
 }
 
-/**
- * A mirrored step as the transcript block it stands for, so a subagent's trail
- * goes through the same rows — labels, file chips, diffs — as the main agent's.
- */
-function agentStepBlock(step: AgentStep, parentId: string): Block {
-  if (step.kind !== "tool") {
-    return {
-      id: step.id,
-      role: step.kind === "reasoning" ? "reasoning" : "assistant",
-      text: step.text,
-    };
-  }
-  const block: Block = {
-    id: step.id,
-    role: "tool",
-    text: step.text,
-    tool: {
-      callId: step.id,
-      title: step.text,
-      ...(step.toolKind ? { kind: step.toolKind } : {}),
-      ...(step.status ? { status: step.status } : {}),
-      ...(step.detail ? { detail: step.detail } : {}),
-      ...(step.detailOmitted ? { detailOmitted: true } : {}),
-      ...(step.preview ? { preview: step.preview } : {}),
-    },
-  };
-  return ownStepBlock(block, parentId, step.id);
-}
-
 /** What a delegated run is up to: its newest step, or how much it got through. */
 /**
  * A run is counted, never narrated. Echoing the call in flight put a second
@@ -4246,6 +4436,7 @@ function ActivityRow({
   onApproval,
   onOpenFile,
   onOpenDiff,
+  onOpenSubagent,
 }: {
   block: Block;
   cwd?: string;
@@ -4253,6 +4444,7 @@ function ActivityRow({
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
+  onOpenSubagent?: (blockId: string) => void;
 }) {
   if (isThinkingBlock(block)) {
     return (
@@ -4293,6 +4485,7 @@ function ActivityRow({
         live={live}
         onOpenFile={onOpenFile}
         onOpenDiff={onOpenDiff}
+        onOpenSubagent={onOpenSubagent}
       />
     );
   }
@@ -4332,8 +4525,9 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
   const [open, setOpen] = useState(false);
   const meta = block.interjection;
   if (!meta) return null;
+  const displayText = interjectionDisplayText(meta, block.text);
   const chrome = interjectionChrome(meta);
-  const summary = proseSummary(block.text);
+  const summary = proseSummary(displayText);
   const label = (
     <span className="min-w-0 flex-1 truncate font-sans text-sm">
       <span className="text-content/55">{chrome.label}</span>
@@ -4352,7 +4546,7 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
     </span>
   );
 
-  if (!block.text.trim()) {
+  if (!displayText.trim()) {
     return (
       <div
         aria-label={`${chrome.label} note`}
@@ -4378,7 +4572,7 @@ function ActivityInterjectionRow({ block }: { block: Block }) {
       </button>
       {open ? (
         <div className="min-w-0 pb-2">
-          <pre className={INTERJECTION_BODY}>{block.text}</pre>
+          <pre className={INTERJECTION_BODY}>{displayText}</pre>
         </div>
       ) : null}
     </div>
@@ -4403,68 +4597,70 @@ function ActivityThinkingRow({
   bare?: boolean;
   onOpenFile?: (path: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const text = proseSummary(block.text) || "Thinking";
-  // In a group the rail is the bullet, so there is nothing to breathe while
-  // reasoning streams in — the line itself does.
-  const pulse = block.streaming ? "zen-thinking-pulse" : "";
-  const icon = bare ? null : (
-    <Minus
-      className={`size-3.5 shrink-0 text-content/40 ${pulse}`}
-      strokeWidth={1.75}
-    />
-  );
-  const label = (
-    <span
-      className={`min-w-0 flex-1 truncate font-sans text-sm text-content/50 ${
-        bare ? pulse : ""
-      }`}
-    >
-      {text}
-    </span>
-  );
+  const streaming = Boolean(block.streaming);
+  const [wasStreaming, setWasStreaming] = useState(streaming);
+  useEffect(() => {
+    if (streaming) setWasStreaming(true);
+  }, [streaming]);
+  const { steps, reasoningMarkdown } = extractDynamicThinking([block], cwd);
+  const hasLongBody =
+    Boolean(reasoningMarkdown) &&
+    (reasoningMarkdown.includes("\n") || reasoningMarkdown.length > 100);
 
   if (!expandable) {
     return (
       <div
         aria-label={`Thinking: ${text}`}
-        className="flex min-w-0 items-center gap-1.5 py-1"
+        className={`min-w-0 py-1 ${bare ? "text-content/75 font-normal" : "text-content/70"}`}
       >
-        {icon}
-        {label}
+        <ThoughtLine
+          working={streaming}
+          label={text}
+          doneLabel={text}
+          glyph={bare ? "none" : "pulsecode"}
+          steps={steps}
+          collapsible={steps.length > 0}
+          defaultOpen={false}
+          collapseOnSettle
+          showTimer={streaming || wasStreaming}
+          fontSize={bare ? 14 : 13.5}
+          breathPeriod={1.6}
+          breathDepth={0.38}
+          settleDuration={350}
+        />
       </div>
     );
   }
 
   return (
-    <div className="flex min-w-0 flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? "Hide thinking" : `Show thinking: ${text}`}
-        onClick={() => setOpen((value) => !value)}
-        className="group flex min-w-0 items-center gap-1.5 py-1 text-left"
+    <div
+      className={`min-w-0 py-1 ${bare ? "text-content/75 font-normal" : "text-content/70"}`}
+    >
+      <ThoughtLine
+        working={streaming}
+        label={text}
+        doneLabel={text}
+        glyph={bare ? "none" : "pulsecode"}
+        steps={steps}
+        collapsible
+        defaultOpen={streaming}
+        collapseOnSettle
+        showTimer={streaming || wasStreaming}
+        fontSize={bare ? 14 : 13.5}
+        breathPeriod={1.6}
+        breathDepth={0.38}
+        settleDuration={350}
       >
-        {icon}
-        <span
-          className={`min-w-0 flex-1 truncate font-sans text-sm text-content/50 transition-colors duration-200 group-hover:text-content/75 ${
-            bare ? pulse : ""
-          }`}
-        >
-          {/* Open, the body starts with the paragraph the summary came from. */}
-          {open ? "Thinking" : text}
-        </span>
-      </button>
-      {open ? (
-        <div className={`min-w-0 pb-2 ${bare ? "" : "pl-5"}`}>
+        {hasLongBody || steps.length === 0 ? (
           <AgentMarkdown
             className="agent-reasoning"
             text={block.text}
             cwd={cwd}
             onOpenFile={onOpenFile}
           />
-        </div>
-      ) : null}
+        ) : null}
+      </ThoughtLine>
     </div>
   );
 }
@@ -4547,11 +4743,12 @@ function ActivityToolRow({
   onOpenDiff?: (path: string) => void;
 }) {
   const [errorOpen, setErrorOpen] = useState(false);
-  const output = useToolDetail(block, errorOpen);
-  const appCall = monoCodeToolCall(block);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const output = useToolDetail(block, errorOpen || detailOpen);
+  const appCall = pulseAgentCodeToolCall(block);
   if (appCall) {
     return (
-      <MonoCodeCallRow block={block} call={appCall} onApproval={onApproval} />
+      <PulseCodeCallRow block={block} call={appCall} onApproval={onApproval} />
     );
   }
   const label = toolCallLabel(block, cwd);
@@ -4563,10 +4760,38 @@ function ActivityToolRow({
         ? (output.detail?.trim() ?? LOADING_OUTPUT)
         : output.detail?.trim()
       : undefined;
+  const isExecute =
+    block.tool?.preview?.kind === "shell" ||
+    isExecuteTool(block.tool?.kind, label);
+  const rawCommand = (block.text || block.tool?.title || "").trim();
+  const hasLongCommand =
+    isExecute && (label.length > 60 || rawCommand.includes("\n"));
+  const inlineOutput =
+    output.detail?.trim() ?? block.tool?.preview?.output?.trim() ?? "";
+  const canExpandCommand =
+    !pending &&
+    !errorDetail &&
+    isExecute &&
+    (hasLongCommand || output.omitted || !!inlineOutput);
+  const expandedCommandBody = canExpandCommand
+    ? [
+        hasLongCommand ? rawCommand : "",
+        output.pending ? LOADING_OUTPUT : inlineOutput,
+      ]
+        .filter(Boolean)
+        .join("\n\n") || label
+    : "";
+  const bareLiveSpinner = bare && live && state === "pending" && !pending ? (
+    <CircleDashed
+      className="size-3 shrink-0 text-content/50 zen-tool-spin"
+      strokeWidth={1.75}
+    />
+  ) : null;
   const summary = (
     <ToolCallSummary
       label={label}
       preview={block.tool?.preview}
+      toolKind={block.tool?.kind}
       cwd={cwd}
       chip={bare}
       failed={state === "rejected"}
@@ -4583,7 +4808,7 @@ function ActivityToolRow({
           aria-label={`Failed tool call: ${label}`}
           className="group flex min-w-0 items-center gap-1.5 py-1"
         >
-          {bare ? null : <ActivityToolIcon state={state} live={live} />}
+          {bare ? bareLiveSpinner : <ActivityToolIcon state={state} live={live} />}
           <div
             className="flex min-w-0 flex-1 cursor-pointer"
             onClick={() => setErrorOpen((value) => !value)}
@@ -4596,7 +4821,7 @@ function ActivityToolRow({
             aria-expanded={errorOpen}
             aria-label={`${errorOpen ? "Hide" : "Show"} error details for ${label}`}
             onClick={() => setErrorOpen((value) => !value)}
-            className="-m-1 shrink-0 rounded p-1"
+            className="-m-1 shrink-0 rounded p-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
           >
             <ChevronRight
               className={`size-3.5 text-red-400/60 transition-transform ${errorOpen ? "rotate-90" : ""}`}
@@ -4604,12 +4829,30 @@ function ActivityToolRow({
             />
           </button>
         </div>
+      ) : canExpandCommand ? (
+        <button
+          type="button"
+          aria-expanded={detailOpen}
+          aria-label={`${detailOpen ? "Hide" : "Show"} command details for ${label}`}
+          onClick={() => setDetailOpen((value) => !value)}
+          className="group flex w-full min-w-0 items-center gap-1.5 rounded py-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-content/40"
+        >
+          {bare ? bareLiveSpinner : <ActivityToolIcon state={state} live={live} />}
+          {summary}
+          {pending ? null : <ToolCallStatusIcon state={state} />}
+          <ChevronRight
+            className={`size-3.5 shrink-0 text-content/40 transition-transform duration-150 group-hover:text-content/70 ${
+              detailOpen ? "rotate-90 text-content/60" : ""
+            }`}
+            strokeWidth={1.75}
+          />
+        </button>
       ) : (
         <div
           aria-label={`Tool call: ${label}`}
           className="flex min-w-0 items-center gap-1.5 py-1"
         >
-          {bare ? null : <ActivityToolIcon state={state} live={live} />}
+          {bare ? bareLiveSpinner : <ActivityToolIcon state={state} live={live} />}
           {summary}
           {pending ? null : <ToolCallStatusIcon state={state} />}
         </div>
@@ -4623,23 +4866,29 @@ function ActivityToolRow({
         >
           {errorDetail}
         </pre>
+      ) : detailOpen && expandedCommandBody ? (
+        <pre
+          className={`mt-0.5 max-h-48 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded bg-content/5 px-2.5 py-1.5 font-mono text-[12px] leading-5 text-content/70 ${bare ? "" : "ml-5"}`}
+        >
+          {expandedCommandBody}
+        </pre>
       ) : null}
     </div>
   );
 }
 
-function MonoCodeMark({ className = "size-4" }: { className?: string }) {
-  return <img src="/monocode.png" alt="" className={`shrink-0 ${className}`} />;
+function PulseCodeMark({ className = "size-4" }: { className?: string }) {
+  return <PulseCodeLogo variant="mark" className={`shrink-0 ${className}`} />;
 }
 
 /** MonoCode commands read like the other activity rows; failures expose their output. */
-function MonoCodeCallRow({
+function PulseCodeCallRow({
   block,
   call,
   onApproval,
 }: {
   block: Block;
-  call: MonoCodeToolCall;
+  call: PulseCodeToolCall;
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
 }) {
   const state = toolCallState(block);
@@ -4651,7 +4900,7 @@ function MonoCodeCallRow({
     block.tool?.preview?.output?.trim();
   const hasError = state === "rejected" && (!!output || stored.omitted);
   const pendingApproval = needsApproval(block);
-  const command = `monocode app ${call.action}`;
+  const command = `pulsecode app ${call.action}`;
   const verb = pendingApproval
     ? "Run"
     : state === "pending"
@@ -4668,7 +4917,7 @@ function MonoCodeCallRow({
         className={`flex min-w-0 max-w-full items-center gap-1 rounded bg-content/6 px-1 font-mono text-[13px] ${state === "rejected" ? "text-red-400" : "text-content/70"}`}
         title={command}
       >
-        <MonoCodeMark className="size-3.5" />
+        <PulseCodeMark className="size-3.5" />
         <span className="min-w-0 truncate">{command}</span>
       </span>
       <ToolCallStatusIcon state={state} />
@@ -4686,7 +4935,7 @@ function MonoCodeCallRow({
         <button
           type="button"
           aria-expanded={errorOpen}
-          aria-label={`${errorOpen ? "Hide" : "Show"} error details for MonoCode: ${call.label}`}
+          aria-label={`${errorOpen ? "Hide" : "Show"} error details for PulseCode: ${call.label}`}
           onClick={() => setErrorOpen((value) => !value)}
           className="flex w-full min-w-0 items-center gap-1.5 py-1 text-left"
         >
@@ -4849,11 +5098,11 @@ function ToolCall({
 
   const frame = embedded ? "py-0.5" : "px-4 py-1";
 
-  const appCall = monoCodeToolCall(block);
+  const appCall = pulseAgentCodeToolCall(block);
   if (appCall) {
     return (
       <div className={frame}>
-        <MonoCodeCallRow block={block} call={appCall} onApproval={onApproval} />
+        <PulseCodeCallRow block={block} call={appCall} onApproval={onApproval} />
       </div>
     );
   }
@@ -4874,6 +5123,7 @@ function ToolCall({
             <ToolCallSummary
               label={label}
               preview={preview}
+              toolKind={block.tool?.kind}
               cwd={cwd}
               failed={state === "rejected"}
               status={state}
@@ -4903,6 +5153,7 @@ function ToolCall({
           <ToolCallSummary
             label={label}
             preview={preview}
+            toolKind={block.tool?.kind}
             cwd={cwd}
             failed={state === "rejected"}
             onOpenFile={onOpenFile}
@@ -4921,6 +5172,7 @@ function ToolCall({
           <ToolCallSummary
             label={label}
             preview={preview}
+            toolKind={block.tool?.kind}
             cwd={cwd}
             failed={state === "rejected"}
             onOpenFile={onOpenFile}
@@ -4940,6 +5192,7 @@ function ToolCall({
 function ToolCallSummary({
   label,
   preview,
+  toolKind,
   cwd,
   onOpenFile,
   onOpenDiff,
@@ -4950,6 +5203,7 @@ function ToolCallSummary({
 }: {
   label: string;
   preview?: ToolPreview;
+  toolKind?: string;
   cwd?: string;
   onOpenFile?: (path: string) => void;
   onOpenDiff?: (path: string) => void;
@@ -4961,7 +5215,45 @@ function ToolCallSummary({
 }) {
   const { action, target, fileName, filePath, isFile, previewMatchesFile } =
     resolveToolCallDisplay(label, preview, cwd);
+  const actionTone = failed ? "text-red-400" : "text-content/50";
+  const targetTone = failed
+    ? "text-red-400"
+    : chip
+      ? "text-content/70"
+      : "text-content/85";
   if (!action || !target) {
+    if (/^delegate subagents?$/i.test(label.trim())) {
+      return (
+        <span
+          className={`inline-flex min-w-0 flex-1 items-center gap-1.5 font-sans text-sm ${targetTone}`}
+          title={label}
+        >
+          <Bot className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
+          <span className="truncate">{label}</span>
+        </span>
+      );
+    }
+    const isExecute =
+      preview?.kind === "shell" || isExecuteTool(toolKind, label);
+    const hasActionPrefix =
+      /^(?:Run|List|Read|Find|Search|Build|Test|Check|Lint|Format|Install|Delete|Move|Copy|Diff|Commit|Push|Pull)\b/i.test(
+        label,
+      );
+    if (isExecute && !hasActionPrefix) {
+      return (
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-[13px]">
+          <span className={`shrink-0 font-sans text-sm ${actionTone}`}>
+            Run
+          </span>
+          <span
+            className={`min-w-0 flex-1 truncate ${targetTone}`}
+            title={label}
+          >
+            {label}
+          </span>
+        </span>
+      );
+    }
     return (
       <span
         className={`min-w-0 flex-1 truncate font-mono text-[13px] ${
@@ -4984,12 +5276,6 @@ function ToolCallSummary({
     previewMatchesFile &&
     (preview.contentOnly ||
       preview.lines?.some((line) => line.kind !== "context"));
-  const actionTone = failed ? "text-red-400" : "text-content/50";
-  const targetTone = failed
-    ? "text-red-400"
-    : chip
-      ? "text-content/70"
-      : "text-content/85";
 
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-[13px]">
@@ -5137,18 +5423,19 @@ function HandoffDivider({ block }: { block: Block }) {
   );
 }
 
+const INTERJECTION_LABELS: Record<string, string> = {
+  advisor: "Advisor",
+  "async-result": "Background job",
+  custom: "Notice",
+};
+
 /** The label and severity chrome an interjection wears, wherever it sits. */
 function interjectionChrome(meta: InterjectionMeta): {
   label: string;
   severityText?: string;
   severityClass: string;
 } {
-  const label =
-    meta.customType === "advisor"
-      ? "Advisor"
-      : meta.customType === "custom"
-        ? "Notice"
-        : meta.customType;
+  const label = INTERJECTION_LABELS[meta.customType] ?? meta.customType;
   const severityText =
     meta.severity === "blocker"
       ? "Blocker"
@@ -5166,6 +5453,32 @@ function interjectionChrome(meta: InterjectionMeta): {
   return { label, severityText, severityClass };
 }
 
+/** Strips harness XML wrappers and prompt directives for display while leaving stored text untouched. */
+function interjectionDisplayText(meta: InterjectionMeta, text: string): string {
+  if (meta.customType !== "async-result") return text;
+  let body = text
+    .replace(/\r\n/g, "\n")
+    .trim()
+    .replace(/^<system-notice>\s*/i, "")
+    .replace(/\s*<\/system-notice>$/i, "")
+    .trim();
+  body = body
+    .split("\n")
+    .flatMap((line) => {
+      if (/^Resume your work using the result below\.?$/i.test(line.trim())) {
+        return [];
+      }
+      return [
+        line.replace(/[ \t]+Resume your work using the result below\.?$/i, ""),
+      ];
+    })
+    .join("\n")
+    .trim()
+    .replace(/^Background job\s+/i, "")
+    .trim();
+  return body || text;
+}
+
 /** The advisory body under an interjection, wherever the note is surfaced. */
 const INTERJECTION_BODY =
   "min-w-0 whitespace-pre-wrap break-words font-sans text-[12.5px] leading-5 text-content/70";
@@ -5177,9 +5490,12 @@ function InterjectionDivider({ block }: { block: Block }) {
   const [overflows, setOverflows] = useState(false);
   const textRef = useRef<HTMLPreElement>(null);
 
+  const meta = block.interjection;
+  const displayText = meta ? interjectionDisplayText(meta, block.text) : block.text;
+
   useLayoutEffect(() => {
     const el = textRef.current;
-    if (!el || !block.text) {
+    if (!el || !displayText) {
       setOverflows(false);
       return;
     }
@@ -5192,9 +5508,8 @@ function InterjectionDivider({ block }: { block: Block }) {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [block.text, expanded]);
+  }, [displayText, expanded]);
 
-  const meta = block.interjection;
   if (!meta) return null;
   const { label, severityText, severityClass } = interjectionChrome(meta);
   return (
@@ -5215,13 +5530,13 @@ function InterjectionDivider({ block }: { block: Block }) {
         </div>
         <div className="h-px min-w-4 flex-1 bg-content/12" />
       </div>
-      {block.text ? (
+      {displayText ? (
         <div className="mt-2 px-2">
           <pre
             ref={textRef}
             className={`${INTERJECTION_BODY} ${expanded ? "" : "line-clamp-2"}`}
           >
-            {block.text}
+            {displayText}
           </pre>
           {overflows ? (
             <button
@@ -5271,12 +5586,12 @@ function stacksAfterReaction(
     !(
       daySeparators &&
       start.startedAt != null &&
-      opensNewStretch(start.startedAt, monoTurnLatestStart(turn))
+      opensNewStretch(start.startedAt, pulseAgentTurnLatestStart(turn))
     )
   );
 }
 
-function monoTurnUserBlock(
+function pulseAgentTurnUserBlock(
   blocks: Block[],
   deliveries?: ReadonlyMap<string, MessageDelivery>,
 ): Block | undefined {

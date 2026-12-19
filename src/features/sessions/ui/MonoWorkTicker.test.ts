@@ -2,24 +2,24 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { MonoWorkStatus } from "../model/monoWorkStatus";
-import { MonoWorkTicker } from "./MonoWorkTicker";
+import type { PulseAgentWorkStatus } from "../model/monoWorkStatus";
+import { PulseAgentWorkTicker } from "./MonoWorkTicker";
 
 let root: Root;
 let container: HTMLDivElement;
-const running: MonoWorkStatus = {
+const running: PulseAgentWorkStatus = {
   key: "command",
   label: "Running command…",
   kind: "run",
   active: true,
 };
-const thinking: MonoWorkStatus = {
+const thinking: PulseAgentWorkStatus = {
   key: "note",
   label: "Thinking…",
   kind: "think",
   active: true,
 };
-const editing: MonoWorkStatus = {
+const editing: PulseAgentWorkStatus = {
   key: "edit",
   label: "Editing file…",
   kind: "edit",
@@ -42,8 +42,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(status: MonoWorkStatus) {
-  act(() => root.render(createElement(MonoWorkTicker, { status })));
+function render(status: PulseAgentWorkStatus) {
+  act(() => root.render(createElement(PulseAgentWorkTicker, { status })));
 }
 
 function advance(ms: number) {
@@ -57,13 +57,13 @@ it("pushes the old row upward with the new one below, then removes the old row",
   advance(850);
   expect(container.querySelector('[data-moving="true"]')).not.toBeNull();
   expect(
-    Array.from(container.querySelectorAll(".mono-work-ticker-row")).map(
+    Array.from(container.querySelectorAll(".pulse-work-ticker-row")).map(
       (row) => row.textContent,
     ),
   ).toEqual([running.label, thinking.label]);
   expect(container.querySelector(".sr-only")?.textContent).toBe(thinking.label);
   advance(340);
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
   expect(container.querySelector('[data-moving="true"]')).toBeNull();
 });
 
@@ -76,7 +76,7 @@ it("coalesces a burst into the latest activity without building an animation bac
   expect(container.querySelector(".sr-only")?.textContent).toBe(editing.label);
   expect(container.textContent).not.toContain(thinking.label);
   advance(340);
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
 });
 
 it("ticks for another command with the same label, while streamed chunks remain steady", () => {
@@ -85,9 +85,9 @@ it("ticks for another command with the same label, while streamed chunks remain 
   render({ ...running });
   expect(container.querySelector('[data-moving="true"]')).toBeNull();
   render({ ...running, key: "next-command" });
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(2);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(2);
   advance(340);
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
 });
 
 it("changes immediately without a rolling animation when reduced motion is enabled", () => {
@@ -96,5 +96,5 @@ it("changes immediately without a rolling animation when reduced motion is enabl
   render(thinking);
   expect(container.querySelector(".sr-only")?.textContent).toBe(thinking.label);
   expect(container.querySelector('[data-moving="true"]')).toBeNull();
-  expect(container.querySelectorAll(".mono-work-ticker-row")).toHaveLength(1);
+  expect(container.querySelectorAll(".pulse-work-ticker-row")).toHaveLength(1);
 });

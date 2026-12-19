@@ -174,8 +174,8 @@ mod tests {
     // This subprocess deliberately dies before it can wait; the parent verifies cleanup.
     #[allow(clippy::zombie_processes)]
     fn abrupt_exit_kills_children() {
-        const MARKER: &str = "MONOCODE_JOB_TEST_CHILD";
-        const PID_FILE: &str = "MONOCODE_JOB_TEST_DESCENDANT_FILE";
+        const MARKER: &str = "PULSECODE_JOB_TEST_CHILD";
+        const PID_FILE: &str = "PULSECODE_JOB_TEST_DESCENDANT_FILE";
         if std::env::var(MARKER).as_deref() == Ok("terminal") {
             // This is the terminal's startup code. Launch a detached child
             // immediately, before the supervisor can do any post-spawn work.

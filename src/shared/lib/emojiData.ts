@@ -137,8 +137,8 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const RECENT_KEY = "monocode.recentEmoji";
-const SKIN_TONE_KEY = "monocode.emojiSkinTone";
+const RECENT_KEY = "pulsecode.recentEmoji";
+const SKIN_TONE_KEY = "pulsecode.emojiSkinTone";
 const RECENT_MAX = 16;
 
 /** Emoji picked lately, newest first. */

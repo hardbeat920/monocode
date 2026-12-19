@@ -3,18 +3,20 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   Text,
   TextInput,
 } from "react-native";
+type TextInputInstance = TextInput;
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "@/features/connection/ConnectionProvider";
 import { useOffline } from "@/features/connection/ConnectionNotice";
 import { HeaderButton } from "@/features/files/codeScreen";
+import { androidBackHeader } from "@/ui/AndroidHeader";
+import { showAlert } from "@/ui/alert";
 import { themedStyles, useColors, useScheme } from "@/ui/theme";
 
 export type MonoFile = "soul" | "memory";
@@ -44,7 +46,7 @@ export default function MonoFileScreen() {
   const [error, setError] = useState<string | null>(null);
   // What was opened or last saved, and its hash: a save must match it on
   // the desktop. Mirrored in refs for the save on leaving.
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const [base, setBase] = useState<{ text: string; hash: string } | null>(null);
   const opened = useRef(base);
   const latest = useRef(text);
@@ -65,25 +67,33 @@ export default function MonoFileScreen() {
       );
   }, [command, monoId, file]);
 
+  const savingRef = useRef<Promise<void> | null>(null);
   const save = useCallback(async () => {
+    if (savingRef.current) return savingRef.current;
     const from = opened.current;
     const next = latest.current;
     if (!from || next === null || next === from.text) return;
-    const { hash } = await command<{ hash: string }>("mono.saveFile", {
-      monoId,
-      file,
-      text: next,
-      expectedHash: from.hash,
+    const run = (async () => {
+      const { hash } = await command<{ hash: string }>("mono.saveFile", {
+        monoId,
+        file,
+        text: next,
+        expectedHash: from.hash,
+      });
+      opened.current = { text: next, hash };
+      setBase(opened.current);
+    })().finally(() => {
+      savingRef.current = null;
     });
-    opened.current = { text: next, hash };
-    setBase(opened.current);
+    savingRef.current = run;
+    return run;
   }, [command, monoId, file]);
 
   // Leaving with changes, by back or by closing the sheet, saves them.
   useEffect(
     () => () => {
       save().catch((reason: unknown) =>
-        Alert.alert(
+        showAlert(
           `Couldn’t save ${title.toLowerCase()}`,
           reason instanceof Error ? reason.message : String(reason),
         ),
@@ -98,6 +108,7 @@ export default function MonoFileScreen() {
       <Stack.Screen
         options={{
           title,
+          ...androidBackHeader(title),
           headerRight:
             dirty && !offline
               ? () => (
@@ -108,7 +119,7 @@ export default function MonoFileScreen() {
                       save()
                         .then(() => router.back())
                         .catch((reason: unknown) =>
-                          Alert.alert(
+                          showAlert(
                             "Couldn’t save",
                             reason instanceof Error
                               ? reason.message

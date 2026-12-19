@@ -38,6 +38,13 @@ export type PlanTabSource = {
   title: string;
 };
 
+/** One delegated subagent run, opened in its own pane tab to watch its tasks. */
+export type SubagentTabSource = {
+  sessionId: string;
+  blockId: string;
+  title: string;
+};
+
 export type CommitTabSource = {
   sha: string;
   shortSha: string;
@@ -51,6 +58,17 @@ export type AgentTabSource = {
   harness: HarnessId;
 };
 
+export type AppPreviewDevice = "desktop" | "tablet" | "mobile";
+
+export type AppPreviewSource = {
+  id: string;
+  url: string;
+  title?: string;
+  worktreeCwd?: string;
+  device?: AppPreviewDevice;
+  autoQa?: boolean;
+};
+
 export type SessionChangesSource = {
   sessionId: string;
 };
@@ -62,6 +80,7 @@ export type FilePaneTab = {
   /** Owning project when cwd points at one of its linked worktrees. */
   projectCwd?: string;
   plan?: PlanTabSource;
+  subagent?: SubagentTabSource;
   releaseNotes?: ReleaseNotesTabSource;
   review?: boolean;
   /** Single working-tree review of every changed file (unified diff). */
@@ -77,6 +96,8 @@ export type FilePaneTab = {
   terminal?: boolean;
   /** Foreground command when it isn't the shell. Live only — not persisted. */
   foreground?: string;
+  /** Live embedded web app preview. */
+  appPreview?: AppPreviewSource;
   /** Temporary tab: the next preview open in its pane replaces it. */
   preview?: boolean;
 };
@@ -210,6 +231,49 @@ export function newPlanTab(
     path: `plan:${blockId}`,
     cwd,
     plan: { sessionId, blockId, title },
+  };
+}
+
+export function newSubagentTab(
+  sessionId: string,
+  blockId: string,
+  title: string,
+  cwd: string,
+): FilePaneTab {
+  return {
+    id: crypto.randomUUID(),
+    path: `subagent:${blockId}`,
+    cwd,
+    subagent: { sessionId, blockId, title },
+  };
+}
+
+export function newAppPreviewTab(
+  url: string,
+  cwd: string,
+  options?: {
+    id?: string;
+    title?: string;
+    worktreeCwd?: string;
+    projectCwd?: string;
+    device?: AppPreviewDevice;
+    autoQa?: boolean;
+  },
+): FilePaneTab {
+  const id = options?.id?.trim() || crypto.randomUUID();
+  return {
+    id: crypto.randomUUID(),
+    path: `preview:${id}`,
+    cwd,
+    ...(options?.projectCwd ? { projectCwd: options.projectCwd } : {}),
+    appPreview: {
+      id,
+      url,
+      ...(options?.title?.trim() ? { title: options.title.trim() } : {}),
+      ...(options?.worktreeCwd ? { worktreeCwd: options.worktreeCwd } : {}),
+      ...(options?.device ? { device: options.device } : {}),
+      ...(options?.autoQa === true ? { autoQa: true } : {}),
+    },
   };
 }
 
@@ -408,6 +472,12 @@ export function isPlanTab(
   return !!file.plan;
 }
 
+export function isSubagentTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { subagent: SubagentTabSource } {
+  return !!file.subagent;
+}
+
 export function isReleaseNotesTab(
   file: FilePaneTab,
 ): file is FilePaneTab & { releaseNotes: ReleaseNotesTabSource } {
@@ -430,12 +500,20 @@ export function isAgentTab(
   return !!file.agent;
 }
 
+export function isAppPreviewTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { appPreview: AppPreviewSource } {
+  return !!file.appPreview;
+}
+
 export function isVirtualDocumentTab(file: FilePaneTab): boolean {
   return (
     isPlanTab(file) ||
+    isSubagentTab(file) ||
     isReleaseNotesTab(file) ||
     isCommitTab(file) ||
-    isAgentTab(file)
+    isAgentTab(file) ||
+    isAppPreviewTab(file)
   );
 }
 
@@ -514,7 +592,9 @@ export function isSessionChangesTab(
 export function editorTabKey(file: FilePaneTab): string {
   if (file.terminal) return `terminal:${file.id}`;
   if (file.agent) return `agent:${file.agent.sessionId}`;
+  if (file.appPreview) return `preview:${file.appPreview.id}`;
   if (file.plan) return `plan:${file.plan.blockId}`;
+  if (file.subagent) return `subagent:${file.subagent.sessionId}:${file.subagent.blockId}`;
   if (file.releaseNotes) return `release-notes:${file.releaseNotes.version}`;
   if (file.commit) return `commit:${file.cwd}:${file.commit.sha}`;
   if (file.sessionChanges)
@@ -544,6 +624,8 @@ export function isPreviewableTab(file: FilePaneTab): boolean {
     !file.terminal &&
     !file.agent &&
     !file.plan &&
+    !file.subagent &&
+    !file.appPreview &&
     !file.releaseNotes &&
     !file.changes
   );

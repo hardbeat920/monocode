@@ -10,6 +10,7 @@ import {
 } from "../model/connections";
 import { rememberRemoteProject } from "../model/remoteProjects";
 import type { HostDirectory, HostProject } from "../model/protocol";
+import { useReportNativeOverlayOcclusion } from "../../../shared/hooks/useNativeOverlayOcclusion";
 
 /** Adds a project whose folder is on a connected machine. Sessions in it run
  * on that machine; the project otherwise behaves like any other in the rail. */
@@ -30,6 +31,7 @@ export function AddRemoteProjectDialog({
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
+  useReportNativeOverlayOcclusion(true);
   const alive = useRef(true);
   const requestVersion = useRef(0);
   const cancel = () => {
@@ -48,7 +50,15 @@ export function AddRemoteProjectDialog({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        (event.target instanceof Element &&
+          event.target.closest("[data-dialog-popover]")) ||
+        // A popover open from its controls takes Escape first.
+        document.querySelector("[data-dialog-popover]")
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       cancel();
@@ -130,7 +140,7 @@ export function AddRemoteProjectDialog({
           <p className="text-[12px] leading-snug text-content/55">
             Sessions in this project run on that machine, using its checkout and
             its Codex or Claude Code sign-in. They keep running when you close
-            MonoCode here.
+            PulseCode here.
           </p>
         </div>
         {!loaded ? null : !machine ? (

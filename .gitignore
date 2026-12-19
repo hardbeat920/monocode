@@ -58,3 +58,8 @@ Desktop.ini
 
 # Local document preview mockup
 /work/mono-document-preview.html
+
+# companion web bundle (build output)
+/src-tauri/companion-dist/
+/src-tauri/tauri.companion.conf.json
+/mobile/android-brand-*/

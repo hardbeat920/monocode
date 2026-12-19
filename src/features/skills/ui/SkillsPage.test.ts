@@ -2,13 +2,18 @@
 import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SkillsPage } from "./SkillsPage";
 import { SettingsView } from "../../settings/ui/SettingsView";
 import type { DiscoveredSkill } from "../../../platform/tauri/fs";
-import { loadDisabledSkillPaths, saveDisabledSkillPaths } from "../model/skills";
+import {
+  loadDisabledSkillPaths,
+  saveDisabledSkillPaths,
+} from "../model/skills";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     isMaximized: async () => false,
@@ -87,6 +92,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
   vi.mocked(invoke).mockReset();
+  vi.mocked(open).mockReset();
+  vi.mocked(save).mockReset();
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "list_skills") return skills;
     if (command === "read_text_file") return markdown;
@@ -514,11 +521,91 @@ describe("Settings skill preview", () => {
     expect(
       container
         .querySelector(
-          '[aria-label="Include Personal guide in MonoCode catalog"]',
+          '[aria-label="Include Personal guide in PulseCode catalog"]',
         )
         ?.getAttribute("aria-checked"),
     ).toBe("false");
     expect(button("Copy path of Personal guide")).toBeDefined();
     expect(button("Reveal Personal guide in file explorer")).toBeDefined();
+  });
+});
+
+describe("Skill pack import and export", () => {
+  it("previews a pack and imports its skills", async () => {
+    vi.mocked(open).mockResolvedValueOnce("D:/packs/team-review.zip");
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_skills") return skills;
+      if (command === "skill_pack_preview") {
+        return {
+          name: "team-review",
+          version: "1.0.0",
+          description: "Review commands.",
+          skills: [
+            {
+              name: "review",
+              description: "Review a change.",
+              dir: "review",
+            },
+            {
+              name: "changelog",
+              description: "Write a changelog.",
+              dir: "changelog",
+            },
+          ],
+          invalid: [],
+          userCollisions: ["review"],
+          projectCollisions: [],
+        };
+      }
+      if (command === "skill_pack_import") {
+        return { imported: ["review"], skipped: [], replaced: ["review"] };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+
+    await render();
+    await click("Import skill pack");
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("team-review");
+    });
+    expect(container.textContent).toContain("Review a change.");
+    expect(
+      container.querySelector('[aria-label="Replace review"]'),
+    ).not.toBeNull();
+
+    await click("Import 2");
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Imported 1 skill(s).");
+    });
+    expect(invoke).toHaveBeenCalledWith("skill_pack_import", {
+      path: "D:/packs/team-review.zip",
+      cwd: "D:/repo",
+      scope: "user",
+      replace: [],
+    });
+  });
+
+  it("exports selected agent skills", async () => {
+    vi.mocked(save).mockResolvedValueOnce("D:/packs/pulse-skills.zip");
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_skills") return skills;
+      if (command === "skill_pack_export") {
+        return { path: "D:/packs/pulse-skills.zip", skills: 2, excluded: [] };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+
+    await render();
+    await click("Export skills");
+    await click("Export 2");
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Exported 2 skill(s)");
+    });
+    expect(invoke).toHaveBeenCalledWith("skill_pack_export", {
+      paths: [skills[0].path, skills[1].path],
+      out: "D:/packs/pulse-skills.zip",
+      name: undefined,
+      cwd: "D:/repo",
+    });
   });
 });

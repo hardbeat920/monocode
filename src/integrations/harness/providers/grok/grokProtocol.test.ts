@@ -94,6 +94,14 @@ describe("grok protocol", () => {
       mcpServers: [],
       _meta: { autoMode: true },
     });
+    expect(grokSessionNewParams("/repo", "full-access", true)).toEqual({
+      cwd: "/repo",
+      mcpServers: [],
+    });
+    expect(grokSessionNewParams("/repo", "auto", true)).toEqual({
+      cwd: "/repo",
+      mcpServers: [],
+    });
   });
 
   it("never authenticates with the browser grok.com method", () => {
@@ -123,6 +131,9 @@ describe("grok protocol", () => {
       "allow-once",
     );
     expect(pickAutoOption("auto-accept-edits", "execute", options)).toBeNull();
+    expect(pickAutoOption("auto-accept-edits", "fetch", options)).toBeNull();
+    expect(pickAutoOption("auto-accept-edits", "network", options)).toBeNull();
+    expect(pickAutoOption("auto-accept-edits", "unknown", options)).toBeNull();
     expect(pickAutoOption("full-access", "execute", options)).toBe(
       "allow-once",
     );

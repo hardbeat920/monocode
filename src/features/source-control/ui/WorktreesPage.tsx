@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CreateWorktreeDialog } from "./CreateWorktreeDialog";
 import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
 import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
@@ -9,6 +9,7 @@ import {
   Loader,
   Plus,
   RefreshCw,
+  Shield,
   Trash2,
 } from "../../../shared/ui/icons";
 import { revealPath } from "../../../platform/tauri/fs";
@@ -22,6 +23,12 @@ import {
   type RemoveWorktree,
   type Worktree,
 } from "../model/worktrees";
+import {
+  inspectWorktreeHooks,
+  revokeWorktreeHooks,
+  trustWorktreeHooks,
+  type WorktreeHookInspection,
+} from "../model/worktreeHooks";
 
 export function WorktreesPage({
   cwd,
@@ -64,6 +71,22 @@ export function WorktreesPage({
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Worktree>();
   const [refreshingAfterFailure, setRefreshingAfterFailure] = useState(false);
+  const [hooks, setHooks] = useState<WorktreeHookInspection | null>(null);
+  const [hookBusy, setHookBusy] = useState(false);
+  const refreshHooks = useCallback(async () => {
+    if (!project) {
+      setHooks(null);
+      return;
+    }
+    try {
+      setHooks(await inspectWorktreeHooks(project));
+    } catch {
+      setHooks(null);
+    }
+  }, [project]);
+  useEffect(() => {
+    void refreshHooks();
+  }, [refreshHooks]);
   return (
     <div
       data-setting-id="project-worktrees"
@@ -230,6 +253,55 @@ export function WorktreesPage({
         <p className="break-all text-[11px] text-content/40">
           New worktrees are created in {prettyCwd(data.defaultRoot)}.
         </p>
+      )}
+      {hooks && (
+        <div className="flex flex-col gap-2 rounded-lg border border-content/10 bg-content/3 p-3 text-[12px]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Shield className="size-4 text-content/60" />
+              <span className="font-medium text-content">
+                Worktree hooks ({hooks.trusted ? "Trusted" : "Untrusted"})
+              </span>
+            </div>
+            {hooks.trusted ? (
+              <button
+                type="button"
+                disabled={hookBusy}
+                onClick={() => {
+                  setHookBusy(true);
+                  void revokeWorktreeHooks(project)
+                    .then(refreshHooks)
+                    .catch((e) => setError(String(e)))
+                    .finally(() => setHookBusy(false));
+                }}
+                className="rounded-md border border-content/15 px-2.5 py-1 text-[11px] text-content/80 hover:bg-content/10 disabled:opacity-40"
+              >
+                Revoke trust
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={hookBusy || !!hooks.configError}
+                onClick={() => {
+                  setHookBusy(true);
+                  void trustWorktreeHooks(project, hooks.sha256)
+                    .then(refreshHooks)
+                    .catch((e) => setError(String(e)))
+                    .finally(() => setHookBusy(false));
+                }}
+                className="rounded-md bg-content px-2.5 py-1 text-[11px] font-medium text-background-base hover:opacity-90 disabled:opacity-40"
+              >
+                Trust hooks
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-content/55">
+            Files: {hooks.files.join(", ")} · SHA-256 {hooks.sha256.slice(0, 12)}
+          </p>
+          {hooks.configError ? (
+            <p className="text-[11px] text-red-400">{hooks.configError}</p>
+          ) : null}
+        </div>
       )}
       {creating && (
         <CreateWorktreeDialog

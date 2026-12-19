@@ -4,15 +4,14 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
   type LayoutChangeEvent,
   type LayoutRectangle,
-  type NativeSyntheticEvent,
-  type TextLayoutEventData,
-  type TextLayoutLine,
+  type TextLayoutEvent,
 } from "react-native";
 import Animated, {
   Easing,
@@ -21,7 +20,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MONOCODE_MARK } from "@/ui/brand";
+import { PULSECODE_ICON } from "@/ui/brand";
 import { LiquidView } from "@/ui/LiquidView";
 import { themedStyles, useColors, withAlpha, type Palette } from "@/ui/theme";
 import { AsciiField } from "@/features/background/AsciiField";
@@ -48,6 +47,10 @@ export function ConnectScreen() {
   const [pasting, setPasting] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const scan = async () => {
+    if (Platform.OS === "web") {
+      setPasting(true);
+      return;
+    }
     const result = permission?.granted ? permission : await requestPermission();
     if (result.granted) {
       setCameraError("");
@@ -79,13 +82,15 @@ export function ConnectScreen() {
           style={styles.brand}
           entering={FadeIn.duration(700).delay(150).easing(EASE)}
         >
-          <Image
-            source={MONOCODE_MARK}
-            style={styles.mark}
-            tintColor={colors.content}
-            accessibilityIgnoresInvertColors
-          />
-          <Text style={styles.wordmark}>Monocode</Text>
+          <View style={styles.markBadge}>
+            <Image
+              source={PULSECODE_ICON}
+              style={styles.mark}
+              accessibilityLabel="PulseCode logo"
+              accessibilityIgnoresInvertColors
+            />
+          </View>
+          <Text style={styles.wordmark}>PulseCode</Text>
         </Animated.View>
         <Animated.View
           style={styles.intro}
@@ -104,7 +109,7 @@ export function ConnectScreen() {
             onLayout={colliders.layout("subtitle")}
             onTextLayout={colliders.lines("subtitle")}
           >
-            Pair this phone with Monocode on your desktop to pick up your
+            Pair this phone with PulseCode on your desktop to pick up your
             sessions on the go.
           </Text>
         </Animated.View>
@@ -186,6 +191,8 @@ export function ConnectScreen() {
 type Part =
   "intro" | "title" | "subtitle" | "actions" | "primary" | "secondary";
 
+type TextLayoutLine = TextLayoutEvent["nativeEvent"]["lines"][number];
+
 /**
  * What the mascots land on, in screen points: each line of the words, from
  * the tops of its capitals to just under its baseline, and the buttons as
@@ -236,7 +243,7 @@ function useScreenColliders() {
       sync();
     },
     lines:
-      (part: Part) => (event: NativeSyntheticEvent<TextLayoutEventData>) => {
+      (part: Part) => (event: TextLayoutEvent) => {
         texts.current[part] = event.nativeEvent.lines;
         sync();
       },
@@ -264,15 +271,25 @@ const useStyles = themedStyles((colors) => ({
     justifyContent: "flex-end",
     paddingBottom: 40,
   },
+  markBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    overflow: "hidden",
+    backgroundColor: "#111827",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.stroke,
+  },
   mark: {
-    width: 44,
-    height: 44,
+    width: 52,
+    height: 52,
   },
   wordmark: {
-    marginTop: 8,
-    color: withAlpha(colors.content, 0.8),
-    fontSize: 15,
-    fontWeight: "600",
+    marginTop: 10,
+    color: colors.content,
+    fontSize: 17,
+    fontWeight: "700",
+    letterSpacing: -0.2,
   },
   title: {
     color: colors.content,

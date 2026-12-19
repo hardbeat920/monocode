@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "./session";
-import { groupMonoChatTurns, groupTurns } from "./transcriptActivity";
+import { groupPulseAgentChatTurns, groupTurns } from "./transcriptActivity";
 import { TranscriptTurnCache } from "./transcriptTurnCache";
 
 function conversation(): Block[] {
@@ -100,12 +100,12 @@ describe("transcript turn cache", () => {
       { id: "reply", role: "assistant", text: "Done" },
     ];
     expect(cache.group(blocks)).toHaveLength(2);
-    const monoTurns = cache.group(blocks, false, true);
-    expect(monoTurns).toHaveLength(1);
-    expect(monoTurns[0]).toEqual(blocks);
-    const items = cache.turnItems(monoTurns[0], true, { inlineWork: true });
-    expect(cache.group(blocks.slice(), false, true)).toBe(monoTurns);
-    expect(cache.turnItems(monoTurns[0], true, { inlineWork: true })).toBe(
+    const pulseAgentTurns = cache.group(blocks, false, true);
+    expect(pulseAgentTurns).toHaveLength(1);
+    expect(pulseAgentTurns[0]).toEqual(blocks);
+    const items = cache.turnItems(pulseAgentTurns[0], true, { inlineWork: true });
+    expect(cache.group(blocks.slice(), false, true)).toBe(pulseAgentTurns);
+    expect(cache.turnItems(pulseAgentTurns[0], true, { inlineWork: true })).toBe(
       items,
     );
     expect(cache.group(blocks)).toHaveLength(2);
@@ -225,15 +225,15 @@ it("regroups when a changed Mono boundary joins the preceding turn", () => {
   const changed = blocks.slice();
   changed[changed.length - 2] = { ...changed[changed.length - 2], sentAt: 10 };
   expect(cache.group(changed, false, true)).toEqual(
-    groupMonoChatTurns(changed),
+    groupPulseAgentChatTurns(changed),
   );
 });
 
 it.each([false, true])(
   "matches fresh grouping across streaming, edits and rewinds (Mono=%s)",
-  (mono) => {
+  (pulseAgent) => {
     const cache = new TranscriptTurnCache();
-    const group = mono ? groupMonoChatTurns : groupTurns;
+    const group = pulseAgent ? groupPulseAgentChatTurns : groupTurns;
     let blocks = conversation();
     for (let i = 0; i < 100; i++) {
       if (i % 13 === 0) blocks = blocks.slice(0, -3);
@@ -261,7 +261,7 @@ it.each([false, true])(
           index === at ? { ...block, text: block.text + " more" } : block,
         );
       }
-      expect(cache.group(blocks, false, mono)).toEqual(group(blocks));
+      expect(cache.group(blocks, false, pulseAgent)).toEqual(group(blocks));
     }
   },
 );

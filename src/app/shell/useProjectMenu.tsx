@@ -21,6 +21,7 @@ import {
 import { IS_MAC, IS_WIN } from "../../platform/tauri/platform";
 import { projectKey, projectName } from "../../shared/lib/paths";
 import {
+  isRemoteProjectPath,
   loadPinnedProjects,
   sameProjectPath,
   subscribeProjectPathsChanged,
@@ -86,6 +87,7 @@ const REVEAL_LABEL = IS_MAC
 function projectMenuExtraItems(
   pinned: boolean,
   canRemove: boolean,
+  canRelink: boolean,
   canConfigureNotifications: boolean,
   notificationReady: boolean,
   externalEditors: ExternalEditor[] | null,
@@ -130,6 +132,15 @@ function projectMenuExtraItems(
         ]
       : []),
     { id: "reveal", label: REVEAL_LABEL, icon: FolderOpen },
+    ...(canRelink
+      ? [
+          {
+            id: "relink",
+            label: "Relink project folder…",
+            icon: FolderOpen,
+          },
+        ]
+      : []),
     {
       id: "external-editor",
       label: "Open in editor",
@@ -189,6 +200,7 @@ type Point = { x: number; y: number };
 
 type Options = {
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
+  onRelinkProject?: (path: string) => void;
   onOpenNotificationSettings?: (projectPath?: string) => void;
   /** Called when a project or group menu opens, so hosts can close sibling menus. */
   onOpen?: () => void;
@@ -205,6 +217,7 @@ type Options = {
  */
 export function useProjectMenu({
   onRemoveProject,
+  onRelinkProject,
   onOpenNotificationSettings,
   onOpen,
   railOptions = true,
@@ -334,7 +347,9 @@ export function useProjectMenu({
   const onPick = (action: string) => {
     if (!projectMenu) return;
     const { path, projectKey: key } = projectMenu;
-    if (action === "project-group:new") {
+    if (action === "relink") {
+      onRelinkProject?.(path);
+    } else if (action === "project-group:new") {
       createGroup(projectMenu.x, projectMenu.y, path);
     } else if (action === "project-group:none") {
       setProjectGroupAssignment(path, null);
@@ -450,6 +465,7 @@ export function useProjectMenu({
             sameProjectPath(pinned, projectMenu.path),
           ),
           Boolean(onRemoveProject),
+          Boolean(onRelinkProject) && !isRemoteProjectPath(projectMenu.path),
           Boolean(onOpenNotificationSettings),
           Boolean(readyNotificationProject),
           externalEditors,

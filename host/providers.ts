@@ -33,6 +33,10 @@ import {
   OMP_FLAVOR,
 } from "../src/integrations/harness/providers/pi/piFlavor";
 import { respondQuestion as respondPiQuestion } from "../src/integrations/harness/providers/pi/piFamily";
+import {
+  ACP_BUILTIN_CONFIGS,
+  createAcpHarnessAdapter,
+} from "../src/integrations/harness/core/acpHarness";
 
 export interface HostProvider {
   send(input: SendTurnInput): Promise<void>;
@@ -161,6 +165,38 @@ export const hostProviders: Record<RemoteProvider, HostProvider> = {
         .waitForDevinSessionTitle(sessionId)
         .then((title) => (title ? { title, workItem: null } : null)),
   },
+  ...(Object.fromEntries(
+    ACP_BUILTIN_CONFIGS.map((cfg) => {
+      const adapter = createAcpHarnessAdapter(cfg);
+      return [
+        cfg.id,
+        {
+          send: adapter.sendTurn,
+          cancel: adapter.cancelTurn,
+          stop: adapter.forgetSession,
+          bind: adapter.bindSession,
+          approve: adapter.respondApproval,
+          answer: unsupportedQuestion,
+        } satisfies HostProvider,
+      ];
+    }),
+  ) as unknown as Record<
+    Exclude<
+      RemoteProvider,
+      | "codex"
+      | "claude"
+      | "cursor"
+      | "grok"
+      | "opencode"
+      | "pi"
+      | "omp"
+      | "fx"
+      | "hermes"
+      | "antigravity"
+      | "devin"
+    >,
+    HostProvider
+  >),
 };
 
 function unsupportedQuestion(): never {

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Profile Monocode while a replayed reply streams.
 #
-#   scripts/perf/stream-profile.sh [path/to/monocode-gpui] [seconds]
+#   scripts/perf/stream-profile.sh [path/to/pulsecode-gpui] [seconds]
 #
 # Starts a separate Monocode window on throwaway data, with `claude` replaced
 # by scripts/perf/fake-claude-stream.py. Send any message in a Claude chat in
@@ -11,7 +11,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-app=${1:-"/Applications/Monocode Native.app/Contents/MacOS/monocode-gpui"}
+app=${1:-"/Applications/Monocode Native.app/Contents/MacOS/pulsecode-gpui"}
 seconds=${2:-30}
 profiler=${MONOCODE_PROFILER:-"$HOME/code/mono-perf-chip/dist/Monocode Performance.app/Contents/MacOS/MonocodePerformance"}
 replay="$here/fake-claude-stream.py"
@@ -25,12 +25,12 @@ mkdir -p "$work/data" "$work/project" "$out"
 
 # The reply streams a little longer than the capture, so it covers it whole.
 export REPLAY_SECONDS=$((seconds + 15)) REPLAY_MARK="$work/streaming"
-MONOCODE_NATIVE_DATA_DIR="$work/data" MONOCODE_CLAUDE_BINARY="$replay" \
+PULSECODE_NATIVE_DATA_DIR="$work/data" PULSECODE_CLAUDE_BINARY="$replay" \
     "$app" --dev-data --cwd "$work/project" >"$work/app.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT INT TERM
 
-echo "Started Monocode (PID $pid) on $work/data."
+echo "Started PulseCode (PID $pid) on $work/data."
 echo "Send any message in a Claude chat there; profiling starts when the reply streams."
 until [ -e "$work/streaming" ]; do
     kill -0 "$pid" 2>/dev/null || { echo "Monocode exited; see $work/app.log" >&2; exit 1; }

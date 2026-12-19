@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { acceptCompletion, completionStatus } from "@codemirror/autocomplete";
 import { indentLess, indentMore } from "@codemirror/commands";
 import {
@@ -34,7 +35,13 @@ import {
 } from "../../../shared/ui/icons";
 import { formatInteger } from "../../../shared/lib/numbers";
 import { minimalSetup } from "codemirror";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   MarkdownViewShell,
   useMarkdownMode,
@@ -43,7 +50,12 @@ import { loadFileViewMode, saveFileViewMode } from "../model/fileViewMode";
 import { useColorScheme } from "../../../shared/hooks/useColorScheme";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { isLightScheme } from "../../settings/model/appearance";
-import { loadAutosave, loadFormatOnSave } from "../../settings/model/settings";
+import {
+  loadAutosave,
+  loadFormatOnSave,
+  loadTabNextEdit,
+  subscribeTabNextEdit,
+} from "../../settings/model/settings";
 import { formatText } from "../../../shared/lib/format";
 import {
   basename,
@@ -92,10 +104,28 @@ import {
   editorGit,
   setGitOriginal,
 } from "../editor/editorGit";
-import { editorLint } from "../editor/editorLint";
+import {
+  editorLint,
+  lspLanguageIdForPath,
+  setLspDiagnostics,
+} from "../editor/editorLint";
+import { useFileLspDiagnostics } from "../../diagnostics/model/lspDiagnosticsStore";
 import { editorSearch } from "../editor/editorSearch";
 import { editorScrollbar } from "../editor/editorScrollbar";
+import { requestInlineEdit, requestNextEdit } from "../editor/editorAi";
+import {
+  editorGhostText,
+  setGhostSuggestion,
+} from "../editor/editorGhostText";
+import {
+  applyInlineEditPreview,
+  editorInlineAi,
+  inlineEditPreviewField,
+  setInlineEditPreview,
+} from "../editor/editorInlineAi";
+import { InlineAiBar, type InlineAiSession } from "./InlineAiBar";
 import { FilePreviewSearch } from "./FilePreviewSearch";
+import type { EditorSnapshot } from "../model/paneHibernation";
 
 type EditorNavigationRequest = EditorNavigation & { token: number };
 
@@ -108,6 +138,7 @@ type Props = {
   path: string;
   cwd: string;
   active: boolean;
+  hibernated?: boolean;
   showDiff?: boolean;
   navigation?: EditorNavigationRequest | null;
   onDirtyChange: (path: string, dirty: boolean) => void;
@@ -128,12 +159,20 @@ export function FileEditor({
   path,
   cwd,
   active,
+  hibernated = false,
   showDiff = false,
   navigation,
   onDirtyChange,
   onErrorCountChange,
   onOpenFile,
 }: Props) {
+  const snapshotRef = useRef<EditorSnapshot | null>(null);
+  const captureSnapshot = useCallback((snapshot: EditorSnapshot) => {
+    snapshotRef.current = snapshot;
+  }, []);
+  const clearSnapshot = useCallback(() => {
+    snapshotRef.current = null;
+  }, []);
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [saveState, setSaveState] = useState<SaveState>({ status: "idle" });
   const [reloadKey, setReloadKey] = useState(0);
@@ -219,6 +258,14 @@ export function FileEditor({
   );
 
   useEffect(() => {
+    if (hibernated) {
+      if (!dirtyRef.current) {
+        loadGeneration.current += 1;
+        setLoadState({ status: "loading" });
+        setDraft("");
+      }
+      return;
+    }
     dirtyRef.current = false;
     pendingDiskRef.current = false;
     let cancelled = false;
@@ -240,10 +287,10 @@ export function FileEditor({
     return () => {
       cancelled = true;
     };
-  }, [applyDiskContent, path, reloadKey]);
+  }, [applyDiskContent, hibernated, path, reloadKey]);
 
   useEffect(() => {
-    if (!showDiff) {
+    if (hibernated || !showDiff) {
       setGitBase(null);
       return;
     }
@@ -302,7 +349,7 @@ export function FileEditor({
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
-    const unsubGit = subscribeGitChanged(onGit);
+    const unsubGit = subscribeGitChanged(onGit, cwd);
     const unsubWatch = watchFile(path, onDisk);
     return () => {
       cancelled = true;
@@ -312,13 +359,13 @@ export function FileEditor({
       unsubGit();
       unsubWatch();
     };
-  }, [cwd, path, reloadFromDisk, showDiff]);
+  }, [cwd, hibernated, path, reloadFromDisk, showDiff]);
 
   const gitDiff = gitBase?.path === path ? gitBase : null;
   const gitOriginal = gitDiff?.original ?? null;
 
   useEffect(() => {
-    if (loadState.status !== "ready") return;
+    if (hibernated || loadState.status !== "ready") return;
     let timer = 0;
     const stop = watchFile(path, () => {
       if (dirtyRef.current) {
@@ -334,7 +381,7 @@ export function FileEditor({
       window.clearTimeout(timer);
       stop();
     };
-  }, [loadState.status, path, reloadFromDisk]);
+  }, [hibernated, loadState.status, path, reloadFromDisk]);
 
   const save = useCallback(
     async (content: string) => {
@@ -348,7 +395,7 @@ export function FileEditor({
       try {
         await operation;
         await syncWatchedMtime(path);
-        notifyGitChanged();
+        notifyGitChanged({ cwd });
         if (generation === saveGeneration.current) {
           setSaveState({ status: "saved" });
         }
@@ -360,7 +407,7 @@ export function FileEditor({
         throw error;
       }
     },
-    [path],
+    [cwd, path],
   );
 
   const stageGit = useCallback(
@@ -379,7 +426,7 @@ export function FileEditor({
           relative,
           restoreLineEnding(contents, gitDiff.lineEnding),
         );
-        notifyGitChanged();
+        notifyGitChanged({ cwd });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setSaveState({ status: "error", message });
@@ -415,6 +462,8 @@ export function FileEditor({
   const relativePath = path.startsWith(`${cwd}/`)
     ? path.slice(cwd.length + 1)
     : path;
+
+  if (hibernated) return null;
 
   if (loadState.status === "loading") {
     return (
@@ -489,6 +538,7 @@ export function FileEditor({
               <CodeMirrorEditor
                 key={`${path}:${reloadKey}`}
                 path={path}
+                workspaceRoot={cwd}
                 commentPath={relativePath}
                 value={loadState.content}
                 showDiff={showDiff}
@@ -505,6 +555,9 @@ export function FileEditor({
                     : undefined
                 }
                 onDocChange={setDraft}
+                initialSnapshot={snapshotRef.current}
+                onCaptureSnapshot={captureSnapshot}
+                onAppliedSnapshot={clearSnapshot}
               />
             </div>
           }
@@ -513,6 +566,7 @@ export function FileEditor({
         <CodeMirrorEditor
           key={`${path}:${reloadKey}`}
           path={path}
+          workspaceRoot={cwd}
           commentPath={relativePath}
           value={loadState.content}
           showDiff={showDiff}
@@ -526,6 +580,9 @@ export function FileEditor({
           onStageGit={
             showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined
           }
+          initialSnapshot={snapshotRef.current}
+          onCaptureSnapshot={captureSnapshot}
+          onAppliedSnapshot={clearSnapshot}
         />
       )}
       <footer className="flex h-6 shrink-0 items-center border-t border-stroke px-2.5 font-mono text-[10.5px] text-content/40">
@@ -551,6 +608,7 @@ export function FileEditor({
 
 export function CodeMirrorEditor({
   path,
+  workspaceRoot,
   commentPath,
   value,
   showDiff,
@@ -564,8 +622,12 @@ export function CodeMirrorEditor({
   onStageGit,
   onDocChange,
   formatOnSave = true,
+  initialSnapshot,
+  onCaptureSnapshot,
+  onAppliedSnapshot,
 }: {
   path: string;
+  workspaceRoot?: string;
   commentPath: string;
   value: string;
   showDiff: boolean;
@@ -579,6 +641,9 @@ export function CodeMirrorEditor({
   onStageGit?: (contents: string) => Promise<void>;
   onDocChange?: (content: string) => void;
   formatOnSave?: boolean;
+  initialSnapshot?: EditorSnapshot | null;
+  onCaptureSnapshot?: (snapshot: EditorSnapshot) => void;
+  onAppliedSnapshot?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -592,6 +657,34 @@ export function CodeMirrorEditor({
   const onStageGitRef = useRef(onStageGit);
   const canStage = onStageGit !== undefined;
   const onDocChangeRef = useRef(onDocChange);
+  const lspDiagnostics = useFileLspDiagnostics(workspaceRoot ?? "", path);
+  const lspDiagnosticsRef = useRef(lspDiagnostics);
+  lspDiagnosticsRef.current = lspDiagnostics;
+  const lspVersionRef = useRef(1);
+  const tabNextEditEnabled = useSyncExternalStore(
+    subscribeTabNextEdit,
+    loadTabNextEdit,
+  );
+  const tabNextEditEnabledRef = useRef(tabNextEditEnabled);
+  tabNextEditEnabledRef.current = tabNextEditEnabled;
+  const ghostAbortRef = useRef<AbortController | null>(null);
+  const ghostTimerRef = useRef<number | undefined>(undefined);
+  const inlineAiAbortRef = useRef<AbortController | null>(null);
+  const [inlineAiSession, setInlineAiSession] =
+    useState<InlineAiSession | null>(null);
+  const inlineAiSessionRef = useRef<InlineAiSession | null>(null);
+  inlineAiSessionRef.current = inlineAiSession;
+  const [inlineAiLoading, setInlineAiLoading] = useState(false);
+  const [inlineAiProposal, setInlineAiProposal] = useState<string | null>(null);
+  const inlineAiProposalRef = useRef<string | null>(null);
+  inlineAiProposalRef.current = inlineAiProposal;
+  const [inlineAiError, setInlineAiError] = useState<string | null>(null);
+  const initialSnapshotRef = useRef(initialSnapshot);
+  initialSnapshotRef.current = initialSnapshot;
+  const onCaptureSnapshotRef = useRef(onCaptureSnapshot);
+  onCaptureSnapshotRef.current = onCaptureSnapshot;
+  const onAppliedSnapshotRef = useRef(onAppliedSnapshot);
+  onAppliedSnapshotRef.current = onAppliedSnapshot;
   const valueRef = useRef(value);
   const navigationTokenRef = useRef<number | undefined>(undefined);
   const pendingNavigationRef = useRef<EditorNavigationRequest | null>(null);
@@ -609,6 +702,191 @@ export function CodeMirrorEditor({
     useState<DiffCommentComposerTarget | null>(null);
   const [selectionTarget, setSelectionTarget] =
     useState<EditorSelectionTarget | null>(null);
+
+  const openInlineAi = useCallback((view: EditorView) => {
+    if (view.state.readOnly) return;
+    const sel = view.state.selection.main;
+    let from = sel.from;
+    let to = sel.to;
+    if (sel.empty) {
+      const line = view.state.doc.lineAt(sel.head);
+      from = line.from;
+      to = line.to;
+    }
+    const originalText = view.state.sliceDoc(from, to);
+    const startLine = view.state.doc.lineAt(from).number;
+    const endLine = view.state.doc.lineAt(Math.max(from, to - 1)).number;
+    const coords = view.coordsAtPos(from);
+    const viewport = view.scrollDOM.getBoundingClientRect();
+    const anchor = coords
+      ? new DOMRect(
+          coords.left,
+          coords.top,
+          Math.max(1, coords.right - coords.left),
+          Math.max(1, coords.bottom - coords.top),
+        )
+      : new DOMRect(viewport.left + 16, viewport.top + 16, 1, 18);
+
+    ghostAbortRef.current?.abort();
+    ghostAbortRef.current = null;
+    window.clearTimeout(ghostTimerRef.current);
+    setGhostSuggestion(view, null);
+    setInlineEditPreview(view, null);
+    setSelectionTarget(null);
+    setInlineAiProposal(null);
+    setInlineAiError(null);
+    setInlineAiSession({
+      from,
+      to,
+      startLine,
+      endLine,
+      originalText,
+      anchor,
+    });
+  }, []);
+
+  const triggerGhostSuggestion = useCallback(
+    (view: EditorView) => {
+      if (
+        !activeRef.current ||
+        view.state.readOnly ||
+        inlineAiSessionRef.current ||
+        !view.state.selection.main.empty
+      ) {
+        return;
+      }
+      const pos = view.state.selection.main.head;
+      const prefix = view.state.doc.sliceString(0, pos);
+      if (!prefix.trim()) return;
+      const suffix = view.state.doc.sliceString(pos);
+
+      ghostAbortRef.current?.abort();
+      const controller = new AbortController();
+      ghostAbortRef.current = controller;
+
+      void requestNextEdit({
+        cwd: workspaceRoot || "",
+        path,
+        prefix,
+        suffix,
+        signal: controller.signal,
+      })
+        .then((text) => {
+          if (
+            controller.signal.aborted ||
+            viewRef.current !== view ||
+            inlineAiSessionRef.current ||
+            !view.state.selection.main.empty ||
+            view.state.selection.main.head !== pos
+          ) {
+            return;
+          }
+          setGhostSuggestion(view, text ? { pos, text } : null);
+        })
+        .catch(() => {
+          // Ignore aborted or transient completion failures.
+        })
+        .finally(() => {
+          if (ghostAbortRef.current === controller) {
+            ghostAbortRef.current = null;
+          }
+        });
+    },
+    [path, workspaceRoot],
+  );
+
+  const openInlineAiRef = useRef(openInlineAi);
+  openInlineAiRef.current = openInlineAi;
+  const triggerGhostSuggestionRef = useRef(triggerGhostSuggestion);
+  triggerGhostSuggestionRef.current = triggerGhostSuggestion;
+
+  const cancelInlineAiRequest = useCallback(() => {
+    inlineAiAbortRef.current?.abort();
+    inlineAiAbortRef.current = null;
+    setInlineAiLoading(false);
+  }, []);
+
+  const rejectInlineAi = useCallback(() => {
+    inlineAiAbortRef.current?.abort();
+    inlineAiAbortRef.current = null;
+    setInlineAiLoading(false);
+    setInlineAiSession(null);
+    setInlineAiProposal(null);
+    setInlineAiError(null);
+    const view = viewRef.current;
+    if (view) {
+      setInlineEditPreview(view, null);
+      view.focus();
+    }
+  }, []);
+
+  const acceptInlineAi = useCallback(() => {
+    const view = viewRef.current;
+    if (view) {
+      applyInlineEditPreview(view);
+      view.focus();
+    }
+    inlineAiAbortRef.current?.abort();
+    inlineAiAbortRef.current = null;
+    setInlineAiLoading(false);
+    setInlineAiSession(null);
+    setInlineAiProposal(null);
+    setInlineAiError(null);
+  }, []);
+
+  const submitInlineAi = useCallback(
+    (instruction: string) => {
+      const view = viewRef.current;
+      const session = inlineAiSessionRef.current;
+      if (!view || !session) return;
+
+      inlineAiAbortRef.current?.abort();
+      const controller = new AbortController();
+      inlineAiAbortRef.current = controller;
+      setInlineAiLoading(true);
+      setInlineAiError(null);
+
+      const prefix = view.state.doc.sliceString(0, session.from);
+      const suffix = view.state.doc.sliceString(session.to);
+
+      void requestInlineEdit({
+        cwd: workspaceRoot || "",
+        path,
+        instruction,
+        prefix,
+        targetText: session.originalText,
+        suffix,
+        startLine: session.startLine,
+        endLine: session.endLine,
+        diagnostics: lspDiagnosticsRef.current,
+        previousProposal: inlineAiProposalRef.current ?? undefined,
+        signal: controller.signal,
+      })
+        .then((proposedText) => {
+          if (controller.signal.aborted || viewRef.current !== view) return;
+          setInlineAiProposal(proposedText);
+          setInlineEditPreview(view, {
+            from: session.from,
+            to: session.to,
+            originalText: session.originalText,
+            proposedText,
+          });
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return;
+          setInlineAiError(
+            error instanceof Error ? error.message : String(error),
+          );
+        })
+        .finally(() => {
+          if (inlineAiAbortRef.current === controller) {
+            inlineAiAbortRef.current = null;
+            setInlineAiLoading(false);
+          }
+        });
+    },
+    [path, workspaceRoot],
+  );
   const gitOptions = {
     onStage: canStage
       ? (contents: string) => onStageGitRef.current?.(contents)
@@ -702,7 +980,27 @@ export function CodeMirrorEditor({
     let disposed = false;
     let saveGeneration = 0;
     let autosaveTimer = 0;
+    let lspChangeTimer = 0;
     let view: EditorView;
+
+    const lspLanguageId =
+      workspaceRoot && workspaceRoot !== "~"
+        ? lspLanguageIdForPath(path)
+        : null;
+    const syncLsp = (
+      kind: "open" | "change" | "save" | "close",
+      text: string,
+    ) => {
+      if (!lspLanguageId || !workspaceRoot) return;
+      void invoke("lsp_sync_document", {
+        workspaceRoot,
+        path,
+        languageId: lspLanguageId,
+        text,
+        version: lspVersionRef.current,
+        kind,
+      }).catch(() => {});
+    };
 
     const markDirty = () => {
       const saved = savedDocumentRef.current;
@@ -757,6 +1055,9 @@ export function CodeMirrorEditor({
         if (disposed || generation !== saveGeneration) return;
         savedDocumentRef.current = document;
         markDirty();
+        window.clearTimeout(lspChangeTimer);
+        lspVersionRef.current += 1;
+        syncLsp("save", document.toString());
       })();
       return true;
     };
@@ -776,8 +1077,18 @@ export function CodeMirrorEditor({
       }, FILE_EDITOR_AUTOSAVE_DELAY_MS);
     }
 
+    const initialSnap = initialSnapshotRef.current;
+    const maxOffset = valueRef.current.length;
+    const initialSelection = initialSnap
+      ? EditorSelection.single(
+          Math.min(Math.max(0, initialSnap.anchor), maxOffset),
+          Math.min(Math.max(0, initialSnap.head), maxOffset),
+        )
+      : undefined;
+
     view = new EditorView({
       doc: valueRef.current,
+      selection: initialSelection,
       parent: host,
       extensions: [
         minimalSetup,
@@ -797,12 +1108,34 @@ export function CodeMirrorEditor({
         editorTyping(path),
         editorAutocomplete,
         editorLint(path, (count) => onErrorCountChangeRef.current(count)),
+        editorInlineAi(),
+        editorGhostText({
+          onManualTrigger: (view) => triggerGhostSuggestionRef.current(view),
+        }),
         editorScrollbar,
         editorSearch,
         Prec.high(
           keymap.of([
             ...foldKeymap,
             { key: "Mod-s", run: () => save(), preventDefault: true },
+            {
+              key: "Mod-k",
+              run: (view) => {
+                openInlineAiRef.current(view);
+                return true;
+              },
+              preventDefault: true,
+            },
+            {
+              key: "Mod-Enter",
+              run: (view) => {
+                if (!view.state.field(inlineEditPreviewField, false)) {
+                  return false;
+                }
+                acceptInlineAi();
+                return true;
+              },
+            },
             {
               key: "Tab",
               run: (view) => {
@@ -832,13 +1165,39 @@ export function CodeMirrorEditor({
           }
           if (update.selectionSet) {
             setSelectionTarget(editorSelectionTarget(update.view, commentPath));
+            if (!update.docChanged) {
+              ghostAbortRef.current?.abort();
+              ghostAbortRef.current = null;
+              window.clearTimeout(ghostTimerRef.current);
+            }
           } else if (update.docChanged) {
             setSelectionTarget(null);
           }
           if (!update.docChanged) return;
-          onDocChangeRef.current?.(update.state.doc.toString());
+          const nextText = update.state.doc.toString();
+          onDocChangeRef.current?.(nextText);
+          lspVersionRef.current += 1;
+          if (lspLanguageId) {
+            window.clearTimeout(lspChangeTimer);
+            lspChangeTimer = window.setTimeout(() => {
+              if (!disposed) syncLsp("change", nextText);
+            }, 350);
+          }
           if (update.transactions.some((tr) => tr.annotation(diskReload))) {
             return;
+          }
+          ghostAbortRef.current?.abort();
+          ghostAbortRef.current = null;
+          window.clearTimeout(ghostTimerRef.current);
+          if (
+            tabNextEditEnabledRef.current &&
+            activeRef.current &&
+            !inlineAiSessionRef.current
+          ) {
+            const viewForGhost = update.view;
+            ghostTimerRef.current = window.setTimeout(() => {
+              if (!disposed) triggerGhostSuggestionRef.current(viewForGhost);
+            }, 650);
           }
           markDirty();
           scheduleAutosave();
@@ -861,6 +1220,12 @@ export function CodeMirrorEditor({
     dirtyRef.current = false;
     viewRef.current = view;
     lockOverscroll(view.scrollDOM as HTMLDivElement);
+    if (initialSnap) {
+      onAppliedSnapshotRef.current?.();
+      requestAnimationFrame(() => {
+        if (!disposed) view.scrollDOM.scrollTop = initialSnap.scrollTop;
+      });
+    }
     if (showDiff) {
       if (gitOriginalRef.current) {
         setGitOriginal(view, gitOriginalRef.current);
@@ -875,6 +1240,7 @@ export function CodeMirrorEditor({
       });
     }
     if (activeRef.current) view.focus();
+    syncLsp("open", valueRef.current);
 
     void languageForPath(path).then((extension) => {
       if (!disposed && extension) {
@@ -885,6 +1251,18 @@ export function CodeMirrorEditor({
     return () => {
       disposed = true;
       window.clearTimeout(autosaveTimer);
+      window.clearTimeout(lspChangeTimer);
+      window.clearTimeout(ghostTimerRef.current);
+      ghostAbortRef.current?.abort();
+      ghostAbortRef.current = null;
+      inlineAiAbortRef.current?.abort();
+      inlineAiAbortRef.current = null;
+      syncLsp("close", "");
+      onCaptureSnapshotRef.current?.({
+        scrollTop: view.scrollDOM.scrollTop,
+        anchor: view.state.selection.main.anchor,
+        head: view.state.selection.main.head,
+      });
       onErrorCountChangeRef.current(0);
       lockOverscroll(null);
       viewRef.current = null;
@@ -893,7 +1271,13 @@ export function CodeMirrorEditor({
       setSelectionTarget(null);
       view.destroy();
     };
-  }, [formatOnSave, lockOverscroll, path, showDiff, syncChunkNav]);
+  }, [formatOnSave, lockOverscroll, path, showDiff, syncChunkNav, workspaceRoot]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    setLspDiagnostics(view, lspDiagnostics);
+  }, [lspDiagnostics, path, showDiff]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -1024,7 +1408,21 @@ export function CodeMirrorEditor({
       ) : null}
       <EditorSelectionMenu
         selection={selectionTarget}
+        onEditWithAi={() => {
+          const view = viewRef.current;
+          if (view) openInlineAi(view);
+        }}
         onDismiss={() => setSelectionTarget(null)}
+      />
+      <InlineAiBar
+        session={inlineAiSession}
+        loading={inlineAiLoading}
+        hasPreview={inlineAiProposal !== null}
+        error={inlineAiError}
+        onSubmit={submitInlineAi}
+        onCancelRequest={cancelInlineAiRequest}
+        onAccept={acceptInlineAi}
+        onReject={rejectInlineAi}
       />
     </>
   );

@@ -26,10 +26,10 @@ export {
   type SlashToken,
 } from "./slashCommands";
 
-const DISABLED_SKILL_PATHS_KEY = "monocode.disabledSkillPaths";
+const DISABLED_SKILL_PATHS_KEY = "pulsecode.disabledSkillPaths";
 
 /** Fired on `window` when a skill is enabled or disabled in Settings. */
-export const SKILLS_CHANGE_EVENT = "monocode:skills-change";
+export const SKILLS_CHANGE_EVENT = "pulsecode:skills-change";
 
 export function loadDisabledSkillPaths(): string[] {
   try {
@@ -75,7 +75,8 @@ export type SkillSource =
   | "hermes"
   | "antigravity"
   | "devin"
-  | "monocode";
+  | "monocode"
+  | "pulsecode";
 
 type SkillCommon = {
   name: string;
@@ -93,7 +94,7 @@ export type FileSkill = SkillCommon & {
 export type BuiltinSkill = SkillCommon & {
   kind: "builtin";
   scope: "builtin";
-  source: "monocode";
+  source: "pulsecode";
 };
 
 export type NativeSkill = NativeCommand & {
@@ -108,7 +109,7 @@ export const BUILTIN_CREATE_SKILL: BuiltinSkill = {
   description: CREATE_SKILL_DESCRIPTION,
   invocation: CREATE_SKILL_NAME,
   scope: "builtin",
-  source: "monocode",
+  source: "pulsecode",
 };
 
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

@@ -1,6 +1,7 @@
 import { pathKey } from "../../../shared/lib/paths";
 import type { OrchestrationChoice } from "./orchestrationPlan";
 import type { HarnessId } from "../../sessions/model/session";
+import type { CheckpointRecord, DecisionGate, DecisionGateKind } from "./gates";
 
 export type TaskStatus =
   | "queued"
@@ -91,6 +92,10 @@ export type OrchestrationTask = {
   activeDispatchId?: string;
   lastDispatchId?: string;
   acceptedDispatchId?: string;
+  /** Decision gates configured for this assignment. */
+  gates?: DecisionGateKind[];
+  /** Incremented when a retry requires configured gates to be answered again. */
+  gateCycle?: number;
 };
 
 export type OrchestrationRun = {
@@ -113,6 +118,10 @@ export type OrchestrationRun = {
   continuations: number;
   lastPauseReason?: string;
   requests: Record<string, { signature: string; result: unknown }>;
+  /** Append-only decision gate history for this run. */
+  gates?: DecisionGate[];
+  /** Worktree HEAD and session revision captured around gates. */
+  checkpoints?: CheckpointRecord[];
 };
 
 export function workspaceIdentity(

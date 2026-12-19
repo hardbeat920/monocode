@@ -131,7 +131,7 @@ export function assertSupportedOpenCodeVersion(
 ): OpenCodeApiGeneration {
   if (!version) {
     throw new Error(
-      `Unable to determine OpenCode version. MonoCode requires v${MINIMUM_OPENCODE_VERSION} or newer.`,
+      `Unable to determine OpenCode version. PulseCode requires v${MINIMUM_OPENCODE_VERSION} or newer.`,
     );
   }
   const generation = openCodeApiGeneration(version);
@@ -148,7 +148,7 @@ export function assertSupportedOpenCodeVersion(
     );
   }
   throw new Error(
-    `OpenCode v${version} is not supported. MonoCode supports OpenCode v1 and v2.`,
+    `OpenCode v${version} is not supported. PulseCode supports OpenCode v1 and v2.`,
   );
 }
 
@@ -173,12 +173,19 @@ export function rememberBounded<K, V>(
   dropOldest(map, limit);
 }
 
-export function rememberBoundedSet<K>(set: Set<K>, key: K, limit: number): void {
+export function rememberBoundedSet<K>(
+  set: Set<K>,
+  key: K,
+  limit: number,
+): void {
   set.add(key);
   dropOldest(set, limit);
 }
 
-function dropOldest<K>(collection: Map<K, unknown> | Set<K>, limit: number): void {
+function dropOldest<K>(
+  collection: Map<K, unknown> | Set<K>,
+  limit: number,
+): void {
   if (collection.size <= limit) return;
   const oldest = collection.keys().next();
   if (!oldest.done) collection.delete(oldest.value);
@@ -223,9 +230,9 @@ export function buildOpenCodePermissionRules(
     { permission: "*", pattern: "*", action: "ask" },
     { permission: "question", pattern: "*", action: "allow" },
   ];
-  if (runtimeMode === "auto-accept-edits" || runtimeMode === "auto") {
-    rules.push({ permission: "edit", pattern: "*", action: "allow" });
-  }
+  // Edits always ask the provider so PulseCode can enforce the per-CLI policy
+  // (project-scoped writes and shell/network approval). The permission handler
+  // auto-replies for allowed edits instead of showing a prompt.
   if (runtimeMode === "auto") {
     rules.push({ permission: "read", pattern: "*", action: "allow" });
   }
@@ -312,7 +319,9 @@ export function mergeOpenCodeAssistantText(
       : nextText;
   return {
     latestText,
-    deltaToEmit: latestText.slice(commonPrefixLength(previousText ?? "", latestText)),
+    deltaToEmit: latestText.slice(
+      commonPrefixLength(previousText ?? "", latestText),
+    ),
   };
 }
 
@@ -325,7 +334,11 @@ export function appendOpenCodeAssistantTextDelta(
 
 function commonPrefixLength(left: string, right: string): number {
   let index = 0;
-  while (index < left.length && index < right.length && left[index] === right[index]) {
+  while (
+    index < left.length &&
+    index < right.length &&
+    left[index] === right[index]
+  ) {
     index += 1;
   }
   return index;
@@ -393,14 +406,22 @@ export function sortOpenCodeVariants(values: string[]): string[] {
   });
 }
 
-export function inferDefaultAgent(agents: Array<{ name: string }>): string | undefined {
-  return agents.find((agent) => agent.name === "build")?.name ?? agents[0]?.name;
+export function inferDefaultAgent(
+  agents: Array<{ name: string }>,
+): string | undefined {
+  return (
+    agents.find((agent) => agent.name === "build")?.name ?? agents[0]?.name
+  );
 }
 
 export function toolKindFromName(toolName: string): string {
   const normalized = toolName.toLowerCase();
   if (isTaskListToolName(toolName)) return "tasks";
-  if (normalized.includes("bash") || normalized.includes("command") || normalized.includes("shell")) {
+  if (
+    normalized.includes("bash") ||
+    normalized.includes("command") ||
+    normalized.includes("shell")
+  ) {
     return "shell";
   }
   if (
@@ -431,7 +452,9 @@ export function toolKindFromName(toolName: string): string {
   return toolName;
 }
 
-export function previewFromToolPart(part: OpenCodePart): ToolPreview | undefined {
+export function previewFromToolPart(
+  part: OpenCodePart,
+): ToolPreview | undefined {
   const tool = part.tool ?? "tool";
   const state = part.state ?? {};
   const kind = toolKindFromName(tool);
@@ -456,7 +479,8 @@ export function previewFromToolPart(part: OpenCodePart): ToolPreview | undefined
 export function detailFromToolPart(part: OpenCodePart): string | undefined {
   const state = part.state ?? {};
   const status = typeof state.status === "string" ? state.status : "";
-  if (status === "completed" && typeof state.output === "string") return state.output;
+  if (status === "completed" && typeof state.output === "string")
+    return state.output;
   if (status === "error") {
     if (typeof state.error === "string") return state.error;
     const error = asRecord(state.error);
@@ -467,11 +491,15 @@ export function detailFromToolPart(part: OpenCodePart): string | undefined {
       stringField(asRecord(error?.error), "message")
     );
   }
-  if (status === "running" && typeof state.title === "string") return state.title;
+  if (status === "running" && typeof state.title === "string")
+    return state.title;
   return undefined;
 }
 
-export function permissionTitle(permission: string, patterns: string[]): string {
+export function permissionTitle(
+  permission: string,
+  patterns: string[],
+): string {
   const detail = patterns.length > 0 ? patterns.join("\n") : permission;
   switch (permission) {
     case "bash":
@@ -554,9 +582,7 @@ export function turnMetricsFromMessageInfo(
  * subagent runs as its own session, so this is what ties the child's stream
  * back to the row that started it.
  */
-export function openCodeChildSessionId(
-  part: OpenCodePart,
-): string | undefined {
+export function openCodeChildSessionId(part: OpenCodePart): string | undefined {
   const state = part.state ?? {};
   const metadata = asRecord(state.metadata);
   const input = asRecord(state.input);
@@ -572,7 +598,9 @@ export function openCodeChildSessionId(
   return undefined;
 }
 
-export function eventSessionId(event: Record<string, unknown>): string | undefined {
+export function eventSessionId(
+  event: Record<string, unknown>,
+): string | undefined {
   const properties = asRecord(event.properties);
   if (!properties) return undefined;
   const sessionID = stringField(properties, "sessionID");

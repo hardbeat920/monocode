@@ -1,12 +1,15 @@
 import { router, Stack } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Platform, ScrollView, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "@/features/connection/ConnectionProvider";
 import { VisualTree } from "@/features/visuals/VisualTree";
 import type { VisualNode } from "@/features/visuals/types";
 import { Markdown } from "@/features/sessions/Markdown";
+import { androidBackHeader } from "@/ui/AndroidHeader";
 import { themedStyles, useColors } from "@/ui/theme";
 
 import { CodeHeaderTitle, HeaderBlur, HeaderButton } from "./codeScreen";
@@ -38,6 +41,9 @@ export function DocumentScreen({
 }) {
   const styles = useStyles();
   const colors = useColors();
+  const headerHeight = useHeaderHeight();
+  const { bottom } = useSafeAreaInsets();
+  const contentTop = Platform.OS !== "ios" ? headerHeight + 12 : undefined;
   const { command } = useConnection();
   const [document, setDocument] = useState<MonoDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,44 +62,53 @@ export function DocumentScreen({
     };
   }, [command, documentId]);
   const visual = document?.kind === "html" || document?.kind === "visual";
+  const headerTitle = (
+    <CodeHeaderTitle name={document?.title || title || "Document"}>
+      {visual ? "Visual" : "Document"}
+    </CodeHeaderTitle>
+  );
 
   return (
     // A modal is its own native view hierarchy, so its gestures need their own root.
     <GestureHandlerRootView style={styles.root}>
       <Stack.Screen
-        options={{
-          headerTitle: () => (
-            <CodeHeaderTitle name={document?.title || title || "Document"}>
-              {visual ? "Visual" : "Document"}
-            </CodeHeaderTitle>
-          ),
-          ...(stacked
-            ? {}
+        options={
+          stacked
+            ? Platform.OS !== "ios"
+              ? androidBackHeader(headerTitle)
+              : { headerTitle: () => headerTitle }
             : {
+                headerTitle: () => headerTitle,
                 headerLeft: () => (
                   <HeaderButton icon="close" label="Close" onPress={() => router.back()} />
                 ),
-              }),
-        }}
+              }
+        }
       />
       {document?.tree ? (
         // The desktop's dithered visual, drawn here from its rendered tree.
         <ScrollView
           style={styles.root}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.preview}
+          contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
+          contentContainerStyle={[
+            styles.preview,
+            contentTop === undefined ? null : { paddingTop: contentTop, paddingBottom: bottom + 40 },
+          ]}
         >
           <VisualTree node={document.tree} />
         </ScrollView>
       ) : document && visual ? (
-        <Text style={styles.note}>
+        <Text style={[styles.note, { paddingTop: Math.max(120, headerHeight + 32) }]}>
           {document.treeError ?? "Open this visual on your desktop to see it."}
         </Text>
       ) : document ? (
         <ScrollView
           style={styles.root}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.preview}
+          contentInsetAdjustmentBehavior={contentTop === undefined ? "automatic" : "never"}
+          contentContainerStyle={[
+            styles.preview,
+            contentTop === undefined ? null : { paddingTop: contentTop, paddingBottom: bottom + 40 },
+          ]}
         >
           <Markdown text={document.body} />
         </ScrollView>

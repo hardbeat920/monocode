@@ -138,21 +138,23 @@ fn rpc(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(std::time::Duration::from_secs(5))
-        .timeout(std::time::Duration::from_secs(30))
-        .build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_connect(Some(std::time::Duration::from_secs(5)))
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
     let payload = json!({ "version": 1, "environmentId": environment_id, "method": method, "params": params });
     let response = agent
         .post(&format!("{endpoint}/rpc"))
-        .set("Authorization", &format!("Bearer {token}"))
-        .set("Content-Type", "application/json")
-        .send_string(&payload.to_string());
+        .header_raw("Authorization", format!("Bearer {token}").as_bytes())
+        .header_raw("Content-Type", b"application/json")
+        .send(payload.to_string());
     let response = match response {
         Ok(response) => response,
-        Err(ureq::Error::Status(_, response)) => response,
-        Err(ureq::Error::Transport(error)) if connection_refused(&error) => {
+        Err(error) if connection_refused(&error) => {
             return Err(
                 "Machine is unreachable. Check the host and SSH tunnel, then reconnect.".into(),
             )
@@ -161,9 +163,10 @@ fn rpc(
             return Err("The host request did not complete. Retry to confirm its result.".into())
         }
     };
-    let status = response.status();
+    let status = response.status().as_u16();
     let mut bytes = Vec::new();
     response
+        .into_body()
         .into_reader()
         .take(MAX_RESPONSE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -186,18 +189,11 @@ fn rpc(
 
 // Only a refused connection proves the local forwarding listener is gone.
 // A slow request or an interrupted response says nothing about SSH health.
-fn connection_refused(error: &ureq::Transport) -> bool {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(error) = source {
-        if error
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
-        {
-            return true;
-        }
-        source = error.source();
+fn connection_refused(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::Io(error) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+        _ => false,
     }
-    false
 }
 
 fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -238,7 +234,7 @@ pub fn remote_connect(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
-        return Err("Enter the device token issued by monocode-host pair".into());
+        return Err("Enter the device token issued by pulsecode-host pair".into());
     }
     let descriptor = rpc(&endpoint, &token, None, "environment.describe", json!({}))?;
     if descriptor.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
@@ -370,6 +366,8 @@ fn supported_remote_method(method: &str) -> bool {
             | "sessions.delete"
             | "sessions.sync"
             | "sessions.syncChunk"
+            | "sessions.get"
+            | "events.read"
             | "commands.dispatch"
             | "attachments.upload"
             | "attachments.read"
@@ -424,7 +422,7 @@ fn start_ssh_job(
             let mut machine = if let Some(mut existing) = existing {
                 if upgrade {
                     let platform = remote_ssh::detect_platform(&target, &job, &askpass)?;
-                    job.message("Updating MonoCode Host on the machine…");
+                    job.message("Updating PulseCode Host on the machine…");
                     let output = remote_ssh::run_script(
                         &target,
                         platform,
@@ -447,7 +445,7 @@ fn start_ssh_job(
                 existing
             } else {
                 let platform = remote_ssh::detect_platform(&target, &job, &askpass)?;
-                job.message("Installing or starting MonoCode Host…");
+                job.message("Installing or starting PulseCode Host…");
                 let output = remote_ssh::run_script(
                     &target,
                     platform,
@@ -530,7 +528,7 @@ fn start_ssh_job(
                     || !supports("files.create")
                     || !supports("files.searchContent")
                 {
-                    return Err("The installed host package still lacks Explorer and Changes. Install a newer MonoCode release with updated host packages.".into());
+                    return Err("The installed host package still lacks Explorer and Changes. Install a newer PulseCode release with updated host packages.".into());
                 }
             }
             if machine.name.trim().is_empty() {
@@ -660,20 +658,17 @@ mod tests {
             thread::sleep(Duration::from_millis(200));
         });
         let error = ureq::get(&url)
-            .timeout(Duration::from_millis(50))
+            .config()
+            .timeout_global(Some(Duration::from_millis(50)))
+            .build()
             .call()
             .unwrap_err();
-        let ureq::Error::Transport(error) = error else {
-            panic!("Expected a timeout")
-        };
+        assert!(matches!(error, ureq::Error::Timeout(_)));
         assert!(!connection_refused(&error));
         server.join().unwrap();
         // A freed ephemeral port can be claimed by another parallel fixture.
-        // Exercise ureq's actual wrapped I/O source without that port race.
+        // Exercise ureq's actual wrapped I/O error handling without that port race.
         let error = ureq::Error::from(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
-        let ureq::Error::Transport(error) = error else {
-            panic!("Expected a refused connection")
-        };
         assert!(connection_refused(&error));
     }
 

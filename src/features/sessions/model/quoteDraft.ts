@@ -1,4 +1,5 @@
-export const ADD_TO_CHAT_EVENT = "monocode:add-to-chat";
+export const ADD_TO_CHAT_EVENT = "pulsecode:add-to-chat";
+export const ADD_ELEMENT_TO_CHAT_EVENT = "pulsecode:add-element-to-chat";
 
 export type AddToChatMode = "quote" | "plain";
 
@@ -20,6 +21,18 @@ export function requestAddToChat(text: string, mode: AddToChatMode = "quote") {
   window.dispatchEvent(
     new CustomEvent<AddToChatRequest>(ADD_TO_CHAT_EVENT, {
       detail: { text: value, mode },
+    }),
+  );
+}
+
+export function requestAddElementToChat(
+  element: import("../../preview/model/elementContext").UiElementContext,
+) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(ADD_ELEMENT_TO_CHAT_EVENT, {
+      detail: element,
+      cancelable: true,
     }),
   );
 }

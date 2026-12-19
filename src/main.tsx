@@ -10,6 +10,10 @@ import {
 } from "./features/settings/model/appearance";
 import { initSounds } from "./features/settings/model/sounds";
 import {
+  installPreferencesMirrorLifecycle,
+  syncPreferencesWithSqlite,
+} from "./features/settings/model/kvPreferences";
+import {
   abortQuit,
   askQuitConfirmation,
   commitQuit,
@@ -19,19 +23,26 @@ import {
 import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu";
-import { consumeInstalledUpdate } from "./app/model/updateNotice";
+import { reconcileAppVersionOnBoot } from "./app/model/updateNotice";
+import { readAppVersion } from "./app/model/updater";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
+import { migrateLegacyStorageKeys } from "./shared/lib/storageMigration";
+import { installDiagnosticsLogging } from "./features/settings/model/diagnostics";
 // Lets file commands reach a connected machine for `remote://` paths.
 import "./features/connections/model/remoteCommands";
 import "./styles/index.css";
 
-performance.mark("monocode:bootstrap");
+performance.mark("pulsecode:bootstrap");
 // Let local boot IPC overlap loading/evaluating the workspace UI.
 const appLoaded = import("./app/App");
 
+// Renamed preferences keep their old entries; copy them before anything reads.
+migrateLegacyStorageKeys();
 initAppearance();
 initSounds();
+installPreferencesMirrorLifecycle();
 installNativeContextMenuGuard();
+installDiagnosticsLogging();
 // Prime the real home directory before the first render so every `~/` file
 // reference resolves consistently. The IPC call is local and failures remain
 // best-effort, falling back to inference from a session's cwd.
@@ -41,6 +52,14 @@ const homeDirPrimed = homeDir()
 const providerBinaryPathsPrimed = initializeProviderBinaryPaths().catch(
   () => undefined,
 );
+const preferencesPrimed = syncPreferencesWithSqlite()
+  .then(({ restoredKeys }) => {
+    if (restoredKeys.length > 0) {
+      initAppearance();
+      initSounds();
+    }
+  })
+  .catch(() => undefined);
 
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash");
@@ -51,10 +70,10 @@ function dismissBootSplash() {
     splash.classList.add("boot-splash-out");
     window.setTimeout(() => {
       splash.remove();
-      performance.mark("monocode:ui-ready");
-      performance.measure("monocode:navigation-to-ui", {
+      performance.mark("pulsecode:ui-ready");
+      performance.measure("pulsecode:navigation-to-ui", {
         start: 0,
-        end: "monocode:ui-ready",
+        end: "pulsecode:ui-ready",
       });
     }, 180);
   };
@@ -70,6 +89,31 @@ function BootGate({ children }: { children: React.ReactNode }) {
     dismissBootSplash();
   }, []);
   return children;
+}
+
+function markComposerReady() {
+  if (performance.getEntriesByName("pulsecode:composer-ready").length > 0) {
+    return;
+  }
+  let observer: MutationObserver | null = null;
+  const check = () => {
+    const splash = document.getElementById("boot-splash");
+    if (splash && splash.dataset.dismissed !== "1") return;
+    const composer = document.querySelector<HTMLTextAreaElement>(
+      "[data-composer] textarea:not([disabled])",
+    );
+    if (!composer || composer.getClientRects().length === 0) return;
+    performance.mark("pulsecode:composer-ready");
+    observer?.disconnect();
+  };
+  observer = new MutationObserver(check);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["disabled", "data-dismissed", "class", "style"],
+  });
+  check();
 }
 
 void listen<number>("quit_poll", (event) => {
@@ -94,17 +138,23 @@ void listen("quit_aborted", () => {
 void Promise.all([
   homeDirPrimed,
   providerBinaryPathsPrimed,
+  preferencesPrimed,
   loadBootWorkspace(),
+  readAppVersion(),
   appLoaded,
 ]).then(
   ([
     ,
     ,
+    ,
     { windowTransfer, resumed, history, historyCwd },
+    appVersion,
     { default: App },
   ]) => {
-    performance.mark("monocode:workspace-ready");
-    const installedUpdate = windowTransfer ? null : consumeInstalledUpdate();
+    performance.mark("pulsecode:workspace-ready");
+    const installedUpdate = reconcileAppVersionOnBoot(appVersion, {
+      windowTransfer: Boolean(windowTransfer),
+    });
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         <BootGate>
@@ -118,5 +168,6 @@ void Promise.all([
         </BootGate>
       </React.StrictMode>,
     );
+    markComposerReady();
   },
 );

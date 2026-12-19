@@ -1,7 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { HARNESSES, type HarnessId, type Session } from "../../sessions/model/session";
+import {
+  HARNESSES,
+  firstPendingQuestion,
+  type HarnessId,
+  type Session,
+} from "../../sessions/model/session";
 import { pathKey } from "../../../shared/lib/paths";
-import type { ApprovalDecision, HarnessEvent } from "../../../integrations/harness/core/types";
+import type {
+  ApprovalDecision,
+  HarnessEvent,
+} from "../../../integrations/harness/core/types";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import {
@@ -20,6 +28,18 @@ import {
   type OrchestrationTask,
   type OrchestrationWorkspace,
 } from "./orchestrationState";
+import {
+  gateSatisfied,
+  parseDecisionGateKinds,
+  pendingDecisionGate,
+  requestDecisionGate,
+  respondToDecisionGate,
+  restoreCheckpointMetadata,
+  type CheckpointRecord,
+  type DecisionGate,
+  type DecisionGateDecision,
+  type GateCheckpointState,
+} from "./gates";
 
 export {
   orchestrationCheckoutCwd,
@@ -37,6 +57,14 @@ export type {
   TaskStatus,
   WorkspacePolicy,
 } from "./orchestrationState";
+export { canRestoreCheckpoint, gateLabel, pendingDecisionGate } from "./gates";
+export type {
+  CheckpointRecord,
+  DecisionGate,
+  DecisionGateDecision,
+  DecisionGateKind,
+  GateCheckpointState,
+} from "./gates";
 export type ControlOutcome = {
   status: "completed" | "failed" | "cancelled";
   text: string;
@@ -79,6 +107,17 @@ export type OrchestrationHost = {
     decision: ApprovalDecision,
   ): void;
   answerQuestion(id: string, requestId: number, reply: UserQuestionReply): void;
+  /** Read the worker worktree HEAD, session revision and safe-restore state. */
+  checkpointState?(
+    run: OrchestrationRun,
+    task: OrchestrationTask,
+  ): Promise<GateCheckpointState>;
+  /** Restore a clean worker checkpoint; must refuse stale or foreign changes. */
+  restoreCheckpoint?(
+    run: OrchestrationRun,
+    task: OrchestrationTask,
+    checkpoint: CheckpointRecord,
+  ): Promise<void>;
 };
 type Storage = {
   save(run: OrchestrationRun): Promise<void>;
@@ -171,7 +210,7 @@ export function workerTurnPrompt(
   const scratch = scratchDir
     ? ` Temporary helpers and test output may be written in your private scratch directory: ${JSON.stringify(scratchDir)}. TMPDIR, TMP and TEMP point there. Use this directory for scratch files; do not write elsewhere outside the project. Deliver final changes in your assigned project files.`
     : "";
-  return `${prompt}\n\n<monocode_assignment>\nYou are a worker managed by a MonoCode lead. Work only in the checkout selected for this run. The workspace, scope and Git rules in this assignment envelope override any contradictory wording in the task text above. Your assigned write scope is: ${files.join(", ")}.${scratch} Read other files as needed, but do not edit outside your scope. If another file or shared operation is needed, report the blocker and stop so the lead can expand or create a new assignment. Do not spawn agents, create worktrees, switch branches, stage, commit, push, install dependencies or run broad formatters/generators. A task owning '.' may run explicitly requested project-wide validation or generation, but Git finalization remains the lead's responsibility after integration. Other workers may be working concurrently in separate checkouts; do not rely on their work until the lead has accepted it. Report focused checks, changed files, remaining issues and a concise final result.\n</monocode_assignment>`;
+  return `${prompt}\n\n<monocode_assignment>\nYou are a worker managed by a PulseCode lead. Work only in the checkout selected for this run. The workspace, scope and Git rules in this assignment envelope override any contradictory wording in the task text above. Your assigned write scope is: ${files.join(", ")}.${scratch} Read other files as needed, but do not edit outside your scope. If another file or shared operation is needed, report the blocker and stop so the lead can expand or create a new assignment. Do not spawn agents, create worktrees, switch branches, stage, commit, push, install dependencies or run broad formatters/generators. A task owning '.' may run explicitly requested project-wide validation or generation, but Git finalization remains the lead's responsibility after integration. Other workers may be working concurrently in separate checkouts; do not rely on their work until the lead has accepted it. Report focused checks, changed files, remaining issues and a concise final result.\n</monocode_assignment>`;
 }
 
 /** Task text a person should see: the assignment envelope stays in the send. */
@@ -199,7 +238,10 @@ function strings(value: unknown, label: string, max = 64): string[] {
  */
 const FIELDS = new Map<string, string[]>([
   ["list", []],
-  ["delegate", ["title", "harness", "model", "prompt", "files", "dependsOn"]],
+  [
+    "delegate",
+    ["title", "harness", "model", "prompt", "files", "dependsOn", "gates"],
+  ],
   ["get", ["taskId"]],
   ["message", ["taskId", "text"]],
   ["retry", ["taskId", "text", "files"]],
@@ -526,9 +568,9 @@ export class Orchestrator {
                   : {}),
                 accepted: false,
                 error:
-                  "Interrupted while MonoCode was not running. Resume will continue from the retained worker checkout.",
+                  "Interrupted while PulseCode was not running. Resume will continue from the retained worker checkout.",
                 recoveryPrompt: recoveryTurn(
-                  "MonoCode stopped while the worker was running",
+                  "PulseCode stopped while the worker was running",
                 ),
                 delivered: true,
               }
@@ -541,17 +583,17 @@ export class Orchestrator {
                 state: "interrupted",
                 stage: "settled",
                 updatedAt: Date.now(),
-                error: "Interrupted while MonoCode was not running.",
+                error: "Interrupted while PulseCode was not running.",
               }
             : dispatch,
         ),
         error:
           run.status === "active"
-            ? "Run interrupted while MonoCode was not running. Worker checkouts were retained; Resume will continue them."
+            ? "Run interrupted while PulseCode was not running. Worker checkouts were retained; Resume will continue them."
             : run.error,
         lastPauseReason:
           run.status === "active"
-            ? "MonoCode stopped while the orchestration run was active."
+            ? "PulseCode stopped while the orchestration run was active."
             : run.lastPauseReason,
       });
     } catch (error) {
@@ -700,6 +742,10 @@ export class Orchestrator {
     )
       throw new Error("Choose installed worker harnesses");
     const previous = this.run(leadId);
+    if (previous && pendingDecisionGate(previous))
+      throw new Error(
+        "Respond to the pending decision gate before resuming this run",
+      );
     if (
       previous?.status === "active" ||
       (approved && previous?.status === "paused")
@@ -830,7 +876,7 @@ export class Orchestrator {
     const run = this.run(id);
     if (!run || run.status !== "active") return prompt;
     const cli = `${shellPath(run.cli)} control`;
-    return `${prompt}\n\n<monocode_orchestration>\nYou are the lead of a local MonoCode run. Coordinate the user's task using ${cli}. Run \`${cli} --help\` before your first command; it documents every action, its exact JSON fields and the retry rule. Credentials are already in your environment; never print them.\nEach call prints one JSON line and exits non-zero unless "ok" is true; read the "error" text, it says what to do next. Unknown JSON fields are rejected rather than ignored, so fix the field name instead of guessing. If a call fails before reaching MonoCode, retry it with the "requestId" from that response so the work is never queued twice.\nUse list to discover allowed harness/model IDs. Delegate bounded tasks with project-relative files (directories reserve their descendants), self-contained prompts and dependsOn task IDs. Use the checkout selected for this run. You may read and plan; leave project file edits to workers. Never start workers outside this CLI. Workers with overlapping files are queued. For project-wide validation, generators or broad formatting, assign a separate task with files ["."] and wait for other workers to finish. Workers must never commit, push, switch branches or write outside the selected checkout. If the user requested those final operations, review and integrate every worker, call finish, then perform the explicitly authorized finalization yourself from the lead checkout.\nAgents never prompt the user. When one needs an approval or answers a question, list, get and wait report it as needsInput on that task, and you decide with respond or answer; it stays stopped until you do. Judge the request against the task you assigned, and put it to the user in this conversation only when the call is genuinely theirs.\nSteer a running agent with steer to correct its course without losing its work; use message only once it has stopped. Read results with get or wait; completed means a turn finished, not that the work passed review. Review the actual changes, message a worker for fixes, and use review to accept each completed task. A scope-blocked worker is isolated to that task: use message if it should stay within its existing scope, retry with corrected project-relative files if the assignment was too narrow, or cancel it if no longer needed. Never expand scope merely to excuse an unexpected write. Call finish only when required work and combined validation are complete. You receive worker results automatically when idle; use bounded wait calls while supervising. If the run is paused, list/get/wait remain readable and explain the reason. Stop polling, report that reason, and ask the user to click Resume; Resume automatically continues interrupted workers from their retained checkouts. Do not expose credentials, create worktrees, switch branches or silently escalate worker permissions.\n</monocode_orchestration>`;
+    return `${prompt}\n\n<monocode_orchestration>\nYou are the lead of a local PulseCode run. Coordinate the user's task using ${cli}. Run \`${cli} --help\` before your first command; it documents every action, its exact JSON fields and the retry rule. Credentials are already in your environment; never print them.\nEach call prints one JSON line and exits non-zero unless "ok" is true; read the "error" text, it says what to do next. Unknown JSON fields are rejected rather than ignored, so fix the field name instead of guessing. If a call fails before reaching PulseCode, retry it with the "requestId" from that response so the work is never queued twice.\nUse list to discover allowed harness/model IDs. Delegate bounded tasks with project-relative files (directories reserve their descendants), self-contained prompts and dependsOn task IDs. Use the checkout selected for this run. You may read and plan; leave project file edits to workers. Never start workers outside this CLI. Workers with overlapping files are queued. For project-wide validation, generators or broad formatting, assign a separate task with files ["."] and wait for other workers to finish. Workers must never commit, push, switch branches or write outside the selected checkout. If the user requested those final operations, review and integrate every worker, call finish, then perform the explicitly authorized finalization yourself from the lead checkout.\nAgents never prompt the user. When one needs an approval or answers a question, list, get and wait report it as needsInput on that task, and you decide with respond or answer; it stays stopped until you do. Judge the request against the task you assigned, and put it to the user in this conversation only when the call is genuinely theirs.\nSteer a running agent with steer to correct its course without losing its work; use message only once it has stopped. Read results with get or wait; completed means a turn finished, not that the work passed review. Review the actual changes, message a worker for fixes, and use review to accept each completed task. A scope-blocked worker is isolated to that task: use message if it should stay within its existing scope, retry with corrected project-relative files if the assignment was too narrow, or cancel it if no longer needed. Never expand scope merely to excuse an unexpected write. Call finish only when required work and combined validation are complete. You receive worker results automatically when idle; use bounded wait calls while supervising. If the run is paused, list/get/wait remain readable and explain the reason. Stop polling, report that reason, and ask the user to click Resume; Resume automatically continues interrupted workers from their retained checkouts. Do not expose credentials, create worktrees, switch branches or silently escalate worker permissions.\n</monocode_orchestration>`;
   }
   async handle(
     leadId: string,
@@ -904,9 +950,76 @@ export class Orchestrator {
       })),
     };
   }
+  private async captureCheckpoint(
+    run: OrchestrationRun,
+    task: OrchestrationTask,
+  ): Promise<GateCheckpointState | undefined> {
+    if (!this.host?.checkpointState) return undefined;
+    try {
+      return await this.host.checkpointState(run, task);
+    } catch (error) {
+      throw new Error(`Could not capture checkpoint: ${messageOf(error)}`);
+    }
+  }
+  async respondGate(
+    leadId: string,
+    gateId: string,
+    decision: DecisionGateDecision,
+  ): Promise<DecisionGate> {
+    const run = this.run(leadId);
+    if (!run) throw new Error("No orchestration run was found for this lead");
+    const pending = pendingDecisionGate(run);
+    if (!pending) throw new Error("This run is not waiting at a decision gate");
+    if (pending.id !== gateId)
+      throw new Error("Decision gate is no longer pending");
+    const result = respondToDecisionGate(run, gateId, decision);
+    await this.commit(result.run);
+    if (decision === "allow") {
+      if (result.gate.kind === "before_merge") {
+        await this.handle(leadId, `gate-${result.gate.id}`, "review", {
+          taskId: result.gate.taskId,
+        });
+      } else {
+        void this.pump();
+      }
+    } else {
+      void this.pump();
+    }
+    return result.gate;
+  }
+  async restoreCheckpoint(
+    leadId: string,
+    checkpointId: string,
+  ): Promise<CheckpointRecord> {
+    const run = this.run(leadId);
+    if (!run) throw new Error("No orchestration run was found for this lead");
+    const checkpoint = run.checkpoints?.find(
+      (entry) => entry.id === checkpointId,
+    );
+    if (!checkpoint) throw new Error("Checkpoint not found");
+    const task = run.tasks.find((entry) => entry.id === checkpoint.taskId);
+    if (!task) throw new Error("Checkpoint task not found");
+    // Validate before touching the worker checkout.
+    restoreCheckpointMetadata(run, checkpointId);
+    if (!this.host?.restoreCheckpoint)
+      throw new Error("Checkpoint restore is unavailable");
+    await this.host.restoreCheckpoint(run, task, checkpoint);
+    const latest = this.run(leadId)!;
+    const pending = pendingDecisionGate(latest);
+    const base =
+      pending && pending.taskId === task.id
+        ? respondToDecisionGate(latest, pending.id, "deny").run
+        : latest;
+    const restored = restoreCheckpointMetadata(base, checkpointId);
+    await this.commit(restored.run);
+    return restored.checkpoint;
+  }
   private inactiveReason(run: OrchestrationRun): string {
+    const gate = pendingDecisionGate(run);
+    if (gate)
+      return `This run is paused at a ${gate.kind} decision gate (${gate.action}). Respond to the gate in PulseCode; list and get remain available for inspection.`;
     return run.status === "paused"
-      ? `This run is paused. ${run.error ?? "Work was interrupted."} list, get and wait remain available for inspection. Do not retry mutations or keep polling: explain the pause and ask the user to click Resume in MonoCode. Resume will continue interrupted tasks from their retained worker checkouts; policy-blocked tasks remain stopped for an explicit retry or cancellation.`
+      ? `This run is paused. ${run.error ?? "Work was interrupted."} list, get and wait remain available for inspection. Do not retry mutations or keep polling: explain the pause and ask the user to click Resume in PulseCode. Resume will continue interrupted tasks from their retained worker checkouts; policy-blocked tasks remain stopped for an explicit retry or cancellation.`
       : `This run is ${run.status}. Inspect results with list or get; do not keep retrying commands for this run.`;
   }
   /**
@@ -926,7 +1039,7 @@ export class Orchestrator {
         pending.kind === "approval"
           ? (pending.block?.tool?.detail?.trim() ?? pending.block?.text)
           : undefined,
-      questions: worker?.pendingQuestion?.questions,
+      questions: worker ? firstPendingQuestion(worker)?.questions : undefined,
     };
   }
   waitingFor(
@@ -1051,6 +1164,7 @@ export class Orchestrator {
           );
         const title = text(input.title, "title", 160);
         const prompt = text(input.prompt, "prompt");
+        const gates = parseDecisionGateKinds(input.gates);
         const files = strings(input.files, "files");
         if (!files.length)
           throw new Error(
@@ -1086,6 +1200,7 @@ export class Orchestrator {
           result: "",
           delivered: true,
           workspacePolicy: "isolated-child",
+          ...(gates.length ? { gates } : {}),
         };
         return record(
           {
@@ -1128,6 +1243,7 @@ export class Orchestrator {
             delivered: true,
             activeDispatchId: undefined,
             acceptedDispatchId: undefined,
+            gateCycle: (target.gateCycle ?? 0) + 1,
           },
           { taskId: target.id, status: "queued" },
         );
@@ -1174,6 +1290,7 @@ export class Orchestrator {
             delivered: true,
             activeDispatchId: undefined,
             acceptedDispatchId: undefined,
+            gateCycle: (target.gateCycle ?? 0) + 1,
           },
           { taskId: target.id, status: "queued", files },
         );
@@ -1259,6 +1376,33 @@ export class Orchestrator {
         const dispatchId = target.lastDispatchId;
         if (!dispatchId)
           throw new Error("This task has no completed dispatch to review");
+        const mergeActionId = `merge:${target.id}:${dispatchId}`;
+        if (
+          target.gates?.includes("before_merge") &&
+          !gateSatisfied(
+            this.run(run.leadId)!,
+            target.id,
+            "before_merge",
+            mergeActionId,
+          )
+        ) {
+          const checkpoint = await this.captureCheckpoint(
+            this.run(run.leadId)!,
+            target,
+          );
+          const requested = requestDecisionGate(this.run(run.leadId)!, {
+            kind: "before_merge",
+            task: target,
+            action: `Merge ${target.title} into ${orchestrationCheckoutCwd(run)}`,
+            actionId: mergeActionId,
+            checkpoint,
+          });
+          return record(requested.run, {
+            taskId: target.id,
+            status: "awaiting_gate",
+            gateId: requested.gate.id,
+          });
+        }
         const isolated = target.workspacePolicy !== "shared";
         if (!target.accepted) {
           if (isolated) {
@@ -1486,6 +1630,27 @@ export class Orchestrator {
             )
           )
             continue;
+          const dispatchGateKind = (
+            ["before_write", "before_shell"] as const
+          ).find((kind) => task.gates?.includes(kind));
+          if (dispatchGateKind) {
+            const actionId = `dispatch:${task.id}:${task.gateCycle ?? 0}`;
+            if (!gateSatisfied(run, task.id, dispatchGateKind, actionId)) {
+              const checkpoint = await this.captureCheckpoint(run, task);
+              const requested = requestDecisionGate(run, {
+                kind: dispatchGateKind,
+                task,
+                action:
+                  dispatchGateKind === "before_write"
+                    ? `Worker will edit ${task.files.join(", ")}`
+                    : `Worker will run shell-capable work in ${orchestrationCheckoutCwd(run)}`,
+                actionId,
+                checkpoint,
+              });
+              await this.commit(requested.run);
+              break;
+            }
+          }
           if (!this.host.session(run.leadId)) {
             await this.stopRun(run.leadId);
             break;

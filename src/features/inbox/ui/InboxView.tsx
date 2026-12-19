@@ -17,6 +17,7 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   Inbox,
+  ListBullet,
   MessageSquare,
   ListFilter,
   LoaderCircle,
@@ -119,6 +120,23 @@ import {
   linkedWorkItemInboxKey,
   relatedSessionsForInboxItem,
 } from "../../sessions/model/sessionWorkItem";
+import {
+  loadNotes,
+  NOTES_CHANGED_EVENT,
+  type Note,
+} from "../../notes/notes";
+import {
+  listBoardState,
+  loadInboxViewMode,
+  saveInboxViewMode,
+  setBoardStateColumn,
+  type BoardCard,
+  type BoardColumnId,
+  type BoardItemState,
+  type BoardLiveSessionInfo,
+  type InboxViewMode,
+} from "../model/kanbanBoard";
+import { KanbanBoardView } from "./KanbanBoardView";
 import {
   isInboxEntryUnseen,
   markInboxItemSeen,
@@ -388,6 +406,12 @@ type Props = {
   repairSessions?: CiRepairProps["repairSessions"];
   onRepairChecks?: CiRepairProps["onRepairChecks"];
   sessions?: readonly SessionSummary[];
+  liveSessions?: readonly BoardLiveSessionInfo[];
+  onStartBoardAgent?: (
+    card: BoardCard,
+    options: { useWorktree: boolean },
+  ) => Promise<void> | void;
+  onOpenNote?: (note: Note) => void;
   onOpenSession?: (sessionId: string) => void | Promise<void>;
   /** Session-card destination to reveal after the Inbox list loads. */
   target?: LinkedWorkItem | null;
@@ -412,11 +436,17 @@ export function InboxView({
   repairSessions,
   onRepairChecks,
   sessions = [],
+  liveSessions = [],
+  onStartBoardAgent,
+  onOpenNote,
   onOpenSession,
   target = null,
   onOpenIntegrations,
 }: Props) {
   const [discussionOpen, setDiscussionOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<InboxViewMode>(loadInboxViewMode);
+  const [boardNotes, setBoardNotes] = useState<Note[]>([]);
+  const [boardStates, setBoardStates] = useState<BoardItemState[]>([]);
   const listLock = useLockOverscroll<HTMLDivElement>();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLLIElement>(null);
@@ -587,6 +617,27 @@ export function InboxView({
     window.addEventListener(JIRA_CHANGE_EVENT, onChange);
     return () => window.removeEventListener(JIRA_CHANGE_EVENT, onChange);
   }, []);
+
+  useEffect(() => {
+    if (!active || viewMode !== "board") return;
+    let cancelled = false;
+    void loadNotes().then((loaded) => {
+      if (!cancelled) setBoardNotes(loaded);
+    });
+    void listBoardState(scopeProject).then((states) => {
+      if (!cancelled) setBoardStates(states);
+    });
+    const onNotesChanged = () => {
+      void loadNotes(true).then((loaded) => {
+        if (!cancelled) setBoardNotes(loaded);
+      });
+    };
+    window.addEventListener(NOTES_CHANGED_EVENT, onNotesChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(NOTES_CHANGED_EVENT, onNotesChanged);
+    };
+  }, [active, viewMode, scopeProject, refresh]);
 
   useEffect(() => {
     const onChange = () => setRefresh((value) => value + 1);
@@ -921,6 +972,109 @@ export function InboxView({
     saveInboxSource(next);
   };
 
+  const onViewModeChange = (next: InboxViewMode) => {
+    setViewMode(next);
+    saveInboxViewMode(next);
+  };
+
+  const onMoveBoardColumn = async (
+    card: BoardCard,
+    column: BoardColumnId,
+  ) => {
+    const optimistic: BoardItemState = {
+      itemKey: card.itemKey,
+      source: card.source,
+      projectId: card.projectPath,
+      boardColumn: column,
+      sessionId: card.boardState?.sessionId ?? card.linkedSession?.id,
+      worktreeCwd: card.worktreeCwd,
+      updatedAt: Date.now(),
+    };
+    setBoardStates((prev) => {
+      const rest = prev.filter((entry) => entry.itemKey !== card.itemKey);
+      return [optimistic, ...rest];
+    });
+    try {
+      const saved = await setBoardStateColumn({
+        itemKey: card.itemKey,
+        source: card.source,
+        projectId: card.projectPath,
+        boardColumn: column,
+      });
+      if (saved) {
+        setBoardStates((prev) => {
+          const rest = prev.filter((entry) => entry.itemKey !== saved.itemKey);
+          return [saved, ...rest];
+        });
+      }
+    } catch {
+      // Keep optimistic state if backend persistence is unavailable.
+    }
+  };
+
+  const handleStartBoardAgent = async (
+    card: BoardCard,
+    options: { useWorktree: boolean },
+  ) => {
+    if (onStartBoardAgent) {
+      await onStartBoardAgent(card, options);
+      const states = await listBoardState(scopeProject);
+      setBoardStates(states);
+      return;
+    }
+    if (card.inboxItem && onStart) {
+      await onStart(card.inboxItem);
+    }
+  };
+
+  const handleInspectBoardCard = (card: BoardCard) => {
+    if (card.kind === "inbox") {
+      setSelectedKey(card.itemKey);
+      onViewModeChange("list");
+      return;
+    }
+    if (card.note && onOpenNote) {
+      onOpenNote(card.note);
+    }
+  };
+
+  const viewModeToggle = (
+    <div
+      role="group"
+      aria-label="Inbox view mode"
+      className="flex shrink-0 items-center rounded-md border border-stroke p-0.5"
+    >
+      <button
+        type="button"
+        aria-pressed={viewMode === "list"}
+        onClick={() => onViewModeChange("list")}
+        title="List view"
+        className={`flex h-5 items-center gap-1 rounded px-1.5 text-[11px] leading-none transition-colors ${
+          viewMode === "list"
+            ? "bg-selection text-content"
+            : "text-content/50 hover:text-content"
+        }`}
+      >
+        <ListBullet className="size-3 shrink-0" strokeWidth={1.75} />
+        <span>List</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={viewMode === "board"}
+        onClick={() => onViewModeChange("board")}
+        title="Kanban board view"
+        className={`flex h-5 items-center gap-1 rounded px-1.5 text-[11px] leading-none transition-colors ${
+          viewMode === "board"
+            ? "bg-selection text-content"
+            : "text-content/50 hover:text-content"
+        }`}
+      >
+        <PanelLeft className="size-3 shrink-0" strokeWidth={1.75} />
+        <span>Board</span>
+      </button>
+    </div>
+  );
+
   const onFilterButtonClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (filterMenu) {
       setFilterMenu(null);
@@ -975,6 +1129,7 @@ export function InboxView({
             <span className="min-w-0 truncate">Add connection</span>
           </button>
         ) : null}
+        <div className="ml-auto shrink-0 pl-1">{viewModeToggle}</div>
       </div>
       {noSourcesConnected ? null : (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stroke px-2">
@@ -1194,38 +1349,58 @@ export function InboxView({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {list}
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          <div className="min-h-0 min-w-0 flex-1">
-            <InboxDetailBody
-              item={selected}
-              cwd={cwd}
-              projects={projectOptions}
-              revision={refresh}
-              relatedSessions={
-                selected ? relatedSessionsForInboxItem(selected, sessions) : []
-              }
-              onDiscuss={() => setDiscussionOpen(true)}
-              onStart={onStart}
-              repairSessions={repairSessions}
-              onRepairChecks={onRepairChecks}
-              onOpenSession={onOpenSession}
-              onItemChange={updateInboxItem}
-            />
+      {viewMode === "board" ? (
+        <KanbanBoardView
+          inboxItems={items}
+          notes={boardNotes}
+          boardStates={boardStates}
+          liveSessions={liveSessions}
+          relatedSummaries={sessions}
+          scopeProject={scopeProject}
+          searchInput={searchInput}
+          onSearchChange={setSearchInput}
+          onMoveColumn={onMoveBoardColumn}
+          onStartAgent={handleStartBoardAgent}
+          onOpenSession={onOpenSession}
+          onInspectCard={handleInspectBoardCard}
+          onRefresh={() => setRefresh((value) => value + 1)}
+          loading={loading || revalidating}
+          viewModeToggle={viewModeToggle}
+        />
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {list}
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            <div className="min-h-0 min-w-0 flex-1">
+              <InboxDetailBody
+                item={selected}
+                cwd={cwd}
+                projects={projectOptions}
+                revision={refresh}
+                relatedSessions={
+                  selected ? relatedSessionsForInboxItem(selected, sessions) : []
+                }
+                onDiscuss={() => setDiscussionOpen(true)}
+                onStart={onStart}
+                repairSessions={repairSessions}
+                onRepairChecks={onRepairChecks}
+                onOpenSession={onOpenSession}
+                onItemChange={updateInboxItem}
+              />
+            </div>
+            {discussionOpen && selected ? (
+              <InboxDiscussionPanel
+                onOpen={onAsk}
+                onRestart={onAskRestart}
+                onMount={onAskMount}
+                key={inboxAskKey(selected)}
+                item={selected}
+                onClose={() => setDiscussionOpen(false)}
+              />
+            ) : null}
           </div>
-          {discussionOpen && selected ? (
-            <InboxDiscussionPanel
-              onOpen={onAsk}
-              onRestart={onAskRestart}
-              onMount={onAskMount}
-              key={inboxAskKey(selected)}
-              item={selected}
-              onClose={() => setDiscussionOpen(false)}
-            />
-          ) : null}
         </div>
-      </div>
+      )}
       {filtersPortal}
       {connectPortal}
     </div>

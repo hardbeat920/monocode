@@ -3,28 +3,28 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { IS_MAC } from "../../platform/tauri/platform";
 import type { Session } from "../../features/sessions/model/session";
-import { findMono } from "../../features/monos/model/mono";
+import { findPulseAgent } from "../../features/pulses/model/mono";
 import {
-  loadMonoMenuBarIcon,
-  subscribeMonoMenuBarIcon,
+  loadPulseAgentMenuBarIcon,
+  subscribePulseAgentMenuBarIcon,
 } from "../../features/settings/model/settings";
 import {
-  deliverFloatingMonoRequest,
-  floatingMonoRoster,
-  floatingMonoMenuMascots,
-  floatingMonoSession,
-  FLOATING_MONO_REQUEST,
-  type FloatingMonoHost,
-  type FloatingMonoRequest,
-} from "../../features/monos/model/floatingMono";
+  deliverFloatingPulseAgentRequest,
+  floatingPulseAgentRoster,
+  floatingPulseAgentMenuMascots,
+  floatingPulseAgentSession,
+  FLOATING_PULSE_AGENT_REQUEST,
+  type FloatingPulseAgentHost,
+  type FloatingPulseAgentRequest,
+} from "../../features/pulses/model/floatingMono";
 
-type Host = Omit<FloatingMonoHost, "create"> & {
+type Host = Omit<FloatingPulseAgentHost, "create"> & {
   /** Add a Mono to the roster and return its id. */
   create(): string;
 };
 
 /** The floating webview never boots providers or persists the live transcript. */
-export function useFloatingMono(
+export function useFloatingPulseAgent(
   sessions: Session[],
   rosterKey: string,
   enabled: boolean,
@@ -44,30 +44,30 @@ export function useFloatingMono(
     let again = false;
     let unlisten: (() => void) | undefined;
     const lastSessions = new Map<string, Session>();
-    const publishSession = (monoId: string, fallback?: Session) => {
-      const sessionId = findMono(monoId)?.sessionId;
+    const publishSession = (pulseAgentId: string, fallback?: Session) => {
+      const sessionId = findPulseAgent(pulseAgentId)?.sessionId;
       const session =
         current.current.sessions.find((s) => s.id === sessionId) ?? fallback;
       if (!session) return;
-      lastSessions.set(monoId, session);
-      void invoke("mono_chat_publish", {
-        monoId,
-        session: floatingMonoSession(session),
+      lastSessions.set(pulseAgentId, session);
+      void invoke("pulse_agent_chat_publish", {
+        pulseAgentId,
+        session: floatingPulseAgentSession(session),
       }).catch(console.error);
     };
     publish.current = () => {
-      for (const monoId of active.current) {
-        const mono = findMono(monoId);
-        if (!mono || !current.current.enabled) {
-          active.current.delete(monoId);
-          lastSessions.delete(monoId);
+      for (const pulseAgentId of active.current) {
+        const pulseAgent = findPulseAgent(pulseAgentId);
+        if (!pulseAgent || !current.current.enabled) {
+          active.current.delete(pulseAgentId);
+          lastSessions.delete(pulseAgentId);
           continue;
         }
         const session = current.current.sessions.find(
-          (s) => s.id === mono.sessionId,
+          (s) => s.id === pulseAgent.sessionId,
         );
-        if (session && session !== lastSessions.get(monoId)) {
-          publishSession(monoId);
+        if (session && session !== lastSessions.get(pulseAgentId)) {
+          publishSession(pulseAgentId);
         }
       }
     };
@@ -79,18 +79,18 @@ export function useFloatingMono(
         while (again && !disposed) {
           again = false;
           const requests =
-            await invoke<FloatingMonoRequest[]>("mono_chat_take");
+            await invoke<FloatingPulseAgentRequest[]>("pulse_agent_chat_take");
           for (const request of requests) {
             if (disposed) break;
             let error: string | null = null;
             try {
-              const session = await deliverFloatingMonoRequest(
+              const session = await deliverFloatingPulseAgentRequest(
                 request,
                 { ...current.current.host, create },
                 () =>
                   disposed
                     ? Promise.resolve(false)
-                    : invoke<boolean>("mono_chat_accept", { id: request.id }),
+                    : invoke<boolean>("pulse_agent_chat_accept", { id: request.id }),
               );
               if (session) {
                 active.current.add(request.monoId);
@@ -99,7 +99,7 @@ export function useFloatingMono(
             } catch (reason) {
               error = reason instanceof Error ? reason.message : String(reason);
             }
-            await invoke("mono_chat_reply", { id: request.id, error });
+            await invoke("pulse_agent_chat_reply", { id: request.id, error });
           }
         }
       } finally {
@@ -107,24 +107,24 @@ export function useFloatingMono(
       }
     };
     const roster = () => {
-      const monos = floatingMonoRoster(
+      const pulseAgents = floatingPulseAgentRoster(
         current.current.enabled,
         current.current.sessions,
       );
-      const hosted = monos.flatMap((mono) => {
+      const hosted = pulseAgents.flatMap((pulseAgent) => {
         const session = current.current.sessions.find(
-          (s) => s.id === mono.sessionId,
+          (s) => s.id === pulseAgent.sessionId,
         );
-        return session ? [{ monoId: mono.id, busy: !!session.busy }] : [];
+        return session ? [{ monoId: pulseAgent.id, busy: !!session.busy }] : [];
       });
-      return { monos, hosted, mascots: floatingMonoMenuMascots(monos) };
+      return { monos: pulseAgents, hosted, mascots: floatingPulseAgentMenuMascots(pulseAgents) };
     };
     // The native side only opens Monos it has heard of. This runs inside a
     // drain, so it must not wait on the sync queue, which waits on the drain.
     const create = async (from: string) => {
       const to = current.current.host.create();
-      await invoke("mono_chat_sync", roster());
-      await invoke("mono_chat_switch", { from, to });
+      await invoke("pulse_agent_chat_sync", roster());
+      await invoke("pulse_agent_chat_switch", { from, to });
     };
     const sync = () => {
       const args = roster();
@@ -132,14 +132,14 @@ export function useFloatingMono(
         .catch(() => undefined)
         .then(async () => {
           if (disposed) return;
-          await invoke("mono_chat_sync", args);
+          await invoke("pulse_agent_chat_sync", args);
           await drain();
           publish.current();
         })
         .catch(console.error);
     };
     void getCurrentWebviewWindow()
-      .listen(FLOATING_MONO_REQUEST, () => {
+      .listen(FLOATING_PULSE_AGENT_REQUEST, () => {
         void drain().catch(console.error);
       })
       .then((stop) => {
@@ -160,7 +160,7 @@ export function useFloatingMono(
     };
   }, []);
 
-  const roster = floatingMonoRoster(enabled, sessions);
+  const roster = floatingPulseAgentRoster(enabled, sessions);
   const hostedKey = roster
     .map((m) => {
       const session = sessions.find((s) => s.id === m.sessionId);
@@ -174,12 +174,12 @@ export function useFloatingMono(
   // The native side remembers this too; syncing here keeps it matching the
   // setting if the two ever drift.
   const menuBarIcon = useSyncExternalStore(
-    subscribeMonoMenuBarIcon,
-    loadMonoMenuBarIcon,
+    subscribePulseAgentMenuBarIcon,
+    loadPulseAgentMenuBarIcon,
   );
   useEffect(() => {
     if (!IS_MAC || !isTauri()) return;
-    void invoke("mono_menu_bar_set_visible", { visible: menuBarIcon }).catch(
+    void invoke("pulse_agent_menu_bar_set_visible", { visible: menuBarIcon }).catch(
       console.error,
     );
   }, [menuBarIcon]);

@@ -8,12 +8,6 @@ import {
   isSidebarUpdateActionable,
 } from "./SidebarUpdate";
 
-const updaterMocks = vi.hoisted(() => ({
-  installPendingUpdate: vi.fn(),
-}));
-
-// The updater module reaches for Tauri plugins at import time; stub them so the
-// component under test can be imported in the plain node environment.
 vi.mock("@tauri-apps/api/app", () => ({
   getVersion: vi.fn(),
   getBundleType: vi.fn().mockResolvedValue("appimage"),
@@ -25,71 +19,65 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
-vi.mock("../model/updater", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../model/updater")>();
-  return {
-    ...actual,
-    installPendingUpdate: (
-      ...args: Parameters<typeof actual.installPendingUpdate>
-    ) => updaterMocks.installPendingUpdate(...args),
-  };
-});
-
-function installButtonClick() {
-  let onClick: (() => void) | undefined;
-  function Capture() {
-    const tree = SidebarUpdate({
-      snapshot: {
-        phase: "available",
-        currentVersion: "0.1.37",
-        availableVersion: "0.1.38",
-      },
-      onSnapshot: vi.fn(),
-    }) as ReactElement<{ onClick: () => void }>;
-    onClick = tree.props.onClick;
-    return tree;
-  }
-  renderToStaticMarkup(createElement(Capture));
-  if (!onClick) throw new Error("expected the install button handler");
-  return onClick;
-}
 
 describe("isSidebarUpdateActionable", () => {
-  it("only claims sidebar space for an update the user can act on", () => {
+  it("claims sidebar space for available, downloading, and ready phases", () => {
     const phases: UpdaterPhase[] = [
       "idle",
       "checking",
       "current",
       "available",
       "downloading",
+      "ready",
       "error",
     ];
     const actionable = phases.filter((phase) =>
       isSidebarUpdateActionable({ phase, currentVersion: "0.1.37" }),
     );
-    expect(actionable).toEqual(["available", "downloading"]);
+    expect(actionable).toEqual(["available", "downloading", "ready"]);
   });
 });
 
 describe("SidebarUpdate", () => {
-  it("offers the install action for an available version", () => {
-    const markup = renderToStaticMarkup(
-      createElement(SidebarUpdate, {
+  it("offers the update dialog action for an available version", () => {
+    const onOpenDialog = vi.fn();
+    let capturedClick: (() => void) | undefined;
+    function Capture() {
+      const tree = SidebarUpdate({
         snapshot: {
           phase: "available",
           currentVersion: "0.1.37",
           availableVersion: "0.1.38",
         },
-        onSnapshot: vi.fn(),
-      }),
-    );
+        onOpenDialog,
+      }) as ReactElement<{ onClick: () => void }>;
+      capturedClick = tree.props.onClick;
+      return tree;
+    }
+    const markup = renderToStaticMarkup(createElement(Capture));
 
     expect(markup).toContain("Update to 0.1.38");
     expect(markup).toContain("v0.1.37");
+    capturedClick?.();
+    expect(onOpenDialog).toHaveBeenCalledOnce();
+  });
+
+  it("renders Restart to update when download is ready", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SidebarUpdate, {
+        snapshot: {
+          phase: "ready",
+          currentVersion: "0.1.37",
+          availableVersion: "0.1.38",
+        },
+      }),
+    );
+
+    expect(markup).toContain("Restart to update 0.1.38");
     expect(markup).not.toContain('disabled=""');
   });
 
-  it("reports download progress and blocks a second click", () => {
+  it("reports download progress while remaining clickable to view details/QR", () => {
     const markup = renderToStaticMarkup(
       createElement(SidebarUpdate, {
         snapshot: {
@@ -98,48 +86,16 @@ describe("SidebarUpdate", () => {
           availableVersion: "0.1.38",
           progress: 42,
         },
-        onSnapshot: vi.fn(),
       }),
     );
 
     expect(markup).toContain("Downloading 42%");
-    expect(markup).toContain('disabled=""');
-  });
-
-  it("ignores a second click while readAppVersion is still pending", async () => {
-    // installPendingUpdate awaits readAppVersion before it reports "downloading",
-    // so a second click can still land while `busy` is false. The hanging mock
-    // is that window.
-    let releaseVersionRead!: (snapshot: UpdaterSnapshot) => void;
-    updaterMocks.installPendingUpdate.mockReset();
-    updaterMocks.installPendingUpdate.mockImplementation(
-      () =>
-        new Promise<UpdaterSnapshot>((resolve) => {
-          releaseVersionRead = resolve;
-        }),
-    );
-
-    const onClick = installButtonClick();
-    const first = Promise.resolve(onClick());
-    const second = Promise.resolve(onClick());
-
-    expect(updaterMocks.installPendingUpdate).toHaveBeenCalledOnce();
-
-    releaseVersionRead({
-      phase: "downloading",
-      currentVersion: "0.1.37",
-      availableVersion: "0.1.38",
-    });
-    await Promise.all([first, second]);
-    expect(updaterMocks.installPendingUpdate).toHaveBeenCalledOnce();
+    expect(markup).not.toContain('disabled=""');
   });
 });
 
 describe("SidebarUpdateFooter", () => {
-  // renderToStaticMarkup never runs effects, so the automatic probe stays in its
-  // initial `idle` phase here — exactly the state that used to render a
-  // permanent "Check for updates" row.
-  it("stays silent while the automatic probe has nothing to offer", () => {
+  it("stays silent while idle", () => {
     expect(renderToStaticMarkup(createElement(SidebarUpdateFooter, {}))).toBe(
       "",
     );

@@ -119,7 +119,7 @@ describe("file picker command mode", () => {
     expect(
       dialog.querySelector('[role="listbox"][aria-label="Commands"]'),
     ).not.toBeNull();
-    expect(dialog.textContent).toContain("Reload MonoCode");
+    expect(dialog.textContent).toContain("Reload PulseCode");
     expect(dialog.textContent).toContain(reloadActionHint());
     expect(rankProjectFiles).not.toHaveBeenCalled();
   });
@@ -138,7 +138,7 @@ describe("file picker command mode", () => {
     rankProjectFiles.mockClear();
     inputText(input, ">");
     expect(dialog.getAttribute("aria-label")).toBe("Command Palette");
-    expect(dialog.textContent).toContain("Reload MonoCode");
+    expect(dialog.textContent).toContain("Reload PulseCode");
     expect(rankProjectFiles).not.toHaveBeenCalled();
 
     inputText(input, "App");
@@ -154,10 +154,10 @@ describe("file picker command mode", () => {
     const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!;
     const input = dialog.querySelector<HTMLInputElement>("input")!;
 
-    inputText(input, "> rmc");
+    inputText(input, "> rpc");
     const reload = [
       ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent?.includes("Reload MonoCode"))!;
+    ].find((button) => button.textContent?.includes("Reload PulseCode"))!;
     expect(reload).not.toBeUndefined();
     expect(reload.querySelectorAll(".text-accent")).toHaveLength(3);
 
@@ -184,6 +184,38 @@ describe("file picker command mode", () => {
       expect(callbacks.onOpenFile).not.toHaveBeenCalled();
     },
   );
+
+  it("runs Open App Preview when filtered and selected", () => {
+    const callbacks = renderPicker("> preview");
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!;
+    const selected = dialog.querySelector<HTMLButtonElement>(
+      '[role="option"][aria-selected="true"]',
+    )!;
+
+    act(() => selected.click());
+
+    expect(callbacks.onRunAction).toHaveBeenCalledExactlyOnceWith(
+      "open-preview",
+    );
+    expect(callbacks.onClose).toHaveBeenCalledOnce();
+    expect(callbacks.onOpenFile).not.toHaveBeenCalled();
+  });
+
+  it("runs Import External CLI Session when filtered and selected", () => {
+    const callbacks = renderPicker("> import external");
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!;
+    const selected = dialog.querySelector<HTMLButtonElement>(
+      '[role="option"][aria-selected="true"]',
+    )!;
+
+    act(() => selected.click());
+
+    expect(callbacks.onRunAction).toHaveBeenCalledExactlyOnceWith(
+      "import-external",
+    );
+    expect(callbacks.onClose).toHaveBeenCalledOnce();
+    expect(callbacks.onOpenFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("file picker on a remote project", () => {

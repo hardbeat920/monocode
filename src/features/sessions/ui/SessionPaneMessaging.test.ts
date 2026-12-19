@@ -36,9 +36,9 @@ vi.mock("../../orchestration/model/orchestration", async (original) => ({
     hydrate: async () => {},
   },
 }));
-vi.mock("../../monos/model/mono", async (original) => ({
-  ...(await original<typeof import("../../monos/model/mono")>()),
-  monoForSession: () => ({
+vi.mock("../../pulses/model/mono", async (original) => ({
+  ...(await original<typeof import("../../pulses/model/mono")>()),
+  pulseAgentForSession: () => ({
     id: "mono",
     sessionId: "chat",
     name: "Captain",
@@ -165,18 +165,20 @@ it("keeps the same input, current draft and attachments when a question appears 
     ...pane,
     session: {
       ...pane.session,
-      pendingQuestion: {
-        requestId: 1,
-        questions: [
-          {
-            id: "q",
-            prompt: "Which project?",
-            multiSelect: false,
-            allowCustom: true,
-            options: [],
-          },
-        ],
-      },
+      pendingQuestions: [
+        {
+          requestId: 1,
+          questions: [
+            {
+              id: "q",
+              prompt: "Which project?",
+              multiSelect: false,
+              allowCustom: true,
+              options: [],
+            },
+          ],
+        },
+      ],
     },
   };
   render(questioned);

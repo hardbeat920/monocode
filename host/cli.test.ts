@@ -26,7 +26,7 @@ it(
     });
     const port = (probe.address() as AddressInfo).port;
     await new Promise<void>((resolve) => probe.close(() => resolve()));
-    const cli = resolve("build/host/monocode-host.mjs");
+    const cli = resolve("build/host/pulsecode-host.mjs");
     const run = (...args: string[]) =>
       exec(
         process.execPath,
@@ -97,7 +97,12 @@ it(
           expect(existsSync(join(directory, "running.json"))).toBe(false),
         );
       }
-      rmSync(directory, { recursive: true, force: true });
+      rmSync(directory, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
     }
   },
   process.platform === "win32" ? 60_000 : 20_000,

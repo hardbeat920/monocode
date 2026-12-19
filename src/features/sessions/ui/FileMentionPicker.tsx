@@ -1,6 +1,7 @@
-import { StickyNote } from "../../../shared/ui/icons";
+import { Sparkles, StickyNote } from "../../../shared/ui/icons";
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import type { RankedFile } from "../../files/model/fileIndex";
+import { isCodebaseMentionPath } from "../../codebase/codebaseMentions";
 import { isNoteMentionPath } from "../../notes";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
@@ -83,13 +84,20 @@ export function FileMentionPicker({
         >
           {files.map((file, index) => {
             const highlighted = index === active;
+            const codebase = isCodebaseMentionPath(file.path);
             const note = isNoteMentionPath(file.path);
             const slash = file.relative.lastIndexOf("/");
-            const dir = note ? "" : slash === -1 ? "" : file.relative.slice(0, slash);
+            const dir =
+              codebase || note
+                ? ""
+                : slash === -1
+                  ? ""
+                  : file.relative.slice(0, slash);
             const nameOffset = slash === -1 ? 0 : slash + 1;
-            const namePositions = note
-              ? file.positions
-              : file.positions
+            const namePositions =
+              codebase || note
+                ? file.positions
+                : file.positions
                   .filter((pos) => pos >= nameOffset)
                   .map((pos) => pos - nameOffset);
             return (
@@ -107,7 +115,9 @@ export function FileMentionPicker({
                 }`}
               >
                 <span className="shrink-0">
-                  {isNoteMentionPath(file.path) ? (
+                  {codebase ? (
+                    <Sparkles className="size-3.5 text-mention" strokeWidth={1.75} />
+                  ) : isNoteMentionPath(file.path) ? (
                     <StickyNote className="size-3.5" strokeWidth={1.75} />
                   ) : (
                     <FileTypeIcon
@@ -129,7 +139,11 @@ export function FileMentionPicker({
                   />
                   {file.isDir ? "/" : null}
                 </span>
-                {note ? (
+                {codebase ? (
+                  <span className="shrink-0 font-mono text-[11px] text-content/40">
+                    Semantic index
+                  </span>
+                ) : note ? (
                   <span className="shrink-0 font-mono text-[11px] text-content/40">
                     Note
                   </span>

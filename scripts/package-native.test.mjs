@@ -11,7 +11,29 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
-import { packageNative, runStapler } from "./package-native.mjs";
+import {
+  copyLegacyBinary,
+  legacyBinaryName,
+  packageNative,
+  runStapler,
+} from "./package-native.mjs";
+
+test("native bundles carry the previous executable name for one release", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "native alias-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const name of ["pulsecode-gpui", "pulsecode-gpui.exe"]) {
+    await writeFile(join(directory, name), `binary:${name}`, { mode: 0o755 });
+    const alias = await copyLegacyBinary(directory, name);
+    assert.equal(alias, join(directory, legacyBinaryName(name)));
+    assert.equal(await readFile(alias, "utf8"), `binary:${name}`);
+  }
+  assert.equal(legacyBinaryName("pulsecode-gpui"), "monocode-gpui");
+  assert.equal(legacyBinaryName("pulsecode-gpui.exe"), "monocode-gpui.exe");
+  assert.throws(
+    () => legacyBinaryName("pulsecode-daemon"),
+    /No legacy binary name/,
+  );
+});
 
 test(
   "Mac preview packaging checks notarization, preserves preview identity and emits both download and updater packages",
@@ -25,10 +47,10 @@ test(
     const release = join(directory, "target/release");
     await mkdir(bin);
     await mkdir(release, { recursive: true });
-    const binary = join(release, "monocode-gpui");
+    const binary = join(release, "pulsecode-gpui");
     await writeFile(
       binary,
-      "#!/bin/sh\nprintf 'Monocode Native 0.16.0-preview.2\\n'\n",
+      "#!/bin/sh\nprintf 'PulseCode Native 0.16.0-preview.2\\n'\n",
     );
     await chmod(binary, 0o755);
     const fakeTool = `#!/usr/bin/env node
@@ -43,7 +65,7 @@ if (name === 'ditto') {
   else {
     fs.cpSync(args[0], args[1], { recursive: true });
     if (process.env.NATIVE_TEST_SPARSE_DMG_BYTES) {
-      fs.truncateSync(path.join(args[1], 'Contents/MacOS/monocode-gpui'), Number(process.env.NATIVE_TEST_SPARSE_DMG_BYTES));
+      fs.truncateSync(path.join(args[1], 'Contents/MacOS/pulsecode-gpui'), Number(process.env.NATIVE_TEST_SPARSE_DMG_BYTES));
     }
   }
 }
@@ -120,6 +142,7 @@ if (name === 'xcrun' && args[0] === 'stapler' && process.env.NATIVE_TEST_STAPLER
     const imageArgs = JSON.parse(
       await readFile(process.env.NATIVE_TEST_HDIUTIL_ARGS, "utf8"),
     );
+    assert.equal(imageArgs[imageArgs.indexOf("-volname") + 1], "PulseCode Native");
     assert.equal(imageArgs[imageArgs.indexOf("-fs") + 1], "HFS+");
     const imageSize = imageArgs[imageArgs.indexOf("-size") + 1];
     assert.match(imageSize, /^\d+m$/);
@@ -220,7 +243,7 @@ if (name === 'xcrun' && args[0] === 'stapler' && process.env.NATIVE_TEST_STAPLER
     );
     await writeFile(
       binary,
-      "#!/bin/sh\nprintf 'Monocode Native 0.16.0-preview.3\\n'\n",
+      "#!/bin/sh\nprintf 'PulseCode Native 0.16.0-preview.3\\n'\n",
     );
     await assert.rejects(
       () =>

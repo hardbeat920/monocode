@@ -41,7 +41,7 @@ export const QUICK_COMPOSER_CATALOG_REQUEST_EVENT =
 /** Workspace windows answer with every live catalog they hold. */
 export const QUICK_COMPOSER_CATALOG_EVENT = "quick_composer_catalog";
 
-const LAST_PROJECT_KEY = "monocode.quickComposerProject";
+const LAST_PROJECT_KEY = "pulsecode.quickComposerProject";
 
 /** Live model lists keyed by harness, as a workspace window knows them. */
 export type QuickCatalog = {
@@ -87,7 +87,10 @@ export async function setQuickComposerShortcut(
 }
 
 export function isHarnessId(value: unknown): value is HarnessId {
-  return typeof value === "string" && HARNESSES.includes(value as HarnessId);
+  return (
+    typeof value === "string" &&
+    (HARNESSES.includes(value as HarnessId) || value === "custom")
+  );
 }
 
 /** The launch as a workspace window receives it. Anything malformed is dropped. */
@@ -135,7 +138,14 @@ export function parseQuickLaunch(value: unknown): QuickLaunch | null {
     ...(typeof raw.worktreeCwd === "string"
       ? { worktreeCwd: raw.worktreeCwd }
       : {}),
+    ...(typeof raw.sidebarHidden === "boolean"
+      ? { sidebarHidden: raw.sidebarHidden }
+      : {}),
     prompt: raw.prompt,
+    ...(raw.draft === true ? { draft: true } : {}),
+    ...(raw.intent === "plan" || raw.intent === "orchestrate"
+      ? { intent: raw.intent }
+      : {}),
     ...(attachments.length ? { attachments } : {}),
     cwd: raw.cwd,
     harness: raw.harness,
@@ -166,12 +176,15 @@ export function parseQuickLaunch(value: unknown): QuickLaunch | null {
  */
 export function liveQuickCatalog(): QuickCatalog {
   const catalog: QuickCatalog["models"] = {};
-  for (const harness of HARNESSES) {
-    if (hasLiveCatalog(harness)) catalog[harness] = modelsFor(harness);
+  const allHarnesses: HarnessId[] = [...HARNESSES, "custom"];
+  for (const harness of allHarnesses) {
+    if (hasLiveCatalog(harness) || (harness === "custom" && modelsFor("custom").length > 0)) {
+      catalog[harness] = modelsFor(harness);
+    }
   }
   return {
     models: catalog,
-    availableHarnesses: HARNESSES.filter(isHarnessAvailable),
+    availableHarnesses: allHarnesses.filter(isHarnessAvailable),
   };
 }
 

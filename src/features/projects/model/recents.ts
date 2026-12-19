@@ -1,12 +1,13 @@
 import { pathKey, prettyCwd, slash } from "../../../shared/lib/paths";
 import { REMOTE_PATH_PREFIX } from "../../../shared/lib/remotePaths";
+import { schedulePreferencesMirror } from "../../settings/model/kvPreferences";
 
-const KEY = "monocode.recentProjects";
-const RAIL_ORDER_KEY = "monocode.projectRailOrder";
-const RAIL_PINNED_KEY = "monocode.projectRailPinned";
-const ARCHIVED_KEY = "monocode.archivedProjects";
-const ARCHIVED_CHANGED = "monocode:archived-projects-changed";
-const PROJECT_PATHS_CHANGED = "monocode:project-paths-changed";
+const KEY = "pulsecode.recentProjects";
+const RAIL_ORDER_KEY = "pulsecode.projectRailOrder";
+const RAIL_PINNED_KEY = "pulsecode.projectRailPinned";
+const ARCHIVED_KEY = "pulsecode.archivedProjects";
+const ARCHIVED_CHANGED = "pulsecode:archived-projects-changed";
+const PROJECT_PATHS_CHANGED = "pulsecode:project-paths-changed";
 const MAX = 20;
 
 export type RecentProject = {
@@ -25,6 +26,39 @@ export function normalizeProjectPath(path: string): string {
 
 function normalize(path: string): string {
   return normalizeProjectPath(path);
+}
+
+/**
+ * Folders the app owns (its install directory). The installed binary starts
+ * with that folder as cwd, so it must never be remembered as a project.
+ */
+const blockedProjectDirs = new Set<string>();
+
+/** Register the folders the app owns before any project path is validated. */
+export function setBlockedProjectDirs(paths: readonly string[]): void {
+  const next = new Set(
+    paths.filter((path) => Boolean(path)).map((path) => pathKey(normalize(path))),
+  );
+  if (
+    next.size === blockedProjectDirs.size &&
+    [...next].every((key) => blockedProjectDirs.has(key))
+  ) {
+    return;
+  }
+  blockedProjectDirs.clear();
+  for (const key of next) blockedProjectDirs.add(key);
+  // Drop a stale entry a previous launch saved; `loadRecents` persists it.
+  loadRecents();
+}
+
+function isBlockedProjectPath(path: string): boolean {
+  if (blockedProjectDirs.size === 0) return false;
+  const key = pathKey(normalize(path));
+  if (blockedProjectDirs.has(key)) return true;
+  for (const dir of blockedProjectDirs) {
+    if (key.startsWith(`${dir}/`)) return true;
+  }
+  return false;
 }
 
 export function sameProjectPath(a: string, b: string): boolean {
@@ -48,7 +82,9 @@ export function loadRecents(): RecentProject[] {
           : 0;
       out.push({ path: normalize(rec.path), openedAt });
     }
-    return out;
+    const kept = out.filter((item) => !isBlockedProjectPath(item.path));
+    if (kept.length !== out.length) save(kept);
+    return kept;
   } catch {
     return [];
   }
@@ -57,6 +93,7 @@ export function loadRecents(): RecentProject[] {
 function save(next: RecentProject[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
+    schedulePreferencesMirror();
   } catch {
     // private mode / quota
   }
@@ -65,6 +102,7 @@ function save(next: RecentProject[]) {
 export function rememberProject(path: string): RecentProject[] {
   const normalized = normalize(path);
   if (normalized === "~") return loadRecents();
+  if (isBlockedProjectPath(normalized)) return loadRecents();
   dropArchived(normalized);
   const prev = loadRecents().filter((p) => !sameProjectPath(p.path, normalized));
   const next = [{ path: normalized, openedAt: Date.now() }, ...prev].slice(
@@ -206,6 +244,7 @@ export function subscribeArchivedProjects(onChange: () => void): () => void {
 function saveArchived(next: ArchivedProject[]) {
   try {
     localStorage.setItem(ARCHIVED_KEY, JSON.stringify(next));
+    schedulePreferencesMirror();
   } catch {
     // private mode / quota
   }
@@ -260,6 +299,7 @@ function readPathList(key: string): string[] {
 function savePathList(key: string, paths: string[]) {
   try {
     localStorage.setItem(key, JSON.stringify(paths));
+    schedulePreferencesMirror();
   } catch {
     // private mode / quota
   }
@@ -406,6 +446,7 @@ export function isLocalProject(path: string): boolean {
 
 export function looksLikeProject(path: string): boolean {
   if (!path || path === "/" || path === "~") return false;
+  if (isBlockedProjectPath(path)) return false;
   const normalized = slash(path).replace(/\/+$/, "") || "/";
   if (/^[A-Za-z]:$/.test(normalized) || normalized === "/") return false;
   // Home itself arrives expanded (`/Users/me`), so the `~` check above misses

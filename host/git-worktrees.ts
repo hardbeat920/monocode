@@ -1,10 +1,12 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { createSingleflight, gitExec, gitExecSync } from "./git-exec";
 
 const exec = promisify(execFile);
+const worktreesSingleflight = createSingleflight<HostWorktrees>();
 const options = (cwd: string) => ({
   cwd,
   timeout: 10_000,
@@ -51,14 +53,10 @@ function parse(text: string): HostWorktree[] {
 }
 
 function registeredSync(cwd: string): HostWorktree[] {
-  const output = execFileSync(
-    "git",
-    ["worktree", "list", "--porcelain", "-z"],
-    {
-      ...options(cwd),
-      encoding: "utf8",
-    },
-  );
+  const output = gitExecSync(cwd, ["worktree", "list", "--porcelain", "-z"], {
+    readOnly: true,
+    maxBuffer: 1024 * 1024,
+  });
   return parse(output).map((tree) => ({
     ...tree,
     path: available(tree.path) ? realpathSync.native(tree.path) : tree.path,
@@ -107,12 +105,11 @@ export async function resolveHostWorktreeAsync(
   return actual;
 }
 
-export async function hostWorktrees(cwd: string): Promise<HostWorktrees> {
-  const { stdout } = await exec(
-    "git",
-    ["worktree", "list", "--porcelain", "-z"],
-    options(cwd),
-  );
+async function loadHostWorktrees(cwd: string): Promise<HostWorktrees> {
+  const stdout = await gitExec(cwd, ["worktree", "list", "--porcelain", "-z"], {
+    readOnly: true,
+    maxBuffer: 1024 * 1024,
+  });
   const worktrees = parse(stdout).map((tree) => ({
     ...tree,
     path: available(tree.path) ? realpathSync.native(tree.path) : tree.path,
@@ -124,6 +121,10 @@ export async function hostWorktrees(cwd: string): Promise<HostWorktrees> {
     worktrees,
     defaultRoot: join(dirname(main.path), `${basename(main.path)}-worktrees`),
   };
+}
+
+export function hostWorktrees(cwd: string): Promise<HostWorktrees> {
+  return worktreesSingleflight.run(cwd, () => loadHostWorktrees(cwd));
 }
 
 export async function createHostWorktree(

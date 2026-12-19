@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { ProviderRateLimits } from "../../features/providers/model/rateLimits";
 import { projectKey } from "../../shared/lib/paths";
-import { saveTabGroupMascot } from "../../features/workspace/model/tabGroups";
+import { saveTabGroupCustomColor } from "../../features/workspace/model/tabGroups";
 import { needsProviderLogin, UsageProviderChip } from "./UsageProviderChip";
 import {
   saveMaskEmails,
@@ -219,12 +219,12 @@ describe("UsageProviderChip", () => {
             saveShowRemainingUsage(remaining);
           } else {
             localStorage.setItem(
-              "monocode.showRemainingUsage",
+              "pulsecode.showRemainingUsage",
               remaining ? "1" : "0",
             );
             window.dispatchEvent(
               new StorageEvent("storage", {
-                key: "monocode.showRemainingUsage",
+                key: "pulsecode.showRemainingUsage",
               }),
             );
           }
@@ -477,9 +477,9 @@ describe("UsageProviderChip", () => {
     expect(document.body.textContent).toContain("Codex usage was reset.");
   });
 
-  it("uses the project's picked mascot when banked resets are available", async () => {
+  it("uses the project's Pulse mark and color when banked resets are available", async () => {
     const project = "/repo/mascot-lab";
-    saveTabGroupMascot(projectKey(project), "cat");
+    saveTabGroupCustomColor(projectKey(project), "#ff5500");
     act(() =>
       root.render(
         createElement(UsageProviderChip, {
@@ -491,8 +491,9 @@ describe("UsageProviderChip", () => {
     );
 
     await act(async () => button("Codex usage details").click());
-    const mascot = document.querySelector('[data-reset-mascot-mood="happy"]');
-    expect(mascot?.getAttribute("data-mascot-name")).toBe("cat");
+    const mascot = document.querySelector<HTMLElement>('[data-reset-mascot-mood="happy"]');
+    expect(mascot?.querySelector("svg.pulsecode-logo")).not.toBeNull();
+    expect(mascot?.style.color).toBe("#ff5500");
   });
 
   it("hides the banked resets card when no resets are available", async () => {

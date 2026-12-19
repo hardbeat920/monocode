@@ -1,0 +1,66 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: #08090c;
+      font-family: Inter, sans-serif;
+      color: #f4f5f7;
+    }
+    #workspace-clip {
+      position: absolute;
+      left: 96px;
+      top: 96px;
+      width: 1728px;
+      height: 828px;
+      overflow: hidden;
+      border-radius: 18px;
+      border: 1px solid #262a33;
+      background: #0d0f13;
+    }
+    #workspace-shot {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    #workspace-caption {
+      position: absolute;
+      left: 96px;
+      top: 950px;
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    #workspace-caption span {
+      display: block;
+    }
+    #workspace-note {
+      position: absolute;
+      left: 96px;
+      top: 992px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      color: #8b93a7;
+    }
+  </style>
+  <div id="root" data-composition-id="product" data-width="1920" data-height="1080">
+    <div id="workspace-clip" class="clip" data-layout-allow-overflow data-start="0.1" data-duration="6.6" data-track-index="1">
+      <img id="workspace-shot" src="assets/workspace.jpg" alt="PulseCode desktop workspace" />
+    </div>
+    <div id="workspace-caption" class="clip" data-start="0.5" data-duration="6.2" data-track-index="2">
+      <span>One workspace. Every session live.</span>
+    </div>
+    <div id="workspace-note" class="clip" data-start="0.8" data-duration="5.9" data-track-index="2">
+      81 JSON-RPC methods · parallel Git worktrees · phone pairing
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#workspace-clip", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 0.1);
+    tl.fromTo("#workspace-shot", { scale: 1.06 }, { scale: 1, duration: 6.5, ease: "none" }, 0.1);
+    tl.fromTo("#workspace-caption span", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.5);
+    tl.fromTo("#workspace-note", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 0.85);
+    window.__timelines["product"] = tl;
+  </script>
+</template>

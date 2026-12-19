@@ -1,5 +1,5 @@
 import { CircleAlert } from "../../../shared/ui/icons";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
 import { knownNotificationProject } from "../../notifications/model/notificationProjects";
@@ -7,6 +7,7 @@ import { useProjectNotificationPreferences } from "../../notifications/hooks/use
 import type { ApprovalDecision } from "../../../integrations/harness";
 import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
 import { LAYER } from "../../../shared/lib/layers";
+import { useReportNativeOverlayOcclusion } from "../../../shared/hooks/useNativeOverlayOcclusion";
 import {
   HARNESS_TITLE,
   sessionDisplayTitle,
@@ -19,6 +20,7 @@ type Notice = PendingApprovalNotice & { session: Session };
 type Props = {
   notices: Notice[];
   topOffset?: number;
+  onHeightChange?: (height: number) => void;
   onFocusSession: (sessionId: string) => void;
   onApproval: (
     sessionId: string,
@@ -31,13 +33,30 @@ export function ApprovalToasts({
   notices,
   onFocusSession,
   onApproval,
+  onHeightChange,
   topOffset = 12,
 }: Props) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const visible = notices.length > 0;
   useProjectNotificationPreferences();
-  if (notices.length === 0) return null;
+  useReportNativeOverlayOcclusion(visible);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !onHeightChange) return;
+    const measure = () => onHeightChange(list.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => {
+      observer.disconnect();
+      onHeightChange(0);
+    };
+  }, [visible, onHeightChange]);
+  if (!visible) return null;
 
   return createPortal(
     <div
+      ref={listRef}
       aria-live="polite"
       style={{ zIndex: LAYER.toast, top: topOffset }}
       className="pointer-events-none fixed right-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"

@@ -1,8 +1,8 @@
 # Native session visuals
 
-An agent can publish an interactive visual into an ordinary conversation. Ask for a chart, comparison, calculator, diagram, or 3D explanation. The visual stays in the transcript with the rest of the reply and remains usable after the turn ends. Monos use the same capability when running a conversation.
+An agent can publish an interactive visual into an ordinary conversation. Ask for a chart, comparison, calculator, diagram, or 3D explanation. The visual stays in the transcript with the rest of the reply and remains usable after the turn ends. Pulses use the same capability when running a conversation.
 
-Use `/visualize` in an idle local desktop conversation to explicitly request a visual of the current topic, or `/visualize <request>` to specify what to show. Like `/stage` and `/commit`, this local command sends a dedicated agent prompt. It requires reading the visual reference, checking the program and publishing a native inline visual before replying, with the executable fallback available when MCP tools are unavailable. Wait for the current turn and queued messages to finish first. The command is unavailable in remote sessions and Mono chats; ask a Mono for a visual in ordinary language instead. A rejected command preserves the draft and attachments.
+Use `/visualize` in an idle local desktop conversation to explicitly request a visual of the current topic, or `/visualize <request>` to specify what to show. Like `/stage` and `/commit`, this local command sends a dedicated agent prompt. It requires reading the visual reference, checking the program and publishing a native inline visual before replying, with the executable fallback available when MCP tools are unavailable. Wait for the current turn and queued messages to finish first. The command is unavailable in remote sessions and Pulse chats; ask a Pulse for a visual in ordinary language instead. A rejected command preserves the draft and attachments.
 
 Interactive rendering is a native desktop feature. The phone transcript shows the visual's title with an instruction to open it on desktop.
 
@@ -10,7 +10,7 @@ The app renders visual components directly through GPUI. Programs describe conte
 
 ## Agent workflow
 
-Active sessions offer `visual_docs`, `visual_check`, and `visual_show` through the session's MCP server where the provider supports injected tools. Tool descriptions are short capability summaries. The full component API, styling rules, examples, and limits are returned by `visual_docs` when the agent prepares a visual. Claude Code receives brief usage guidance in its appended system prompt, and Codex receives it in its developer instructions, when the session's visual bridge is configured. Claude's session-scoped `monocode_visual` tools are allowed without an extra permission prompt, including in read-only and planning turns. No permanent provider configuration is changed.
+Active sessions offer `visual_docs`, `visual_check`, and `visual_show` through the session's MCP server where the provider supports injected tools. Tool descriptions are short capability summaries. The full component API, styling rules, examples, and limits are returned by `visual_docs` when the agent prepares a visual. Claude Code receives brief usage guidance in its appended system prompt, and Codex receives it in its developer instructions, when the session's visual bridge is configured. Claude's session-scoped `pulsecode_visual` tools are allowed without an extra permission prompt, including in read-only and planning turns. No permanent provider configuration is changed.
 
 1. Call `visual_docs` with `{}` to load the reference when creating a visual.
 2. Write a JavaScript function body that returns a synchronous render function.
@@ -25,20 +25,20 @@ The check executes the program and validates its native component tree and repre
 The equivalent commands work with a source file:
 
 ```sh
-monocode-gpui visual docs
-monocode-gpui visual check --input /path/to/explanation.js
-monocode-gpui visual show --input /path/to/explanation.js --title "Explanation"
+pulsecode-gpui visual docs
+pulsecode-gpui visual check --input /path/to/explanation.js
+pulsecode-gpui visual show --input /path/to/explanation.js --title "Explanation"
 ```
 
-Reading the reference and checking also work outside a running app. Showing requires the capability inherited by the agent of a live session. CLI discovery supplies the executable path; it is also available to the agent through `MONOCODE_VISUAL_EXECUTABLE`.
+Reading the reference and checking also work outside a running app. Showing requires the capability inherited by the agent of a live session. CLI discovery supplies the executable path; it is also available to the agent through `PULSECODE_VISUAL_EXECUTABLE`.
 
-## Mono documents
+## Pulse documents
 
-A visual published in a Mono chat also appears in that Mono's **Documents** tab.
+A visual published in a Pulse chat also appears in that Pulse's **Documents** tab.
 Opening it uses the same native interactive reader. Reusing the visual's `id`
 updates the existing document while preserving its original creation time.
 
-The Mono app API accepts `artifacts.write` with `kind: "document"` for Markdown
+The Pulse app API accepts `artifacts.write` with `kind: "document"` for Markdown
 documents. Creating an artifact with `kind: "html"` is rejected; publish
 interactive content through `visual_show` or the equivalent executable command.
 
@@ -113,7 +113,7 @@ The [dashboard example](examples/visual-dashboard.js) exercises charts, tabs, st
 To seed them into an isolated development conversation:
 
 ```sh
-cargo run --manifest-path crates/monocode-gpui/Cargo.toml --locked -p monocode-gpui --profile native-dev -- --dev-data --visual-fixture
+cargo run --manifest-path crates/pulsecode-gpui/Cargo.toml --locked -p pulsecode-gpui --profile native-dev -- --dev-data --visual-fixture
 ```
 
 The fixture cannot be written into the production database.

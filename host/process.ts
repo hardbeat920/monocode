@@ -20,8 +20,23 @@ const binaryNames: Record<RemoteProvider, string[]> = {
   omp: ["omp"],
   fx: ["fx"],
   hermes: ["hermes"],
-  antigravity: ["agy_acp_server.par"],
+  antigravity: ["agy_acp_server.par", "agy"],
   devin: ["devin"],
+  gemini: ["gemini"],
+  copilot: ["copilot"],
+  aider: ["aider"],
+  goose: ["goose"],
+  qwen: ["qwen"],
+  amp: ["amp"],
+  cline: ["cline"],
+  kiro: ["kiro-cli", "kiro"],
+  roo: ["roo"],
+  crush: ["crush"],
+  vibe: ["vibe-acp"],
+  kimi: ["kimi"],
+  junie: ["junie"],
+  auggie: ["auggie"],
+  qoder: ["qoder"],
 };
 
 const providerDirectories = (provider: RemoteProvider): string[] => {
@@ -37,8 +52,25 @@ const providerDirectories = (provider: RemoteProvider): string[] => {
     hermes: [
       join(home, ".hermes", "hermes-agent", "venv", "bin"),
       join(home, ".hermes", "hermes-agent", ".venv", "bin"),
+      ...(process.platform === "win32"
+        ? [
+            join(process.env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "hermes", "bin"),
+            join(
+              process.env.LOCALAPPDATA ?? join(home, "AppData", "Local"),
+              "hermes",
+              "hermes-agent",
+              "venv",
+              "Scripts",
+            ),
+          ]
+        : []),
     ],
-    antigravity: [join(home, ".local", "share", "agy-acp")],
+    antigravity: [
+      join(home, ".local", "share", "agy-acp"),
+      ...(process.platform === "win32"
+        ? [join(process.env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "agy", "bin")]
+        : []),
+    ],
     devin: [
       process.platform === "win32"
         ? join(
@@ -171,8 +203,6 @@ export async function resolveProvider(
   provider: RemoteProvider,
 ): Promise<string> {
   const windows = process.platform === "win32";
-  if (windows && provider === "antigravity")
-    throw new Error("Antigravity ACP is not available on Windows");
   for (const directory of providerDirectories(provider)) {
     if (!directory) continue;
     for (const name of binaryNames[provider]) {
@@ -211,11 +241,26 @@ export async function providerLaunch(
   if (platform === "win32" && /\.(cmd|bat)$/i.test(command)) {
     const provider = basename(command, extname(command)).toLowerCase();
     const relative = npmEntries[provider];
-    if (!relative) throw new Error("Unsupported Windows provider launcher");
-    const entry = join(dirname(command), relative);
-    if (!(await stat(entry)).isFile())
-      throw new Error("Missing npm provider entry point");
-    return { command: process.execPath, args: [entry, ...args] };
+    if (relative) {
+      const entry = join(dirname(command), relative);
+      if ((await stat(entry).catch(() => null))?.isFile()) {
+        return { command: process.execPath, args: [entry, ...args] };
+      }
+    }
+    try {
+      const text = await readFile(command, "utf8");
+      const match =
+        /(?:%dp0%|%~dp0)[\\/]+([^"\r\n]+\.(?:cjs|mjs|js))/i.exec(text);
+      if (match?.[1]) {
+        const resolved = join(dirname(command), match[1].replace(/\\/g, "/"));
+        if ((await stat(resolved).catch(() => null))?.isFile()) {
+          return { command: process.execPath, args: [resolved, ...args] };
+        }
+      }
+    } catch {
+      /* ignore unreadable wrapper */
+    }
+    throw new Error("Unsupported Windows provider launcher");
   }
   if (/\.(cjs|mjs|js)$/i.test(command))
     return { command: process.execPath, args: [command, ...args] };

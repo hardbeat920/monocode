@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { Fragment, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
 import { useProjectGit, type GitStatus } from "@/features/connection/useProjectGit";
@@ -9,6 +9,7 @@ import type { ChangedFile } from "@/features/workspace/types";
 import { FileTypeIcon } from "@/features/files/FileTypeIcon";
 import { GradualBlur } from "@/ui/GradualBlur";
 import { Icon, type IconName } from "@/ui/Icon";
+import { showAlert } from "@/ui/alert";
 import { LiquidView } from "@/ui/LiquidView";
 import { withAlpha, themedStyles, useColors } from "@/ui/theme";
 
@@ -41,6 +42,7 @@ const TYPE_ICON = 14;
 export function ChangesView({
   projectId,
   worktreePath,
+  sessionId,
   active,
   fresh = false,
   files,
@@ -51,6 +53,7 @@ export function ChangesView({
 }: {
   projectId: string;
   worktreePath?: string;
+  sessionId?: string;
   /** Whether the page is showing, so the branch is only read when looked at. */
   active: boolean;
   /** A new worktree yet to be made: nothing to commit or push. */
@@ -126,7 +129,7 @@ export function ChangesView({
       mark(true);
     } catch (reason) {
       setWanted((current) => new Map([...current].filter(([path]) => !paths.includes(path))));
-      Alert.alert(
+      showAlert(
         toStaged ? "Couldn't stage" : "Couldn't unstage",
         reason instanceof Error ? reason.message : String(reason),
       );
@@ -143,7 +146,18 @@ export function ChangesView({
   };
 
   const open = (file: ChangedFile) =>
-    router.push({ pathname: "/diff", params: { id: keepDiff(file) } });
+    router.push({
+      pathname: "/diff",
+      params: {
+        id: keepDiff(file, {
+          projectId,
+          worktreePath,
+          harness,
+          sessionId,
+          onChanged,
+        }),
+      },
+    });
 
   const list = (section: ChangedFile[]) =>
     section.map((file, index) => (
@@ -348,7 +362,7 @@ function FileChange({
   const partly = !!file.staged && !!file.unstaged;
   const diff = useDiffTheme();
   // As on desktop, a deleted file has no diff to open.
-  const openable = file.lines.length > 0;
+  const openable = file.lines.length > 0 || (file.stagedLines?.length ?? 0) > 0;
 
   return (
     // Laid out like the SessionCard in the drawer.

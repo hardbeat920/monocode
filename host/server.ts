@@ -51,7 +51,7 @@ import { discoverFxModels } from "../src/integrations/harness/providers/fx/fxCat
 import { discoverHermesModels } from "../src/integrations/harness/providers/hermes/hermesCatalog";
 import { discoverAntigravityModels } from "../src/integrations/harness/providers/antigravity/antigravityCatalog";
 import { discoverDevinModels } from "../src/integrations/harness/providers/devin/devinCatalog";
-import { setHarnessModels, type AgentModel } from "../src/features/sessions/model/models";
+import { modelsFor, setHarnessModels, type AgentModel } from "../src/features/sessions/model/models";
 import {
   resolveAntigravityBinary,
   resolveClaudeBinary,
@@ -64,7 +64,9 @@ import {
   resolveOmpBinary,
   resolveOpenCodeBinary,
   resolvePiBinary,
+  resolveSimpleProviderBinary,
 } from "../src/integrations/harness/core/child";
+import { ACP_BUILTIN_CONFIGS } from "../src/integrations/harness/core/acpHarness";
 
 const exec = promisify(execFile);
 // Providers also add models server-side, without a CLI update.
@@ -81,6 +83,28 @@ const resolveBinary: Record<RemoteProvider, () => Promise<{ path: string }>> = {
   hermes: () => resolveHermesBinary(),
   antigravity: () => resolveAntigravityBinary(),
   devin: () => resolveDevinBinary(),
+  ...(Object.fromEntries(
+    ACP_BUILTIN_CONFIGS.map((cfg) => [
+      cfg.id,
+      () => resolveSimpleProviderBinary(cfg.id),
+    ]),
+  ) as unknown as Record<
+    Exclude<
+      RemoteProvider,
+      | "codex"
+      | "claude"
+      | "cursor"
+      | "grok"
+      | "opencode"
+      | "pi"
+      | "omp"
+      | "fx"
+      | "hermes"
+      | "antigravity"
+      | "devin"
+    >,
+    () => Promise<{ path: string }>
+  >),
 };
 // A 1 MiB text file can expand to 6 MiB when JSON escapes control characters.
 // Existing files.write sends both the original and replacement contents.
@@ -97,6 +121,28 @@ const discoverModels: Record<RemoteProvider, (cwd: string) => Promise<AgentModel
   hermes: discoverHermesModels,
   antigravity: discoverAntigravityModels,
   devin: discoverDevinModels,
+  ...(Object.fromEntries(
+    ACP_BUILTIN_CONFIGS.map((cfg) => [
+      cfg.id,
+      async () => modelsFor(cfg.id),
+    ]),
+  ) as unknown as Record<
+    Exclude<
+      RemoteProvider,
+      | "codex"
+      | "claude"
+      | "cursor"
+      | "grok"
+      | "opencode"
+      | "pi"
+      | "omp"
+      | "fx"
+      | "hermes"
+      | "antigravity"
+      | "devin"
+    >,
+    (cwd: string) => Promise<AgentModel[]>
+  >),
 };
 
 async function body(

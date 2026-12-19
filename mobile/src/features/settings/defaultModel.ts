@@ -1,4 +1,4 @@
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 import { useSyncExternalStore } from "react";
 
 import { useConnection } from "@/features/connection/ConnectionProvider";
@@ -56,7 +56,8 @@ function save(desktop: string, next: DefaultModels) {
 
 /** The paired desktop's defaults, and setters that save them. */
 export function useDefaultModels() {
-  const desktop = useConnection().pairing?.desktop.deviceId ?? "";
+  const pairing = useConnection().pairing;
+  const desktop = pairing?.desktop.fingerprint ?? pairing?.desktop.deviceId ?? "";
   const defaults = useSyncExternalStore(subscribe, () => load(desktop));
   return {
     defaults,

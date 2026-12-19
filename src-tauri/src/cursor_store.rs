@@ -11,7 +11,7 @@ use crate::dirs_home;
 /// Skip huge blobs (reasoning dumps). Everything else is scanned newest-first
 /// until every requested id is found — Cursor writes many non-JSON rows that
 /// would push real tool-calls out of a small LIMIT window.
-const MAX_BLOB_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_BLOB_BYTES: usize = 256 * 1024;
 
 static STORE_PATHS: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
 
@@ -159,7 +159,7 @@ fn lookup_subagent_runs(
     runs
 }
 
-fn read_cursor_metadata(connection: &Connection) -> Result<Value, String> {
+pub(crate) fn read_cursor_metadata(connection: &Connection) -> Result<Value, String> {
     let raw: String = connection
         .query_row("SELECT value FROM meta WHERE key = '0'", [], |row| {
             row.get(0)
@@ -297,7 +297,7 @@ fn read_subagent_steps(
     Ok((prompt, steps, model))
 }
 
-fn cursor_content_text(value: Option<&Value>) -> String {
+pub(crate) fn cursor_content_text(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(parts)) => parts
@@ -415,7 +415,7 @@ fn read_tool_calls(path: &Path, tool_call_ids: &[String]) -> Result<Vec<CursorTo
     lookup_tool_calls(&connection, tool_call_ids).map_err(|e| e.to_string())
 }
 
-fn open_cursor_store(path: &Path) -> Result<Connection, String> {
+pub(crate) fn open_cursor_store(path: &Path) -> Result<Connection, String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let mut wal = path.as_os_str().to_os_string();
     wal.push("-wal");

@@ -32,7 +32,7 @@ export const DEFAULT_SESSION_SIDEBAR_FILTERS: SessionSidebarFilters = {
   status: DEFAULT_SESSION_STATUS_FILTER,
 };
 
-const FILTERS_KEY = "monocode.sessionSidebarFilters";
+const FILTERS_KEY = "pulsecode.sessionSidebarFilters";
 
 export function harnessesInSessions(rows: SessionSummary[]): HarnessId[] {
   const seen = new Set<HarnessId>();
@@ -45,7 +45,7 @@ export function loadSessionSidebarFilters(): SessionSidebarFilters {
     const raw = localStorage.getItem(FILTERS_KEY);
     if (!raw) {
       const legacyArchived =
-        localStorage.getItem("monocode.sessionsShowArchived") === "1";
+        localStorage.getItem("pulsecode.sessionsShowArchived") === "1";
       return legacyArchived
         ? { ...DEFAULT_SESSION_SIDEBAR_FILTERS, showArchived: true }
         : DEFAULT_SESSION_SIDEBAR_FILTERS;
@@ -139,7 +139,10 @@ export function timeFilterStart(time: SessionTimeFilter, now: number): number {
 }
 
 function isHarnessId(value: unknown): value is HarnessId {
-  return typeof value === "string" && (HARNESSES as string[]).includes(value);
+  return (
+    typeof value === "string" &&
+    ((HARNESSES as string[]).includes(value) || value === "custom")
+  );
 }
 
 function isTimeFilter(value: unknown): value is SessionTimeFilter {

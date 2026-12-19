@@ -1,9 +1,7 @@
-import { BottomSheet, RNHostView } from "@expo/ui";
-import { frame } from "@expo/ui/swift-ui/modifiers";
+import { AdaptiveBottomSheet } from "@/ui/AdaptiveBottomSheet";
 import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
-  Alert,
   type LayoutChangeEvent,
   Linking,
   Pressable,
@@ -11,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { showAlert } from "@/ui/alert";
 
 import { Icon, type IconName } from "@/ui/Icon";
 
@@ -95,14 +94,14 @@ export function CommitSheet({
   const setText = setMessage;
 
   const fail = (title: string, reason: unknown) =>
-    Alert.alert(title, reason instanceof Error ? reason.message : String(reason));
+    showAlert(title, reason instanceof Error ? reason.message : String(reason));
 
   // As the desktop asks before pushing to, or opening a PR from, the default branch.
   const confirmDefault = (kind: "push" | "pr") =>
     !onDefault
       ? Promise.resolve(true)
       : new Promise<boolean>((resolve) =>
-          Alert.alert(
+          showAlert(
             kind === "pr"
               ? `Create a pull request from default branch "${status?.branch}"?`
               : `Push to default branch "${status?.branch}"?`,
@@ -235,19 +234,12 @@ export function CommitSheet({
   };
 
   return (
-    <BottomSheet
+    <AdaptiveBottomSheet
       isPresented={isPresented}
       onDismiss={onDismiss}
-      snapPoints={[{ height }]}
-      contentPadding={0}
-      // Fill the whole sheet, so the hosted view takes its real size and the
-      // buttons rest on its bottom edge rather than where the content ends.
-      modifiers={[
-        frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: "topLeading" }),
-      ]}
+      height={height}
     >
-      <RNHostView>
-        <View style={styles.body} onLayout={onBodyLayout}>
+      <View style={styles.body} onLayout={onBodyLayout}>
           <View style={styles.header}>
             <Icon name="branch" size={18} color={colors.muted} />
             <View style={styles.headerText}>
@@ -344,8 +336,7 @@ export function CommitSheet({
             </>
           )}
         </View>
-      </RNHostView>
-    </BottomSheet>
+    </AdaptiveBottomSheet>
   );
 }
 
@@ -405,7 +396,7 @@ function syncLabel(status: GitStatus) {
 /** An older desktop doesn't know the commit sheet's requests; say what fixes it. */
 function updateHint(error: string) {
   return /unsupported/i.test(error)
-    ? "Update Monocode on your desktop to commit from here."
+    ? "Update PulseCode on your desktop to commit from here."
     : error;
 }
 

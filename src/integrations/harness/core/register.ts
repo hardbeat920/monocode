@@ -9,6 +9,14 @@ import { ensureOmpRegistered } from "../providers/omp/ompAdapter";
 import { ensurePiRegistered } from "../providers/pi/piAdapter";
 import { ensureAntigravityRegistered } from "../providers/antigravity/antigravityAdapter";
 import { ensureDevinRegistered } from "../providers/devin/devinAdapter";
+import {
+  ACP_BUILTIN_CONFIGS,
+  createAcpHarnessAdapter,
+  createCustomCliHarnessAdapter,
+} from "./acpHarness";
+import { registerHarness } from "./registry";
+
+export { ACP_BUILTIN_CONFIGS };
 
 /** Register all known live harness adapters. Idempotent. */
 export function registerBuiltinHarnesses(): void {
@@ -23,4 +31,8 @@ export function registerBuiltinHarnesses(): void {
   ensureHermesRegistered();
   ensureAntigravityRegistered();
   ensureDevinRegistered();
+  for (const cfg of ACP_BUILTIN_CONFIGS) {
+    registerHarness(createAcpHarnessAdapter(cfg));
+  }
+  registerHarness(createCustomCliHarnessAdapter());
 }

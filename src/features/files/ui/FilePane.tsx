@@ -1,6 +1,7 @@
 import { lazySurface } from "../../../shared/ui/lazySurface";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { memo, useSyncExternalStore } from "react";
+import { memo, useMemo, useSyncExternalStore } from "react";
+import { useHibernatedIds } from "../model/paneHibernation";
 import {
   MarkdownViewShell,
   useMarkdownMode,
@@ -8,12 +9,14 @@ import {
 import { SurfaceTabs } from "../../workspace/ui/SurfaceTabs";
 import {
   isAgentTab,
+  isAppPreviewTab,
   isChangesTab,
   isCommitTab,
   isPlanTab,
   isReleaseNotesTab,
   isReviewTab,
   isSessionChangesTab,
+  isSubagentTab,
   isTerminalTab,
   type EditorPane,
   type FilePaneTab,
@@ -30,6 +33,7 @@ import {
   subscribeDiffViewer,
 } from "../../settings/model/settings";
 import { AgentTabView } from "../../sessions/ui/AgentTabView";
+import { SubagentTabView } from "../../sessions/ui/SubagentTabView";
 import { MarkdownPreview } from "../../sessions/ui/AgentMarkdown";
 import { BinaryFileView } from "./BinaryFileView";
 import { ReleaseNotesSurface } from "../../../app/ui/ReleaseNotesSurface";
@@ -51,6 +55,10 @@ const SessionChangesDiff = lazySurface(async () => {
 const TerminalView = lazySurface(async () => {
   const module = await import("../../terminal/ui/TerminalView");
   return { default: module.TerminalView };
+});
+const PreviewPane = lazySurface(async () => {
+  const module = await import("../../preview/ui/PreviewPane");
+  return { default: module.PreviewPane };
 });
 
 type Props = {
@@ -83,6 +91,8 @@ type Props = {
   editorNavigation?: EditorNavigationTarget | null;
   onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void;
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void;
+  onUpdateAppPreviewUrl?: (previewId: string, url: string) => void;
+  onUpdateAppPreviewAutoQa?: (previewId: string, enabled: boolean) => void;
 };
 
 function FilePaneComponent({
@@ -108,12 +118,39 @@ function FilePaneComponent({
   editorNavigation,
   onPaneDragStart,
   onTerminalMetaChange,
+  onUpdateAppPreviewUrl,
+  onUpdateAppPreviewAutoQa,
 }: Props) {
   const diffViewer = useSyncExternalStore(
     subscribeDiffViewer,
     loadDiffViewer,
     loadDiffViewer,
   );
+  const visibleFiles = deferBody ? [] : pane.files;
+  const hibernationCandidates = useMemo(
+    () =>
+      visibleFiles.map((file) => {
+        const active = visible && file.id === pane.activeFileId;
+        const dirty = dirtyFileIds.has(file.id);
+        const supportsHibernation =
+          isTerminalTab(file) ||
+          isSessionChangesTab(file) ||
+          isCommitTab(file) ||
+          isChangesTab(file) ||
+          (diffViewer === "unified" && isReviewTab(file)) ||
+          (!isAgentTab(file) &&
+            !isPlanTab(file) &&
+            !isReleaseNotesTab(file) &&
+            !isAppPreviewTab(file));
+        return {
+          id: file.id,
+          active,
+          eligible: !dirty && supportsHibernation,
+        };
+      }),
+    [dirtyFileIds, diffViewer, pane.activeFileId, visible, visibleFiles],
+  );
+  const hibernatedIds = useHibernatedIds(hibernationCandidates);
   return (
     <div
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
@@ -134,10 +171,11 @@ function FilePaneComponent({
         />
       ) : null}
       <div data-pane-body="" className="relative min-h-0 flex-1">
-        {(deferBody ? [] : pane.files).map((file) => {
+        {visibleFiles.map((file) => {
           // Keep review state alive just like an editor; visibility suspends
           // its rendering and background work until the tab is active again.
           const active = visible && file.id === pane.activeFileId;
+          const hibernated = hibernatedIds.has(file.id);
           const unifiedReview =
             isChangesTab(file) ||
             (diffViewer === "unified" && isReviewTab(file));
@@ -152,30 +190,46 @@ function FilePaneComponent({
               }
             >
               {isSessionChangesTab(file) ? (
-                <SessionChangesDiff
-                  visible={active}
-                  cwd={file.cwd}
-                  sessionId={file.sessionChanges.sessionId}
-                  focusPath={file.path}
-                />
+                hibernated ? null : (
+                  <SessionChangesDiff
+                    visible={active}
+                    cwd={file.cwd}
+                    sessionId={file.sessionChanges.sessionId}
+                    focusPath={file.path}
+                  />
+                )
               ) : isCommitTab(file) ? (
-                <CommitDiff
-                  cwd={file.cwd}
-                  sha={file.commit.sha}
-                  visible={active}
-                />
+                hibernated ? null : (
+                  <CommitDiff
+                    cwd={file.cwd}
+                    sha={file.commit.sha}
+                    visible={active}
+                  />
+                )
               ) : unifiedReview ? (
-                <WorkingTreeDiff
-                  visible={active}
-                  cwd={file.cwd}
-                  focusPath={file.path}
-                  focusKind={file.changeKind}
-                />
+                hibernated ? null : (
+                  <WorkingTreeDiff
+                    visible={active}
+                    cwd={file.cwd}
+                    focusPath={file.path}
+                    focusKind={file.changeKind}
+                  />
+                )
               ) : isAgentTab(file) ? (
                 <AgentTabView
                   title={file.path}
                   session={sessions.find(
                     (entry) => entry.id === file.agent.sessionId,
+                  )}
+                  visible={visible && file.id === pane.activeFileId}
+                  focused={focused && file.id === pane.activeFileId}
+                  onOpenFile={onOpenFile}
+                />
+              ) : isSubagentTab(file) ? (
+                <SubagentTabView
+                  blockId={file.subagent.blockId}
+                  session={sessions.find(
+                    (entry) => entry.id === file.subagent.sessionId,
                   )}
                   visible={visible && file.id === pane.activeFileId}
                   focused={focused && file.id === pane.activeFileId}
@@ -191,27 +245,47 @@ function FilePaneComponent({
                 />
               ) : isReleaseNotesTab(file) ? (
                 <ReleaseNotesSurface source={file.releaseNotes} />
+              ) : isAppPreviewTab(file) ? (
+                <PreviewPane
+                  source={file.appPreview}
+                  visible={active}
+                  onUpdateUrl={
+                    onUpdateAppPreviewUrl
+                      ? (url) => onUpdateAppPreviewUrl(file.appPreview.id, url)
+                      : undefined
+                  }
+                  onUpdateAutoQa={
+                    onUpdateAppPreviewAutoQa
+                      ? (enabled) =>
+                          onUpdateAppPreviewAutoQa(file.appPreview.id, enabled)
+                      : undefined
+                  }
+                />
               ) : isTerminalTab(file) ? (
                 <TerminalView
                   id={file.id}
                   cwd={file.cwd}
                   active={focused && file.id === pane.activeFileId}
+                  hibernated={hibernated}
                   onMetaChange={(patch) =>
                     onTerminalMetaChange?.(file.id, patch)
                   }
                 />
               ) : isImagePath(file.path) || isVideoPath(file.path) ? (
-                <BinaryFileView
-                  path={file.path}
-                  cwd={file.cwd}
-                  visible={visible && file.id === pane.activeFileId}
-                />
+                hibernated ? null : (
+                  <BinaryFileView
+                    path={file.path}
+                    cwd={file.cwd}
+                    visible={visible && file.id === pane.activeFileId}
+                  />
+                )
               ) : (
                 <FileEditor
                   path={file.path}
                   cwd={file.cwd}
                   showDiff={!!file.review}
                   active={focused && file.id === pane.activeFileId}
+                  hibernated={hibernated}
                   navigation={
                     editorNavigation &&
                     editorPathsEqual(file.path, editorNavigation.path)
@@ -257,14 +331,17 @@ export const FilePane = memo(FilePaneComponent, (previous, next) => {
     previous.onBuildPlan !== next.onBuildPlan ||
     previous.editorNavigation !== next.editorNavigation ||
     Boolean(previous.onPaneDragStart) !== Boolean(next.onPaneDragStart) ||
-    previous.onTerminalMetaChange !== next.onTerminalMetaChange
+    previous.onTerminalMetaChange !== next.onTerminalMetaChange ||
+    previous.onUpdateAppPreviewUrl !== next.onUpdateAppPreviewUrl ||
+    previous.onUpdateAppPreviewAutoQa !== next.onUpdateAppPreviewAutoQa
   ) {
     return false;
   }
 
   for (const file of next.pane.files) {
-    // Plans and agent tabs both read a live session object from this pane.
-    const sessionId = file.plan?.sessionId ?? file.agent?.sessionId;
+    // Plans, agent tabs, and subagent tabs read a live session object.
+    const sessionId =
+      file.plan?.sessionId ?? file.agent?.sessionId ?? file.subagent?.sessionId;
     if (!sessionId) continue;
     const before = previous.sessions.find(
       (session) => session.id === sessionId,

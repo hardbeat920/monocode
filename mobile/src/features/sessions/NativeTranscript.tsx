@@ -1,7 +1,7 @@
 import { requireNativeView } from "expo";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 import { useIsFocused } from "expo-router";
 import {
   use,
@@ -31,7 +31,6 @@ import {
   type NativeTranscriptStatus,
 } from "@/features/workspace/WorkspaceProvider";
 import type { TurnMetrics } from "@/features/workspace/types";
-import { pixelLayers } from "@/features/mascots/pixelMascots";
 import { AccentOverride, mix, useAccent, useColors, useScheme, useTheme } from "@/ui/theme";
 import { usePushStarted } from "@/ui/usePushedIn";
 
@@ -163,21 +162,10 @@ export function NativeTranscript({
         error: colors.deletions,
         rail: colors.rail,
         agent: agent?.name ?? "",
+        agentColor: agent?.color ?? "",
         reactions,
-        // The mascot drawn beside a working Mono's status.
-        agentRects: agent
-          ? (() => {
-              const layers = pixelLayers(agent.mascot, agent.color);
-              return [...layers.body, ...layers.open];
-            })()
-          : [],
-        // Its talking frame, swapped in while it works.
-        agentTalkRects: agent
-          ? (() => {
-              const layers = pixelLayers(agent.mascot, agent.color, true);
-              return [...layers.body, ...layers.open];
-            })()
-          : [],
+        agentRects: [],
+        agentTalkRects: [],
         // A Mono's chat reads a size up: 17 for the body's 16, and the rest
         // in step, its line heights too.
         scale: agent ? (fontScale * 17) / 16 : fontScale,

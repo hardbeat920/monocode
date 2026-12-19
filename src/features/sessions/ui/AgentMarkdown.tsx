@@ -80,6 +80,8 @@ import {
   useStreamPresentation,
   type StreamMeasurement,
 } from "../model/streamingPerformance";
+import { OpenUiBlock } from "../../openui/OpenUiBlock";
+import { OpenUiHostContext, useOpenUiHost } from "../../openui/openuiContext";
 
 const MERMAID_BASE_CONFIG = {
   startOnLoad: false,
@@ -175,6 +177,7 @@ const FileOpenContext = createContext<{
    * from. Unset in chat, where images keep their own rules.
    */
   documentImages?: { documentPath: string; root: string };
+  disableFileChips?: boolean;
 }>({});
 
 const RemoteMediaContext = createContext(false);
@@ -188,15 +191,15 @@ const REVEAL_LABEL = IS_MAC
     : "Open Containing Folder";
 
 function fileLinkMenuItems(
-  canOpenInMonoCode: boolean,
+  canOpenInPulseCode: boolean,
   canCopyRelativePath: boolean,
 ): ExplorerMenuItem[] {
   return [
     {
       kind: "item",
       id: "open-monocode",
-      label: "Open in MonoCode",
-      disabled: !canOpenInMonoCode,
+      label: "Open in PulseCode",
+      disabled: !canOpenInPulseCode,
     },
     { kind: "item", id: "open-default", label: "Open in Default App" },
     { kind: "item", id: "reveal", label: REVEAL_LABEL },
@@ -353,11 +356,13 @@ function MarkdownCode({
   const block = Object.prototype.hasOwnProperty.call(props, "data-block");
   if (!block) {
     const text = textContent(children);
-    const fileName = inlineFileName(text);
-    const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
-    const file = fileName
-      ? resolveWorkspaceFileReference(text, cwd)
-      : undefined;
+    const { cwd, onOpenFile, onFileContextMenu, disableFileChips } =
+      useContext(FileOpenContext);
+    const fileName = disableFileChips ? undefined : inlineFileName(text);
+    const file =
+      fileName && !disableFileChips
+        ? resolveWorkspaceFileReference(text, cwd)
+        : undefined;
     const open =
       file && onOpenFile
         ? () => onOpenFile(file.path, file.navigation)
@@ -366,7 +371,9 @@ function MarkdownCode({
       <code
         {...props}
         dir="ltr"
-        className={`inline-flex items-center gap-1 rounded-md bg-content/8 px-1.5 min-h-6 max-w-full [overflow-wrap:anywhere] align-baseline font-mono text-[0.8em] text-content ${
+        className={`inline-flex items-center gap-1 rounded-md bg-content/8 px-1.5 ${
+          disableFileChips ? "py-0.5 text-[0.84em]" : "min-h-6 text-[0.8em]"
+        } max-w-full [overflow-wrap:anywhere] align-baseline font-mono text-content ${
           open ? "cursor-pointer hover:text-sky-300 hover:underline" : ""
         } ${className ?? ""}`}
         role={open ? "link" : undefined}
@@ -400,9 +407,15 @@ function MarkdownCode({
 
   const meta = codeMeta(node);
   const fence = parseCodeFence(className, meta);
-  if (fence.language.toLowerCase() === "mermaid") {
+  const lang = fence.language.toLowerCase();
+  if (lang === "mermaid") {
     return (
       <MermaidBlock code={textContent(children)} incomplete={incomplete} />
+    );
+  }
+  if (lang === "openui" || lang === "openui-lang") {
+    return (
+      <OpenUiBlock code={textContent(children)} incomplete={incomplete} />
     );
   }
   const iconName =
@@ -637,6 +650,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   localMedia,
   hardBreaks,
   documentPath,
+  disableFileChips,
 }: {
   text: string;
   measurement?: StreamMeasurement;
@@ -656,6 +670,8 @@ export const AgentMarkdown = memo(function AgentMarkdown({
    * project, `cwd`.
    */
   documentPath?: string;
+  /** Render inline code without workspace file icons or interactive file links. */
+  disableFileChips?: boolean;
 }) {
   const [fileMenu, setFileMenu] = useState<FileLinkMenu | null>(null);
   const [fileActionError, setFileActionError] = useState<string | null>(null);
@@ -674,8 +690,9 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       onFileContextMenu,
       documentImages:
         documentPath && cwd ? { documentPath, root: cwd } : undefined,
+      disableFileChips: !!disableFileChips,
     }),
-    [cwd, onOpenFile, onFileContextMenu, documentPath],
+    [cwd, onOpenFile, onFileContextMenu, documentPath, disableFileChips],
   );
   const remarkPlugins = useMemo<PluggableList>(
     () => [
@@ -794,10 +811,21 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     });
   };
 
+  const outerOpenUi = useOpenUiHost();
+  const openUiHost = useMemo(
+    () => ({
+      ...outerOpenUi,
+      cwd: outerOpenUi.cwd ?? cwd,
+      onOpenFile: outerOpenUi.onOpenFile ?? onOpenFile,
+    }),
+    [outerOpenUi, cwd, onOpenFile],
+  );
+
   return (
-    <RemoteMediaContext.Provider value={remoteMedia}>
-      <LocalMediaContext.Provider value={!!localMedia}>
-        <FileOpenContext.Provider value={fileOpen}>
+    <OpenUiHostContext.Provider value={openUiHost}>
+      <RemoteMediaContext.Provider value={remoteMedia}>
+        <LocalMediaContext.Provider value={!!localMedia}>
+          <FileOpenContext.Provider value={fileOpen}>
           <>
             {/* Streamdown takes no style; a contents box passes the fade timing down. */}
             <div className="contents" style={fadeStyle}>
@@ -836,9 +864,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({
               />
             ) : null}
           </>
-        </FileOpenContext.Provider>
-      </LocalMediaContext.Provider>
-    </RemoteMediaContext.Provider>
+          </FileOpenContext.Provider>
+        </LocalMediaContext.Provider>
+      </RemoteMediaContext.Provider>
+    </OpenUiHostContext.Provider>
   );
 });
 

@@ -15,7 +15,7 @@ type WorkspaceFixture = Window & {
 // Invitation behavior is covered separately by layout-opt-in.spec.ts.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem("monocode.newLayoutPromptDismissed", "1");
+    localStorage.setItem("pulsecode.newLayoutPromptDismissed", "1");
   });
 });
 

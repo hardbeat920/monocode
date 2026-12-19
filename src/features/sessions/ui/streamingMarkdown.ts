@@ -12,7 +12,14 @@ export function isFenceBlock(content: string): boolean {
  * The Markdown parser already accepts open fences, so leave those untouched.
  */
 export function parseStreamingMarkdown(text: string): string[] {
-  return parseMarkdownIntoBlocks(text).map((block) =>
-    isFenceBlock(block) ? block : remend(block),
-  );
+  return parseMarkdownIntoBlocks(text).flatMap((block) => {
+    if (isFenceBlock(block)) return [block];
+    // Newer Streamdown keeps paragraph-separating newlines on the preceding
+    // block. Repair the prose without them, then keep the separator as its own
+    // block so the rendered block layout stays the same.
+    const trailing = /\s+$/.exec(block)?.[0] ?? "";
+    const body = trailing ? block.slice(0, -trailing.length) : block;
+    if (!body) return [block];
+    return trailing ? [remend(body), trailing] : [remend(body)];
+  });
 }

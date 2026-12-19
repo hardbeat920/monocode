@@ -4,18 +4,31 @@ import {
   gitCommit,
   gitDiffFiles,
   gitDiffIndex,
+  gitDiscardFile,
   gitFileDiff,
   gitPrCreate,
   gitPrStatus,
   gitPush,
   gitStageAll,
+  gitStageContents,
   gitStageFile,
   gitSync,
   gitUnstageAll,
   gitUnstageFile,
+  gitWriteWorktreeFile,
   notifyGitChanged,
   type FsEntry,
 } from "../../../platform/tauri/fs";
+import { revertChunkText, stageChunkText } from "../../files/editor/editorGit";
+import { LINE_DIFF_CONFIG } from "../../source-control/model/lineDiff";
+import { canUseWhisperFallback } from "../../sessions/model/useVoiceDictation";
+import {
+  loadVoiceEngine,
+  loadVoiceLanguage,
+  loadVoiceWhisperApiKey,
+  loadVoiceWhisperEndpoint,
+  loadVoiceWhisperModel,
+} from "../../settings/model/settings";
 import { generateCommitMessage, generatePrContent } from "../../../integrations/harness";
 import { remotePrContent } from "../../source-control/ui/GitChangesPanel";
 import {
@@ -38,7 +51,7 @@ import {
   loadPinnedProjects,
   sameProjectPath,
 } from "../../projects/model/recents";
-import { listMonos, monoLook, monoState } from "../../monos/model/mono";
+import { listPulseAgents, pulseAgentLook, pulseAgentState } from "../../pulses/model/mono";
 import { displayPath, pathKey, projectName } from "../../../shared/lib/paths";
 import {
   getSession,
@@ -46,20 +59,21 @@ import {
   type SessionSummary,
 } from "../../sessions/data/sessionStore";
 import {
+  firstPendingQuestion,
+  hasPendingQuestions,
   HARNESSES,
   HARNESS_TITLE,
   RUNTIME_MODES,
   RUNTIME_MODE_HINT,
   RUNTIME_MODE_LABEL,
-  hasPendingApproval,
   newDefaultSession,
   sessionDisplayTitle,
   type HarnessId,
-  type MonoSpawnedSession,
+  type PulseAgentSpawnedSession,
   type RuntimeMode,
   type Session,
 } from "../../sessions/model/session";
-import { launchedSessionState } from "../../monos/model/monoSpawnedSessions";
+import { launchedSessionState } from "../../pulses/model/monoSpawnedSessions";
 import {
   isPickerProviderVisible,
   mergeModelSettings,
@@ -68,6 +82,10 @@ import {
 } from "../../sessions/model/models";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { mobileTranscript } from "./mobileTranscript";
+import {
+  pendingApprovalNoticesForSession,
+  type PendingApprovalNotice,
+} from "../../notifications/model/approvalToast";
 import {
   CUSTOM_OPTION_ID,
   buildQuestionReply,
@@ -101,12 +119,12 @@ export async function mobileCatalog(
   live: readonly Session[],
   runtimeMode?: RuntimeMode,
 ) {
-  const roster = listMonos();
+  const roster = listPulseAgents();
   const paths = [
     ...new Set([
       ...loadRecents().map((project) => project.path),
       ...loadPinnedProjects(),
-      ...roster.flatMap((mono) => mono.projects),
+      ...roster.flatMap((pulseAgent) => pulseAgent.projects),
     ]),
   ].filter((path) => path && path !== "~");
   const colors = loadTabGroupColors();
@@ -148,7 +166,7 @@ export async function mobileCatalog(
       session.inboxAsk ||
       session.orchestrationLeadId ||
       session.sidebarHidden ||
-      roster.some((mono) => mono.sessionId === session.id)
+      roster.some((pulseAgent) => pulseAgent.sessionId === session.id)
     )
       continue;
     if (paths.some((path) => sameProjectPath(path, session.cwd)))
@@ -167,20 +185,16 @@ export async function mobileCatalog(
             ?.startedAt ?? 0,
         busy: !!session.busy,
         // What it waits on the user for, so the phone can notify of it.
-        ...(hasPendingApproval(session.blocks)
-          ? { waiting: "approval" as const }
-          : session.pendingQuestion
-            ? { waiting: "question" as const }
-            : {}),
+        ...mobileSessionWaiting(session),
         live: true,
       });
   }
-  const monos = await Promise.all(
-    roster.map(async (mono) => {
+  const pulseAgents = await Promise.all(
+    roster.map(async (pulseAgent) => {
       const session =
-        live.find((session) => session.id === mono.sessionId) ??
-        (mono.sessionId
-          ? await getSession(mono.sessionId).catch(() => undefined)
+        live.find((session) => session.id === pulseAgent.sessionId) ??
+        (pulseAgent.sessionId
+          ? await getSession(pulseAgent.sessionId).catch(() => undefined)
           : undefined);
       const messages = session ? mobileMessages(session) : [];
       const last = messages[messages.length - 1];
@@ -189,16 +203,16 @@ export async function mobileCatalog(
             ?.startedAt ?? 0)
         : 0;
       return {
-        id: mono.id,
-        name: monoLook(mono).name,
-        mascot: mono.mascot,
-        color: mono.color,
-        projectIds: mono.projects.map(mobileProjectId),
+        id: pulseAgent.id,
+        name: pulseAgentLook(pulseAgent).name,
+        mascot: pulseAgent.mascot,
+        color: pulseAgent.color,
+        projectIds: pulseAgent.projects.map(mobileProjectId),
         unread: 0,
-        status: session ? monoState(session).status : "idle",
+        status: session ? pulseAgentState(session).status : "idle",
         busy: !!session?.busy,
-        live: live.some((current) => current.id === mono.sessionId),
-        sessionId: mono.sessionId,
+        live: live.some((current) => current.id === pulseAgent.sessionId),
+        sessionId: pulseAgent.sessionId,
         harness: session?.harness,
         model: session?.model,
         lastMessage: last?.text ?? "",
@@ -206,12 +220,59 @@ export async function mobileCatalog(
       };
     }),
   );
+  const voiceWhisperConfigured = canUseWhisperFallback();
+  const voiceWhisperPreferred =
+    loadVoiceEngine() === "whisper" && voiceWhisperConfigured;
   return {
     projects,
-    monos,
+    // Only the wire keys cross the relay: `pulses` for this release and
+    // `monos` for one release of phone compatibility.
+    pulses: pulseAgents,
+    monos: pulseAgents,
     sessions: [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt),
+    voiceWhisperConfigured,
+    voiceWhisperPreferred,
   };
 }
+/** How long a phone's approval push stays actionable before it is stale. */
+export const APPROVAL_NOTIFICATION_TTL_MS = 5 * 60 * 1000;
+const APPROVAL_COMMAND_MAX_CHARS = 300;
+
+function mobileApproval(notice: PendingApprovalNotice) {
+  const block = notice.kind === "approval" ? notice.block : undefined;
+  const taskId = block?.tool?.callId || block?.id || String(notice.requestId);
+  const command = (
+    block?.tool?.detail ||
+    block?.tool?.title ||
+    block?.text ||
+    notice.label ||
+    "Approval request"
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, APPROVAL_COMMAND_MAX_CHARS);
+  return {
+    requestId: notice.requestId,
+    title: notice.label,
+    taskId,
+    command: command || "Approval request",
+  };
+}
+
+/** What a live session waits on the user for, with the approvals it can answer. */
+export function mobileSessionWaiting(session: Session) {
+  if (hasPendingQuestions(session)) return { waiting: "question" as const };
+  const approvals = pendingApprovalNoticesForSession(session)
+    .filter((notice) => notice.kind === "approval")
+    .map(mobileApproval);
+  if (approvals.length === 0) return {};
+  return {
+    waiting: "approval" as const,
+    approval: approvals[0],
+    ...(approvals.length > 1 ? { approvals } : {}),
+  };
+}
+
 /** The worktree a session works in, so the phone shows its changes and files
  *  rather than the checkout's; none once the worktree is gone. */
 function mobileSessionWorktree(session: {
@@ -253,7 +314,7 @@ export function mobileMessages(session: Session) {
  * A session a Mono started, as its card shows it. One the desktop no longer
  * has open cannot be running, so it reads as done, as on the desktop.
  */
-function mobileLaunch(launch: MonoSpawnedSession, live: readonly Session[]) {
+function mobileLaunch(launch: PulseAgentSpawnedSession, live: readonly Session[]) {
   const session = live.find((entry) => entry.id === launch.sessionId);
   return {
     id: launch.sessionId,
@@ -275,27 +336,28 @@ export async function mobileConversation(
   saved?: Map<string, Session>,
   range?: (turnIds: string[]) => [number, number],
 ) {
-  const mono = id.startsWith("mono:")
-    ? listMonos().find((mono) => mono.id === id.slice(5))
+  const pulseAgent = id.startsWith("mono:")
+    ? listPulseAgents().find((pulseAgent) => pulseAgent.id === id.slice(5))
     : undefined;
-  if (id.startsWith("mono:") && !mono)
-    throw new Error("Mono is no longer available");
-  const sessionId = mono ? mono.sessionId : id;
+  if (id.startsWith("mono:") && !pulseAgent)
+    throw new Error("Pulse is no longer available");
+  const sessionId = pulseAgent ? pulseAgent.sessionId : id;
   const session = sessionId
     ? (live.find((session) => session.id === sessionId) ??
       (await readSaved(sessionId, saved)))
     : undefined;
+  const question = session ? firstPendingQuestion(session) : undefined;
   return {
     id,
     messages: session ? mobileMessages(session) : [],
     turns: session
       ? mobileTranscript(session, {
           busy: !!session.busy,
-          mono: mono ? { name: monoLook(mono).name } : undefined,
-          pendingQuestion: !!session.pendingQuestion,
+          pulseAgent: pulseAgent ? { name: pulseAgentLook(pulseAgent).name } : undefined,
+          pendingQuestion: hasPendingQuestions(session),
           backgroundTasks: session.backgroundTasks,
-          ...(mono
-            ? { launch: (launch: MonoSpawnedSession) => mobileLaunch(launch, live) }
+          ...(pulseAgent
+            ? { launch: (launch: PulseAgentSpawnedSession) => mobileLaunch(launch, live) }
             : {}),
           range,
         })
@@ -303,12 +365,12 @@ export async function mobileConversation(
     busy: !!session?.busy,
     usageLimit: session ? mobileUsageLimit(session) : null,
     // What the agent asks, for the phone to answer as the desktop's card does.
-    question: session?.pendingQuestion
+    question: question
       ? {
-          requestId: session.pendingQuestion.requestId,
-          title: session.pendingQuestion.title,
-          questions: session.pendingQuestion.questions,
-          autoResolveAt: session.pendingQuestion.autoResolveAt,
+          requestId: question.requestId,
+          title: question.title,
+          questions: question.questions,
+          autoResolveAt: question.autoResolveAt,
         }
       : null,
   };
@@ -326,15 +388,19 @@ export async function mobileModels(
   saved?: Map<string, Session>,
   runtimeMode?: RuntimeMode,
 ) {
-  const harnesses = HARNESSES.filter(
+  const candidates: HarnessId[] =
+    isHarnessAvailable("custom") && modelsFor("custom").length > 0
+      ? [...HARNESSES, "custom"]
+      : HARNESSES;
+  const harnesses = candidates.filter(
     (id) => isHarnessAvailable(id) && isPickerProviderVisible(id),
   );
   let current: Session | undefined;
   if (params.conversationId) {
-    const mono = params.conversationId.startsWith("mono:")
-      ? listMonos().find((mono) => mono.id === params.conversationId!.slice(5))
+    const pulseAgent = params.conversationId.startsWith("mono:")
+      ? listPulseAgents().find((pulseAgent) => pulseAgent.id === params.conversationId!.slice(5))
       : undefined;
-    const sessionId = mono ? mono.sessionId : params.conversationId;
+    const sessionId = pulseAgent ? pulseAgent.sessionId : params.conversationId;
     current = sessionId
       ? (live.find((session) => session.id === sessionId) ??
         (await readSaved(sessionId, saved)) ??
@@ -383,7 +449,8 @@ export function mobileChoice(params: Record<string, unknown>): {
   modelSettings?: Record<string, string>;
   runtimeMode?: RuntimeMode;
 } {
-  const harness = HARNESSES.find((id) => id === params.harness);
+  const validHarnesses: readonly HarnessId[] = [...HARNESSES, "custom"];
+  const harness = validHarnesses.find((id) => id === params.harness);
   const model =
     typeof params.model === "string" && params.model.length <= 256
       ? params.model
@@ -506,7 +573,7 @@ function mobileProjectPaths() {
   return [
     ...loadRecents().map((project) => project.path),
     ...loadPinnedProjects(),
-    ...listMonos().flatMap((mono) => mono.projects),
+    ...listPulseAgents().flatMap((pulseAgent) => pulseAgent.projects),
   ];
 }
 
@@ -623,28 +690,49 @@ export async function mobileProjectChanges(projectId: string, worktreePath?: str
       runs?: [string, number][];
     })[] = [];
     let palette: string[] | undefined;
-    if (budget > 0 && files.length < 30) {
-      const diff = await gitFileDiff(
-        path,
-        file.relative,
-        file.unstaged ? "unstaged" : "staged",
-      ).catch(() => null);
+    let stagedLines:
+      | (ReturnType<typeof buildUnifiedFile>["lines"][number] & {
+          runs?: [string, number][];
+        })[]
+      | undefined;
+    let stagedPalette: string[] | undefined;
+
+    const readSide = async (side: "unstaged" | "staged") => {
+      if (budget <= 0) return null;
+      const diff = await gitFileDiff(path, file.relative, side).catch(() => null);
       if (
-        diff &&
-        !diff.binary &&
-        !diff.tooLarge &&
-        diff.original.length + diff.current.length <= budget
+        !diff ||
+        diff.binary ||
+        diff.tooLarge ||
+        diff.original.length + diff.current.length > budget
       ) {
-        budget -= diff.original.length + diff.current.length;
-        lines = buildUnifiedFile(diff.original, diff.current).lines;
-        // Its syntax colours too; the diff is still worth sending without them.
-        const highlighted = await highlightDiffForMobile(
-          file.relative,
-          diff.original,
-          diff.current,
-          lines,
-        );
-        if (highlighted) ({ lines, palette } = highlighted);
+        return null;
+      }
+      budget -= diff.original.length + diff.current.length;
+      let built = buildUnifiedFile(diff.original, diff.current).lines;
+      let colors: string[] | undefined;
+      // Its syntax colours too; the diff is still worth sending without them.
+      const highlighted = await highlightDiffForMobile(
+        file.relative,
+        diff.original,
+        diff.current,
+        built,
+      );
+      if (highlighted) ({ lines: built, palette: colors } = highlighted);
+      return { lines: built, palette: colors };
+    };
+
+    if (budget > 0 && files.length < 30) {
+      if (file.unstaged) {
+        const unstaged = await readSide("unstaged");
+        if (unstaged) ({ lines, palette } = unstaged);
+        if (file.staged) {
+          const staged = await readSide("staged");
+          if (staged) ({ lines: stagedLines, palette: stagedPalette } = staged);
+        }
+      } else if (file.staged) {
+        const staged = await readSide("staged");
+        if (staged) ({ lines, palette } = staged);
       }
     }
     files.push({
@@ -658,6 +746,8 @@ export async function mobileProjectChanges(projectId: string, worktreePath?: str
       unstaged: file.unstaged,
       lines,
       ...(palette ? { palette } : {}),
+      ...(stagedLines ? { stagedLines } : {}),
+      ...(stagedPalette ? { stagedPalette } : {}),
     });
   }
   // Echoes the worktree, so the phone can tell these changes are the ones it asked for.
@@ -721,6 +811,81 @@ export async function mobileProjectGitAction(
       case "unstageAll":
         await gitUnstageAll(cwd);
         return {};
+      case "stageHunk":
+      case "unstageHunk":
+      case "discardHunk": {
+        const relative =
+          typeof params.relative === "string" ? params.relative : "";
+        const pos = Number(params.pos);
+        if (!relative || !Number.isFinite(pos) || pos < 0) {
+          throw new Error("Missing hunk reference");
+        }
+        const side = params.action === "unstageHunk" ? "staged" : "unstaged";
+        const [index, diff] = await Promise.all([
+          gitDiffFiles(cwd),
+          gitFileDiff(cwd, relative, side),
+        ]);
+        const entry = index.files.find((file) => file.relative === relative);
+        if (diff.binary || diff.tooLarge) {
+          throw new Error("Cannot apply hunk action to binary or oversized file");
+        }
+        const staleError =
+          "Diff changed on desktop; refresh Changes and try again.";
+        if (params.action === "stageHunk") {
+          const nextIndex = stageChunkText(
+            diff.original,
+            diff.current,
+            pos,
+            null,
+            LINE_DIFF_CONFIG,
+          );
+          if (nextIndex == null) throw new Error(staleError);
+          if (entry?.status === "deleted" && nextIndex === "") {
+            await gitStageFile(cwd, relative);
+          } else {
+            await gitStageContents(cwd, relative, nextIndex);
+          }
+          return {};
+        }
+        if (params.action === "unstageHunk") {
+          const nextIndex = revertChunkText(
+            diff.original,
+            diff.current,
+            pos,
+            null,
+            LINE_DIFF_CONFIG,
+          );
+          if (nextIndex == null) throw new Error(staleError);
+          if (
+            diff.status === "added" &&
+            diff.original === "" &&
+            nextIndex === ""
+          ) {
+            await gitUnstageFile(cwd, relative);
+          } else {
+            await gitStageContents(cwd, relative, nextIndex);
+          }
+          return {};
+        }
+        const nextWorktree = revertChunkText(
+          diff.original,
+          diff.current,
+          pos,
+          null,
+          LINE_DIFF_CONFIG,
+        );
+        if (nextWorktree == null) throw new Error(staleError);
+        if (
+          entry?.status === "untracked" &&
+          diff.original === "" &&
+          nextWorktree === ""
+        ) {
+          await gitDiscardFile(cwd, relative);
+        } else {
+          await gitWriteWorktreeFile(cwd, relative, nextWorktree);
+        }
+        return {};
+      }
       case "generate": {
         if (isRemoteProjectPath(cwd))
           throw new Error("Commit messages can't be generated for remote projects");
@@ -769,4 +934,39 @@ async function createMobilePr(cwd: string, harness?: HarnessId) {
 
 function recordPrActivity(cwd: string, number: number) {
   recordInboxSelfActivity({ provider: "github", kind: "pr", number, projectPath: cwd });
+}
+
+export async function mobileTranscribeVoice(
+  params: Record<string, unknown>,
+): Promise<{ text: string }> {
+  if (!canUseWhisperFallback()) {
+    throw new Error(
+      "Configure a Whisper API key or local Whisper server in Desktop Settings -> Voice Dictation.",
+    );
+  }
+  const audioBase64 =
+    typeof params.audioBase64 === "string" ? params.audioBase64.trim() : "";
+  if (!audioBase64) return { text: "" };
+  const endpoint = loadVoiceWhisperEndpoint();
+  const apiKey = loadVoiceWhisperApiKey();
+  const model = loadVoiceWhisperModel();
+  const configuredLanguage = loadVoiceLanguage();
+  const requestedLanguage =
+    typeof params.language === "string" && params.language.trim()
+      ? params.language.trim()
+      : configuredLanguage;
+  const text = await invoke<string>("voice_dictation_transcribe_whisper", {
+    endpoint,
+    apiKey: apiKey || null,
+    model: model || null,
+    language:
+      requestedLanguage === "auto" ? null : requestedLanguage || null,
+    audioBase64,
+    mimeType:
+      typeof params.mimeType === "string" && params.mimeType.trim()
+        ? params.mimeType.trim()
+        : "audio/mp4",
+    timeoutMs: 18_000,
+  });
+  return { text };
 }

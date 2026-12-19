@@ -1,35 +1,36 @@
 {
   "expo": {
-    "name": "MonoCode",
+    "name": "PulseCode",
     "slug": "monocode-mobile",
-    "owner": "hardbeat920",
-    "version": "1.0.0",
+    "version": "0.2.8",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "monocode",
+    "scheme": "pulsecode",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/app.icon",
       "bundleIdentifier": "com.hardbeat920.monocode-mobile",
       "infoPlist": {
-        "CFBundleDisplayName": "Monocode",
-        "NSLocalNetworkUsageDescription": "Connect securely to your paired Monocode desktop.",
+        "CFBundleDisplayName": "PulseCode",
+        "NSLocalNetworkUsageDescription": "Connect securely to your paired PulseCode desktop.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
+      "package": "com.pulsecode.mobile",
+      "versionCode": 18,
       "adaptiveIcon": {
-        "backgroundColor": "#000000",
+        "backgroundColor": "#111827",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.FOREGROUND_SERVICE",
@@ -37,12 +38,12 @@
       ],
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
       ]
     },
     "web": {
-      "output": "static",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -53,11 +54,14 @@
         }
       ],
       "./plugins/with-scene-lifecycle",
+      "./plugins/with-release-signing",
+      "./plugins/with-android-speech",
+      "./plugins/with-android-cmake-paths",
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#000000",
+          "backgroundColor": "#111827",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
@@ -73,7 +77,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Scan the pairing code from your Monocode desktop.",
+          "cameraPermission": "Scan the pairing code from your PulseCode desktop.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
@@ -82,31 +86,33 @@
         "expo-image-picker",
         {
           "photosPermission": "Choose photos to attach to messages, or as the background of new sessions.",
-          "cameraPermission": "Scan the pairing code from your Monocode desktop."
+          "cameraPermission": "Scan the pairing code from your PulseCode desktop."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Dictate messages to your Monocode sessions.",
-          "recordAudioAndroid": false,
+          "microphonePermission": "Dictate messages to your PulseCode sessions.",
+          "recordAudioAndroid": true,
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Confirm tool approvals from PulseCode."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "extra": {
-      "eas": {
-        "projectId": "f80fe97b-6056-48a4-9fb2-b45ca2c8974b"
-      }
-    },
     "updates": {
-      "url": "https://u.expo.dev/f80fe97b-6056-48a4-9fb2-b45ca2c8974b"
+      "enabled": false,
+      "checkAutomatically": "NEVER"
     }
   }
 }

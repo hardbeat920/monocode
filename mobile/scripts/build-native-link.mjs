@@ -12,6 +12,7 @@ import { dirname, resolve, join } from "node:path";
 
 const mobile = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(mobile, "..");
+const cargoTarget = process.env.CARGO_TARGET_DIR ?? join(root, "target");
 const platform = process.argv[2] ?? "ios";
 const run = (cmd, args, env = {}) =>
   execFileSync(cmd, args, {
@@ -32,7 +33,7 @@ const build = (target, env = {}) => {
       "--locked",
       "--release",
       "-p",
-      "monocode-mobile-link",
+      "pulsecode-mobile-link",
       "--target",
       target,
     ],
@@ -85,7 +86,7 @@ if (platform === "ios") {
   };
   const device = framework("device", false);
   copyFileSync(
-    join(root, "target", targets[0], "release/libmonocode_mobile_link.a"),
+    join(root, "target", targets[0], "release/libpulsecode_mobile_link.a"),
     join(device, "MonocodeLinkCore"),
   );
   const frameworks = ["-framework", device];
@@ -97,7 +98,7 @@ if (platform === "ios") {
       ...targets
         .slice(1)
         .map((target) =>
-          join(root, "target", target, "release/libmonocode_mobile_link.a"),
+          join(root, "target", target, "release/libpulsecode_mobile_link.a"),
         ),
       "-output",
       join(simulator, "MonocodeLinkCore"),
@@ -117,20 +118,26 @@ if (platform === "ios") {
     (sdk && join(sdk, "ndk", readdirSync(join(sdk, "ndk")).sort().at(-1)));
   if (!ndkRoot || !existsSync(ndkRoot))
     throw new Error("Set ANDROID_NDK_HOME to an installed Android NDK.");
-  const host = process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64";
+  const host =
+    process.platform === "darwin"
+      ? "darwin-x86_64"
+      : process.platform === "win32"
+        ? "windows-x86_64"
+        : "linux-x86_64";
   const bin = join(ndkRoot, "toolchains/llvm/prebuilt", host, "bin");
+  const isWin = process.platform === "win32";
   for (const [target, abi, clang] of [
     ["aarch64-linux-android", "arm64-v8a", "aarch64-linux-android"],
     ["armv7-linux-androideabi", "armeabi-v7a", "armv7a-linux-androideabi"],
     ["x86_64-linux-android", "x86_64", "x86_64-linux-android"],
     ["i686-linux-android", "x86", "i686-linux-android"],
   ]) {
-    const linker = join(bin, `${clang}24-clang`);
+    const linker = join(bin, `${clang}24-clang${isWin ? ".cmd" : ""}`);
     build(target, {
       [`CARGO_TARGET_${target.toUpperCase().replaceAll("-", "_")}_LINKER`]:
         linker,
       CC: linker,
-      AR: join(bin, "llvm-ar"),
+      AR: join(bin, `llvm-ar${isWin ? ".exe" : ""}`),
     });
     const destination = join(
       mobile,
@@ -139,7 +146,7 @@ if (platform === "ios") {
     );
     mkdirSync(destination, { recursive: true });
     copyFileSync(
-      join(root, "target", target, "release/libmonocode_mobile_link.so"),
+      join(cargoTarget, target, "release/libpulsecode_mobile_link.so"),
       join(destination, "libmonocode_mobile_link.so"),
     );
   }

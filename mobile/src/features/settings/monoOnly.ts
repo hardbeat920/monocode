@@ -1,4 +1,4 @@
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "layout.monoOnly";

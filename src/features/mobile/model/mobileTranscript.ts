@@ -1,13 +1,13 @@
-import { monoReactionBlocks } from "../../monos/model/monoReaction";
+import { pulseAgentReactionBlocks } from "../../pulses/model/monoReaction";
 import {
   launchAnchors,
-  monoSpawnedSessions,
+  pulseAgentSpawnedSessions,
   type LaunchedSessionState,
-} from "../../monos/model/monoSpawnedSessions";
+} from "../../pulses/model/monoSpawnedSessions";
 import { visibleUserPrompt } from "../../orchestration/model/orchestration";
 import { isEmojiOnlyMessage } from "../../sessions/model/emojiMessage";
 import { resolveModel } from "../../sessions/model/models";
-import { monoWorkStatus } from "../../sessions/model/monoWorkStatus";
+import { pulseAgentWorkStatus } from "../../sessions/model/monoWorkStatus";
 import {
   isOperatorUserTurn,
   operatorUserPrompt,
@@ -16,7 +16,7 @@ import {
   hasPendingApproval,
   type Block,
   type HarnessId,
-  type MonoSpawnedSession,
+  type PulseAgentSpawnedSession,
   type Session,
   type TurnMetrics,
 } from "../../sessions/model/session";
@@ -27,8 +27,8 @@ import {
   foldableWork,
   isNoticeBlock,
   isProseBlock,
-  monoTurnLatestStart,
-  monoTurnRuns,
+  pulseAgentTurnLatestStart,
+  pulseAgentTurnRuns,
   needsApproval,
   opensNewStretch,
   toolCallLabel,
@@ -120,11 +120,11 @@ const MAX_STEPS = 40;
 
 type Options = {
   busy: boolean;
-  mono?: { name: string };
+  pulseAgent?: { name: string };
   pendingQuestion?: boolean;
   backgroundTasks?: string[];
   /** A Mono's launched session as its card shows it: where it runs, and how it stands. */
-  launch?: (launch: MonoSpawnedSession) => MobileLaunchedSession;
+  launch?: (launch: PulseAgentSpawnedSession) => MobileLaunchedSession;
   /**
    * Which turns to build, as [start, end) over every turn's ID; the latest
    * MAX_TURNS without one. Grouping covers the whole session, but building a
@@ -137,9 +137,9 @@ export function mobileTranscript(
   session: Session,
   options: Options,
 ): MobileTurn[] {
-  const inlineWork = !!options.mono;
+  const inlineWork = !!options.pulseAgent;
   const blocks = inlineWork
-    ? monoReactionBlocks(session.blocks)
+    ? pulseAgentReactionBlocks(session.blocks)
     : session.blocks;
   const cache = new TranscriptTurnCache();
   const turns = cache.group(blocks, false, inlineWork);
@@ -160,19 +160,19 @@ export function mobileTranscript(
   ];
   return turns.slice(first, end).map((turn, offset) => {
     const index = first + offset;
-    const runs = inlineWork ? monoTurnRuns(turn) : [turn];
+    const runs = inlineWork ? pulseAgentTurnRuns(turn) : [turn];
     const userBlock = inlineWork
-      ? monoTurnUserBlock(runs[0])
+      ? pulseAgentTurnUserBlock(runs[0])
       : turnUserBlock(turn);
     const lastRun =
-      runs.length > 1 ? monoTurnUserBlock(runs[runs.length - 1]) : userBlock;
+      runs.length > 1 ? pulseAgentTurnUserBlock(runs[runs.length - 1]) : userBlock;
     const habit = turn[0].monoHabit;
-    const agentName = options.mono?.name;
+    const agentName = options.pulseAgent?.name;
     const standaloneReply =
       !userBlock && !!(agentName || habit) && turn.some(isProseBlock);
     const durationMs =
       runs.length > 1
-        ? sumDurations(runs.map((run) => monoTurnUserBlock(run)?.durationMs))
+        ? sumDurations(runs.map((run) => pulseAgentTurnUserBlock(run)?.durationMs))
         : userBlock?.durationMs;
     const settled = !(
       options.busy &&
@@ -185,7 +185,7 @@ export function mobileTranscript(
     const previousAt = !previous
       ? undefined
       : inlineWork
-        ? monoTurnLatestStart(previous)
+        ? pulseAgentTurnLatestStart(previous)
         : (turnUserBlock(previous)?.startedAt ??
           previous[0].monoHabit?.at ??
           previous[0].startedAt);
@@ -261,7 +261,7 @@ export function mobileTranscript(
         const activity = turn.filter(
           (block) => !block.internal && !block.draft,
         );
-        let label = monoWorkStatus(activity, true).label;
+        let label = pulseAgentWorkStatus(activity, true).label;
         if (options.pendingQuestion && !activity.some(needsApproval))
           label = "Waiting for answers…";
         else if (options.backgroundTasks?.length)
@@ -291,11 +291,11 @@ export function mobileTranscript(
     // that reply has finished streaming; one no reply followed waits for the
     // turn to end.
     const launchCards = options.launch
-      ? launchAnchors(items, inlineWork ? monoSpawnedSessions(turn) : [])
+      ? launchAnchors(items, inlineWork ? pulseAgentSpawnedSessions(turn) : [])
       : undefined;
     const launches = (
       id: string,
-      entries: readonly MonoSpawnedSession[] | undefined,
+      entries: readonly PulseAgentSpawnedSession[] | undefined,
     ): MobileTurnItem[] =>
       options.launch && entries?.length
         ? [{ type: "sessions", id, sessions: entries.map(options.launch) }]
@@ -312,7 +312,7 @@ export function mobileTranscript(
             out.push({
               type: "notice",
               id: block.id,
-              text: `Waiting for approval on desktop: ${toolCallLabel(block, session.cwd)}`,
+              text: `Waiting for your approval: ${toolCallLabel(block, session.cwd)}`,
             });
           return;
         }
@@ -422,7 +422,7 @@ function blockItem(block: Block, cwd: string): MobileTurnItem | null {
       type: "notice",
       id: block.id,
       text: needsApproval(block)
-        ? `Waiting for approval on desktop: ${toolCallLabel(block, cwd)}`
+        ? `Waiting for your approval: ${toolCallLabel(block, cwd)}`
         : toolCallLabel(block, cwd),
     };
   if (block.role === "handoff")
@@ -481,7 +481,7 @@ function turnUserBlock(blocks: Block[]): Block | undefined {
 }
 
 /** As AgentTranscript: the run's latest started prompt, hidden ones included. */
-function monoTurnUserBlock(blocks: Block[]): Block | undefined {
+function pulseAgentTurnUserBlock(blocks: Block[]): Block | undefined {
   return (
     [...blocks]
       .reverse()

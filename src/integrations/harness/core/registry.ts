@@ -1,9 +1,24 @@
-import type {
-  Block,
-  HarnessId,
-  TaskListMeta,
-  TurnIntent,
+import {
+  effectiveRuntimeMode,
+  type Block,
+  type HarnessId,
+  type TaskListMeta,
+  type TurnIntent,
 } from "../../../features/sessions/model/session";
+import {
+  auditPermissionDecision,
+  effectiveRuntimeModeForAgentPolicy,
+} from "../../../features/settings/model/agentPolicy";
+import { appendAuditEvent } from "../../../features/settings/model/audit";
+import {
+  invokeSessionTokenAnalytics,
+  type TokenAnalyticsReport,
+} from "../../../features/analytics/model/tokenAnalytics";
+import {
+  evaluateTurnBudget,
+  hasProviderBudgets,
+  loadUsageBudgetConfig,
+} from "../../../features/usage/model/budget";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { transferProviderSession } from "./child";
 import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle";
@@ -276,8 +291,91 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
     if (!adapter.live) {
       throw new Error(`${input.harness} is not connected yet`);
     }
-    cancelIdlePark(input.sessionId);
+    const { budgetSession, ...turnInput } = input;
     const controlled = typeof isTauri === "function" && isTauri();
+    const budgetConfig = loadUsageBudgetConfig();
+    let providerReport: TokenAnalyticsReport | null = null;
+    if (hasProviderBudgets(budgetConfig) && controlled) {
+      try {
+        providerReport = await invokeSessionTokenAnalytics(null, null);
+      } catch {
+        providerReport = null;
+      }
+    }
+    const budget = evaluateTurnBudget({
+      session: budgetSession,
+      harness: input.harness,
+      report: providerReport,
+      config: budgetConfig,
+    });
+    if (budget.status === "warn") {
+      void appendAuditEvent({
+        actor: "system",
+        sessionId: input.sessionId,
+        event: "budget.warning",
+        payload: {
+          harness: input.harness,
+          session: budget.session.status,
+          provider: budget.provider.status,
+          reason: budget.reason,
+        },
+      });
+    }
+    if (budget.status === "stop") {
+      const reason = budget.reason ?? "Budget exceeded";
+      void appendAuditEvent({
+        actor: "system",
+        sessionId: input.sessionId,
+        event: "budget.stopped",
+        payload: {
+          harness: input.harness,
+          session: budget.session.status,
+          provider: budget.provider.status,
+          reason,
+        },
+      });
+      throw new Error(reason);
+    }
+    cancelIdlePark(input.sessionId);
+    const runtimeMode = effectiveRuntimeModeForAgentPolicy(
+      input.harness,
+      effectiveRuntimeMode(input.harness, input.runtimeMode),
+    );
+    const pendingApprovals = new Map<
+      number,
+      { kind?: string; title?: string }
+    >();
+    const onEvent = (event: HarnessEvent) => {
+      if (event.type === "approval.requested") {
+        pendingApprovals.set(event.requestId, {
+          kind: event.kind,
+          title: event.title,
+        });
+        auditPermissionDecision({
+          harness: input.harness,
+          sessionId: input.sessionId,
+          runtimeMode,
+          decision: "requires_approval",
+          source: "policy",
+          kind: event.kind,
+          title: event.title,
+          callId: event.callId,
+        });
+      } else if (event.type === "approval.resolved") {
+        const request = pendingApprovals.get(event.requestId);
+        pendingApprovals.delete(event.requestId);
+        auditPermissionDecision({
+          harness: input.harness,
+          sessionId: input.sessionId,
+          runtimeMode,
+          decision: event.decision === "allow" ? "allow" : "deny",
+          source: "user",
+          kind: request?.kind,
+          title: request?.title,
+        });
+      }
+      input.onEvent(event);
+    };
     if (controlled)
       await invoke("control_authorize_turn", {
         sessionId: input.sessionId,
@@ -285,16 +383,43 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
         appAccess: input.appAccess === true,
       });
     activeTurnSessions.add(input.sessionId);
+    let failed = false;
+    void appendAuditEvent({
+      actor: "user",
+      sessionId: input.sessionId,
+      event: "turn.started",
+      payload: {
+        harness: input.harness,
+        runtimeMode,
+        cwd: input.cwd,
+      },
+    });
     try {
       await adapter.sendTurn({
-        ...input,
+        ...turnInput,
+        runtimeMode,
+        onEvent,
         onAccepted: () => {
-          input.onEvent({ type: "turn.ready" });
+          onEvent({ type: "turn.ready" });
           input.onAccepted?.();
         },
       });
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       activeTurnSessions.delete(input.sessionId);
+      void appendAuditEvent({
+        actor: "user",
+        sessionId: input.sessionId,
+        event: "turn.finished",
+        payload: {
+          harness: input.harness,
+          runtimeMode,
+          cwd: input.cwd,
+          status: failed ? "error" : "ok",
+        },
+      });
       if (controlled)
         await invoke("control_turn_finished", { sessionId: input.sessionId });
       scheduleIdlePark(input.harness, input.sessionId);

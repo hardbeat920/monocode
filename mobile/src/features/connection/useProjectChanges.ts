@@ -18,10 +18,11 @@ export function useProjectChanges(projectId: string, enabled: boolean, worktreeP
   // Bumped to read again at once, say after a commit.
   const [nonce, setNonce] = useState(0);
   // Another working copy's changes aren't these; clear them rather than show them meanwhile.
-  const [shown, setShown] = useState(worktreePath);
-  if (shown !== worktreePath) {
-    setShown(worktreePath);
-    setResult(lastRead.get(keyFor(projectId, worktreePath)) ?? null);
+  const scopeKey = keyFor(projectId, worktreePath);
+  const [shown, setShown] = useState(scopeKey);
+  if (shown !== scopeKey) {
+    setShown(scopeKey);
+    setResult(lastRead.get(scopeKey) ?? null);
     setError(null);
   }
   useEffect(() => {
@@ -38,7 +39,7 @@ export function useProjectChanges(projectId: string, enabled: boolean, worktreeP
           // A desktop that predates worktrees answers with the checkout's
           // changes; say so rather than show them as the worktree's.
           if (value.worktreePath !== worktreePath)
-            throw new Error("Update or reload Monocode on your desktop to see this worktree's changes.");
+            throw new Error("Update or reload PulseCode on your desktop to see this worktree's changes.");
           const key = keyFor(projectId, worktreePath);
           // Unchanged, the screen showing them needn't render again.
           const before = lastRead.get(key);

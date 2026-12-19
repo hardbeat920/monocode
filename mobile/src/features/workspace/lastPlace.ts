@@ -1,4 +1,4 @@
-import Storage from "expo-sqlite/kv-store";
+import { Storage } from "@/platform/storage";
 
 /** Where the user last was: a project or a mono, opened again at launch. */
 export type Place = { kind: "project" | "mono"; id: string };

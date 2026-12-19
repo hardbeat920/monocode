@@ -15,7 +15,7 @@ import {
   subscribeKeybindings,
 } from "../../features/settings/model/settings";
 
-type MenuKey = "file" | "view" | "terminal";
+type MenuKey = "file" | "view" | "terminal" | "help";
 
 type Props = {
   onNew: () => void;
@@ -33,6 +33,8 @@ type Props = {
   onSearch?: () => void;
   onOpenInbox?: () => void;
   onOpenNotes?: () => void;
+  onOpenSettings?: () => void;
+  onOpenWhatsNew?: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onZoomReset?: () => void;
@@ -54,6 +56,8 @@ export function MenuBar({
   onSearch,
   onOpenInbox,
   onOpenNotes,
+  onOpenSettings,
+  onOpenWhatsNew,
   onZoomIn,
   onZoomOut,
   onZoomReset,
@@ -66,6 +70,9 @@ export function MenuBar({
   const [, refreshShortcuts] = useState(loadKeybindingOverrides);
   const [autosave, setAutosave] = useState(loadAutosave);
   const barRef = useRef<HTMLDivElement>(null);
+  // A pointerdown on an open menu's own trigger dismisses it before the click;
+  // the click that follows must not open it again.
+  const suppressToggle = useRef(false);
 
   useEffect(
     () =>
@@ -132,6 +139,32 @@ export function MenuBar({
     setMenuAnchor(null);
   }, []);
 
+  useEffect(() => {
+    if (!open && !activeMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        barRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      setOpen(false);
+      closeMenu();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setOpen(false);
+        closeMenu();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, activeMenu, closeMenu]);
+
   const handlePick = useCallback(
     (id: string) => {
       closeMenu();
@@ -161,6 +194,12 @@ export function MenuBar({
           break;
         case "open_notes":
           onOpenNotes?.();
+          break;
+        case "open_settings":
+          onOpenSettings?.();
+          break;
+        case "open_whats_new":
+          onOpenWhatsNew?.();
           break;
         case "go_to_file":
           onGoToFile?.();
@@ -223,6 +262,8 @@ export function MenuBar({
       onSearch,
       onOpenInbox,
       onOpenNotes,
+      onOpenSettings,
+      onOpenWhatsNew,
       onShowSourceControl,
       onToggleSidebar,
       onToggleSessionSidebar,
@@ -306,6 +347,16 @@ export function MenuBar({
             shortcut: shortcut("Tab: Close All", `${MOD}${SHIFT}W`),
           },
           { kind: "sep" },
+          ...(onOpenSettings
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "open_settings",
+                  label: "Settings…",
+                  shortcut: shortcut("App: Settings", `${MOD},`),
+                },
+              ]
+            : []),
           {
             kind: "item",
             id: "check_for_updates",
@@ -381,6 +432,23 @@ export function MenuBar({
             shortcut: shortcut("Terminal: Toggle Dock", `${MOD}J`),
           },
         ];
+      case "help":
+        return [
+          ...(onOpenWhatsNew
+            ? [
+                {
+                  kind: "item" as const,
+                  id: "open_whats_new",
+                  label: "What's New…",
+                },
+              ]
+            : []),
+          {
+            kind: "item",
+            id: "check_for_updates",
+            label: "Check for Updates…",
+          },
+        ];
     }
   };
 
@@ -392,6 +460,7 @@ export function MenuBar({
     { key: "file", label: "File" },
     { key: "view", label: "View" },
     { key: "terminal", label: "Terminal" },
+    { key: "help", label: "Help" },
   ];
 
   return (
@@ -407,7 +476,14 @@ export function MenuBar({
             key={key}
             type="button"
             data-tauri-drag-region="false"
+            onPointerDown={() => {
+              suppressToggle.current = isActive;
+            }}
             onClick={(e) => {
+              if (suppressToggle.current) {
+                suppressToggle.current = false;
+                return;
+              }
               if (isActive) {
                 closeMenu();
               } else {

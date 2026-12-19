@@ -1182,12 +1182,31 @@ export function contextUsedFromAssistant(
 }
 
 /**
+ * Post-compaction context occupancy from a Claude `system/compact_boundary`
+ * record (`compact_metadata.post_tokens`).
+ */
+export function contextUsedFromCompactBoundary(
+  rec: Record<string, unknown>,
+): number | undefined {
+  if (stringField(rec, "type") !== "system") return undefined;
+  const subtype = stringField(rec, "subtype") ?? "";
+  if (!subtype.startsWith("compact")) return undefined;
+  const meta =
+    asRecord(rec.compact_metadata) ?? asRecord(rec.compactMetadata);
+  const used =
+    numberField(meta, "post_tokens") || numberField(meta, "postTokens");
+  return used > 0 ? used : undefined;
+}
+
+/**
  * Context level and window from a turn `result`.
  *
  * `usage` at the top level sums every iteration of the turn, so the last entry
- * of `usage.iterations` is what actually sits in the window. `modelUsage`
- * carries the window itself, which is why we let the CLI tell us rather than
- * keeping a model table in sync.
+ * of `usage.iterations` is what actually sits in the window. When `iterations`
+ * is empty on a multi-call turn (`num_turns > 1`), omit `used` so the latest
+ * main `assistant` reading stays in place instead of jumping to summed totals.
+ * `modelUsage` carries the window itself, which is why we let the CLI tell us
+ * rather than keeping a model table in sync.
  */
 export function contextFromResult(
   rec: Record<string, unknown>,
@@ -1195,7 +1214,15 @@ export function contextFromResult(
   const usage = asRecord(rec.usage);
   const iterations = Array.isArray(usage?.iterations) ? usage.iterations : [];
   const last = asRecord(iterations[iterations.length - 1]);
-  const used = contextUsedFromUsage(last ?? usage);
+  const numTurns =
+    typeof rec.num_turns === "number" && Number.isFinite(rec.num_turns)
+      ? rec.num_turns
+      : undefined;
+  const used = last
+    ? contextUsedFromUsage(last)
+    : numTurns == null || numTurns <= 1
+      ? contextUsedFromUsage(usage)
+      : 0;
 
   let window: number | undefined;
   const modelUsage = asRecord(rec.modelUsage);
@@ -1207,5 +1234,8 @@ export function contextFromResult(
   }
 
   if (!used && !window) return undefined;
-  return { used: used > 0 ? used : undefined, window };
+  return {
+    ...(used > 0 ? { used } : {}),
+    ...(window !== undefined ? { window } : {}),
+  };
 }

@@ -1,9 +1,12 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional tag ref when triggering legacy multi-platform R2 release"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -136,8 +139,8 @@ jobs:
             fi
             codesign --verify --deep --strict --verbose=2 "$app"
           }
-          verify_app "target/aarch64-apple-darwin/release/bundle/macos/MonoCode.app" arm64
-          verify_app "target/x86_64-apple-darwin/release/bundle/macos/MonoCode.app" x86_64
+          verify_app "target/aarch64-apple-darwin/release/bundle/macos/PulseCode.app" arm64
+          verify_app "target/x86_64-apple-darwin/release/bundle/macos/PulseCode.app" x86_64
 
       - name: Download Linux packages
         uses: actions/download-artifact@v4
@@ -221,15 +224,15 @@ jobs:
           BASE="${R2_PUBLIC_BASE_URL%/}"
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           RELEASE_PREFIX="releases/${VERSION}"
-          ARM_TAR_KEY="${RELEASE_PREFIX}/MonoCode.app.tar.gz"
+          ARM_TAR_KEY="${RELEASE_PREFIX}/PulseCode.app.tar.gz"
           ARM_SIG_KEY="${ARM_TAR_KEY}.sig"
-          ARM_DMG_KEY="${RELEASE_PREFIX}/MonoCode_${VERSION}_aarch64.dmg"
-          INTEL_TAR_KEY="${RELEASE_PREFIX}/MonoCode_x64.app.tar.gz"
+          ARM_DMG_KEY="${RELEASE_PREFIX}/PulseCode_${VERSION}_aarch64.dmg"
+          INTEL_TAR_KEY="${RELEASE_PREFIX}/PulseCode_x64.app.tar.gz"
           INTEL_SIG_KEY="${INTEL_TAR_KEY}.sig"
-          INTEL_DMG_KEY="${RELEASE_PREFIX}/MonoCode_${VERSION}_x64.dmg"
-          WINDOWS_INSTALLER_KEY="${RELEASE_PREFIX}/MonoCode_${VERSION}_x64-setup.exe"
+          INTEL_DMG_KEY="${RELEASE_PREFIX}/PulseCode_${VERSION}_x64.dmg"
+          WINDOWS_INSTALLER_KEY="${RELEASE_PREFIX}/PulseCode_${VERSION}_x64-setup.exe"
           WINDOWS_SIGNATURE_KEY="${WINDOWS_INSTALLER_KEY}.sig"
-          LINUX_APPIMAGE_KEY="${RELEASE_PREFIX}/MonoCode_${VERSION}_amd64.AppImage"
+          LINUX_APPIMAGE_KEY="${RELEASE_PREFIX}/PulseCode_${VERSION}_amd64.AppImage"
           LINUX_APPIMAGE_SIGNATURE_KEY="${LINUX_APPIMAGE_KEY}.sig"
 
           VERSION="$VERSION" \
@@ -248,7 +251,7 @@ jobs:
             JSON.stringify(
               {
                 version: process.env.VERSION,
-                notes: `MonoCode ${process.env.VERSION}`,
+                notes: `PulseCode ${process.env.VERSION}`,
                 pub_date: new Date().toISOString(),
                 platforms: {
                   "darwin-aarch64": {
@@ -302,8 +305,8 @@ jobs:
           # Keep stable links for both architectures, but never let the CDN
           # retain an older release under these mutable names.
           if [[ "$RELEASE_PRERELEASE" != true ]]; then
-            aws s3 cp "$ARM_DMG" "s3://${R2_BUCKET_NAME}/MonoCode.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
-            aws s3 cp "$INTEL_DMG" "s3://${R2_BUCKET_NAME}/MonoCode_x64.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
+            aws s3 cp "$ARM_DMG" "s3://${R2_BUCKET_NAME}/PulseCode.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
+            aws s3 cp "$INTEL_DMG" "s3://${R2_BUCKET_NAME}/PulseCode_x64.dmg" --cache-control "$NO_CACHE" --endpoint-url "$ENDPOINT"
           fi
 
       - name: GitHub Release
@@ -315,14 +318,14 @@ jobs:
           BUNDLE="target/release/bundle"
           ARM_BUNDLE="target/aarch64-apple-darwin/release/bundle"
           INTEL_BUNDLE="target/x86_64-apple-darwin/release/bundle"
-          ARM_TAR="$ARM_BUNDLE/macos/MonoCode.app.tar.gz"
+          ARM_TAR="$ARM_BUNDLE/macos/PulseCode.app.tar.gz"
           ARM_SIG="${ARM_TAR}.sig"
-          ARM_DMG="$ARM_BUNDLE/dmg/MonoCode_${VERSION}_aarch64.dmg"
-          INTEL_TAR="$INTEL_BUNDLE/macos/MonoCode.app.tar.gz"
+          ARM_DMG="$ARM_BUNDLE/dmg/PulseCode_${VERSION}_aarch64.dmg"
+          INTEL_TAR="$INTEL_BUNDLE/macos/PulseCode.app.tar.gz"
           INTEL_SIG="${INTEL_TAR}.sig"
-          INTEL_DMG="$INTEL_BUNDLE/dmg/MonoCode_${VERSION}_x64.dmg"
-          DEB="$BUNDLE/linux/MonoCode_${VERSION}_amd64.deb"
-          APPIMAGE="$BUNDLE/linux/MonoCode_${VERSION}_amd64.AppImage"
+          INTEL_DMG="$INTEL_BUNDLE/dmg/PulseCode_${VERSION}_x64.dmg"
+          DEB="$BUNDLE/linux/PulseCode_${VERSION}_amd64.deb"
+          APPIMAGE="$BUNDLE/linux/PulseCode_${VERSION}_amd64.AppImage"
           APPIMAGE_SIG="${APPIMAGE}.sig"
           shopt -s nullglob
           RPMS=("$BUNDLE"/rpm/*.rpm)
@@ -331,7 +334,7 @@ jobs:
             exit 1
           fi
           RPM="${RPMS[0]}"
-          NSIS="$BUNDLE/nsis/MonoCode_${VERSION}_x64-setup.exe"
+          NSIS="$BUNDLE/nsis/PulseCode_${VERSION}_x64-setup.exe"
           NSIS_SIG="${NSIS}.sig"
           for artifact in "$ARM_DMG" "$ARM_TAR" "$ARM_SIG" "$INTEL_DMG" "$INTEL_TAR" "$INTEL_SIG" "$DEB" "$APPIMAGE" "$APPIMAGE_SIG" "$RPM" "$NSIS" "$NSIS_SIG"; do
             if [[ ! -f "$artifact" ]]; then
@@ -341,10 +344,10 @@ jobs:
           done
           RELEASE_ASSETS="$RUNNER_TEMP/github-release-assets"
           mkdir -p "$RELEASE_ASSETS"
-          cp "$ARM_TAR" "$RELEASE_ASSETS/MonoCode.app.tar.gz"
-          cp "$ARM_SIG" "$RELEASE_ASSETS/MonoCode.app.tar.gz.sig"
-          cp "$INTEL_TAR" "$RELEASE_ASSETS/MonoCode_x64.app.tar.gz"
-          cp "$INTEL_SIG" "$RELEASE_ASSETS/MonoCode_x64.app.tar.gz.sig"
+          cp "$ARM_TAR" "$RELEASE_ASSETS/PulseCode.app.tar.gz"
+          cp "$ARM_SIG" "$RELEASE_ASSETS/PulseCode.app.tar.gz.sig"
+          cp "$INTEL_TAR" "$RELEASE_ASSETS/PulseCode_x64.app.tar.gz"
+          cp "$INTEL_SIG" "$RELEASE_ASSETS/PulseCode_x64.app.tar.gz.sig"
           HOST_ARCHIVES=(build/host-packages/*.tar.gz build/host-packages/*.zip)
           if (( ${#HOST_ARCHIVES[@]} != 6 )); then
             echo "Expected six host archives" >&2
@@ -359,15 +362,15 @@ jobs:
             HOST_FILES+=("$archive.sha256")
           done
           RELEASE_FILES=(
-            "$ARM_DMG" "$RELEASE_ASSETS/MonoCode.app.tar.gz" "$RELEASE_ASSETS/MonoCode.app.tar.gz.sig"
-            "$INTEL_DMG" "$RELEASE_ASSETS/MonoCode_x64.app.tar.gz" "$RELEASE_ASSETS/MonoCode_x64.app.tar.gz.sig"
+            "$ARM_DMG" "$RELEASE_ASSETS/PulseCode.app.tar.gz" "$RELEASE_ASSETS/PulseCode.app.tar.gz.sig"
+            "$INTEL_DMG" "$RELEASE_ASSETS/PulseCode_x64.app.tar.gz" "$RELEASE_ASSETS/PulseCode_x64.app.tar.gz.sig"
             "$DEB" "$APPIMAGE" "$APPIMAGE_SIG" "$RPM" "$NSIS" "$NSIS_SIG" "${HOST_FILES[@]}"
           )
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" \
               --draft \
               --prerelease="$RELEASE_PRERELEASE" \
-              --title "MonoCode $VERSION" \
+              --title "PulseCode $VERSION" \
               --notes "See CHANGELOG.md for details."
           fi
           verify_release() {

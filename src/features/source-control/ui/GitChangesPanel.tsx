@@ -87,7 +87,7 @@ const GIT_POLL_MS = 2000;
 
 function confirmNative(message: string, okLabel?: string): Promise<boolean> {
   return ask(message, {
-    title: "MonoCode",
+    title: "PulseCode",
     kind: "warning",
     ...(okLabel ? { okLabel } : {}),
   });
@@ -164,7 +164,7 @@ export function GitChangesPanel({
     try {
       await gitPull(cwd);
       reload();
-      notifyGitChanged();
+      notifyGitChanged({ cwd });
       invalidateWatchedFiles();
       setStatus("Pull complete");
     } catch (error) {
@@ -292,7 +292,7 @@ export function GitChangesPanel({
         onOpenAllChanges={onOpenAllChanges}
         onMutated={(paths) => {
           reload();
-          notifyGitChanged();
+          notifyGitChanged({ cwd });
           invalidateWatchedFiles(paths);
           window.setTimeout(() => invalidateWatchedFiles(paths), 150);
         }}
@@ -605,7 +605,7 @@ function ChangedFiles({
   const confirmAmend = async () => {
     if (!amend || !index?.headPushed) return true;
     return confirmNative(
-      "Amend a commit that is already pushed? MonoCode cannot push the result. You will need a force push from the terminal.",
+      "Amend a commit that is already pushed? PulseCode cannot push the result. You will need a force push from the terminal.",
       "Amend",
     );
   };
@@ -1672,7 +1672,7 @@ function useDiffIndex(
           // index immediately after the one we just read.
           publishing = true;
           try {
-            notifyGitChanged({ invalidatePending: false });
+            notifyGitChanged({ invalidatePending: false, cwd });
           } finally {
             publishing = false;
           }
@@ -1696,7 +1696,7 @@ function useDiffIndex(
     const timer = window.setInterval(onResume, GIT_POLL_MS);
     window.addEventListener("focus", onResume);
     document.addEventListener("visibilitychange", onResume);
-    const unsubGit = subscribeGitChanged(onResume);
+    const unsubGit = subscribeGitChanged(onResume, cwd);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

@@ -9,16 +9,17 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection, useMonoTools } from "@/features/connection/ConnectionProvider";
+import { PulsesSheet } from "@/features/connection/PulsesSheet";
 import { PixelMascot } from "@/features/mascots/PixelMascot";
 import { ProjectMascot } from "@/features/mascots/ProjectMascot";
 import { plainText } from "@/features/sessions/markdownParser";
 import { HEADER_GAP, HEADER_HEIGHT, useKeyboardLift } from "@/features/sessions/SessionScreen";
-import { MONOCODE_MARK } from "@/ui/brand";
+import { PulseCodeBrand } from "@/ui/PulseCodeBrand";
 import { ChoiceMenu } from "@/ui/ChoiceMenu";
 import { CircleButton } from "@/ui/CircleButton";
 import { useWarmDitherLoading } from "@/ui/DitherLoading";
@@ -42,8 +43,6 @@ import { useWorkspace } from "./WorkspaceProvider";
 const FOOTER_HEIGHT = 50;
 /** How far past the header and footer the blur keeps fading. */
 const FADE = 16;
-/** The Monocode mark in the header. */
-const MARK = 38;
 /** A Mono row's mascot, as a chat list's avatar. */
 const AVATAR = 40;
 /** The rows' inset and their own padding, so a Mono's figure lines up with
@@ -78,6 +77,7 @@ export function WorkspaceDrawer() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [show, setShow] = useState<Show>("both");
+  const [pulsesOpen, setPulsesOpen] = useState(false);
   const unread = useUnreadMonos(pairing?.desktop.fingerprint, roster);
   const pathname = usePathname();
   const params = useGlobalSearchParams<{ projectId?: string; monoId?: string }>();
@@ -133,14 +133,25 @@ export function WorkspaceDrawer() {
       router.replace({ pathname: "/mono/[monoId]", params: { monoId: id } }),
     );
   };
-  // Settings rises over the open drawer, which is still there once it's shut.
+  // On iOS, native modals rise over the open drawer, which stays behind them.
+  // On Android/web, stack modals live inside the scene container, so shut the
+  // drawer first so the modal fills the screen instead of sitting shifted aside.
   const openSettings = () => {
-    if (!isModalRoute(pathname)) router.push("/settings");
+    if (isModalRoute(pathname)) return;
+    if (Platform.OS !== "ios") {
+      Keyboard.dismiss();
+      drawer.close();
+    }
+    router.push("/settings");
   };
-  // A new Mono from its own sheet, which rises over the open drawer as
-  // settings does; once made, the drawer shuts onto its chat.
+  // A new Mono from its own sheet; once made, the drawer shuts onto its chat.
   const createMono = () => {
-    if (!isModalRoute(pathname)) router.push("/mono-new");
+    if (isModalRoute(pathname)) return;
+    if (Platform.OS !== "ios") {
+      Keyboard.dismiss();
+      drawer.close();
+    }
+    router.push("/mono-new");
   };
   const openCreated = useRef(openMono);
   useEffect(() => {
@@ -173,7 +184,7 @@ export function WorkspaceDrawer() {
         >
           {listedMonos.length ? (
             <View style={styles.list}>
-              <Text style={styles.sectionLabel}>Monos</Text>
+              <Text style={styles.sectionLabel}>Pulses</Text>
               {listedMonos.map((mono) => (
                 <MonoRow
                   key={mono.id}
@@ -202,7 +213,7 @@ export function WorkspaceDrawer() {
             <Text style={styles.empty}>
               {needle || filter !== "all" || show !== "both"
                 ? "Nothing matches."
-                : "No Monos or projects on this phone yet."}
+                : "No Pulses or projects on this phone yet."}
             </Text>
           ) : null}
         </ScrollView>
@@ -211,17 +222,17 @@ export function WorkspaceDrawer() {
         <GradualBlur edge="bottom" height={footerTop + FADE} color={colors.drawer} />
 
         <View style={[styles.header, { top: headerTop }]}>
-          <Image
-            source={MONOCODE_MARK}
-            style={[styles.mark, { tintColor: colors.content }]}
-            accessibilityIgnoresInvertColors
-          />
+          <View style={styles.brandWrap}>
+            <PulseCodeBrand size={28} fontSize={17} />
+          </View>
           <View style={styles.headerActions}>
+            <CircleButton icon="terminal" label="Pulses" onPress={() => setPulsesOpen(true)} />
             <FilterMenu filter={filter} onFilter={setFilter} show={show} onShow={setShow} />
             {/* The older desktop app can't make a Mono from the phone. */}
-            {tools ? <CircleButton icon="add" label="New Mono" onPress={createMono} /> : null}
+            {tools ? <CircleButton icon="add" label="New Pulse" onPress={createMono} /> : null}
           </View>
         </View>
+        <PulsesSheet isPresented={pulsesOpen} onDismiss={() => setPulsesOpen(false)} />
 
         <Animated.View style={[styles.foot, { bottom: footerBottom }, lift]}>
           <View style={styles.footer}>
@@ -265,8 +276,8 @@ const SHOWS: {
   symbol: "square.stack" | "person.2" | "folder";
   icon: IconName;
 }[] = [
-  { value: "both", label: "Monos and projects", symbol: "square.stack", icon: "layers" },
-  { value: "monos", label: "Monos", symbol: "person.2", icon: "people" },
+  { value: "both", label: "Pulses and projects", symbol: "square.stack", icon: "layers" },
+  { value: "monos", label: "Pulses", symbol: "person.2", icon: "people" },
   { value: "projects", label: "Projects", symbol: "folder", icon: "folder" },
 ];
 
@@ -286,7 +297,7 @@ function FilterMenu({
   const colors = useColors();
   const on = filter !== "all" || show !== "both";
   // The SwiftUI menu has no Android view, so Android groups the same choices in a sheet.
-  if (Platform.OS === "android") return (
+  if (Platform.OS !== "ios") return (
     <ChoiceMenu label={on ? "Filter, on" : "Filter"} title="Filter" sections={[
       SHOWS.map((option) => ({
         label: option.label,
@@ -490,11 +501,9 @@ const useStyles = themedStyles((colors) => ({
     alignItems: "center",
     gap: 10,
   },
-  // The Monocode mark, centred on a row's figure below it.
-  mark: {
-    width: MARK,
-    height: MARK,
-    marginLeft: LIST_INSET + ROW_INSET + (AVATAR - MARK) / 2 - 16,
+  brandWrap: {
+    marginLeft: LIST_INSET + ROW_INSET - 16,
+    flexShrink: 1,
   },
   foot: {
     position: "absolute",

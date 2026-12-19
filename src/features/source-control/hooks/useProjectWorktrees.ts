@@ -15,6 +15,16 @@ type Entry = {
 
 const EMPTY: Snapshot = {};
 const entries = new Map<string, Entry>();
+const NOT_GIT_REPO_RE = /not a git repository/i;
+
+export function formatWorktreeError(error: unknown): string {
+  const message =
+    error instanceof Error ? error.message : String(error ?? "");
+  if (NOT_GIT_REPO_RE.test(message)) {
+    return "This folder isn’t a Git repository";
+  }
+  return message;
+}
 
 function entryFor(cwd: string): Entry {
   const key = pathKey(cwd);
@@ -52,7 +62,7 @@ function load(entry: Entry, invalidated = false): Promise<boolean> {
     } catch (error) {
       // A background failure must not replace a usable list with a loading or
       // error screen. The caller can still surface the error beside the list.
-      publish(entry, { ...entry.snapshot, error: String(error) });
+      publish(entry, { ...entry.snapshot, error: formatWorktreeError(error) });
     }
     entry.inFlight = undefined;
     if (entry.invalidated) {
@@ -71,7 +81,7 @@ function start(entry: Entry) {
   };
   const unsubscribe = subscribeGitChanged(() => {
     if (!document.hidden) void load(entry, true);
-  });
+  }, entry.cwd);
   window.addEventListener("focus", resume);
   document.addEventListener("visibilitychange", resume);
   entry.stop = () => {

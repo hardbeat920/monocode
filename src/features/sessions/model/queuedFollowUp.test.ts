@@ -106,7 +106,7 @@ describe("pending Mono follow-up delivery", () => {
       if (action === "delete") d.patch({ queuedMessages: [] });
       if (action === "stop") d.stop();
       if (action === "question")
-        d.patch({ pendingQuestion: { requestId: 1, questions: [] } });
+        d.patch({ pendingQuestions: [{ requestId: 1, questions: [] }] });
       if (action === "switch")
         d.patch({
           pendingSwitch: {

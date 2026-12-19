@@ -8,7 +8,7 @@ use crate::fs::MAX_PREVIEW_BYTES;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: usize = 5;
 const MAX_URL_BYTES: usize = 8192;
-const USER_AGENT: &str = "MonoCode";
+const USER_AGENT: &str = "PulseCode";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MediaUrl {
@@ -34,10 +34,12 @@ fn fetch_inbox_media_sync(url: &str) -> Result<Vec<u8>, String> {
     } else {
         None
     };
-    let agent = ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
-        .build();
+    pulsecode_core::ensure_tls_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .build()
+        .new_agent();
 
     for _ in 0..MAX_REDIRECTS {
         if !is_allowed_media_target(&current) {
@@ -45,25 +47,25 @@ fn fetch_inbox_media_sync(url: &str) -> Result<Vec<u8>, String> {
         }
         let mut request = agent
             .get(&current.url)
-            .set("Accept", "image/*,video/*,*/*;q=0.1")
-            .set("User-Agent", USER_AGENT);
+            .header_raw("Accept", b"image/*,video/*,*/*;q=0.1")
+            .header_raw("User-Agent", USER_AGENT.as_bytes());
         if let Some(token) = token.as_ref() {
             if github_auth_host(&current.host) {
-                request = request.set("Authorization", &format!("Bearer {token}"));
+                request = request.header_raw("Authorization", format!("Bearer {token}").as_bytes());
             }
         }
-        // ureq with redirects(0) returns 3xx as Ok, not Err(Status).
         let response = match request.call() {
             Ok(response) => response,
-            Err(ureq::Error::Status(status, response)) if is_redirect(status) => response,
-            Err(ureq::Error::Status(status, _)) => {
+            Err(ureq::Error::StatusCode(status)) => {
                 return Err(format!("Media request failed ({status})"));
             }
             Err(_) => return Err("Could not fetch media".into()),
         };
-        if is_redirect(response.status()) {
+        if is_redirect(response.status().as_u16()) {
             let location = response
-                .header("Location")
+                .headers()
+                .get("Location")
+                .and_then(|value| value.to_str().ok())
                 .ok_or_else(|| "Media redirect is missing a Location header".to_string())?
                 .to_string();
             current = redirect_target(&current.url, &location)?;
@@ -74,12 +76,16 @@ fn fetch_inbox_media_sync(url: &str) -> Result<Vec<u8>, String> {
     Err("Too many media redirects".into())
 }
 
-fn read_media_body(response: ureq::Response) -> Result<Vec<u8>, String> {
-    let status = response.status();
+fn read_media_body(response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, String> {
+    let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(format!("Media request failed ({status})"));
     }
-    if let Some(content_type) = response.header("Content-Type") {
+    if let Some(content_type) = response
+        .headers()
+        .get("Content-Type")
+        .and_then(|value| value.to_str().ok())
+    {
         let mime = content_type
             .split(';')
             .next()
@@ -95,14 +101,16 @@ fn read_media_body(response: ureq::Response) -> Result<Vec<u8>, String> {
         }
     }
     if let Some(length) = response
-        .header("Content-Length")
+        .headers()
+        .get("Content-Length")
+        .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
     {
         if length > MAX_PREVIEW_BYTES {
             return Err(too_large());
         }
     }
-    let mut reader = response.into_reader();
+    let mut reader = response.into_body().into_reader();
     let mut bytes = Vec::new();
     let mut buf = [0u8; 16 * 1024];
     loop {

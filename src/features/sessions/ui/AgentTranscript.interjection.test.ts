@@ -114,4 +114,35 @@ describe("AgentTranscript interjection preview", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(container.querySelector("pre")?.textContent).toBe(note);
   });
+
+  it("formats async-result interjections as clean background job notices", () => {
+    const raw = `<system-notice>
+Background job rtk-lint (export PATH="$LOCALAPPDATA/Programs/nodejs24:$PATH"; rtk lint 2>&1 | tail -30) has completed.
+Resume your work using the result below.
+ESLint: No issues found
+
+[took 70.51s]
+</system-notice>`;
+    const expected = `rtk-lint (export PATH="$LOCALAPPDATA/Programs/nodejs24:$PATH"; rtk lint 2>&1 | tail -30) has completed.
+ESLint: No issues found
+
+[took 70.51s]`;
+    const blocks: Block[] = [{
+      id: "bg-job",
+      role: "system",
+      text: raw,
+      interjection: { customType: "async-result" },
+    }];
+    act(() => root.render(createElement(AgentTranscript, { blocks, busy: true })));
+    expect(container.querySelector('[aria-label="Interjection: Background job"]')).not.toBeNull();
+    expect(container.querySelector("pre")?.textContent).toBe(expected);
+
+    act(() => root.render(createElement(AgentTranscript, { blocks, busy: false })));
+    const button = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    expect(button.textContent).toContain("Background job");
+    expect(button.textContent).toContain("rtk-lint");
+    expect(button.textContent).not.toContain("<system-notice>");
+    act(() => button.click());
+    expect(container.querySelector("pre")?.textContent).toBe(expected);
+  });
 });

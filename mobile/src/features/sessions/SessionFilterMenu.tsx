@@ -37,6 +37,22 @@ const HARNESS_NAMES: Record<Harness, string> = {
   hermes: "Hermes",
   antigravity: "Antigravity",
   devin: "Devin",
+  gemini: "Gemini CLI",
+  copilot: "GitHub Copilot",
+  aider: "Aider",
+  goose: "Goose",
+  qwen: "Qwen Code",
+  amp: "Amp",
+  cline: "Cline",
+  kiro: "Kiro",
+  roo: "Roo Code",
+  crush: "Crush",
+  vibe: "Mistral Vibe",
+  kimi: "Kimi",
+  junie: "Junie",
+  auggie: "Auggie",
+  qoder: "Qoder",
+  custom: "Custom CLIs",
 };
 
 export function filterSessions(sessions: SessionSummary[], filter: SessionFilter) {
@@ -66,7 +82,7 @@ export function SessionFilterMenu({
   const colors = useColors();
   const on = value.working || !!value.harness;
   // The SwiftUI menu has no Android view, so Android lists both groups in a sheet.
-  if (Platform.OS === "android") return (
+  if (Platform.OS !== "ios") return (
     <ChoiceMenu label={on ? "Filter sessions, on" : "Filter sessions"} title="Filter" sections={[
       [
         { label: "All sessions", icon: "inbox", selected: !value.working, onPress: () => onChange({ ...value, working: false }) },

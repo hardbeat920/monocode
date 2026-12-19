@@ -12,6 +12,10 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 
 const pty = vi.hoisted(() => ({
   spawnPty: vi.fn(async () => {}),
+  attachOrSpawnPty: vi.fn(async () => ({
+    attached: false,
+    replay: null as Uint8Array | null,
+  })),
   killPty: vi.fn(async () => {}),
   resizePty: vi.fn(async () => {}),
   writePty: vi.fn(async () => {}),
@@ -22,6 +26,8 @@ vi.mock("../../../platform/tauri/pty", () => pty);
 const xterm = vi.hoisted(() => ({
   options: [] as ITerminalOptions[],
   loadAddon: vi.fn(),
+  writes: [] as unknown[],
+  disposes: 0,
 }));
 vi.mock("../model/terminalLayout", () => ({
   fitTerminal: () => null,
@@ -45,7 +51,12 @@ vi.mock("@xterm/xterm", () => ({
     /** Accept addon registration without activating addons in the terminal mock. */
     loadAddon = xterm.loadAddon;
     focus() {}
-    dispose() {}
+    dispose() {
+      xterm.disposes += 1;
+    }
+    write(data: unknown) {
+      xterm.writes.push(data);
+    }
     writeln() {}
     onData() {
       return { dispose() {} };
@@ -61,6 +72,8 @@ import { TerminalView } from "./TerminalView";
 
 afterEach(() => {
   xterm.options.length = 0;
+  xterm.writes.length = 0;
+  xterm.disposes = 0;
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -311,4 +324,59 @@ it("uses the terminal-specific font stack", async () => {
     host.remove();
     document.documentElement.style.removeProperty("--font-terminal");
   }
+});
+
+it("detaches xterm without killing PTY when hibernated and reattaches with replay", async () => {
+  const { host, root } = setup();
+  const replayBytes = new Uint8Array([104, 105]);
+  pty.attachOrSpawnPty.mockResolvedValueOnce({
+    attached: true,
+    replay: replayBytes,
+  });
+  try {
+    await act(async () => {
+      root.render(
+        createElement(TerminalView, {
+          id: "term-hib",
+          cwd: "/tmp",
+          active: true,
+          hibernated: false,
+        }),
+      );
+    });
+    expect(pty.spawnPty).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(
+        createElement(TerminalView, {
+          id: "term-hib",
+          cwd: "/tmp",
+          active: false,
+          hibernated: true,
+        }),
+      );
+    });
+    expect(xterm.disposes).toBe(1);
+    expect(pty.killPty).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.render(
+        createElement(TerminalView, {
+          id: "term-hib",
+          cwd: "/tmp",
+          active: true,
+          hibernated: false,
+        }),
+      );
+    });
+    expect(pty.attachOrSpawnPty).toHaveBeenCalledWith("term-hib", "/tmp", 80, 24);
+    expect(pty.spawnPty).toHaveBeenCalledTimes(1);
+    expect(xterm.writes).toContain(replayBytes);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  }
+  expect(pty.killPty).toHaveBeenCalledTimes(1);
 });

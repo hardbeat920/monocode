@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-const APP_TURN_INACTIVE: &str = "MonoCode app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
+const APP_TURN_INACTIVE: &str = "PulseCode app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
+const APP_REMINDERS_ONLY: &str =
+    "This chat can only set reminders. Use /operator to enable other app actions.";
 
 #[derive(Clone)]
 struct Grant {
@@ -25,10 +27,29 @@ struct Pending {
     window: String,
     reply: mpsc::Sender<Value>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppScope {
+    Reminders,
+    Operator,
+}
+
 struct ActiveTurn {
     window: String,
     cwd: String,
     app_allowed: bool,
+    scope: AppScope,
+}
+
+fn app_action_allowed(scope: AppScope, action: &str) -> bool {
+    scope == AppScope::Operator || action.starts_with("reminders.")
+}
+
+fn app_scope(app_access: bool, eligible: bool) -> AppScope {
+    if app_access && eligible {
+        AppScope::Operator
+    } else {
+        AppScope::Reminders
+    }
 }
 #[derive(Default)]
 struct Inner {
@@ -41,7 +62,8 @@ struct Inner {
 }
 impl Inner {
     // Provider processes can stay alive between turns, so install the token
-    // before their first spawn. request_grant still requires an opted-in turn.
+    // before their first spawn. Ordinary eligible turns stay active for the
+    // reminders scope, so request_grant needs a live turn, not an opt-in.
     fn prepare_app_grant(&mut self, session: &str, window: &str, cwd: &str) -> bool {
         if self.workers.contains_key(session) || self.grants.contains_key(session) {
             return false;
@@ -112,7 +134,7 @@ impl Inner {
             }
             let _ = pending
                 .reply
-                .send(json!({"ok":false,"error":"MonoCode window closed"}));
+                .send(json!({"ok":false,"error":"PulseCode window closed"}));
             false
         });
         ids
@@ -215,6 +237,15 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Denials a caller cannot fix; the CLI must not append a retry hint to them.
+fn failure_response(error: String) -> Value {
+    if error == APP_TURN_INACTIVE || error == APP_REMINDERS_ONLY {
+        json!({"ok": false, "error": error, "retryable": false})
+    } else {
+        json!({"ok": false, "error": error})
+    }
+}
+
 fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
@@ -239,6 +270,16 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         let grant = {
             let mut host = inner.lock().map_err(|_| "Control service unavailable")?;
             let grant = request_grant(&host, &request.namespace, &request.token)?;
+            if request.namespace == "app" {
+                let scope = host
+                    .active
+                    .get(&grant.session)
+                    .map(|turn| turn.scope)
+                    .unwrap_or(AppScope::Reminders);
+                if !app_action_allowed(scope, &request.action) {
+                    return Err(APP_REMINDERS_ONLY.into());
+                }
+            }
             if host.pending.len() >= 24 {
                 return Err("Too many pending control requests".into());
             }
@@ -261,7 +302,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         };
         let delivered = app.emit_to(grant.window.as_str(), "monocode-control-request", event);
         let result = if delivered.is_err() {
-            Err("MonoCode executor is unavailable".into())
+            Err("PulseCode executor is unavailable".into())
         } else {
             rx.recv_timeout(Duration::from_secs(35))
                 .map_err(|_| "Control request timed out. Retry with the same request ID.".into())
@@ -271,13 +312,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         }
         result
     })();
-    let response = result.unwrap_or_else(|error| {
-        if error == APP_TURN_INACTIVE {
-            json!({"ok": false, "error": error, "retryable": false})
-        } else {
-            json!({"ok": false, "error": error})
-        }
-    });
+    let response = result.unwrap_or_else(failure_response);
     let _ = writeln!(stream, "{response}");
 }
 
@@ -430,13 +465,15 @@ pub fn control_authorize_turn(
         }
     }
     let eligible = inner.prepare_app_grant(&session_id, window.label(), &cwd);
-    let app_allowed = app_access && eligible;
+    let app_allowed = eligible;
+    let scope = app_scope(app_access, eligible);
     inner.active.insert(
         session_id,
         ActiveTurn {
             window: window.label().to_string(),
             cwd,
             app_allowed,
+            scope,
         },
     );
     Ok(())
@@ -464,26 +501,39 @@ pub fn window_closed(app: &AppHandle, label: &str) {
 }
 
 pub fn configure_child(app: &AppHandle, session_id: &str, cmd: &mut Command) {
-    cmd.env_remove("MONOCODE_CONTROL_ENDPOINT")
-        .env_remove("MONOCODE_CONTROL_TOKEN")
-        .env_remove("MONOCODE_APP_ENDPOINT")
-        .env_remove("MONOCODE_APP_TOKEN");
+    cmd.env_remove("PULSECODE_CONTROL_ENDPOINT")
+        .env_remove("PULSECODE_CONTROL_TOKEN")
+        .env_remove("PULSECODE_APP_ENDPOINT")
+        .env_remove("PULSECODE_APP_TOKEN")
+        .env_remove("PULSECODE_DAEMON_URL")
+        .env_remove("PULSECODE_DAEMON_TOKEN")
+        .env_remove("PULSECODE_PULSE_ID");
     let Some(host) = app.try_state::<ControlHost>() else {
         return;
     };
+    let mut granted = false;
     if let Ok(inner) = host.inner.lock() {
         if let Some(grant) = inner.grants.get(session_id) {
-            cmd.env("MONOCODE_CONTROL_ENDPOINT", &host.endpoint)
-                .env("MONOCODE_CONTROL_TOKEN", &grant.token);
+            cmd.env("PULSECODE_CONTROL_ENDPOINT", &host.endpoint)
+                .env("PULSECODE_CONTROL_TOKEN", &grant.token);
+            granted = true;
         }
         if let Some(grant) = inner.app_grants.get(session_id) {
-            cmd.env("MONOCODE_APP_ENDPOINT", &host.endpoint)
-                .env("MONOCODE_APP_TOKEN", &grant.token);
+            cmd.env("PULSECODE_APP_ENDPOINT", &host.endpoint)
+                .env("PULSECODE_APP_TOKEN", &grant.token);
+            granted = true;
         }
         if let Some(scratch) = inner.scratch.get(session_id) {
             configure_worker_scratch(cmd, scratch);
         }
     };
+    if granted {
+        cmd.env("PULSECODE_PULSE_ID", session_id);
+        if let Some((ws_url, token)) = crate::daemon::active_credentials(app) {
+            cmd.env("PULSECODE_DAEMON_URL", ws_url)
+                .env("PULSECODE_DAEMON_TOKEN", token);
+        }
+    }
 }
 
 #[tauri::command]
@@ -625,6 +675,36 @@ pub fn control_scopes(cwd: String, files: Vec<String>) -> Result<Vec<String>, St
 mod tests {
     use super::*;
     #[test]
+    fn reminders_only_scope_rejects_other_app_actions() {
+        assert!(app_action_allowed(AppScope::Operator, "notes.write"));
+        assert!(app_action_allowed(AppScope::Operator, "reminders.list"));
+        assert!(app_action_allowed(AppScope::Reminders, "reminders.list"));
+        assert!(app_action_allowed(AppScope::Reminders, "reminders.set"));
+        assert!(!app_action_allowed(AppScope::Reminders, "notes.write"));
+        assert!(!app_action_allowed(AppScope::Reminders, "sessions.start"));
+        assert!(!app_action_allowed(AppScope::Reminders, "remindersx.list"));
+    }
+
+    #[test]
+    fn denials_that_retrying_cannot_fix_are_not_retryable() {
+        for denial in [APP_TURN_INACTIVE, APP_REMINDERS_ONLY] {
+            let response = failure_response(denial.into());
+            assert_eq!(response["ok"], false);
+            assert_eq!(response["error"], denial);
+            assert_eq!(response["retryable"], false);
+        }
+        let timed_out = failure_response("Control request timed out".into());
+        assert!(timed_out.get("retryable").is_none());
+    }
+
+    #[test]
+    fn scope_is_operator_only_for_opted_in_eligible_turns() {
+        assert_eq!(app_scope(false, true), AppScope::Reminders);
+        assert_eq!(app_scope(true, false), AppScope::Reminders);
+        assert_eq!(app_scope(true, true), AppScope::Operator);
+    }
+
+    #[test]
     fn app_tokens_are_bound_to_active_turns_and_cannot_control_orchestration() {
         let mut inner = Inner::default();
         inner.app_grants.insert(
@@ -646,6 +726,7 @@ mod tests {
                 window: "main".into(),
                 cwd: "/repo".into(),
                 app_allowed: true,
+                scope: AppScope::Operator,
             },
         );
         assert!(request_grant(&inner, "app", "app-token").is_ok());
@@ -656,7 +737,7 @@ mod tests {
         assert!(request_grant(&inner, "app", "app-token").is_err());
     }
     #[test]
-    fn app_token_survives_normal_turns_but_only_works_when_opted_in() {
+    fn app_token_survives_normal_turns_with_reminders_scope() {
         let mut inner = Inner::default();
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         let token = inner.app_grants["ordinary"].token.clone();
@@ -665,10 +746,11 @@ mod tests {
             ActiveTurn {
                 window: "main".into(),
                 cwd: "/repo".into(),
-                app_allowed: false,
+                app_allowed: true,
+                scope: AppScope::Reminders,
             },
         );
-        assert!(request_grant(&inner, "app", &token).is_err());
+        assert!(request_grant(&inner, "app", &token).is_ok());
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);
         inner.grants.insert(
@@ -686,7 +768,7 @@ mod tests {
         inner.grants.remove("ordinary");
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);
-        inner.active.get_mut("ordinary").unwrap().app_allowed = true;
+        inner.active.get_mut("ordinary").unwrap().scope = AppScope::Operator;
         assert!(request_grant(&inner, "app", &token).is_ok());
         inner.active.remove("ordinary");
         assert!(request_grant(&inner, "app", &token).is_err());
@@ -766,6 +848,7 @@ mod tests {
                     window: window.into(),
                     cwd: format!("/{id}"),
                     app_allowed: false,
+                    scope: AppScope::Reminders,
                 },
             );
         }

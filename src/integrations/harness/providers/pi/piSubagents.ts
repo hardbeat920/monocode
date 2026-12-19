@@ -9,34 +9,43 @@ import {
   toolTitle,
 } from "./piProtocol";
 
-/** Pi extension results and omp TaskToolDetails are cumulative snapshots. */
-export function piSubagentEvents(
+export type AsyncAgentJobRef = {
+  rowId: string;
+  title: string;
+  agentModel?: string;
+};
+
+type SnapshotRow = {
+  rowId: string;
+  entry: Record<string, unknown>;
+  final: Record<string, unknown>;
+  name: string;
+  model?: string;
+  status: "completed" | "failed" | "in_progress";
+};
+
+function snapshotRows(
   callId: string,
   input: Record<string, unknown>,
   result: unknown,
   completed: boolean,
-  isError = false,
-): HarnessEvent[] {
+  isError: boolean,
+): {
+  batch: boolean;
+  rows: SnapshotRow[];
+} | null {
   const details = asRecord(asRecord(result)?.details);
-  if (!details) return [];
+  if (!details) return null;
   const results = records(details.results);
   const progress = records(details.progress);
   const entries = progress.length ? progress : results;
-  if (!entries.length) return [];
+  if (!entries.length) return null;
   const batch =
     entries.length > 1 ||
     Array.isArray(input.tasks) ||
     Array.isArray(input.chain);
-  const events: HarnessEvent[] = [];
-  if (batch) {
-    events.push({
-      type: "tool.updated",
-      callId,
-      kind: "other",
-      title: "Delegate subagents",
-    });
-  }
-  entries.forEach((entry, index) => {
+  const background = asRecord(details.async)?.state === "running";
+  const rows = entries.map((entry, index) => {
     const key = entry.index ?? index;
     const rowId = batch ? `${callId}:agent:${key}` : callId;
     const final = progress.length
@@ -53,18 +62,11 @@ export function piSubagentEvents(
       final.stopReason === "aborted" ||
       (typeof final.exitCode === "number" && final.exitCode > 0) ||
       (completed && isError && final.exitCode == null && entry.status == null);
-    const background = asRecord(details.async)?.state === "running";
-    const status = failed
-      ? "failed"
-      : entry.status === "completed" || (completed && !background)
-        ? "completed"
-        : "in_progress";
     const name =
       stringField(entry, "description") ??
       stringField(entry, "task") ??
       stringField(entry, "agent") ??
       "Subagent";
-    const agentType = stringField(entry, "agent");
     const model =
       stringField(entry, "model") ??
       stringField(final, "model") ??
@@ -73,11 +75,140 @@ export function piSubagentEvents(
         .map((message) => stringField(message, "model"))
         .filter(Boolean)
         .slice(-1)[0];
+    const status: SnapshotRow["status"] = failed
+      ? "failed"
+      : entry.status === "completed" || (completed && !background)
+        ? "completed"
+        : "in_progress";
+    return {
+      rowId,
+      entry,
+      final,
+      name,
+      model,
+      status,
+    };
+  });
+  return { batch, rows };
+}
+
+/** Track background omp `task` job ids so a later `wait` tool result can settle them. */
+export function registerAsyncSubagentJobs(
+  callId: string,
+  input: Record<string, unknown>,
+  result: unknown,
+  completed: boolean,
+  isError: boolean,
+  jobs: Map<string, AsyncAgentJobRef>,
+): void {
+  const snapshot = snapshotRows(callId, input, result, completed, isError);
+  if (!snapshot) return;
+  for (const row of snapshot.rows) {
+    const jobId = stringField(row.entry, "id") ?? stringField(row.final, "id");
+    if (!jobId) continue;
+    if (row.status === "in_progress") {
+      jobs.set(jobId, {
+        rowId: row.rowId,
+        title: row.name,
+        ...(row.model ? { agentModel: row.model } : {}),
+      });
+    } else {
+      jobs.delete(jobId);
+    }
+  }
+}
+
+/** Update async subagent cards when `omp`'s `wait` tool reports completed or failed jobs. */
+export function waitSubagentEvents(
+  jobs: Map<string, AsyncAgentJobRef>,
+  result: unknown,
+): HarnessEvent[] {
+  if (!jobs.size) return [];
+  const details = asRecord(asRecord(result)?.details);
+  if (!details) return [];
+  const jobRecords = records(details.jobs);
+  if (!jobRecords.length) return [];
+  const events: HarnessEvent[] = [];
+  for (const job of jobRecords) {
+    const type = stringField(job, "type");
+    if (type && type !== "task") continue;
+    const jobId = stringField(job, "id");
+    if (!jobId) continue;
+    const tracked = jobs.get(jobId);
+    if (!tracked) continue;
+    const rawStatus = stringField(job, "status")?.toLowerCase();
+    const status =
+      rawStatus === "completed" || rawStatus === "success"
+        ? ("completed" as const)
+        : rawStatus === "failed" ||
+            rawStatus === "error" ||
+            rawStatus === "errored" ||
+            rawStatus === "aborted" ||
+            rawStatus === "cancelled" ||
+            rawStatus === "canceled"
+          ? ("failed" as const)
+          : null;
+    if (!status) continue;
+    const agentModel =
+      stringField(job, "resolvedModelIdentity") ??
+      stringField(job, "resolvedModel") ??
+      tracked.agentModel;
+    const detail =
+      extractTaskResultTag(stringField(job, "resultText")) ??
+      stringField(job, "output") ??
+      stringField(job, "errorMessage") ??
+      stringField(job, "error") ??
+      (status === "failed" ? "Subagent failed." : undefined);
+    events.push({
+      type: "tool.updated",
+      callId: tracked.rowId,
+      kind: "agent",
+      title: tracked.title,
+      status,
+      ...(agentModel ? { agentModel } : {}),
+      ...(detail ? { detail } : {}),
+    });
+    jobs.delete(jobId);
+  }
+  return events;
+}
+
+function extractTaskResultTag(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const outputMatch = /<output>\s*([\s\S]*?)\s*<\/output>/i.exec(raw);
+  if (outputMatch?.[1]?.trim()) return outputMatch[1].trim();
+  const errorMatch = /<error>\s*([\s\S]*?)\s*<\/error>/i.exec(raw);
+  if (errorMatch?.[1]?.trim()) return errorMatch[1].trim();
+  return raw;
+}
+
+/** Pi extension results and omp TaskToolDetails are cumulative snapshots. */
+export function piSubagentEvents(
+  callId: string,
+  input: Record<string, unknown>,
+  result: unknown,
+  completed: boolean,
+  isError = false,
+): HarnessEvent[] {
+  const snapshot = snapshotRows(callId, input, result, completed, isError);
+  if (!snapshot) return [];
+  const { batch, rows } = snapshot;
+  const events: HarnessEvent[] = [];
+  if (batch) {
+    events.push({
+      type: "tool.updated",
+      callId,
+      kind: "other",
+      title: "Delegate subagents",
+    });
+  }
+  rows.forEach(({ rowId, entry, final, name, model, status }) => {
+    const agentType = stringField(entry, "agent");
     const report =
       stringField(final, "output") ??
       stringField(final, "errorMessage") ??
       stringField(final, "error") ??
-      (failed
+      (status === "failed"
         ? (stringField(final, "stderr") ?? "Subagent failed.")
         : undefined);
     events.push({

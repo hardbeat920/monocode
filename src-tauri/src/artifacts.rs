@@ -93,7 +93,7 @@ pub fn artifacts_delete(
     let conn = store.lock_conn()?;
     delete_artifact(&conn, &id).map_err(|e| e.to_string())?;
     drop(conn);
-    let _ = app.emit("monocode:artifact-deleted", &id);
+    let _ = app.emit("pulsecode:artifact-deleted", &id);
     Ok(())
 }
 
@@ -103,13 +103,13 @@ fn delete_artifact(conn: &Connection, id: &str) -> rusqlite::Result<()> {
         "DELETE FROM notes WHERE id = ?1 AND content_kind = 'artifact'",
         [id],
     )?;
-    // Update paginated Mono history and older full-session transcripts in the
+    // Update paginated Pulse history and older full-session transcripts in the
     // same transaction. Reply text and all unrelated metadata stay intact.
     tx.execute(
-        "UPDATE mono_blocks SET block_json = json_set(block_json, '$.artifactCards',
-           (SELECT json_group_array(json(card.value))
+        "UPDATE pulse_agent_blocks SET block_json = json_set(block_json, '$.artifactCards',
+           json((SELECT json_group_array(json(card.value))
             FROM json_each(block_json, '$.artifactCards') AS card
-            WHERE json_extract(card.value, '$.id') != ?1))
+            WHERE json_extract(card.value, '$.id') != ?1)))
          WHERE instr(block_json, '\"artifactCards\"') > 0
            AND EXISTS (SELECT 1 FROM json_each(block_json, '$.artifactCards') AS card
                        WHERE json_extract(card.value, '$.id') = ?1)",
@@ -119,9 +119,9 @@ fn delete_artifact(conn: &Connection, id: &str) -> rusqlite::Result<()> {
         "UPDATE sessions SET blocks_json = (
            SELECT json_group_array(json(CASE WHEN json_type(block.value, '$.artifactCards') = 'array'
              THEN json_set(block.value, '$.artifactCards',
-               (SELECT json_group_array(json(card.value))
+               json((SELECT json_group_array(json(card.value))
                 FROM json_each(block.value, '$.artifactCards') AS card
-                WHERE json_extract(card.value, '$.id') != ?1))
+                WHERE json_extract(card.value, '$.id') != ?1)))
              ELSE block.value END))
            FROM json_each(blocks_json) AS block)
          WHERE instr(blocks_json, '\"artifactCards\"') > 0
@@ -202,7 +202,7 @@ const HTML_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
 
 /// Runs first in every page: applies the theme the app posts, reports the
 /// content height so the frame can fit it, and hands web links to the app.
-const HTML_BOOTSTRAP: &str = r#"<script>(function(){var s=document.createElement("style"),c=document.currentScript,h;c.parentNode.insertBefore(s,c.nextSibling);var base="html{background:var(--background);color:var(--foreground);font-family:var(--font-sans)}body{margin:0}";s.textContent=base;function post(m){if(parent!==window)parent.postMessage(m,"*");}window.addEventListener("message",function(e){var d=e.data;if(e.source!==parent||!d||d.type!=="monocode:theme"||!d.vars)return;var css=":root{color-scheme:"+(d.scheme==="light"?"light":"dark")+";";for(var k in d.vars)if(/^--[a-z0-9-]+$/.test(k))css+=k+":"+String(d.vars[k]).replace(/[;{}<>]/g,"")+";";s.textContent=css+"}"+base;});document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null,u;if(!a)return;try{u=new URL(a.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol))return;e.preventDefault();if(e.isTrusted)post({type:"monocode:open-link",url:u.href});},true);function size(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;post({type:"monocode:height",height:v});}if(window.ResizeObserver){var o=new ResizeObserver(size);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}window.addEventListener("load",size);document.addEventListener("DOMContentLoaded",size);post({type:"monocode:ready"});})();</script>"#;
+const HTML_BOOTSTRAP: &str = r#"<script>(function(){var s=document.createElement("style"),c=document.currentScript,h;c.parentNode.insertBefore(s,c.nextSibling);var base="html{background:var(--background);color:var(--foreground);font-family:var(--font-sans)}body{margin:0}";s.textContent=base;function post(m){if(parent!==window)parent.postMessage(m,"*");}window.addEventListener("message",function(e){var d=e.data;if(e.source!==parent||!d||d.type!=="pulsecode:theme"||!d.vars)return;var css=":root{color-scheme:"+(d.scheme==="light"?"light":"dark")+";";for(var k in d.vars)if(/^--[a-z0-9-]+$/.test(k))css+=k+":"+String(d.vars[k]).replace(/[;{}<>]/g,"")+";";s.textContent=css+"}"+base;});document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null,u;if(!a)return;try{u=new URL(a.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol))return;e.preventDefault();if(e.isTrusted)post({type:"pulsecode:open-link",url:u.href});},true);function size(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;post({type:"pulsecode:height",height:v});}if(window.ResizeObserver){var o=new ResizeObserver(size);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}window.addEventListener("load",size);document.addEventListener("DOMContentLoaded",size);post({type:"pulsecode:ready"});})();</script>"#;
 
 /// Serves `<scheme>://localhost/<id>`. Only `html` artifacts are served, so a
 /// frame can never show a document's Markdown as a page.
@@ -449,7 +449,7 @@ mod tests {
             ..session.clone()
         };
         upsert_session(&conn, &mono).unwrap();
-        crate::mono_transcript::migrate_transcript(&conn, "mono").unwrap();
+        crate::pulse_agent_transcript::migrate_transcript(&conn, "mono").unwrap();
         delete_artifact(&conn, "remove").unwrap();
         delete_artifact(&conn, "remove").unwrap();
         delete_artifact(&conn, "personal").unwrap();
@@ -469,7 +469,7 @@ mod tests {
             json!([{ "id": "keep", "kind": "document", "title": "Other" }])
         );
         assert_eq!(blocks[1], session.blocks[1]);
-        let raw: String = conn.query_row("SELECT block_json FROM mono_blocks WHERE session_id = 'mono' AND block_id = 'turn'", [], |row| row.get(0)).unwrap();
+        let raw: String = conn.query_row("SELECT block_json FROM pulse_agent_blocks WHERE session_id = 'mono' AND block_id = 'turn'", [], |row| row.get(0)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), blocks[0]);
         // An older client save still contains both references, but the deleted
         // card is filtered before it reaches storage again.

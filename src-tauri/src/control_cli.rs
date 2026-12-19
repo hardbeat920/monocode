@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-const USAGE: &str = r#"MonoCode local control — supervise this orchestration run from the lead agent.
+const USAGE: &str = r#"PulseCode local control — supervise this orchestration run from the lead agent.
 
 Usage: {exe} control ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
@@ -56,7 +56,7 @@ for corrections -> review each task -> finish.
 
 When paused, list, get and wait still return the reason and recovery steps.
 Do not keep polling or retry mutations. Explain the pause and ask the user to
-click Resume in MonoCode. Resume continues interrupted workers in their
+click Resume in PulseCode. Resume continues interrupted workers in their
 retained checkouts. A policy-blocked worker remains stopped until message,
 retry or cancel explicitly resolves it.
 
@@ -71,10 +71,10 @@ failed response reports the ID it used whenever the outcome is unknown — a
 timeout, say. Retry that exact call with --request-id ID; retrying a delegate
 under a fresh ID instead would queue a second worker.
 
-Tasks run inside the MonoCode app, not in this process. Exiting this CLI, or a
+Tasks run inside the PulseCode app, not in this process. Exiting this CLI, or a
 failure here, never cancels a task that was already accepted.
 
-MonoCode sets MONOCODE_CONTROL_ENDPOINT and MONOCODE_CONTROL_TOKEN for the lead
+PulseCode sets PULSECODE_CONTROL_ENDPOINT and PULSECODE_CONTROL_TOKEN for the lead
 agent's process only. They are already in your environment; never print them.
 "#;
 
@@ -82,7 +82,7 @@ const ACTIONS: [&str; 12] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
 ];
-const APP_ACTIONS: [&str; 32] = [
+const APP_ACTIONS: [&str; 49] = [
     "models.list",
     "sessions.list",
     "sessions.read",
@@ -94,6 +94,9 @@ const APP_ACTIONS: [&str; 32] = [
     "sessions.delete",
     "worktrees.list",
     "worktrees.create",
+    "worktrees.leasePort",
+    "preview.open",
+    "preview.snapshot",
     "folders.list",
     "folders.move",
     "notes.list",
@@ -102,6 +105,9 @@ const APP_ACTIONS: [&str; 32] = [
     "artifacts.list",
     "artifacts.read",
     "artifacts.write",
+    "reminders.list",
+    "reminders.set",
+    "reminders.clear",
     "soul.read",
     "soul.update",
     "memory.read",
@@ -115,14 +121,25 @@ const APP_ACTIONS: [&str; 32] = [
     "habits.run",
     "habits.remove",
     "chat.card",
+    "pulses.spawn",
+    "pulses.list",
+    "pulses.get",
+    "pulses.gate",
+    "pulses.ask",
+    "pulses.reply",
+    "pulses.inbox",
+    "pulses.steer",
+    "pulses.stop",
+    "pulses.respond",
+    "pulses.answer",
 ];
-const APP_USAGE: &str = r#"MonoCode app access — use in a thread enabled by /operator.
+const APP_USAGE: &str = r#"PulseCode app access — reminders work in any saved chat; /operator enables the rest.
 
 Usage: {exe} app ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
-A Mono works on several projects: add "project":"<path or name>" to the
+A Pulse works on several projects: add "project":"<path or name>" to the
 sessions.*, worktrees.* and folders.* actions to choose which one. It may be
-left out when the Mono has a single project.
+left out when the Pulse has a single project.
 
 Actions:
   models.list    {}  Available providers, models, settings and permission modes.
@@ -136,10 +153,10 @@ Actions:
                   Submit a follow-up to an idle session in this project.
                   A busy session is rejected. Reuse --request-id on retries.
                   Optional notifyOnComplete:true asks for a completion report
-                  in the calling Mono's chat. It waits until that Mono is idle.
+                  in the calling Pulse's chat. It waits until that Pulse is idle.
   sessions.draft {"sessionId":"...","prompt":"..."}
                   Save an unsent draft in an idle project session. Existing
-                  drafts are preserved; send or remove one in MonoCode first.
+                  drafts are preserved; send or remove one in PulseCode first.
                   Reuse --request-id on retries.
   sessions.start {"prompt":"...","harness":"codex","model":"codex:...",
                   "effort":"high","reveal":false,
@@ -155,16 +172,16 @@ Actions:
                   session in this project, including one just created. Set
                   draft:true to save the prompt unsent; no agent turn runs.
                   Otherwise the turn is submitted.
-                  Submitted sessions notify the calling Mono by default when
-                  this turn completes, fails or is cancelled. The Mono reviews
+                  Submitted sessions notify the calling Pulse by default when
+                  this turn completes, fails or is cancelled. The Pulse reviews
                   it and reports back once idle. Set notifyOnComplete:false
                   when the user asks not to receive a report. Drafts do not
                   notify; notifyOnComplete:true cannot be combined with draft:true.
-                  Sessions monitored during the same Mono turn form one group:
+                  Sessions monitored during the same Pulse turn form one group:
                   their results arrive together after every session stops.
-                  The Mono reviews the whole group and gives one combined report.
+                  The Pulse reviews the whole group and gives one combined report.
                   Rejected launches or follow-ups return a CLI error without
-                  a later completion report. When a Mono successfully stops,
+                  a later completion report. When a Pulse successfully stops,
                   archives or deletes a monitored session, its pending report
                   for that session is dismissed; acknowledge the action in
                   the current reply. Other sessions' reports are kept.
@@ -184,7 +201,7 @@ Actions:
                   unchanged. Reuse --request-id on retries.
   sessions.archive {"sessionId":"..."}
                   Stop the session if running, save its conversation, and
-                  archive it. It can be restored from MonoCode's archive.
+                  archive it. It can be restored from PulseCode's archive.
                   Open files, terminals and worktrees are kept.
                   Reuse --request-id on retries.
   sessions.delete {"sessionId":"..."}
@@ -192,7 +209,7 @@ Actions:
                   saved conversation. Open files, terminals and worktrees
                   are kept. Reuse --request-id on retries.
                   stop, archive and delete cannot target the calling session,
-                  Mono chats, habit runs or orchestration workers. Sessions
+                  Pulse chats, habit runs or orchestration workers. Sessions
                   must belong to the chosen project.
   worktrees.list {}  Working copies in this project, with paths and branches.
   worktrees.create {"branch":"feature/name","base":"HEAD","existing":false}
@@ -210,7 +227,7 @@ Actions:
                   to derive it from the body. Use {"id":"...","body":"..."}
                   to edit an existing note; title and tags are also optional.
                   Omitted fields stay unchanged. Reuse --request-id on retries.
-  artifacts.list {"limit":30,"offset":0}  Mono or habit only. Saved artifact titles.
+  artifacts.list {"limit":30,"offset":0}  Pulse or habit only. Saved artifact titles.
   artifacts.read {"id":"..."}  Full content of one artifact.
   artifacts.write {"kind":"document","title":"PR review",
                    "summary":"Merge queue and blockers",
@@ -221,13 +238,26 @@ Actions:
                   repeat the document body in chat. Returns metadata only.
                   To revise, pass {"id":"...","body":"<updated Markdown>"};
                   omitted title stays unchanged. Reuse --request-id on retries.
-  soul.read      {}  Mono's own conversation only. Current SOUL.md text and hash.
+  reminders.list   {}
+                  Every reminder the user has, with the session it belongs to:
+                  {sessionId,title,cwd,harness,dueAt,firedAt}.
+  reminders.set    {"dueAt":"2026-12-14T18:00:00+05:30","sessionId":"<optional>"}
+                  One-time reminder on the calling session. dueAt is ISO-8601
+                  with an offset and must be in the future. Replaces an
+                  existing reminder there. For recurring schedules, tell the
+                  user to create an Automation instead.
+  reminders.clear  {"sessionId":"...","expectedDueAt":1234567890000}
+                  Remove one reminder. expectedDueAt is optional and avoids
+                  clearing one the user rescheduled after you listed it.
+                  Another session's reminder shows the user a confirmation
+                  dialog; a decline is an error and nothing is removed.
+  soul.read      {}  Pulse's own conversation only. Current SOUL.md text and hash.
   soul.update    {"text":"<complete Markdown>","expectedHash":"<hash from soul.read>"}
                   Update your standing instructions only when the user asks.
                   Preserve the other instructions. If the file changed since
                   soul.read, read it again and reapply the requested changes.
-                  Habit runs and other sessions cannot change a Mono's soul.
-  memory.read    {"topic":"releases"}  Mono only. Without topic:
+                  Habit runs and other sessions cannot change a Pulse's soul.
+  memory.read    {"topic":"releases"}  Pulse only. Without topic:
                   MEMORY.md, how much of it loads, and the topic names.
   memory.search  {"query":"release tags","since":"7d"}
                   Entries across MEMORY.md, topic notes and the archive that
@@ -241,7 +271,7 @@ Actions:
                   Strike the one entry containing find through and add fact.
   memory.remove  {"find":"text of the entry","topic":"..."}
                   Delete the one entry containing find, for a wrong entry.
-  habits.list    {}  Mono only. Your habits: what each does, when it runs
+  habits.list    {}  Pulse only. Your habits: what each does, when it runs
                   next, and how its last run went.
   habits.add     {"name":"Morning CI check","instructions":"...",
                   "schedule":{"kind":"weekdays","time":"09:00"}}
@@ -254,7 +284,7 @@ Actions:
                   "schedule":{...},"enabled":false}  Change or pause one.
   habits.run     {"id":"..."}  Run one within a minute, to try it out.
   habits.remove  {"id":"..."}
-  chat.card      Mono or habit only. Post a card to the Mono's chat:
+  chat.card      Pulse or habit only. Post a card to the Pulse's chat:
                   {"type":"pr","repo":"owner/repo","number":123,"note":"..."}
                   {"type":"session","sessionId":"...","note":"..."}
                   {"type":"choices","options":["First choice","Second choice"]}
@@ -262,9 +292,34 @@ Actions:
                    "schedule":{"kind":"daily","time":"09:00"}}
                   choices accepts 1–4 options. A habit card is a suggestion;
                   the user must start it before it is scheduled.
+  worktrees.leasePort {"worktreeCwd":"...","repoRoot":"...","count":10}
+                  Reserve a collision-free localhost port range for a worktree
+                  (injected as PULSECODE_PORT and PORT).
+  preview.open   {"url":"http://localhost:4100","worktreeCwd":"...","reveal":true}
+                  Open or focus the embedded desktop App Preview pane (defaults
+                  to the active worktree's leased dev port when url is omitted).
+  preview.snapshot {"previewId":"...","url":"...","selector":"...","returnBase64":false}
+                  Capture a HiDPI PNG screenshot of an open preview (or crop
+                  to CSS selector) for visual verification. Returns {path,width,height}.
+  pulses.spawn   {"role":"frontend","title":"UI","cwd":".","prompt":"...",
+                  "harness":"claude","workspaceMode":"worktree",
+                  "budget":{"maxTurns":24,"timeoutSecs":900,"maxTokens":500000}}
+                  Spawn an autonomous child Pulse in PulseCode's daemon (survives
+                  GUI closes; supports isolated git worktree + port lease).
+  pulses.list    {"parentId":"...","status":"working|idle|blocked","includeCompleted":false}
+  pulses.get     {"pulseId":"..."}
+  pulses.gate    {"pulseIds":["..."],"mode":"all"|"any","timeoutSeconds":20,"wakeOnBlocked":true}
+                  Wait until child Pulses settle or hit a blocked approval/loop.
+  pulses.ask     {"toPulseId":"...","question":"...","awaitReply":false,"timeoutSeconds":20}
+  pulses.reply   {"messageId":"...","answer":"..."}
+  pulses.inbox   {"pulseId":"...","unreadOnly":true,"markRead":false}
+  pulses.steer   {"pulseId":"...","text":"..."}
+  pulses.stop    {"pulseId":"..."}
+  pulses.respond {"pulseId":"...","requestId":"...","decision":"allow"|"session"|"deny"}
+  pulses.answer  {"pulseId":"...","requestId":"...","answers":[["option"]]}
 
 The output is one JSON line: {"ok":true,"result":...} or {"ok":false,"error":"..."}.
-Use --input - to pass JSON on stdin. Never print MonoCode credentials.
+Use --input - to pass JSON on stdin. Never print PulseCode credentials.
 Keep the same --request-id when retrying a call after an uncertain result.
 "#;
 
@@ -293,14 +348,14 @@ fn quoted(value: &str) -> String {
 pub fn help() -> String {
     let exe = std::env::current_exe()
         .map(|path| quoted(&path.to_string_lossy()))
-        .unwrap_or_else(|_| "monocode".into());
+        .unwrap_or_else(|_| "PulseCode".into());
     USAGE.replace("{exe}", &exe)
 }
 
 pub fn app_help() -> String {
     let exe = std::env::current_exe()
         .map(|path| quoted(&path.to_string_lossy()))
-        .unwrap_or_else(|_| "monocode".into());
+        .unwrap_or_else(|_| "PulseCode".into());
     APP_USAGE.replace("{exe}", &exe)
 }
 
@@ -391,38 +446,134 @@ fn sent(error: impl Into<String>) -> Failure {
     }
 }
 
-fn send(action: &str, input: &Value, request_id: &str, app_mode: bool) -> Result<Value, Failure> {
-    let endpoint_key = if app_mode {
-        "MONOCODE_APP_ENDPOINT"
+fn is_daemon_routed(action: &str) -> bool {
+    action.starts_with("pulses.") || action == "worktrees.leasePort"
+}
+
+fn enrich_daemon_input(action: &str, input: &Value) -> Value {
+    let mut next = input.clone();
+    if let Some(obj) = next.as_object_mut() {
+        if let Ok(self_pulse) = std::env::var("PULSECODE_PULSE_ID") {
+            let trimmed = self_pulse.trim();
+            if !trimmed.is_empty() {
+                if action == "pulses.spawn" && !obj.contains_key("parentPulseId") {
+                    obj.insert("parentPulseId".into(), json!(trimmed));
+                }
+                if matches!(action, "pulses.ask" | "pulses.reply")
+                    && !obj.contains_key("fromPulseId")
+                {
+                    obj.insert("fromPulseId".into(), json!(trimmed));
+                }
+            }
+        }
+    }
+    next
+}
+
+fn daemon_fallback_method(action: &str, app_mode: bool) -> Option<&'static str> {
+    if is_daemon_routed(action) {
+        return match action {
+            "pulses.spawn" => Some("pulses.spawn"),
+            "pulses.list" => Some("pulses.list"),
+            "pulses.get" => Some("pulses.get"),
+            "pulses.gate" => Some("pulses.gate"),
+            "pulses.ask" => Some("pulses.ask"),
+            "pulses.reply" => Some("pulses.reply"),
+            "pulses.inbox" => Some("pulses.inbox"),
+            "pulses.steer" => Some("pulses.steer"),
+            "pulses.stop" => Some("pulses.stop"),
+            "pulses.respond" => Some("pulses.respond"),
+            "pulses.answer" => Some("pulses.answer"),
+            "worktrees.leasePort" => Some("worktrees.leasePort"),
+            _ => None,
+        };
+    }
+    if app_mode {
+        match action {
+            "sessions.list" => Some("sessions.list"),
+            "notes.list" => Some("notes.list"),
+            "notes.read" => Some("notes.get"),
+            "notes.write" => Some("notes.upsert"),
+            _ => None,
+        }
     } else {
-        "MONOCODE_CONTROL_ENDPOINT"
+        match action {
+            "list" => Some("orchestrator.list"),
+            "get" => Some("orchestrator.get"),
+            "cancel" => Some("orchestrator.cancel"),
+            _ => None,
+        }
+    }
+}
+
+fn send_via_daemon(
+    action: &str,
+    input: &Value,
+    request_id: &str,
+    app_mode: bool,
+) -> Result<Value, Failure> {
+    let Some(method) = daemon_fallback_method(action, app_mode) else {
+        return Err(unsent(format!(
+            "Action '{action}' requires a live PulseCode window when not using daemon endpoints."
+        )));
+    };
+    let payload = enrich_daemon_input(action, input);
+    pulsecode_daemon::ctl::call_blocking(method, &payload, request_id, Duration::from_secs(40))
+        .map_err(unsent)
+}
+
+fn send(action: &str, input: &Value, request_id: &str, app_mode: bool) -> Result<Value, Failure> {
+    if app_mode && is_daemon_routed(action) {
+        // Inside an interactive Tauri session, reject unprivileged shells that were stripped of app tokens.
+        if std::env::var_os("PULSECODE_APP_ENDPOINT").is_some()
+            && std::env::var_os("PULSECODE_APP_TOKEN").is_none()
+        {
+            return Err(unsent(
+                "No PulseCode app permission for this session. Enable /operator first.",
+            ));
+        }
+        return send_via_daemon(action, input, request_id, true);
+    }
+
+    let endpoint_key = if app_mode {
+        "PULSECODE_APP_ENDPOINT"
+    } else {
+        "PULSECODE_CONTROL_ENDPOINT"
     };
     let token_key = if app_mode {
-        "MONOCODE_APP_TOKEN"
+        "PULSECODE_APP_TOKEN"
     } else {
-        "MONOCODE_CONTROL_TOKEN"
+        "PULSECODE_CONTROL_TOKEN"
     };
-    let endpoint = std::env::var(endpoint_key).map_err(|_| {
-        unsent(if app_mode {
-            "No MonoCode app connection. Start this agent turn in MonoCode."
+    let Ok(endpoint) = std::env::var(endpoint_key) else {
+        if daemon_fallback_method(action, app_mode).is_some() {
+            return send_via_daemon(action, input, request_id, app_mode);
+        }
+        return Err(unsent(if app_mode {
+            "No PulseCode app connection. Start this agent turn in PulseCode."
         } else {
-            "No MonoCode connection. Confirm the Orchestrator proposal in MonoCode first."
-        })
-    })?;
+            "No PulseCode connection. Confirm the Orchestrator proposal in PulseCode first."
+        }));
+    };
     let token = std::env::var(token_key)
-        .map_err(|_| unsent("No MonoCode session credential. Start the agent from MonoCode."))?;
+        .map_err(|_| unsent("No PulseCode session credential. Start the agent from PulseCode."))?;
     let address: SocketAddr = endpoint
         .parse()
-        .map_err(|_| unsent("Invalid MonoCode endpoint"))?;
+        .map_err(|_| unsent("Invalid PulseCode endpoint"))?;
     if !address.ip().is_loopback() {
-        return Err(unsent("MonoCode control only connects to localhost"));
+        return Err(unsent("PulseCode control only connects to localhost"));
     }
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))
-        .map_err(|error| {
-            unsent(format!(
-                "Cannot connect to MonoCode at {address}: {error}. The app may have restarted, or this agent's sandbox may be blocking localhost."
-            ))
-        })?;
+    let mut stream = match TcpStream::connect_timeout(&address, Duration::from_secs(3)) {
+        Ok(stream) => stream,
+        Err(error) => {
+            if daemon_fallback_method(action, app_mode).is_some() {
+                return send_via_daemon(action, input, request_id, app_mode);
+            }
+            return Err(unsent(format!(
+                "Cannot connect to PulseCode at {address}: {error}. The app may have restarted, or this agent's sandbox may be blocking localhost."
+            )));
+        }
+    };
     stream
         .set_read_timeout(Some(Duration::from_secs(40)))
         .map_err(|e| unsent(e.to_string()))?;
@@ -440,11 +591,11 @@ fn send(action: &str, input: &Value, request_id: &str, app_mode: bool) -> Result
     BufReader::new(stream)
         .take(max_response + 1)
         .read_line(&mut line)
-        .map_err(|e| sent(format!("No reply from MonoCode: {e}")))?;
+        .map_err(|e| sent(format!("No reply from PulseCode: {e}")))?;
     if line.len() > max_response as usize {
-        return Err(sent("MonoCode response is too large"));
+        return Err(sent("PulseCode response is too large"));
     }
-    serde_json::from_str(&line).map_err(|_| sent("MonoCode returned an invalid response"))
+    serde_json::from_str(&line).map_err(|_| sent("PulseCode returned an invalid response"))
 }
 
 fn read_capped(mut source: impl Read) -> Result<String, String> {
@@ -604,6 +755,17 @@ mod tests {
             .contains("Invalid JSON"));
     }
     #[test]
+    fn help_has_no_legacy_product_words() {
+        // The rendered text also leads with this build's own executable path,
+        // which names the environment rather than the product; check the copy.
+        for text in [USAGE, APP_USAGE] {
+            assert!(!text.contains("Mono"), "{text}");
+            assert!(!text.contains("monocode"), "{text}");
+            assert!(text.contains("PulseCode"));
+            assert!(text.contains("Pulse"));
+        }
+    }
+    #[test]
     fn help_names_every_action_and_the_real_executable() {
         let text = help();
         for action in ACTIONS {
@@ -611,6 +773,27 @@ mod tests {
         }
         assert!(!text.contains("{exe}"));
         assert!(text.contains("--request-id"));
+    }
+    #[test]
+    fn app_help_names_reminder_actions_and_scope() {
+        let text = app_help();
+        assert!(text.contains("reminders.list"));
+        assert!(text.contains("reminders.set"));
+        assert!(text.contains("reminders.clear"));
+        assert!(text.contains("any saved chat"));
+        assert!(text.contains("/operator enables the rest"));
+    }
+    #[test]
+    fn app_mode_accepts_reminder_actions_and_rejects_unknown_ones() {
+        for action in ["reminders.list", "reminders.set", "reminders.clear"] {
+            assert!(matches!(
+                parse_args_for(&args(&[action]), true),
+                Ok(Parsed::Call(_, _, _))
+            ));
+            assert!(app_help().contains(action));
+            assert!(parse_args_for(&args(&[action]), false).is_err());
+        }
+        assert!(parse_args_for(&args(&["reminders.toggle"]), true).is_err());
     }
     #[test]
     fn quotes_the_control_path_only_when_the_shell_needs_it() {
@@ -727,5 +910,54 @@ mod tests {
         assert!(app_help().contains("only when the user asks"));
         assert!(app_help().contains("expectedHash"));
         assert!(app_help().contains("Habit runs and other sessions cannot change"));
+    }
+
+    #[test]
+    fn app_mode_exposes_pulse_orchestration_and_port_lease_actions() {
+        for (action, input) in [
+            (
+                "pulses.spawn",
+                r#"{"role":"api","cwd":".","prompt":"Run tests"}"#,
+            ),
+            ("pulses.list", r#"{"includeCompleted":true}"#),
+            ("pulses.get", r#"{"pulseId":"p1"}"#),
+            ("pulses.gate", r#"{"pulseIds":["p1"],"mode":"all"}"#),
+            ("pulses.ask", r#"{"toPulseId":"p1","question":"Status?"}"#),
+            ("pulses.reply", r#"{"messageId":"m1","answer":"Done"}"#),
+            ("pulses.inbox", r#"{"unreadOnly":true}"#),
+            ("pulses.steer", r#"{"pulseId":"p1","text":"Focus on API"}"#),
+            ("pulses.stop", r#"{"pulseId":"p1"}"#),
+            ("pulses.respond", r#"{"pulseId":"p1","decision":"allow"}"#),
+            ("pulses.answer", r#"{"pulseId":"p1","answers":[["yes"]]}"#),
+            ("worktrees.leasePort", r#"{"worktreeCwd":"."}"#),
+        ] {
+            assert!(matches!(
+                parse_args_for(&args(&[action, "--json", input]), true),
+                Ok(Parsed::Call(parsed_action, _, _)) if parsed_action == action
+            ));
+            assert!(app_help().contains(action), "help missing {action}");
+            assert!(is_daemon_routed(action));
+            assert!(daemon_fallback_method(action, true).is_some());
+        }
+    }
+
+    #[test]
+    fn app_mode_exposes_preview_open_and_snapshot_actions() {
+        for (action, input) in [
+            (
+                "preview.open",
+                r#"{"url":"http://localhost:4100","reveal":true}"#,
+            ),
+            (
+                "preview.snapshot",
+                r#"{"selector":".hero","returnBase64":false}"#,
+            ),
+        ] {
+            assert!(matches!(
+                parse_args_for(&args(&[action, "--json", input]), true),
+                Ok(Parsed::Call(parsed_action, _, _)) if parsed_action == action
+            ));
+            assert!(app_help().contains(action), "help missing {action}");
+        }
     }
 }

@@ -75,7 +75,15 @@ impl SessionStore {
 
 pub fn init(app: &AppHandle) -> Result<(), String> {
     init_with(
-        || app.path().app_data_dir().map_err(|e| e.to_string()),
+        || {
+            if let Some(dir) = std::env::var_os("PULSECODE_DATA_DIR") {
+                let dir = PathBuf::from(dir);
+                if !dir.as_os_str().is_empty() {
+                    return Ok(dir);
+                }
+            }
+            app.path().app_data_dir().map_err(|e| e.to_string())
+        },
         SessionStore::open,
         |store| {
             app.manage(store);
@@ -89,7 +97,7 @@ fn init_with(
     open: impl FnOnce(PathBuf) -> Result<SessionStore, String>,
     manage: impl FnOnce(SessionStore),
 ) -> Result<(), String> {
-    let store = open(data_dir()?.join("monocode.db"))?;
+    let store = open(data_dir()?.join("pulsecode.db"))?;
     manage(store);
     Ok(())
 }
@@ -225,7 +233,7 @@ pub fn session_upsert(
     }
     if let Some(provider_session_id) = &session.provider_session_id {
         if !provider_session_id.is_empty() {
-            validate_id(provider_session_id, "provider session")?;
+            validate_provider_session_id(provider_session_id, "provider session")?;
         }
     }
     if let Some(provider_account_id) = &session.provider_account_id {
@@ -246,7 +254,23 @@ pub fn session_upsert(
     }
 
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    let existed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
+            [&session.id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     let summary = upsert_session(&conn, &session).map_err(|e| e.to_string())?;
+    if !existed {
+        crate::audit::record(
+            &conn,
+            "user",
+            Some(&session.id),
+            "session.created",
+            json!({ "harness": session.harness, "cwd": session.cwd }),
+        );
+    }
     Ok(summary)
 }
 
@@ -331,6 +355,356 @@ pub fn session_tool_detail(
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
     crate::tool_detail::stored_detail(&conn, &session_id, &block_id, step_id.as_deref())
         .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenTotals {
+    pub session_count: u64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyTokenBucket {
+    pub day: String,
+    pub session_count: u64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelTokenBucket {
+    pub harness: String,
+    pub model: String,
+    pub session_count: u64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTokenSummary {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub harness: String,
+    pub model: String,
+    pub updated_at: i64,
+    pub turn_count: u64,
+    pub edit_count: u64,
+    pub duration_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenAnalyticsReport {
+    pub totals: TokenTotals,
+    pub by_day: Vec<DailyTokenBucket>,
+    pub by_model: Vec<ModelTokenBucket>,
+    pub top_sessions: Vec<SessionTokenSummary>,
+}
+
+/// Aggregates persisted session token metrics, turns, and file-edit counts directly in SQLite.
+#[tauri::command(async)]
+pub fn session_token_analytics(
+    store: State<'_, SessionStore>,
+    since_ms: Option<i64>,
+    project_cwd: Option<String>,
+) -> Result<TokenAnalyticsReport, String> {
+    let read_conn = store
+        .read_conn
+        .lock()
+        .map_err(|_| "Session read store is locked")?;
+    if let Some(conn) = read_conn.as_ref() {
+        compute_token_analytics(conn, since_ms, project_cwd.as_deref()).map_err(|e| e.to_string())
+    } else {
+        let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+        compute_token_analytics(&conn, since_ms, project_cwd.as_deref()).map_err(|e| e.to_string())
+    }
+}
+
+fn normalize_analytics_cwd(raw: &str) -> String {
+    let trimmed = raw.trim().replace('\\', "/");
+    trimmed.trim_end_matches('/').to_lowercase()
+}
+
+fn is_edit_tool_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "edit"
+            | "edit_file"
+            | "write"
+            | "write_file"
+            | "create_file"
+            | "replace"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "multiedit"
+            | "patch"
+            | "apply_patch"
+            | "str_replace_editor"
+            | "str_replace_based_edit_tool"
+    ) || lower.contains("edit_file")
+        || lower.contains("write_file")
+        || lower.contains("apply_patch")
+}
+
+#[derive(Default)]
+struct ExtractedBlockUsage {
+    turn_count: u64,
+    edit_count: u64,
+    duration_ms: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+}
+
+fn extract_block_usage(blocks_json: &str) -> ExtractedBlockUsage {
+    let mut usage = ExtractedBlockUsage::default();
+    let Ok(Value::Array(blocks)) = serde_json::from_str::<Value>(blocks_json) else {
+        return usage;
+    };
+    for block in blocks {
+        let Some(obj) = block.as_object() else {
+            continue;
+        };
+        let mut counted_turn = false;
+        if let Some(duration) = obj.get("durationMs").and_then(|v| v.as_u64()) {
+            usage.duration_ms = usage.duration_ms.saturating_add(duration);
+            counted_turn = true;
+        }
+        if let Some(metrics) = obj.get("turnMetrics").and_then(|v| v.as_object()) {
+            counted_turn = true;
+            usage.input_tokens = usage.input_tokens.saturating_add(
+                metrics
+                    .get("inputTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+            usage.output_tokens = usage.output_tokens.saturating_add(
+                metrics
+                    .get("outputTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+            usage.cache_read_tokens = usage.cache_read_tokens.saturating_add(
+                metrics
+                    .get("cacheReadTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+            usage.cache_write_tokens = usage.cache_write_tokens.saturating_add(
+                metrics
+                    .get("cacheWriteTokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            );
+        }
+        if counted_turn {
+            usage.turn_count = usage.turn_count.saturating_add(1);
+        }
+        if obj.get("type").and_then(|v| v.as_str()) == Some("tool") {
+            let tool_name = obj
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .or_else(|| obj.get("name").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            if is_edit_tool_name(tool_name) {
+                usage.edit_count = usage.edit_count.saturating_add(1);
+            }
+        }
+    }
+    usage
+}
+
+fn compute_token_analytics(
+    conn: &Connection,
+    since_ms: Option<i64>,
+    project_cwd: Option<&str>,
+) -> rusqlite::Result<TokenAnalyticsReport> {
+    let since = since_ms.unwrap_or(0);
+    let target_cwd = project_cwd
+        .map(normalize_analytics_cwd)
+        .filter(|s| !s.is_empty());
+
+    let mut stmt = conn.prepare(
+        "SELECT id, cwd, harness, model, title, updated_at,
+                COALESCE(date(updated_at / 1000, 'unixepoch'), '1970-01-01') AS day_str,
+                blocks_json
+           FROM sessions
+          WHERE updated_at >= ?1
+          ORDER BY updated_at DESC",
+    )?;
+
+    let mut totals = TokenTotals::default();
+    let mut by_day_map: std::collections::BTreeMap<String, DailyTokenBucket> =
+        std::collections::BTreeMap::new();
+    let mut by_model_map: HashMap<(String, String), ModelTokenBucket> = HashMap::new();
+    let mut session_summaries: Vec<SessionTokenSummary> = Vec::new();
+
+    let rows = stmt.query_map([since], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+
+    for row in rows {
+        let (id, cwd, harness, model, title, updated_at, day, blocks_json) = row?;
+        if let Some(ref target) = target_cwd {
+            if normalize_analytics_cwd(&cwd) != *target {
+                continue;
+            }
+        }
+
+        let usage = extract_block_usage(&blocks_json);
+        let has_tokens = usage.input_tokens > 0
+            || usage.output_tokens > 0
+            || usage.cache_read_tokens > 0
+            || usage.cache_write_tokens > 0;
+        if !has_tokens && usage.turn_count == 0 {
+            continue;
+        }
+
+        totals.session_count = totals.session_count.saturating_add(1);
+        totals.turn_count = totals.turn_count.saturating_add(usage.turn_count);
+        totals.edit_count = totals.edit_count.saturating_add(usage.edit_count);
+        totals.duration_ms = totals.duration_ms.saturating_add(usage.duration_ms);
+        totals.input_tokens = totals.input_tokens.saturating_add(usage.input_tokens);
+        totals.output_tokens = totals.output_tokens.saturating_add(usage.output_tokens);
+        totals.cache_read_tokens = totals
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        totals.cache_write_tokens = totals
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+
+        let day_entry = by_day_map
+            .entry(day.clone())
+            .or_insert_with(|| DailyTokenBucket {
+                day,
+                session_count: 0,
+                turn_count: 0,
+                edit_count: 0,
+                duration_ms: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+            });
+        day_entry.session_count = day_entry.session_count.saturating_add(1);
+        day_entry.turn_count = day_entry.turn_count.saturating_add(usage.turn_count);
+        day_entry.edit_count = day_entry.edit_count.saturating_add(usage.edit_count);
+        day_entry.duration_ms = day_entry.duration_ms.saturating_add(usage.duration_ms);
+        day_entry.input_tokens = day_entry.input_tokens.saturating_add(usage.input_tokens);
+        day_entry.output_tokens = day_entry.output_tokens.saturating_add(usage.output_tokens);
+        day_entry.cache_read_tokens = day_entry
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        day_entry.cache_write_tokens = day_entry
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+
+        let model_key = (harness.clone(), model.clone());
+        let model_entry = by_model_map
+            .entry(model_key)
+            .or_insert_with(|| ModelTokenBucket {
+                harness: harness.clone(),
+                model: model.clone(),
+                session_count: 0,
+                turn_count: 0,
+                edit_count: 0,
+                duration_ms: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+            });
+        model_entry.session_count = model_entry.session_count.saturating_add(1);
+        model_entry.turn_count = model_entry.turn_count.saturating_add(usage.turn_count);
+        model_entry.edit_count = model_entry.edit_count.saturating_add(usage.edit_count);
+        model_entry.duration_ms = model_entry.duration_ms.saturating_add(usage.duration_ms);
+        model_entry.input_tokens = model_entry.input_tokens.saturating_add(usage.input_tokens);
+        model_entry.output_tokens = model_entry
+            .output_tokens
+            .saturating_add(usage.output_tokens);
+        model_entry.cache_read_tokens = model_entry
+            .cache_read_tokens
+            .saturating_add(usage.cache_read_tokens);
+        model_entry.cache_write_tokens = model_entry
+            .cache_write_tokens
+            .saturating_add(usage.cache_write_tokens);
+
+        session_summaries.push(SessionTokenSummary {
+            id,
+            title,
+            cwd,
+            harness,
+            model,
+            updated_at,
+            turn_count: usage.turn_count,
+            edit_count: usage.edit_count,
+            duration_ms: usage.duration_ms,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+        });
+    }
+
+    let by_day: Vec<DailyTokenBucket> = by_day_map.into_values().collect();
+    let mut by_model: Vec<ModelTokenBucket> = by_model_map.into_values().collect();
+    by_model.sort_by(|a, b| {
+        let total_b = b.input_tokens + b.output_tokens + b.cache_read_tokens + b.cache_write_tokens;
+        let total_a = a.input_tokens + a.output_tokens + a.cache_read_tokens + a.cache_write_tokens;
+        total_b.cmp(&total_a)
+    });
+
+    session_summaries.sort_by(|a, b| {
+        let total_b = b.input_tokens + b.output_tokens + b.cache_read_tokens + b.cache_write_tokens;
+        let total_a = a.input_tokens + a.output_tokens + a.cache_read_tokens + a.cache_write_tokens;
+        total_b
+            .cmp(&total_a)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    session_summaries.truncate(25);
+
+    Ok(TokenAnalyticsReport {
+        totals,
+        by_day,
+        by_model,
+        top_sessions: session_summaries,
+    })
 }
 
 const MAX_SEARCH_SCAN: usize = 400;
@@ -489,15 +863,15 @@ fn search_store(
     let token = begin_session_search(&options.search_owner);
     let release = SessionSearchRelease(token.clone());
     let result = {
-        let read_conn = store
+        let mut read_conn = store
             .read_conn
             .lock()
             .map_err(|_| "Session read store is locked")?;
-        if let Some(conn) = read_conn.as_ref() {
+        if let Some(conn) = read_conn.as_mut() {
             search_sessions_with_connection(conn, options, token.as_ref())?
         } else {
-            let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
-            search_sessions_with_connection(&conn, options, token.as_ref())?
+            let mut conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+            search_sessions_with_connection(&mut conn, options, token.as_ref())?
         }
     };
     drop(release);
@@ -532,10 +906,17 @@ pub fn session_delete(
         .unwrap_or_default();
     image_paths.extend(persisted_paths);
     image_paths.extend(
-        crate::mono_transcript::generated_image_paths(&conn, &session_id)
+        crate::pulse_agent_transcript::generated_image_paths(&conn, &session_id)
             .map_err(|e| e.to_string())?,
     );
     delete_session(&conn, &session_id).map_err(|e| e.to_string())?;
+    crate::audit::record(
+        &conn,
+        "user",
+        Some(&session_id),
+        "session.deleted",
+        json!({}),
+    );
     drop(conn);
     if !image_paths.is_empty() {
         if let Err(error) = crate::fs::delete_generated_images_sync(&app, &image_paths) {
@@ -965,6 +1346,37 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             params![now_millis()],
         )?;
     }
+
+    if current < 20 {
+        // Rename the pre-rebrand transcript tables in place, one table at a
+        // time so a partial earlier run heals. Only real legacy data needs the
+        // backup; a fresh database has nothing to rename. `ensure_tables` runs
+        // either way and creates the new schema, so a later call is harmless.
+        // The rename, the schema creation and the version row commit together.
+        if pulsecode_core::store::legacy_transcript_tables_exist(conn)? {
+            pulsecode_core::store::backup_legacy_database(conn)?;
+        }
+        let tx = conn.unchecked_transaction()?;
+        pulsecode_core::store::rename_legacy_transcript_tables(&tx)?;
+        crate::pulse_agent_transcript::ensure_tables(&tx)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (20, ?1)",
+            params![now_millis()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 21 {
+        let tx = conn.unchecked_transaction()?;
+        pulsecode_core::audit::ensure_schema(&tx).map_err(|error| {
+            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(error)))
+        })?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (21, ?1)",
+            params![now_millis()],
+        )?;
+        tx.commit()?;
+    }
     // Create even when a version row already exists (another build may have
     // used the same numbers, or a previous run recorded the version without
     // the table). Restore writes into these; missing tables look like a
@@ -1009,8 +1421,15 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     crate::notes::ensure_notes_table(conn)?;
     crate::reminders::ensure_table(conn)?;
     crate::automations::ensure_tables(conn)?;
+    crate::worktree_hooks::ensure_table(conn)?;
+    ensure_kv_preferences_table(conn)?;
+    ensure_board_state_table(conn)?;
     ensure_orchestration_history(conn)?;
-    crate::mono_transcript::ensure_tables(conn)?;
+    crate::pulse_agent_transcript::ensure_tables(conn)?;
+    pulsecode_daemon::pulse_store::ensure_pulse_tables(conn)?;
+    pulsecode_core::audit::ensure_schema(conn).map_err(|error| {
+        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(error)))
+    })?;
     Ok(())
 }
 
@@ -1322,17 +1741,9 @@ pub(crate) fn upsert_session(
     })
 }
 
-struct SearchProgressGuard<'a>(&'a Connection);
-
-impl Drop for SearchProgressGuard<'_> {
-    fn drop(&mut self) {
-        let _ = self.0.progress_handler(1, None::<fn() -> bool>);
-    }
-}
-
 #[cfg(test)]
 fn search_sessions(
-    conn: &Connection,
+    conn: &mut Connection,
     options: &SessionSearchOptions,
 ) -> Result<SessionSearchResult, String> {
     let token = begin_session_search(&options.search_owner);
@@ -1366,8 +1777,8 @@ fn search_sessions_sql(include_archived: bool, cwd_scoped: bool) -> String {
                  OR CASE WHEN octet_length(blocks_json) <= ?2
                          THEN LOWER(blocks_json) LIKE LOWER(?1) ESCAPE '\\'
                          ELSE 0 END
-                 OR EXISTS(SELECT 1 FROM mono_blocks
-                           WHERE mono_blocks.session_id = sessions.id
+                 OR EXISTS(SELECT 1 FROM pulse_agent_blocks
+                           WHERE pulse_agent_blocks.session_id = sessions.id
                              AND search_text LIKE LOWER(?1) ESCAPE '\\'))",
     );
     if !include_archived {
@@ -1383,17 +1794,38 @@ fn search_sessions_sql(include_archived: bool, cwd_scoped: bool) -> String {
 }
 
 fn search_sessions_with_connection(
-    conn: &Connection,
+    conn: &mut Connection,
     options: &SessionSearchOptions,
     token: Option<&SessionSearchToken>,
 ) -> Result<SessionSearchResult, String> {
-    let query = options.query.trim();
-    if query.is_empty() {
+    if options.query.trim().is_empty() {
         return Ok(SessionSearchResult {
             hits: Vec::new(),
             truncated: false,
         });
     }
+    let progress_token = token.cloned();
+    conn.progress_handler(
+        SEARCH_PROGRESS_INTERVAL as i32,
+        Some(move || !session_search_is_current(progress_token.as_ref())),
+    )
+    .map_err(|e| e.to_string())?;
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        search_sessions_prepared(conn, options, token)
+    }));
+    let _ = conn.progress_handler(0, None::<fn() -> bool>);
+    match outcome {
+        Ok(result) => result,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+fn search_sessions_prepared(
+    conn: &Connection,
+    options: &SessionSearchOptions,
+    token: Option<&SessionSearchToken>,
+) -> Result<SessionSearchResult, String> {
+    let query = options.query.trim();
     let needle = query.to_lowercase();
     let pattern = like_pattern(query);
     let cwd = options
@@ -1404,9 +1836,8 @@ fn search_sessions_with_connection(
 
     let budget = MAX_SEARCH_BUFFER_BYTES as i64;
     let sql = search_sessions_sql(options.include_archived, cwd.is_some());
-
-    let mut statement = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let limit = (MAX_SEARCH_SCAN as i64) + 1;
+    let mut statement = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let mut rows = if let Some(cwd) = cwd {
         statement
             .query(params![pattern, budget, cwd, limit])
@@ -1416,14 +1847,6 @@ fn search_sessions_with_connection(
             .query(params![pattern, budget, limit])
             .map_err(|e| e.to_string())?
     };
-
-    let progress_token = token.cloned();
-    conn.progress_handler(
-        SEARCH_PROGRESS_INTERVAL as i32,
-        Some(move || !session_search_is_current(progress_token.as_ref())),
-    )
-    .map_err(|e| e.to_string())?;
-    let _progress_guard = SearchProgressGuard(conn);
     let mut conversations = Vec::new();
     let mut messages = Vec::new();
     let mut scanned = 0usize;
@@ -1492,20 +1915,21 @@ fn search_sessions_with_connection(
                 String::from_utf8_lossy(value.as_bytes().map_err(|e| e.to_string())?).into_owned()
             }
         };
-        let blocks = if crate::mono_transcript::is_indexed(conn, &id).map_err(|e| e.to_string())? {
-            crate::mono_transcript::matching_blocks(
-                conn,
-                &id,
-                &needle,
-                MAX_MESSAGE_HITS - messages.len(),
-            )
-            .map_err(|e| e.to_string())?
-        } else {
-            let Ok(blocks) = serde_json::from_str::<Value>(&blocks_raw) else {
-                continue;
+        let blocks =
+            if crate::pulse_agent_transcript::is_indexed(conn, &id).map_err(|e| e.to_string())? {
+                crate::pulse_agent_transcript::matching_blocks(
+                    conn,
+                    &id,
+                    &needle,
+                    MAX_MESSAGE_HITS - messages.len(),
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                let Ok(blocks) = serde_json::from_str::<Value>(&blocks_raw) else {
+                    continue;
+                };
+                blocks
             };
-            blocks
-        };
         for hit in block_hits(&blocks, &needle) {
             messages.push(SessionSearchHit {
                 kind: "message".into(),
@@ -2092,11 +2516,409 @@ pub(crate) fn validate_id(value: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates external provider/ACP session IDs (which may include `.` or `:`),
+/// while still blocking path traversal, slashes, whitespace, and leading dots.
+pub(crate) fn validate_provider_session_id(value: &str, label: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.starts_with('.')
+        || value.contains("..")
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
+    {
+        return Err(format!("Invalid {label} id"));
+    }
+    Ok(())
+}
+
 pub(crate) fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
+}
+
+const KV_PREF_KEY_MAX_BYTES: usize = 256;
+const KV_PREF_VALUE_MAX_BYTES: usize = 256 * 1024;
+const KV_PREF_BATCH_MAX: usize = 512;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KvPreferenceEntry {
+    pub key: String,
+    pub value_json: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KvPreferenceWrite {
+    pub key: String,
+    pub value_json: String,
+}
+
+pub(crate) fn ensure_kv_preferences_table(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS kv_preferences (
+           key TEXT PRIMARY KEY,
+           value_json TEXT NOT NULL,
+           updated_at INTEGER NOT NULL
+         );",
+    )
+}
+
+fn validate_pref_key(key: &str) -> Result<(), String> {
+    if key.is_empty() || key.len() > KV_PREF_KEY_MAX_BYTES || key.chars().any(char::is_control) {
+        return Err("Invalid preference key".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn list_kv_preferences(conn: &Connection) -> rusqlite::Result<Vec<KvPreferenceEntry>> {
+    let mut stmt =
+        conn.prepare("SELECT key, value_json, updated_at FROM kv_preferences ORDER BY key ASC")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(KvPreferenceEntry {
+            key: row.get(0)?,
+            value_json: row.get(1)?,
+            updated_at: row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub(crate) fn set_kv_preferences_batch(
+    conn: &mut Connection,
+    entries: &[KvPreferenceWrite],
+) -> Result<(), String> {
+    if entries.len() > KV_PREF_BATCH_MAX {
+        return Err("Too many preference entries in one batch".into());
+    }
+    for entry in entries {
+        validate_pref_key(&entry.key)?;
+        if entry.value_json.len() > KV_PREF_VALUE_MAX_BYTES {
+            return Err(format!("Preference value too large for key {}", entry.key));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let now = now_millis();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO kv_preferences (key, value_json, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET
+                   value_json = excluded.value_json,
+                   updated_at = excluded.updated_at",
+            )
+            .map_err(|e| e.to_string())?;
+        for entry in entries {
+            stmt.execute(params![entry.key, entry.value_json, now])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub(crate) fn delete_kv_preference(conn: &Connection, key: &str) -> Result<(), String> {
+    validate_pref_key(key)?;
+    conn.execute("DELETE FROM kv_preferences WHERE key = ?1", params![key])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn preferences_get_all(
+    store: State<'_, SessionStore>,
+) -> Result<Vec<KvPreferenceEntry>, String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    list_kv_preferences(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn preferences_set_batch(
+    store: State<'_, SessionStore>,
+    entries: Vec<KvPreferenceWrite>,
+) -> Result<(), String> {
+    let mut conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    set_kv_preferences_batch(&mut conn, &entries)
+}
+
+#[tauri::command(async)]
+pub fn preferences_delete(store: State<'_, SessionStore>, key: String) -> Result<(), String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    delete_kv_preference(&conn, &key)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardItemState {
+    pub item_key: String,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub board_column: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree_cwd: Option<String>,
+    pub updated_at: i64,
+}
+
+fn validate_board_column(column: &str) -> Result<&str, String> {
+    match column.trim() {
+        "ready" => Ok("ready"),
+        "agent_working" => Ok("agent_working"),
+        "needs_review" => Ok("needs_review"),
+        "done" => Ok("done"),
+        other => Err(format!("Unsupported board column: {other}")),
+    }
+}
+
+fn clean_optional_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+pub(crate) fn ensure_board_state_table(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS work_item_board_state (
+           item_key TEXT PRIMARY KEY,
+           source TEXT NOT NULL,
+           project_id TEXT,
+           board_column TEXT NOT NULL,
+           session_id TEXT,
+           worktree_cwd TEXT,
+           updated_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS work_item_board_state_updated_idx
+           ON work_item_board_state (updated_at DESC, item_key);",
+    )
+}
+
+pub fn list_board_state(
+    conn: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<BoardItemState>, String> {
+    let filter = project_id.map(str::trim).filter(|s| !s.is_empty());
+    let mut stmt = if filter.is_some() {
+        conn.prepare(
+            "SELECT item_key, source, project_id, board_column, session_id, worktree_cwd, updated_at
+             FROM work_item_board_state
+             WHERE project_id = ?1 OR project_id IS NULL
+             ORDER BY updated_at DESC, item_key ASC",
+        )
+    } else {
+        conn.prepare(
+            "SELECT item_key, source, project_id, board_column, session_id, worktree_cwd, updated_at
+             FROM work_item_board_state
+             ORDER BY updated_at DESC, item_key ASC",
+        )
+    }
+    .map_err(|e| e.to_string())?;
+
+    let row_mapper = |row: &rusqlite::Row<'_>| {
+        Ok(BoardItemState {
+            item_key: row.get(0)?,
+            source: row.get(1)?,
+            project_id: row.get(2)?,
+            board_column: row.get(3)?,
+            session_id: row.get(4)?,
+            worktree_cwd: row.get(5)?,
+            updated_at: row.get(6)?,
+        })
+    };
+
+    let rows = match filter {
+        Some(project) => stmt
+            .query_map([project], row_mapper)
+            .map_err(|e| e.to_string())?,
+        None => stmt.query_map([], row_mapper).map_err(|e| e.to_string())?,
+    };
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn set_board_state_column(
+    conn: &Connection,
+    item_key: &str,
+    source: &str,
+    project_id: Option<String>,
+    board_column: &str,
+) -> Result<BoardItemState, String> {
+    let key = item_key.trim();
+    if key.is_empty() {
+        return Err("Board item key cannot be empty".into());
+    }
+    let src = source.trim();
+    if src.is_empty() {
+        return Err("Board item source cannot be empty".into());
+    }
+    let column = validate_board_column(board_column)?;
+    let project = clean_optional_text(project_id);
+    let updated_at = now_millis();
+
+    conn.execute(
+        "INSERT INTO work_item_board_state (
+           item_key, source, project_id, board_column, session_id, worktree_cwd, updated_at
+         )
+         VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5)
+         ON CONFLICT(item_key) DO UPDATE SET
+           source = excluded.source,
+           project_id = COALESCE(excluded.project_id, work_item_board_state.project_id),
+           board_column = excluded.board_column,
+           updated_at = excluded.updated_at",
+        params![key, src, project, column, updated_at],
+    )
+    .map_err(|e| e.to_string())?;
+
+    conn.query_row(
+        "SELECT item_key, source, project_id, board_column, session_id, worktree_cwd, updated_at
+         FROM work_item_board_state
+         WHERE item_key = ?1",
+        [key],
+        |row| {
+            Ok(BoardItemState {
+                item_key: row.get(0)?,
+                source: row.get(1)?,
+                project_id: row.get(2)?,
+                board_column: row.get(3)?,
+                session_id: row.get(4)?,
+                worktree_cwd: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn link_board_state_session(
+    conn: &Connection,
+    item_key: &str,
+    source: &str,
+    project_id: Option<String>,
+    board_column: Option<&str>,
+    session_id: &str,
+    worktree_cwd: Option<String>,
+) -> Result<BoardItemState, String> {
+    let key = item_key.trim();
+    if key.is_empty() {
+        return Err("Board item key cannot be empty".into());
+    }
+    let src = source.trim();
+    if src.is_empty() {
+        return Err("Board item source cannot be empty".into());
+    }
+    validate_id(session_id, "Session ID")?;
+    let column = validate_board_column(board_column.unwrap_or("agent_working"))?;
+    let project = clean_optional_text(project_id);
+    let worktree = clean_optional_text(worktree_cwd);
+    let updated_at = now_millis();
+
+    conn.execute(
+        "INSERT INTO work_item_board_state (
+           item_key, source, project_id, board_column, session_id, worktree_cwd, updated_at
+         )
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(item_key) DO UPDATE SET
+           source = excluded.source,
+           project_id = COALESCE(excluded.project_id, work_item_board_state.project_id),
+           board_column = excluded.board_column,
+           session_id = excluded.session_id,
+           worktree_cwd = COALESCE(excluded.worktree_cwd, work_item_board_state.worktree_cwd),
+           updated_at = excluded.updated_at",
+        params![key, src, project, column, session_id, worktree, updated_at],
+    )
+    .map_err(|e| e.to_string())?;
+
+    conn.query_row(
+        "SELECT item_key, source, project_id, board_column, session_id, worktree_cwd, updated_at
+         FROM work_item_board_state
+         WHERE item_key = ?1",
+        [key],
+        |row| {
+            Ok(BoardItemState {
+                item_key: row.get(0)?,
+                source: row.get(1)?,
+                project_id: row.get(2)?,
+                board_column: row.get(3)?,
+                session_id: row.get(4)?,
+                worktree_cwd: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn delete_board_state(conn: &Connection, item_key: &str) -> Result<bool, String> {
+    let key = item_key.trim();
+    if key.is_empty() {
+        return Ok(false);
+    }
+    let changed = conn
+        .execute(
+            "DELETE FROM work_item_board_state WHERE item_key = ?1",
+            [key],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(changed > 0)
+}
+
+#[tauri::command(async)]
+pub fn board_state_list(
+    store: State<'_, SessionStore>,
+    project_id: Option<String>,
+) -> Result<Vec<BoardItemState>, String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    list_board_state(&conn, project_id.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn board_state_set_column(
+    store: State<'_, SessionStore>,
+    item_key: String,
+    source: String,
+    project_id: Option<String>,
+    board_column: String,
+) -> Result<BoardItemState, String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    set_board_state_column(&conn, &item_key, &source, project_id, &board_column)
+}
+
+#[tauri::command(async)]
+pub fn board_state_link_session(
+    store: State<'_, SessionStore>,
+    item_key: String,
+    source: String,
+    project_id: Option<String>,
+    board_column: Option<String>,
+    session_id: String,
+    worktree_cwd: Option<String>,
+) -> Result<BoardItemState, String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    link_board_state_session(
+        &conn,
+        &item_key,
+        &source,
+        project_id,
+        board_column.as_deref(),
+        &session_id,
+        worktree_cwd,
+    )
+}
+
+#[tauri::command(async)]
+pub fn board_state_delete(
+    store: State<'_, SessionStore>,
+    item_key: String,
+) -> Result<bool, String> {
+    let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
+    delete_board_state(&conn, &item_key)
 }
 
 #[cfg(test)]
@@ -2107,15 +2929,43 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
-    fn search_keeps_older_mono_messages_available_after_conversion() {
+    fn session_store_migrates_audit_log_schema() {
         let store = SessionStore::open_in_memory().unwrap();
         let conn = store.lock_conn().unwrap();
+        let table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let trigger: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'audit_events_append_only_update'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(table, 1);
+        assert_eq!(trigger, 1);
+        assert_eq!(version, 21);
+    }
+
+    #[test]
+    fn search_keeps_older_pulse_agent_messages_available_after_conversion() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut conn = store.lock_conn().unwrap();
         let mut mono = sample("mono", "/tmp/a", "Mono");
         mono.blocks = json!([{ "id":"old", "role":"user", "text":"Archived needle" }, { "id":"answer", "role":"assistant", "text":"Done" }]);
         upsert_session(&conn, &mono).unwrap();
-        crate::mono_transcript::migrate_transcript(&conn, "mono").unwrap();
+        crate::pulse_agent_transcript::migrate_transcript(&conn, "mono").unwrap();
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Archived needle".into(),
                 cwd: None,
@@ -2138,7 +2988,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let path = data_dir.join("monocode.db");
+        let path = data_dir.join("pulsecode.db");
         {
             let store = SessionStore::open(path.clone()).unwrap();
             let conn = store.lock_conn().unwrap();
@@ -2215,7 +3065,7 @@ mod tests {
     #[test]
     fn legacy_inbox_chats_are_not_normal_sessions() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.lock_conn().unwrap();
+        let mut conn = store.lock_conn().unwrap();
         upsert_session(&conn, &sample("project", "/tmp/project", "Login")).unwrap();
         upsert_session(&conn, &sample("ask", "/tmp/project", "Login")).unwrap();
         conn.execute("UPDATE sessions SET inbox_ask = '{}' WHERE id = 'ask'", [])
@@ -2226,7 +3076,7 @@ mod tests {
         assert_eq!(rows[0].id, "project");
         assert!(get_session(&conn, "ask").unwrap().is_none());
         let search = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Login".into(),
                 cwd: None,
@@ -2345,7 +3195,7 @@ mod tests {
                        ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
                                     model, runtime_mode, title, provider_session_id,
                                     created_at, branch, archived, pinned, linked_work_item_json);
-                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19);",
+                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19, 20, 21);",
                 )
                 .unwrap();
                 migrate(&conn).unwrap();
@@ -2565,7 +3415,7 @@ mod tests {
         conn.execute_batch(
             "DROP INDEX sessions_cwd_cover_idx;
              ALTER TABLE sessions DROP COLUMN sidebar_hidden;
-             DELETE FROM schema_migrations WHERE version = 19;",
+             DELETE FROM schema_migrations WHERE version IN (19, 20, 21);",
         )
         .unwrap();
         migrate(&conn).unwrap();
@@ -3341,7 +4191,7 @@ mod tests {
             .unwrap();
         }
         let store = SessionStore::open(path.clone()).unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         let index: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
@@ -3353,7 +4203,7 @@ mod tests {
         assert_eq!(index, 1);
         upsert_session(&conn, &sample("s1", "/tmp/a", "Restored index")).unwrap();
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Restored".into(),
                 cwd: None,
@@ -3388,8 +4238,8 @@ mod tests {
         )
         .unwrap();
 
-        let read_conn = store.read_conn.lock().unwrap();
-        let conn = read_conn.as_ref().unwrap();
+        let mut read_conn = store.read_conn.lock().unwrap();
+        let conn = read_conn.as_mut().unwrap();
         let result = search_sessions_with_connection(
             conn,
             &SessionSearchOptions {
@@ -3416,7 +4266,7 @@ mod tests {
     #[test]
     fn oversized_transcript_keeps_title_hit_without_hiding_older_messages() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         let mut small = sample("small", "/tmp/a", "Needle title");
         small.blocks = json!([{ "id": "small", "role": "user", "text": "needle" }]);
         upsert_session(&conn, &small).unwrap();
@@ -3433,7 +4283,7 @@ mod tests {
             .unwrap();
 
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "needle".into(),
                 cwd: None,
@@ -3477,7 +4327,10 @@ mod tests {
             .any(|step| step.contains("USING INDEX sessions_cwd_cover_idx")));
         for step in &plan {
             if step.contains("sessions") {
-                assert!(step.contains("USING INDEX"), "table access: {step}");
+                assert!(
+                    step.contains("USING INDEX") || step.contains("USING COVERING INDEX"),
+                    "table access: {step}"
+                );
             }
         }
     }
@@ -3548,7 +4401,7 @@ mod tests {
     #[test]
     fn a_superseded_session_search_returns_no_hits() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         upsert_session(&conn, &sample("s1", "/tmp/a", "Searchable title")).unwrap();
         let owner = "superseded-session-search-test";
         let stale = begin_session_search(owner).unwrap();
@@ -3560,7 +4413,7 @@ mod tests {
             search_owner: owner.into(),
         };
 
-        let result = search_sessions_with_connection(&conn, &options, Some(&stale)).unwrap();
+        let result = search_sessions_with_connection(&mut conn, &options, Some(&stale)).unwrap();
 
         assert!(result.hits.is_empty());
         assert!(!result.truncated);
@@ -3598,12 +4451,12 @@ mod tests {
     #[test]
     fn a_test_helper_session_search_releases_its_token() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         upsert_session(&conn, &sample("s1", "/tmp/a", "Needle title")).unwrap();
         let owner = "helper-session-search-owner";
 
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Needle".into(),
                 cwd: None,
@@ -3623,7 +4476,7 @@ mod tests {
     #[test]
     fn search_uses_top_level_user_blocks_for_the_materialized_filter() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         let mut session = sample("s1", "/tmp/a", "Unrelated title");
         session.blocks = json!([
             { "id": "t1", "role": "tool", "text": "wrapper", "tool": {
@@ -3633,7 +4486,7 @@ mod tests {
         upsert_session(&conn, &session).unwrap();
 
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "needle".into(),
                 cwd: None,
@@ -3649,7 +4502,7 @@ mod tests {
     #[test]
     fn search_finds_title_and_message_hits() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         let mut session = sample("s1", "/tmp/a", "Fix sidebar search");
         session.blocks = json!([
             { "id": "u1", "role": "user", "text": "Please search the sidebar filter chips" },
@@ -3659,7 +4512,7 @@ mod tests {
         upsert_session(&conn, &sample("s2", "/tmp/b", "Unrelated title")).unwrap();
 
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "sidebar".into(),
                 cwd: None,
@@ -3687,7 +4540,7 @@ mod tests {
     #[test]
     fn search_skips_inbox_ask_sessions_when_scoped_and_unscoped() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         upsert_session(&conn, &sample("ask", "/tmp/a", "Needle ask")).unwrap();
         upsert_session(&conn, &sample("chat", "/tmp/a", "Needle chat")).unwrap();
         conn.execute("UPDATE sessions SET inbox_ask = '{}' WHERE id = 'ask'", [])
@@ -3695,7 +4548,7 @@ mod tests {
 
         for cwd in [None, Some("/tmp/a".to_string())] {
             let result = search_sessions(
-                &conn,
+                &mut conn,
                 &SessionSearchOptions {
                     query: "Needle".into(),
                     cwd,
@@ -3711,13 +4564,13 @@ mod tests {
     #[test]
     fn search_respects_cwd_and_skips_archived() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         upsert_session(&conn, &sample("s1", "/tmp/a", "Search project a")).unwrap();
         upsert_session(&conn, &sample("s2", "/tmp/b", "Search project b")).unwrap();
         set_archived(&conn, "s1", true).unwrap();
 
         let scoped = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Search project".into(),
                 cwd: Some("/tmp/a".into()),
@@ -3729,7 +4582,7 @@ mod tests {
         assert!(scoped.hits.is_empty());
 
         let with_archived = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Search project".into(),
                 cwd: Some("/tmp/a".into()),
@@ -3744,7 +4597,7 @@ mod tests {
             .any(|hit| hit.session_id == "s1" && hit.kind == "conversation"));
 
         let other = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "Search project".into(),
                 cwd: Some("/tmp/b".into()),
@@ -3759,10 +4612,10 @@ mod tests {
     #[test]
     fn search_empty_query_is_empty() {
         let store = SessionStore::open_in_memory().unwrap();
-        let conn = store.conn.lock().unwrap();
+        let mut conn = store.conn.lock().unwrap();
         upsert_session(&conn, &sample("s1", "/tmp/a", "Anything")).unwrap();
         let result = search_sessions(
-            &conn,
+            &mut conn,
             &SessionSearchOptions {
                 query: "   ".into(),
                 cwd: None,
@@ -3773,5 +4626,348 @@ mod tests {
         .unwrap();
         assert!(result.hits.is_empty());
         assert!(!result.truncated);
+    }
+
+    #[test]
+    fn kv_preferences_roundtrip_update_and_delete() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut conn = store.conn.lock().unwrap();
+        assert!(list_kv_preferences(&conn).unwrap().is_empty());
+
+        set_kv_preferences_batch(
+            &mut conn,
+            &[
+                KvPreferenceWrite {
+                    key: "monocode.colorScheme".into(),
+                    value_json: "\"dark\"".into(),
+                },
+                KvPreferenceWrite {
+                    key: "monocode.uiScale".into(),
+                    value_json: "\"1.2\"".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+        let entries = list_kv_preferences(&conn).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].key, "monocode.colorScheme");
+        assert_eq!(entries[0].value_json, "\"dark\"");
+
+        set_kv_preferences_batch(
+            &mut conn,
+            &[KvPreferenceWrite {
+                key: "monocode.colorScheme".into(),
+                value_json: "\"light\"".into(),
+            }],
+        )
+        .unwrap();
+        let updated = list_kv_preferences(&conn).unwrap();
+        assert_eq!(updated[0].value_json, "\"light\"");
+
+        delete_kv_preference(&conn, "monocode.colorScheme").unwrap();
+        let after_delete = list_kv_preferences(&conn).unwrap();
+        assert_eq!(after_delete.len(), 1);
+        assert_eq!(after_delete[0].key, "monocode.uiScale");
+
+        assert!(set_kv_preferences_batch(
+            &mut conn,
+            &[KvPreferenceWrite {
+                key: "".into(),
+                value_json: "\"bad\"".into(),
+            }],
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn board_state_roundtrip_link_and_column_preserve() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.conn.lock().unwrap();
+        assert!(list_board_state(&conn, None).unwrap().is_empty());
+
+        let linked = link_board_state_session(
+            &conn,
+            "github:issue:acme/app:42",
+            "github",
+            Some("/repo/app".into()),
+            Some("agent_working"),
+            "sess-42",
+            Some("/repo/app/.worktrees/gh-42".into()),
+        )
+        .unwrap();
+        assert_eq!(linked.board_column, "agent_working");
+        assert_eq!(linked.session_id.as_deref(), Some("sess-42"));
+        assert_eq!(
+            linked.worktree_cwd.as_deref(),
+            Some("/repo/app/.worktrees/gh-42")
+        );
+
+        // Moving columns preserves linked session_id and worktree_cwd
+        let moved = set_board_state_column(
+            &conn,
+            "github:issue:acme/app:42",
+            "github",
+            None,
+            "needs_review",
+        )
+        .unwrap();
+        assert_eq!(moved.board_column, "needs_review");
+        assert_eq!(moved.session_id.as_deref(), Some("sess-42"));
+        assert_eq!(
+            moved.worktree_cwd.as_deref(),
+            Some("/repo/app/.worktrees/gh-42")
+        );
+
+        // Project filtering includes matching project and unassigned items
+        set_board_state_column(&conn, "note:n-1", "note", None, "ready").unwrap();
+        set_board_state_column(
+            &conn,
+            "github:issue:other/repo:7",
+            "github",
+            Some("/repo/other".into()),
+            "done",
+        )
+        .unwrap();
+        let filtered = list_board_state(&conn, Some("/repo/app")).unwrap();
+        assert_eq!(filtered.len(), 2);
+
+        // Invalid column is rejected
+        assert!(set_board_state_column(&conn, "note:n-1", "note", None, "invalid_col",).is_err());
+
+        assert!(delete_board_state(&conn, "note:n-1").unwrap());
+        assert!(!delete_board_state(&conn, "note:n-1").unwrap());
+    }
+
+    #[test]
+    fn migrates_legacy_mono_transcript_tables() {
+        let file =
+            std::env::temp_dir().join(format!("pulsecode-legacy-{}.db", uuid::Uuid::new_v4()));
+        let mut session = sample("legacy", "/tmp/a", "Legacy");
+        session.blocks = json!([
+            {"id":"u0","role":"user","text":"First question"},
+            {"id":"a0","role":"assistant","text":"First answer"},
+            {"id":"u1","role":"user","text":"Second question"},
+            {"id":"a1","role":"assistant","text":"Second answer"}
+        ]);
+
+        // Seed a real transcript, then rewind the three tables and the version
+        // row to their pre-rename state.
+        {
+            let store = SessionStore::open(file.clone()).unwrap();
+            let conn = store.lock_conn().unwrap();
+            upsert_session(&conn, &session).unwrap();
+            crate::pulse_agent_transcript::migrate_transcript(&conn, &session.id).unwrap();
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS pulse_agent_blocks_user;
+                 ALTER TABLE pulse_agent_blocks RENAME TO mono_blocks;
+                 ALTER TABLE pulse_agent_turns RENAME TO mono_turns;
+                 ALTER TABLE pulse_agent_transcripts RENAME TO mono_transcripts;
+                 CREATE INDEX mono_blocks_user ON mono_blocks(session_id, is_user, is_draft);
+                 DELETE FROM schema_migrations WHERE version IN (20, 21);",
+            )
+            .unwrap();
+        }
+
+        let store = SessionStore::open(file.clone()).unwrap();
+        let conn = store.lock_conn().unwrap();
+        // The rename preserved the rows, and the page reader sees them.
+        let page = crate::pulse_agent_transcript::page(&conn, &session.id, None, None).unwrap();
+        assert_eq!(page.blocks.len(), 4);
+        assert_eq!(page.blocks[0]["id"], "u0");
+        assert_eq!(page.blocks[3]["id"], "a1");
+        // One more write round-trips through the renamed tables.
+        let mut appended = session.clone();
+        appended.blocks = json!([{"id":"u2","role":"user","text":"Third question"}]);
+        crate::pulse_agent_transcript::upsert_with_mode(&conn, &appended, None, None, true, true)
+            .unwrap();
+        let grown = crate::pulse_agent_transcript::page(&conn, &session.id, None, None).unwrap();
+        assert_eq!(grown.blocks.len(), 5);
+        assert_eq!(grown.blocks.last().unwrap()["id"], "u2");
+
+        let table: String = conn
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pulse_agent_blocks'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(table, "pulse_agent_blocks");
+        let old_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'index' AND name = 'mono_blocks_user'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_index, 0);
+        let new_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'index' AND name = 'pulse_agent_blocks_user'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(new_index, 1);
+        let version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 21);
+        drop(conn);
+        drop(store);
+
+        // The pre-migration copy still holds the legacy tables and their rows.
+        let prefix = format!("{}.bak-", file.file_name().unwrap().to_string_lossy());
+        let backups = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().starts_with(&prefix))
+                    .unwrap_or(false)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(backups.len(), 1, "one backup for one upgrade: {backups:?}");
+        let backup = Connection::open(&backups[0]).unwrap();
+        let legacy_rows: i64 = backup
+            .query_row("SELECT COUNT(*) FROM mono_blocks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(legacy_rows, 4);
+        drop(backup);
+
+        // Idempotent on the next launch.
+        let store = SessionStore::open(file.clone()).unwrap();
+        let conn = store.lock_conn().unwrap();
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+                  AND name IN ('mono_transcripts','mono_turns','mono_blocks')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 0);
+        drop(conn);
+        drop(store);
+
+        for path in backups {
+            let _ = std::fs::remove_file(path);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
+        }
+    }
+
+    #[test]
+    fn token_analytics_aggregates_metrics_edits_and_filters() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        let blocks_one = serde_json::json!([
+            {
+                "id": "b1",
+                "type": "tool",
+                "tool": "edit_file"
+            },
+            {
+                "id": "b2",
+                "type": "text",
+                "durationMs": 1500,
+                "turnMetrics": {
+                    "inputTokens": 1000,
+                    "outputTokens": 250,
+                    "cacheReadTokens": 4000,
+                    "cacheWriteTokens": 500
+                }
+            }
+        ])
+        .to_string();
+
+        let blocks_two = serde_json::json!([
+            {
+                "id": "b3",
+                "type": "tool",
+                "name": "write_file"
+            },
+            {
+                "id": "b4",
+                "type": "text",
+                "durationMs": 2500,
+                "turnMetrics": {
+                    "inputTokens": 2000,
+                    "outputTokens": 500,
+                    "cacheReadTokens": 0,
+                    "cacheWriteTokens": 0
+                }
+            }
+        ])
+        .to_string();
+
+        conn.execute(
+            "INSERT INTO sessions (id, cwd, harness, model, runtime_mode, title, blocks_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'standard', ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                "s1",
+                "C:\\Repo\\Alpha",
+                "claude",
+                "claude-sonnet-4-6",
+                "Alpha fix",
+                blocks_one,
+                1_765_000_000_000_i64,
+                1_765_000_000_000_i64,
+            ],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO sessions (id, cwd, harness, model, runtime_mode, title, blocks_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'standard', ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                "s2",
+                "C:\\Repo\\Beta",
+                "codex",
+                "gpt-5.4",
+                "Beta task",
+                blocks_two,
+                1_764_000_000_000_i64,
+                1_764_000_000_000_i64,
+            ],
+        )
+        .unwrap();
+
+        let all = compute_token_analytics(&conn, None, None).unwrap();
+        assert_eq!(all.totals.session_count, 2);
+        assert_eq!(all.totals.turn_count, 2);
+        assert_eq!(all.totals.edit_count, 2);
+        assert_eq!(all.totals.duration_ms, 4000);
+        assert_eq!(all.totals.input_tokens, 3000);
+        assert_eq!(all.totals.output_tokens, 750);
+        assert_eq!(all.totals.cache_read_tokens, 4000);
+        assert_eq!(all.totals.cache_write_tokens, 500);
+        assert_eq!(all.by_model.len(), 2);
+        assert_eq!(all.top_sessions[0].id, "s1");
+
+        let filtered_time = compute_token_analytics(&conn, Some(1_764_500_000_000), None).unwrap();
+        assert_eq!(filtered_time.totals.session_count, 1);
+        assert_eq!(filtered_time.top_sessions[0].id, "s1");
+
+        let filtered_cwd = compute_token_analytics(&conn, None, Some("c:/repo/beta/")).unwrap();
+        assert_eq!(filtered_cwd.totals.session_count, 1);
+        assert_eq!(filtered_cwd.top_sessions[0].id, "s2");
+    }
+
+    #[test]
+    fn provider_session_id_allows_colons_and_dots_but_blocks_paths() {
+        assert!(validate_provider_session_id("ses_1234-abc.def:ghi", "provider session").is_ok());
+        assert!(validate_provider_session_id("../etc/passwd", "provider session").is_err());
+        assert!(validate_provider_session_id("a/b", "provider session").is_err());
+        assert!(validate_provider_session_id("a\\b", "provider session").is_err());
+        assert!(validate_provider_session_id(".hidden", "provider session").is_err());
+        assert!(validate_provider_session_id("", "provider session").is_err());
     }
 }

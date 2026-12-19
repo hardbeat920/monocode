@@ -49,7 +49,7 @@ export function TurnMetricsSheet({
   const { highlights, tokens } = turnMetricsSheet(metrics, elapsedMs);
   // SwiftUI stacks have no Android view, so Android builds the same sheet
   // from React Native views.
-  if (Platform.OS === "android") return (
+  if (Platform.OS !== "ios") return (
     <AndroidSheet
       isPresented={isPresented}
       onDismiss={onDismiss}

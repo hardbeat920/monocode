@@ -115,7 +115,7 @@ function Expand-Archive([string] $LiteralPath, [string] $DestinationPath) {
       run(launch, {
         PROCESSOR_ARCHITECTURE: "AMD64",
         MONOCODE_TEST_EVENTS: events,
-        MONOCODE_HOST_FORCE_UPGRADE: forceUpgrade ? "1" : "0",
+        PULSECODE_HOST_FORCE_UPGRADE: forceUpgrade ? "1" : "0",
       }),
   };
 }

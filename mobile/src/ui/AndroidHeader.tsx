@@ -7,7 +7,8 @@ import { themedStyles, useColors } from "./theme";
 
 /** Keep the back target and title together, without Android toolbar's extra title inset. */
 export function androidBackHeader(title: ReactNode): NativeStackNavigationOptions {
-  if (Platform.OS !== "android") return {};
+  // Web draws the same header without the stack's own title, so it gets this.
+  if (Platform.OS === "ios") return {};
   return {
     headerBackVisible: false,
     headerLeft: undefined,
