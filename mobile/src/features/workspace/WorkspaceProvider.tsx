@@ -7,6 +7,7 @@ import {
 import {
   supportsChunkedAttachments,
   uploadAttachmentsChunked,
+  type ResumableUploadEntry,
   type UploadFileInput,
   type UploadProgress,
 } from "@/features/connection/chunkedUploader";
@@ -18,7 +19,7 @@ import {
   nextUpdates,
   openWatch,
 } from "@/features/connection/nativeLink";
-import { getTransportSnapshot } from "@/features/connection/relayRouter";
+import { getTransportSnapshot, subscribeTransport } from "@/features/connection/relayRouter";
 import {
   createContext,
   use,
@@ -439,9 +440,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { command, refresh, pairing, transport, catalog: connectionCatalog } = connection;
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const resumableUploadsRef = useRef(new Map<string, ResumableUploadEntry>());
   const cancelUpload = useCallback(() => {
     uploadAbortRef.current?.abort();
   }, []);
+  const waitForConnectionReady = useCallback(
+    (timeoutMs: number, signal?: AbortSignal): Promise<void> => {
+      if (signal?.aborted) {
+        const err = new Error("Upload canceled.");
+        err.name = "AbortError";
+        return Promise.reject(err);
+      }
+      return new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let unsubscribe = () => {};
+        const cleanup = () => {
+          clearTimeout(timer);
+          unsubscribe();
+          signal?.removeEventListener("abort", onAbort);
+        };
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const err = new Error("Upload canceled.");
+          err.name = "AbortError";
+          reject(err);
+        };
+        const timer = setTimeout(finish, Math.max(1, timeoutMs));
+        signal?.addEventListener("abort", onAbort, { once: true });
+        let sawNotReady = false;
+        unsubscribe = subscribeTransport((snap) => {
+          const ready = snap.transport === "quic" || snap.relayState === "connected";
+          if (!ready) {
+            sawNotReady = true;
+          } else if (sawNotReady) {
+            // Connection transitioned back to ready; resume immediately instead of waiting out the timer.
+            finish();
+          }
+        });
+      });
+    },
+    [],
+  );
   const computeCheapSha256 = useCallback(async (file: UploadFileInput): Promise<string | undefined> => {
     // Web Companion has native C++ crypto.subtle; skip base64 decoding on RN Hermes where it is expensive.
     if (typeof globalThis === "undefined" || !globalThis.crypto?.subtle || typeof globalThis.atob !== "function") {
@@ -502,6 +549,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           roomId: pairing?.desktop.relay?.room,
           deviceId: pairing?.desktop.deviceId || "mobile-companion",
           signal: controller.signal,
+          waitForConnection: waitForConnectionReady,
+          resumableUploads: resumableUploadsRef.current,
           onProgress: (progress) => setUploadProgress(progress),
           computeSha256: computeCheapSha256,
         });
@@ -513,7 +562,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [connectionCatalog, command, computeCheapSha256, pairing, transport],
+    [connectionCatalog, command, computeCheapSha256, pairing, transport, waitForConnectionReady],
   );
   const mutate = useCallback(async <T,>(method: string, params: object): Promise<T> => {
     const signature = JSON.stringify([method, params]);

@@ -20,8 +20,10 @@ export const MIN_CHUNK_BYTES = 64 * 1024;
 export const MAX_CHUNK_BYTES = 1024 * 1024;
 export const CHUNK_RPC_JSON_MARGIN_BYTES = 1024;
 export const DEFAULT_MAX_IN_FLIGHT = 3;
-export const DEFAULT_MAX_CHUNK_RETRIES = 3;
-export const DEFAULT_RETRY_BASE_MS = 250;
+/** Overall deadline while waiting for reconnect/resume (well under desktop 5 min TTL). */
+export const DEFAULT_RESUME_DEADLINE_MS = 60_000;
+export const DEFAULT_RETRY_BASE_MS = 500;
+export const DEFAULT_RETRY_MAX_BACKOFF_MS = 3_000;
 
 export type AttachmentErrorCode =
   | "TOO_LARGE"
@@ -82,18 +84,32 @@ export type ChunkRpcCaller = <T>(
   id?: string,
 ) => Promise<T>;
 
+export interface ResumableUploadEntry {
+  uploadId: string;
+  chunkSize: number;
+  chunkCount: number;
+  maxInFlight: number;
+}
+
 export interface UploadOptions {
   transport: AttachmentTransportKind;
   getTransport?: () => AttachmentTransportKind;
   maxFrameBytes?: number;
   roomId?: string;
   deviceId?: string;
-  maxRetries?: number;
+  /** Overall reconnect/resume deadline in milliseconds (default 60s). */
+  resumeDeadlineMs?: number;
   retryBaseMs?: number;
+  retryMaxBackoffMs?: number;
   maxInFlight?: number;
   signal?: AbortSignal;
   onProgress?: (progress: UploadProgress) => void;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  now?: () => number;
+  /** Wait until a transport is ready again before retrying `attachments.status` / chunk sends. */
+  waitForConnection?: (timeoutMs: number, signal?: AbortSignal) => Promise<void>;
+  /** Optional map allowing manual retry ("Send again") to reuse the same `uploadId`. */
+  resumableUploads?: Map<string, ResumableUploadEntry>;
   createUploadId?: () => string;
   computeSha256?: (file: UploadFileInput) => Promise<string | undefined>;
 }
@@ -109,6 +125,13 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<AttachmentErrorCode>([
   "UNSUPPORTED",
   "INTERNAL",
 ]);
+
+/** Cheap fingerprint used to match a file across manual Send retries without full-file hashing. */
+export function resumableUploadKey(file: Pick<UploadFileInput, "name" | "size" | "data">): string {
+  const head = file.data.slice(0, 32);
+  const tail = file.data.slice(-32);
+  return `${file.name}\0${file.size}\0${file.data.length}\0${head}\0${tail}`;
+}
 
 export function parseAttachmentError(reason: unknown): {
   code: AttachmentErrorCode | null;
@@ -216,8 +239,8 @@ export function deriveChunkSize(
  * Slice raw bytes `[byteOffset, byteOffset + byteLength)` from a base64 string
  * and return them as base64.
  *
- * When `byteOffset` is a multiple of 3 (the default path with `DEFAULT_CHUNK_TARGET_BYTES`),
- * this performs an O(1) substring slice with zero decoding or extra byte copies.
+ * Uses O(1) substring slicing when `byteOffset` is a multiple of 3 and either
+ * `byteLength` is a multiple of 3 or reaches the end of the base64 input.
  */
 export function sliceBase64Chunk(
   dataBase64: string,
@@ -228,13 +251,10 @@ export function sliceBase64Chunk(
   if (byteOffset % 3 === 0) {
     const startChar = (byteOffset / 3) * 4;
     const exactEnd = startChar + Math.ceil(byteLength / 3) * 4;
-    // Fast zero-copy path only when `byteLength` is a multiple of 3 or reaches the end of the base64 input.
     if (byteLength % 3 === 0 || exactEnd >= dataBase64.length) {
       return dataBase64.slice(startChar, exactEnd);
     }
   }
-  // Fallback when a receiver negotiates a chunk size not divisible by 3:
-  // decode only the covering base64 window (never the entire file).
   const firstQuad = Math.floor(byteOffset / 3);
   const lastQuad = Math.ceil((byteOffset + byteLength) / 3);
   const windowB64 = dataBase64.slice(firstQuad * 4, lastQuad * 4);
@@ -295,8 +315,19 @@ function defaultUploadId(): string {
   return `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(makeAbortError());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, Math.max(0, ms));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(makeAbortError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function isRetryableChunkError(reason: unknown): boolean {
@@ -329,6 +360,11 @@ export function supportsChunkedAttachments(catalog: {
 /**
  * Upload one or more files using the chunked `attachments.*` protocol and
  * return the committed single-use `attachmentIds` in input order.
+ *
+ * Transient disconnects wait up to `resumeDeadlineMs` (default 60s, below the
+ * desktop's 5 min upload TTL), poll `attachments.status`, and send only
+ * missing chunks. On deadline expiry the remote upload is intentionally left
+ * alive so a manual retry can resume the same `uploadId`.
  */
 export async function uploadAttachmentsChunked(
   files: UploadFileInput[],
@@ -337,9 +373,12 @@ export async function uploadAttachmentsChunked(
 ): Promise<string[]> {
   if (files.length === 0) return [];
   const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? (() => Date.now());
   const createUploadId = options.createUploadId ?? defaultUploadId;
-  const maxRetries = options.maxRetries ?? DEFAULT_MAX_CHUNK_RETRIES;
+  const resumeDeadlineMs = options.resumeDeadlineMs ?? DEFAULT_RESUME_DEADLINE_MS;
   const retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
+  const retryMaxBackoffMs = options.retryMaxBackoffMs ?? DEFAULT_RETRY_MAX_BACKOFF_MS;
+  const resumable = options.resumableUploads;
 
   const totalBytes = files.reduce((sum, f) => sum + Math.max(0, f.size), 0);
   let completedFilesBytes = 0;
@@ -359,38 +398,71 @@ export async function uploadAttachmentsChunked(
       throw new Error("Transport frame limit is too small for chunked upload.");
     }
 
-    const uploadId = createUploadId();
-    const proposedChunkCount = file.size === 0 ? 0 : Math.ceil(file.size / proposedChunkSize);
-    const sha256 = options.computeSha256 ? await options.computeSha256(file) : undefined;
+    const fileKey = resumableUploadKey(file);
+    let uploadId = "";
+    let chunkSize = proposedChunkSize;
+    let chunkCount = file.size === 0 ? 0 : Math.ceil(file.size / proposedChunkSize);
+    let maxInFlight = Math.max(1, options.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT);
+    const received = new Set<number>();
 
-    let ack: BeginAck;
-    try {
-      ack = await call<BeginAck>("attachments.begin", {
-        uploadId,
-        name: file.name,
-        mime: file.mimeType,
-        totalBytes: file.size,
-        chunkSize: proposedChunkSize,
-        chunkCount: proposedChunkCount,
-        ...(sha256 ? { sha256 } : {}),
-      });
-    } catch (reason) {
-      throw createUploadError(reason);
+    const cached = resumable?.get(fileKey);
+    if (cached) {
+      try {
+        const status = await call<StatusResult>("attachments.status", {
+          uploadId: cached.uploadId,
+        });
+        uploadId = cached.uploadId;
+        chunkSize = status.chunkSize > 0 ? status.chunkSize : cached.chunkSize;
+        chunkCount = status.chunkCount >= 0 ? status.chunkCount : cached.chunkCount;
+        maxInFlight = Math.max(1, Math.min(options.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT, cached.maxInFlight));
+        if (Array.isArray(status.receivedIndexes)) {
+          for (const doneIdx of status.receivedIndexes) received.add(doneIdx);
+        }
+      } catch (statusErr) {
+        const parsed = parseAttachmentError(statusErr);
+        if (parsed.code === "EXPIRED") {
+          resumable?.delete(fileKey);
+        } else if (options.signal?.aborted) {
+          throw makeAbortError();
+        }
+      }
     }
 
-    const chunkSize = ack.chunkSize > 0 ? ack.chunkSize : proposedChunkSize;
-    const chunkCount =
-      ack.chunkCount >= 0
-        ? ack.chunkCount
-        : file.size === 0
-          ? 0
-          : Math.ceil(file.size / chunkSize);
-    const maxInFlight = Math.max(
-      1,
-      Math.min(options.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT, ack.maxInFlight || DEFAULT_MAX_IN_FLIGHT),
-    );
+    if (!uploadId) {
+      uploadId = createUploadId();
+      const sha256 = options.computeSha256 ? await options.computeSha256(file) : undefined;
+      let ack: BeginAck;
+      try {
+        ack = await call<BeginAck>("attachments.begin", {
+          uploadId,
+          name: file.name,
+          mime: file.mimeType,
+          totalBytes: file.size,
+          chunkSize: proposedChunkSize,
+          chunkCount,
+          ...(sha256 ? { sha256 } : {}),
+        });
+      } catch (reason) {
+        throw createUploadError(reason);
+      }
 
-    const received = new Set<number>();
+      chunkSize = ack.chunkSize > 0 ? ack.chunkSize : proposedChunkSize;
+      chunkCount =
+        ack.chunkCount >= 0
+          ? ack.chunkCount
+          : file.size === 0
+            ? 0
+            : Math.ceil(file.size / chunkSize);
+      maxInFlight = Math.max(
+        1,
+        Math.min(
+          options.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT,
+          ack.maxInFlight || DEFAULT_MAX_IN_FLIGHT,
+        ),
+      );
+      resumable?.set(fileKey, { uploadId, chunkSize, chunkCount, maxInFlight });
+    }
+
     const reportProgress = (phase: UploadProgress["phase"]) => {
       const fileUploadedBytes = Math.min(
         file.size,
@@ -414,6 +486,66 @@ export async function uploadAttachmentsChunked(
       });
     };
 
+    const abortRemote = async () => {
+      resumable?.delete(fileKey);
+      await call("attachments.abort", { uploadId }).catch(() => undefined);
+    };
+
+    // Shared reconnect deadline for this file so a single outage waits up to ~60s total.
+    let reconnectStartedAt: number | null = null;
+    const makeReconnectTimeoutError = () => {
+      const timeoutErr = new Error(
+        `Connection lost while uploading ${file.name}. Tap Send again to resume from ${Math.round(
+          (received.size / Math.max(1, chunkCount)) * 100,
+        )}%.`,
+      );
+      (timeoutErr as Error & { retryable?: boolean }).retryable = true;
+      return timeoutErr;
+    };
+    const waitAndReconcile = async (index: number, attempt: number) => {
+      const currentTime = now();
+      const started = reconnectStartedAt ?? currentTime;
+      reconnectStartedAt = started;
+      const elapsed = currentTime - started;
+      const remaining = resumeDeadlineMs - elapsed;
+      if (remaining <= 0) {
+        throw makeReconnectTimeoutError();
+      }
+
+      reportProgress("retrying");
+      const delay = Math.min(retryMaxBackoffMs, retryBaseMs * 2 ** Math.min(attempt - 1, 4), remaining);
+      if (options.waitForConnection) {
+        await options.waitForConnection(Math.max(1, delay), options.signal);
+      } else {
+        await sleep(delay, options.signal);
+      }
+      if (options.signal?.aborted) throw makeAbortError();
+
+      // Reconcile received indexes after reconnect so we never resend completed chunks.
+      try {
+        const status = await call<StatusResult>("attachments.status", { uploadId });
+        if (Array.isArray(status.receivedIndexes)) {
+          for (const doneIdx of status.receivedIndexes) received.add(doneIdx);
+        }
+        reconnectStartedAt = null;
+        if (received.has(index)) {
+          reportProgress("uploading");
+          return true;
+        }
+        return false;
+      } catch (statusErr) {
+        const parsed = parseAttachmentError(statusErr);
+        if (parsed.code === "EXPIRED") {
+          resumable?.delete(fileKey);
+          throw createUploadError(statusErr);
+        }
+        if (now() - started >= resumeDeadlineMs) {
+          throw makeReconnectTimeoutError();
+        }
+        return false;
+      }
+    };
+
     const sendChunkWithRetry = async (index: number): Promise<void> => {
       const byteOffset = index * chunkSize;
       const byteLength = Math.max(0, Math.min(chunkSize, file.size - byteOffset));
@@ -422,47 +554,27 @@ export async function uploadAttachmentsChunked(
       let attempt = 0;
       while (true) {
         if (options.signal?.aborted) throw makeAbortError();
+        if (received.has(index)) return;
         try {
           await call("attachments.chunk", { uploadId, index, dataBase64 });
           received.add(index);
+          reconnectStartedAt = null;
           reportProgress("uploading");
           return;
         } catch (reason) {
           if (options.signal?.aborted) throw makeAbortError();
-          attempt += 1;
-          if (!isRetryableChunkError(reason) || attempt > maxRetries) {
+          if (!isRetryableChunkError(reason)) {
             throw createUploadError(reason);
           }
-          reportProgress("retrying");
-          await sleep(retryBaseMs * 2 ** (attempt - 1));
-          // Reconcile received indexes after a dropped connection so we never resend completed chunks.
-          try {
-            const status = await call<StatusResult>("attachments.status", { uploadId });
-            if (Array.isArray(status.receivedIndexes)) {
-              for (const doneIdx of status.receivedIndexes) received.add(doneIdx);
-            }
-            if (received.has(index)) {
-              reportProgress("uploading");
-              return;
-            }
-          } catch (statusErr) {
-            const parsed = parseAttachmentError(statusErr);
-            if (parsed.code === "EXPIRED") {
-              throw createUploadError(statusErr);
-            }
-            // Otherwise retry sending the chunk itself on the next loop iteration.
-          }
+          attempt += 1;
+          const alreadyReceived = await waitAndReconcile(index, attempt);
+          if (alreadyReceived) return;
         }
       }
     };
 
-    const abortRemote = async () => {
-      await call("attachments.abort", { uploadId }).catch(() => undefined);
-    };
-
     try {
       reportProgress("uploading");
-      // Validate that if the active transport shrinks mid-upload we fail cleanly rather than looping.
       const pendingIndexes: number[] = [];
       for (let i = 0; i < chunkCount; i++) {
         if (!received.has(i)) pendingIndexes.push(i);
@@ -498,12 +610,23 @@ export async function uploadAttachmentsChunked(
       if (options.signal?.aborted) throw makeAbortError();
       reportProgress("committing");
       const commit = await call<CommitResult>("attachments.commit", { uploadId });
+      resumable?.delete(fileKey);
       attachmentIds.push(commit.attachmentId);
       completedFilesBytes += Math.max(0, file.size);
       reportProgress("committing");
     } catch (reason) {
-      await abortRemote();
-      throw isAbortError(reason) ? reason : createUploadError(reason);
+      if (isAbortError(reason)) {
+        await abortRemote();
+        throw reason;
+      }
+      // Keep the upload alive on desktop TTL for transient disconnect / resume-deadline errors.
+      const keepForResume =
+        (reason as { retryable?: boolean } | null)?.retryable === true ||
+        isRetryableChunkError(reason);
+      if (!keepForResume) {
+        await abortRemote();
+      }
+      throw createUploadError(reason);
     }
   }
 

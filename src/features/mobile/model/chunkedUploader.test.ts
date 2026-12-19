@@ -14,6 +14,7 @@ import {
   supportsChunkedAttachments,
   uploadAttachmentsChunked,
   type AttachmentErrorCode,
+  type ResumableUploadEntry,
   type UploadProgress,
 } from "../../../../mobile/src/features/connection/chunkedUploader";
 
@@ -245,5 +246,164 @@ describe("chunkedUploader", () => {
     expect(supportsChunkedAttachments({ attachmentsChunked: true })).toBe(true);
     expect(supportsChunkedAttachments({ capabilities: ["attachments.chunked.v1"] })).toBe(true);
     expect(supportsChunkedAttachments({})).toBe(false);
+  });
+
+  it("survives a 10s disconnect and resumes only missing chunks without resending acked ones", async () => {
+    const bytes = Buffer.alloc(60, 0x33);
+    const serverChunks = new Set<number>();
+    const chunkSends = new Map<number, number>();
+    const phases: string[] = [];
+    let fakeNow = 1_000;
+    let offlineUntil = 0;
+
+    const call = vi.fn(async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+      if (method === "attachments.begin") {
+        return { uploadId: "up-10s", accepted: true, chunkSize: 20, chunkCount: 3, maxInFlight: 1 } as T;
+      }
+      if (method === "attachments.status") {
+        if (fakeNow < offlineUntil) throw new Error("Relay connection closed");
+        return {
+          uploadId: "up-10s",
+          receivedIndexes: Array.from(serverChunks).sort((a, b) => a - b),
+          chunkSize: 20,
+          chunkCount: 3,
+        } as T;
+      }
+      if (method === "attachments.chunk") {
+        const idx = params.index as number;
+        chunkSends.set(idx, (chunkSends.get(idx) ?? 0) + 1);
+        if (idx === 0) {
+          serverChunks.add(0);
+          return { uploadId: "up-10s", index: 0 } as T;
+        }
+        if (idx === 1 && offlineUntil === 0) {
+          // Simulate a 10s outage right after chunk 0 succeeded.
+          offlineUntil = fakeNow + 10_000;
+          throw new Error("Relay connection closed");
+        }
+        if (fakeNow < offlineUntil) {
+          throw new Error("Relay connection closed");
+        }
+        serverChunks.add(idx);
+        return { uploadId: "up-10s", index: idx } as T;
+      }
+      if (method === "attachments.commit") {
+        return { uploadId: "up-10s", attachmentId: "att-10s", verified: false } as T;
+      }
+      throw new Error(`Unexpected ${method}`);
+    });
+
+    const ids = await uploadAttachmentsChunked(
+      [{ id: "f1", name: "ten.bin", mimeType: "application/octet-stream", size: 60, data: bytes.toString("base64") }],
+      call,
+      {
+        transport: "relay",
+        resumeDeadlineMs: 60_000,
+        now: () => fakeNow,
+        sleep: async (ms) => {
+          fakeNow += ms;
+        },
+        onProgress: (p) => phases.push(p.phase),
+        createUploadId: () => "up-10s",
+      },
+    );
+
+    expect(ids).toEqual(["att-10s"]);
+    expect(phases).toContain("retrying");
+    // Chunk 0 was already acked before the 10s outage -> sent exactly once!
+    expect(chunkSends.get(0)).toBe(1);
+    expect(chunkSends.get(2)).toBe(1);
+  });
+
+  it("keeps remote upload alive past 60s deadline and reuses uploadId on manual retry", async () => {
+    const bytes = Buffer.alloc(60, 0x55);
+    const file = {
+      id: "f1",
+      name: "retry.pdf",
+      mimeType: "application/pdf",
+      size: 60,
+      data: bytes.toString("base64"),
+    };
+    const resumable = new Map<string, ResumableUploadEntry>();
+    const serverChunks = new Set<number>();
+    const chunkSends = new Map<number, number>();
+    let beginCalls = 0;
+    let abortCalls = 0;
+    let fakeNow = 0;
+    let isOffline = false;
+
+    const call = vi.fn(async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+      if (method === "attachments.begin") {
+        beginCalls += 1;
+        return { uploadId: `up-manual-${beginCalls}`, accepted: true, chunkSize: 20, chunkCount: 3, maxInFlight: 1 } as T;
+      }
+      if (method === "attachments.abort") {
+        abortCalls += 1;
+        return { uploadId: params.uploadId, aborted: true } as T;
+      }
+      if (method === "attachments.status") {
+        if (isOffline) throw new Error("Relay connection closed");
+        return {
+          uploadId: params.uploadId,
+          receivedIndexes: Array.from(serverChunks).sort((a, b) => a - b),
+          chunkSize: 20,
+          chunkCount: 3,
+        } as T;
+      }
+      if (method === "attachments.chunk") {
+        const idx = params.index as number;
+        chunkSends.set(idx, (chunkSends.get(idx) ?? 0) + 1);
+        if (idx === 0) {
+          serverChunks.add(0);
+          return { uploadId: params.uploadId, index: 0 } as T;
+        }
+        if (isOffline) throw new Error("Relay connection closed");
+        serverChunks.add(idx);
+        return { uploadId: params.uploadId, index: idx } as T;
+      }
+      if (method === "attachments.commit") {
+        return { uploadId: params.uploadId, attachmentId: "att-manual", verified: false } as T;
+      }
+      throw new Error(`Unexpected ${method}`);
+    });
+
+    // First send drops permanently past the 60s resume deadline.
+    isOffline = true;
+    await expect(
+      uploadAttachmentsChunked([file], call, {
+        transport: "relay",
+        resumeDeadlineMs: 60_000,
+        resumableUploads: resumable,
+        now: () => fakeNow,
+        sleep: async (ms) => {
+          fakeNow += ms;
+        },
+        createUploadId: () => "up-manual-1",
+      }),
+    ).rejects.toThrow(/Tap Send again to resume/i);
+
+    // Must NOT abort the remote upload so manual retry can resume within TTL!
+    expect(abortCalls).toBe(0);
+    expect(resumable.size).toBe(1);
+
+    // User reconnects and taps Send again -> reuses up-manual-1, skips chunk 0!
+    isOffline = false;
+    chunkSends.clear();
+    const ids = await uploadAttachmentsChunked([file], call, {
+      transport: "relay",
+      resumableUploads: resumable,
+      now: () => fakeNow,
+      sleep: async (ms) => {
+        fakeNow += ms;
+      },
+      createUploadId: () => "up-manual-SHOULD-NOT-BE-USED",
+    });
+
+    expect(ids).toEqual(["att-manual"]);
+    expect(beginCalls).toBe(1);
+    expect(chunkSends.get(0)).toBeUndefined();
+    expect(chunkSends.get(1)).toBe(1);
+    expect(chunkSends.get(2)).toBe(1);
+    expect(resumable.size).toBe(0);
   });
 });
