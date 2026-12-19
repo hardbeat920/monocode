@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Chunked Mobile Attachments over E2EE Relay and QUIC**: Added streaming chunked attachment uploads (`attachments.begin`, `attachments.chunk`, `attachments.status`, `attachments.commit`, `attachments.abort`) with capability negotiation (`attachmentsChunked: true`, `capabilities: ["attachments.chunked.v1"]`), progress reporting, cancel support, retry/resume via `attachments.status`, optional streaming SHA-256 verification, and device-bound single-use `attachmentIds` resolution for `conversation.send` and `session.start`.
+
+### Fixed
+
+- **Transport-Aware Inline Attachment Limits and Relay Errors**: Pre-flight checks derive the exact double-base64 relay frame limit (~1.1 MB raw per message inside the 2 MiB relay frame cap), reject oversized requests before encryption or transmission, and surface post-registration relay `error` frames immediately instead of timing out after 20 seconds.
+- **Desktop Companion Typed Error Forwarding**: Attachment RPC errors (`attachments.*`) and typed `[CODE]` errors returned by the desktop GUI for `conversation.send` and `session.start` now propagate directly to the companion client instead of falling back to `"Companion method unavailable headless"`.
+- **Inline Mobile Attachment Total Cap**: Desktop `mobileAttachments` now enforces the 24 MiB combined base64 ceiling on inline payloads to match the mobile client.
+
 ## [0.2.8] - 2026-12-19
 
 ### Added
