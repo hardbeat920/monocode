@@ -74,6 +74,13 @@ type PendingToolEnrichment = {
   attempts: number;
 };
 
+type PendingQuestion = {
+  title: string;
+  questions: UserQuestion[];
+  callId?: string;
+  resolve: (reply: UserQuestionReply) => void;
+};
+
 type Live = {
   subagents: AcpSubagents;
   acp: AcpClient;
@@ -87,7 +94,8 @@ type Live = {
   planning: boolean;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, (decision: ApprovalDecision) => void>;
-  questions: Map<number, (reply: UserQuestionReply) => void>;
+  questions: Map<number, PendingQuestion>;
+  visibleQuestionId: number | null;
   enrichedTools: Set<string>;
   pendingToolEnrichments: Map<string, PendingToolEnrichment>;
   toolEnrichmentTimer?: ReturnType<typeof setTimeout>;
@@ -183,7 +191,15 @@ export function respondCursorQuestion(
   requestId: number,
   reply: UserQuestionReply,
 ) {
-  liveByThread.get(sessionId)?.questions.get(requestId)?.(reply);
+  liveByThread.get(sessionId)?.questions.get(requestId)?.resolve(reply);
+}
+
+function settlePendingInteractive(live: Live): void {
+  for (const [, resolve] of live.approvals) resolve("deny");
+  live.approvals.clear();
+  for (const [, pending] of live.questions) pending.resolve({ kind: "skipped" });
+  live.questions.clear();
+  live.visibleQuestionId = null;
 }
 
 /** Abort the in-flight prompt without tearing down the ACP session. */
@@ -202,10 +218,7 @@ export async function cancelCursorTurn(sessionId: string): Promise<void> {
   live.backgroundAgentTools.clear();
   if (live.toolEnrichmentTimer) clearTimeout(live.toolEnrichmentTimer);
   live.toolEnrichmentTimer = undefined;
-  for (const [, resolve] of live.approvals) resolve("deny");
-  live.approvals.clear();
-  for (const [, resolve] of live.questions) resolve({ kind: "skipped" });
-  live.questions.clear();
+  settlePendingInteractive(live);
   await live.acp
     .notify("session/cancel", { sessionId: live.acpSessionId })
     .catch(() => undefined);
@@ -225,10 +238,7 @@ export async function stopCursorSession(sessionId: string): Promise<void> {
     live.pendingToolEnrichments.clear();
     live.agentTools.clear();
     live.backgroundAgentTools.clear();
-    for (const [, resolve] of live.approvals) resolve("deny");
-    live.approvals.clear();
-    for (const [, resolve] of live.questions) resolve({ kind: "skipped" });
-    live.questions.clear();
+    settlePendingInteractive(live);
   }
   live?.acp.close();
   unwatchChild(sessionId);
@@ -300,6 +310,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
       if (live) {
         live.promptActive = false;
         retireCursorSubagentPolling(live);
+        settlePendingInteractive(live);
       }
       if (!live?.muteUpdates) {
         (live?.onEvent ?? input.onEvent)({ type: "session.ended", code });
@@ -372,6 +383,7 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
       onEvent: input.onEvent,
       approvals: new Map(),
       questions: new Map(),
+      visibleQuestionId: null,
       enrichedTools: new Set(),
       pendingToolEnrichments: new Map(),
       toolEnrichmentRunning: false,
@@ -615,27 +627,52 @@ async function handleAskQuestion(live: Live, id: number, params: unknown) {
       : typeof rec?.tool_call_id === "string"
         ? rec.tool_call_id
         : undefined;
-  live.onEvent({
-    type: "question.asked",
-    requestId: id,
-    title,
-    questions,
-    ...(callId ? { callId } : {}),
-  });
+  if (live.cancelled || live.muteUpdates) {
+    await live.acp
+      .respond(
+        id,
+        cursorAskQuestionResponse({ kind: "skipped" }, questions),
+      )
+      .catch(() => undefined);
+    return;
+  }
 
   const reply = await new Promise<UserQuestionReply>((resolve) => {
-    live.questions.set(id, resolve);
+    live.questions.set(id, { title, questions, callId, resolve });
+    showNextQuestion(live);
   });
   live.questions.delete(id);
+  if (live.visibleQuestionId === id) live.visibleQuestionId = null;
   live.onEvent({
     type: "question.resolved",
     requestId: id,
     decision: reply.kind,
   });
+  showNextQuestion(live);
 
   await live.acp
     .respond(id, cursorAskQuestionResponse(reply, questions))
     .catch(() => undefined);
+}
+
+function showNextQuestion(live: Live): void {
+  if (live.cancelled || live.muteUpdates) return;
+  if (
+    live.visibleQuestionId !== null &&
+    live.questions.has(live.visibleQuestionId)
+  )
+    return;
+  const next = live.questions.entries().next().value;
+  live.visibleQuestionId = next?.[0] ?? null;
+  if (!next) return;
+  const [requestId, pending] = next;
+  live.onEvent({
+    type: "question.asked",
+    requestId,
+    title: pending.title,
+    questions: pending.questions,
+    ...(pending.callId ? { callId: pending.callId } : {}),
+  });
 }
 
 function cursorAskQuestionResponse(

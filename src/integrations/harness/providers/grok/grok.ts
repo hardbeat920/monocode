@@ -47,6 +47,11 @@ import {
   type UserQuestionReply,
 } from "../../../../features/sessions/model/userQuestion";
 
+type PendingQuestion = {
+  event: Extract<HarnessEvent, { type: "question.asked" }>;
+  resolve: (reply: UserQuestionReply) => void;
+};
+
 type Live = {
   subagents: AcpSubagents;
   acp: AcpClient;
@@ -61,7 +66,8 @@ type Live = {
   runtimeMode: RuntimeMode;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, (decision: ApprovalDecision) => void>;
-  questions: Map<number, (reply: UserQuestionReply) => void>;
+  questions: Map<number, PendingQuestion>;
+  visibleQuestionId: number | null;
   turns: Promise<void>;
 };
 
@@ -171,7 +177,7 @@ export function respondGrokQuestion(
   requestId: number,
   reply: UserQuestionReply,
 ) {
-  liveByThread.get(sessionId)?.questions.get(requestId)?.(reply);
+  liveByThread.get(sessionId)?.questions.get(requestId)?.resolve(reply);
 }
 
 export async function cancelGrokTurn(sessionId: string): Promise<void> {
@@ -182,10 +188,7 @@ export async function cancelGrokTurn(sessionId: string): Promise<void> {
   }
   live.cancelled = true;
   live.muteUpdates = true;
-  for (const [, resolve] of live.approvals) resolve("deny");
-  live.approvals.clear();
-  for (const [, resolve] of live.questions) resolve({ kind: "skipped" });
-  live.questions.clear();
+  clearPendingInteractions(live);
   await live.acp
     .notify("session/cancel", { sessionId: live.acpSessionId })
     .catch(() => undefined);
@@ -198,10 +201,7 @@ export async function stopGrokSession(sessionId: string): Promise<void> {
   liveByThread.delete(sessionId);
   if (live) {
     live.muteUpdates = true;
-    for (const [, resolve] of live.approvals) resolve("deny");
-    live.approvals.clear();
-    for (const [, resolve] of live.questions) resolve({ kind: "skipped" });
-    live.questions.clear();
+    clearPendingInteractions(live);
   }
   live?.acp.close();
   unwatchChild(sessionId);
@@ -281,6 +281,8 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.sessionId,
     (line) => acp.pushLine(line),
     (code) => {
+      const live = liveRef.current;
+      if (live) clearPendingInteractions(live);
       acp.close(new Error("Grok Build exited"));
       liveByThread.delete(input.sessionId);
       emit({ type: "session.ended", code });
@@ -410,6 +412,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       onEvent: input.onEvent,
       approvals: new Map(),
       questions: new Map(),
+      visibleQuestionId: null,
       turns: Promise.resolve(),
     };
     liveRef.current = live;
@@ -660,24 +663,50 @@ async function handlePermission(live: Live, id: number, params: unknown) {
     .catch(() => undefined);
 }
 
+function clearPendingInteractions(live: Live): void {
+  for (const [, resolve] of live.approvals) resolve("deny");
+  live.approvals.clear();
+  for (const [, pending] of live.questions) pending.resolve({ kind: "skipped" });
+  live.questions.clear();
+  live.visibleQuestionId = null;
+}
+
+function showNextQuestion(live: Live): void {
+  if (live.muteUpdates || live.cancelled) return;
+  if (live.visibleQuestionId != null && live.questions.has(live.visibleQuestionId))
+    return;
+  const next = live.questions.entries().next().value;
+  live.visibleQuestionId = next?.[0] ?? null;
+  if (next) live.onEvent(next[1].event);
+}
+
 async function handleAskQuestion(live: Live, id: number, params: unknown) {
   const questions = askQuestionsFromAcp(params);
-  live.onEvent({
+  if (live.cancelled || live.muteUpdates) {
+    await live.acp
+      .respond(id, askQuestionResponse({ kind: "skipped" }, questions))
+      .catch(() => undefined);
+    return;
+  }
+
+  const event: Extract<HarnessEvent, { type: "question.asked" }> = {
     type: "question.asked",
     requestId: id,
     title: questionPromptTitle(questions),
     questions,
-  });
-
+  };
   const reply = await new Promise<UserQuestionReply>((resolve) => {
-    live.questions.set(id, resolve);
+    live.questions.set(id, { event, resolve });
+    showNextQuestion(live);
   });
   live.questions.delete(id);
+  if (live.visibleQuestionId === id) live.visibleQuestionId = null;
   live.onEvent({
     type: "question.resolved",
     requestId: id,
     decision: reply.kind,
   });
+  showNextQuestion(live);
 
   await live.acp
     .respond(id, askQuestionResponse(reply, questions))

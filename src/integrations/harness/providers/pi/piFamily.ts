@@ -124,6 +124,11 @@ type Live = {
     number,
     { id: string; resolve: (reply: UserQuestionReply) => void }
   >;
+  /** OMP can ask several tool approvals at once; surface them one at a time. */
+  uiQueue: Promise<void>;
+  uiGeneration: number;
+  queuedUiIds: Set<string>;
+  cancelledUiIds: Set<string>;
   availableCommands?: NativeCommand[];
   promptId: string | null;
   nextApprovalUiId: number;
@@ -408,12 +413,15 @@ export async function cancelTurn(
   }
   live.cancelled = true;
   live.muteUpdates = true;
+  live.uiGeneration += 1;
   live.settleToken += 1;
   for (const [, pending] of live.approvals) pending.resolve("deny");
   live.approvals.clear();
   for (const question of live.questions.values())
     question.resolve({ kind: "skipped" });
   live.questions.clear();
+  live.queuedUiIds.clear();
+  live.cancelledUiIds.clear();
   await live.rpc.request({ type: "abort" }, 5_000).catch(() => undefined);
   finishActiveTurn(live, [
     { type: "message.completed" },
@@ -431,12 +439,15 @@ export async function stopSession(
   liveByThread.delete(sessionId);
   if (live) {
     live.muteUpdates = true;
+    live.uiGeneration += 1;
     live.settleToken += 1;
     for (const [, pending] of live.approvals) pending.resolve("deny");
     live.approvals.clear();
     for (const question of live.questions.values())
       question.resolve({ kind: "skipped" });
     live.questions.clear();
+    live.queuedUiIds.clear();
+    live.cancelledUiIds.clear();
     live.asyncAgentJobs.clear();
     live.activeTurn = false;
     live.turnDone?.();
@@ -564,6 +575,10 @@ async function startLive(
     onEvent: input.onEvent,
     approvals: new Map(),
     questions: new Map(),
+    uiQueue: Promise.resolve(),
+    uiGeneration: 0,
+    queuedUiIds: new Set(),
+    cancelledUiIds: new Set(),
     promptId: null,
     nextApprovalUiId: 1,
     toolsByIndex: new Map(),
@@ -617,6 +632,13 @@ async function startLive(
           question.resolve({ kind: "skipped" });
         for (const approval of current.approvals.values())
           approval.resolve("deny");
+      }
+      if (current) {
+        current.cancelled = true;
+        current.muteUpdates = true;
+        current.uiGeneration += 1;
+        current.queuedUiIds.clear();
+        current.cancelledUiIds.clear();
       }
       current?.turnFailed?.(new Error(`${flavor.label} exited`));
       if (current) {
@@ -688,6 +710,9 @@ async function runTurn(
   await applyModel(flavor, live, input);
   live.thinkingRecoveredThisTurn = false;
   live.pendingThinkingRecovery = null;
+  live.uiGeneration += 1;
+  live.queuedUiIds.clear();
+  live.cancelledUiIds.clear();
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     live.emittedAssistant = "";
@@ -854,13 +879,49 @@ function handleFrame(
     rec.type === "extension_ui_request" &&
     rec.method === "cancel"
   ) {
-    for (const question of live.questions.values()) {
-      if (question.id === rec.id) question.resolve({ kind: "skipped" });
+    const id = stringField(rec, "id");
+    if (id) {
+      if (live.queuedUiIds.has(id)) live.cancelledUiIds.add(id);
+      for (const question of live.questions.values()) {
+        if (question.id === id) question.resolve({ kind: "skipped" });
+      }
     }
     return;
   }
   const ui = parseExtensionUiRequest(rec);
   if (ui) {
+    const ompInteractive =
+      flavor.id === "omp" &&
+      (ui.method === "select" ||
+        ui.method === "input" ||
+        ui.method === "editor");
+    if (ompInteractive && !live.cancelled && !live.muteUpdates) {
+      const autoDecision =
+        evaluateAgentPolicyForRuntime(
+          flavor.id,
+          live.runtimeMode,
+          piPolicyRequest(ui),
+        ) === "allow"
+          ? autoApproveExtensionUiRequest(live.runtimeMode, ui)
+          : null;
+      if (!autoDecision) {
+        const generation = live.uiGeneration;
+        live.queuedUiIds.add(ui.id);
+        live.uiQueue = live.uiQueue
+          .then(() => {
+            live.queuedUiIds.delete(ui.id);
+            if (live.uiGeneration !== generation) {
+              return writeChild(
+                sessionId,
+                JSON.stringify(extensionUiResponse(ui, "deny")),
+              ).catch(() => undefined);
+            }
+            return handleExtensionUi(flavor, sessionId, live, ui);
+          })
+          .catch(() => undefined);
+        return;
+      }
+    }
     void handleExtensionUi(flavor, sessionId, live, ui);
     return;
   }
@@ -1209,7 +1270,11 @@ async function handleExtensionUi(
     return;
   }
 
-  if (live.cancelled || live.muteUpdates) {
+  if (
+    live.cancelled ||
+    live.muteUpdates ||
+    live.cancelledUiIds.delete(request.id)
+  ) {
     await writeChild(
       sessionId,
       JSON.stringify(extensionUiResponse(request, "deny")),
@@ -1277,6 +1342,7 @@ async function handleExtensionUi(
     });
     const reply = await replyPromise;
     live.questions.delete(uiId);
+    live.cancelledUiIds.delete(request.id);
     let value: string | undefined;
     if (reply.kind === "answered") {
       if (request.method === "select") {

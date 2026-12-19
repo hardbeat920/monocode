@@ -785,7 +785,12 @@ describe("OMP workflow dialogs", () => {
       title: "Choose reviewer",
       options: ["fast", "\u001b[32mcareful\u001b[0m"],
     });
-    const question = events.find((e) => e.type === "question.asked");
+    await vi.waitFor(() =>
+      expect(events.some((event) => event.type === "question.asked")).toBe(
+        true,
+      ),
+    );
+    const question = events.find((event) => event.type === "question.asked");
     expect(question?.questions[0]?.options.map((o) => o.label)).toEqual([
       "fast",
       "careful",
@@ -819,7 +824,14 @@ describe("OMP workflow dialogs", () => {
         method,
         title: "Instructions",
       });
-      const question = events.find((e) => e.type === "question.asked");
+      await vi.waitFor(() =>
+        expect(events.some((event) => event.type === "question.asked")).toBe(
+          true,
+        ),
+      );
+      const question = events.find(
+        (event) => event.type === "question.asked",
+      );
       respondQuestion(OMP_FLAVOR, "omp-test", question!.requestId, {
         kind: "answered",
         answers: {},
@@ -848,6 +860,11 @@ describe("OMP workflow dialogs", () => {
       method: "input",
       title: "Instructions",
     });
+    await vi.waitFor(() =>
+      expect(events.some((event) => event.type === "question.asked")).toBe(
+        true,
+      ),
+    );
     await cancelOmpTurn("omp-test");
     await running.turn;
     expect(transport.requests.map((r) => r.command)).toContainEqual({
@@ -855,7 +872,282 @@ describe("OMP workflow dialogs", () => {
       id: "text",
       cancelled: true,
     });
-    expect(events.some((e) => e.type === "question.resolved")).toBe(true);
+    await vi.waitFor(() =>
+      expect(events.some((e) => e.type === "question.resolved")).toBe(true),
+    );
+  });
+
+  it("surfaces parallel OMP tool approvals one at a time", async () => {
+    const running = await started();
+    const ids = ["call-a", "call-b", "call-c"];
+    for (const id of ids) {
+      frame("omp-test", {
+        type: "extension_ui_request",
+        id,
+        method: "select",
+        title: `Allow tool: bash\nCommand: sed ${id}`,
+        options: ["Approve", "Approve bash for this session", "Deny"],
+      });
+    }
+    const asked = () =>
+      events.filter(
+        (event): event is Extract<HarnessEvent, { type: "question.asked" }> =>
+          event.type === "question.asked",
+      );
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0].questions[0].id).toBe("call-a");
+    expect(asked()).toHaveLength(1);
+
+    respondQuestion(OMP_FLAVOR, "omp-test", asked()[0].requestId, {
+      kind: "answered",
+      answers: { "call-a": ["1"] },
+    });
+    await vi.waitFor(() => expect(asked()).toHaveLength(2));
+    expect(asked()[1].questions[0].id).toBe("call-b");
+    expect(transport.requests.map((r) => r.command)).toContainEqual({
+      type: "extension_ui_response",
+      id: "call-a",
+      value: "Approve bash for this session",
+    });
+
+    respondQuestion(OMP_FLAVOR, "omp-test", asked()[1].requestId, {
+      kind: "answered",
+      answers: { "call-b": ["2"] },
+    });
+    await vi.waitFor(() => expect(asked()).toHaveLength(3));
+    expect(asked()[2].questions[0].id).toBe("call-c");
+    respondQuestion(OMP_FLAVOR, "omp-test", asked()[2].requestId, {
+      kind: "answered",
+      answers: { "call-c": ["0"] },
+    });
+    await vi.waitFor(() =>
+      expect(
+        transport.requests.filter(
+          (r) => r.command.type === "extension_ui_response",
+        ),
+      ).toHaveLength(3),
+    );
+    expect(
+      transport.requests
+        .filter((r) => r.command.type === "extension_ui_response")
+        .map((r) => r.command),
+    ).toEqual([
+      { type: "extension_ui_response", id: "call-a", value: "Approve bash for this session" },
+      { type: "extension_ui_response", id: "call-b", value: "Deny" },
+      { type: "extension_ui_response", id: "call-c", value: "Approve" },
+    ]);
+    frame("omp-test", {
+      type: "prompt_result",
+      id: running.request.id,
+      agentInvoked: false,
+    });
+    await running.turn;
+  });
+
+  it("cancels queued prompts on stop and drops prompts cancelled by OMP", async () => {
+    const running = await started();
+    frame("omp-test", {
+      type: "extension_ui_request",
+      id: "first",
+      method: "select",
+      title: "Allow tool: bash",
+      options: ["Approve", "Deny"],
+    });
+    frame("omp-test", {
+      type: "extension_ui_request",
+      id: "second",
+      method: "select",
+      title: "Allow tool: bash",
+      options: ["Approve", "Deny"],
+    });
+    const asked = () =>
+      events.filter((event) => event.type === "question.asked");
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    frame("omp-test", {
+      type: "extension_ui_request",
+      id: "second",
+      method: "cancel",
+    });
+    respondQuestion(
+      OMP_FLAVOR,
+      "omp-test",
+      (asked()[0] as Extract<HarnessEvent, { type: "question.asked" }>).requestId,
+      { kind: "answered", answers: { first: ["0"] } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        transport.requests.filter(
+          (r) => r.command.type === "extension_ui_response",
+        ),
+      ).toHaveLength(2),
+    );
+    expect(asked()).toHaveLength(1);
+    expect(
+      transport.requests
+        .filter((r) => r.command.type === "extension_ui_response")
+        .map((r) => r.command),
+    ).toEqual([
+      { type: "extension_ui_response", id: "first", value: "Approve" },
+      { type: "extension_ui_response", id: "second", cancelled: true },
+    ]);
+    frame("omp-test", {
+      type: "prompt_result",
+      id: running.request.id,
+      agentInvoked: false,
+    });
+    await running.turn;
+
+    const secondRun = await started(input("omp-stop", "/workflow second"));
+    frame("omp-stop", {
+      type: "extension_ui_request",
+      id: "stop-a",
+      method: "select",
+      title: "Allow tool: bash",
+      options: ["Approve", "Deny"],
+    });
+    frame("omp-stop", {
+      type: "extension_ui_request",
+      id: "stop-b",
+      method: "select",
+      title: "Allow tool: bash",
+      options: ["Approve", "Deny"],
+    });
+    await vi.waitFor(() => expect(asked()).toHaveLength(2));
+    await cancelOmpTurn("omp-stop");
+    await secondRun.turn;
+    await vi.waitFor(() =>
+      expect(
+        transport.requests
+          .filter(
+            (r) =>
+              r.command.type === "extension_ui_response" &&
+              ["stop-a", "stop-b"].includes(String(r.command.id)),
+          )
+          .map((r) => r.command),
+      ).toEqual([
+        { type: "extension_ui_response", id: "stop-a", cancelled: true },
+        { type: "extension_ui_response", id: "stop-b", cancelled: true },
+      ]),
+    );
+    expect(asked()).toHaveLength(2);
+  });
+
+  it("auto-approves allowed parallel calls while a shell approval waits", async () => {
+    const running = await started({
+      ...input("omp-mixed", "/workflow mixed"),
+      runtimeMode: "auto-accept-edits",
+    });
+    frame("omp-mixed", {
+      type: "extension_ui_request",
+      id: "bash-wait",
+      method: "select",
+      title: "Allow tool: bash\nCommand: npm test",
+      options: ["Approve", "Deny"],
+    });
+    frame("omp-mixed", {
+      type: "extension_ui_request",
+      id: "edit-auto",
+      method: "select",
+      title: "Allow tool: edit\nWrite src/App.tsx",
+      options: ["Approve", "Deny"],
+    });
+    await vi.waitFor(() =>
+      expect(
+        events.filter((event) => event.type === "question.asked"),
+      ).toHaveLength(1),
+    );
+    expect(
+      events.find(
+        (event): event is Extract<HarnessEvent, { type: "question.asked" }> =>
+          event.type === "question.asked",
+      )?.questions[0]?.id,
+    ).toBe("bash-wait");
+    await vi.waitFor(() =>
+      expect(transport.requests.map((r) => r.command)).toContainEqual({
+        type: "extension_ui_response",
+        id: "edit-auto",
+        value: "Approve",
+      }),
+    );
+    const question = events.find(
+      (event): event is Extract<HarnessEvent, { type: "question.asked" }> =>
+        event.type === "question.asked",
+    )!;
+    respondQuestion(OMP_FLAVOR, "omp-mixed", question.requestId, {
+      kind: "answered",
+      answers: { "bash-wait": ["0"] },
+    });
+    await vi.waitFor(() =>
+      expect(transport.requests.map((r) => r.command)).toContainEqual({
+        type: "extension_ui_response",
+        id: "bash-wait",
+        value: "Approve",
+      }),
+    );
+    frame("omp-mixed", {
+      type: "prompt_result",
+      id: running.request.id,
+      agentInvoked: false,
+    });
+    await running.turn;
+  });
+
+  it("does not leak a cancelled queued prompt into the next turn", async () => {
+    const running = await started();
+    frame("omp-test", {
+      type: "extension_ui_request",
+      id: "old-first",
+      method: "select",
+      title: "Allow tool: bash",
+      options: ["Approve", "Deny"],
+    });
+    frame("omp-test", {
+      type: "extension_ui_request",
+      id: "old-second",
+      method: "select",
+      title: "Allow tool: bash",
+      options: ["Approve", "Deny"],
+    });
+    const asked = () =>
+      events.filter((event) => event.type === "question.asked");
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+
+    const writeGate = Promise.withResolvers<void>();
+    const base = transport.writeChild.getMockImplementation();
+    transport.writeChild.mockImplementation(
+      async (sessionId: string, line: string) => {
+        const command = JSON.parse(line);
+        if (
+          command.type === "extension_ui_response" &&
+          command.id === "old-first"
+        ) {
+          await writeGate.promise;
+        }
+        return base?.(sessionId, line);
+      },
+    );
+
+    await cancelOmpTurn("omp-test");
+    await running.turn;
+    const nextTurn = sendOmpTurn(input("omp-test", "/workflow next"));
+    await vi.waitFor(() =>
+      expect(
+        transport.requests.filter(
+          (r) => r.sessionId === "omp-test" && r.command.type === "prompt",
+        ),
+      ).toHaveLength(2),
+    );
+    writeGate.resolve();
+    await vi.waitFor(() =>
+      expect(transport.requests.map((r) => r.command)).toContainEqual({
+        type: "extension_ui_response",
+        id: "old-second",
+        cancelled: true,
+      }),
+    );
+    expect(asked()).toHaveLength(1);
+    frame("omp-test", { type: "agent_end" });
+    await nextTurn;
   });
 
   it("clears transient stream-stall errors after omp retries and completes cleanly", async () => {

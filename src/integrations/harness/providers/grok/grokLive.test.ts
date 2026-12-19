@@ -23,9 +23,11 @@ vi.mock("../../core/child", () => ({
 }));
 
 const {
+  cancelGrokTurn,
   compactGrokContext,
   sendGrokTurn,
   respondGrokApproval,
+  respondGrokQuestion,
   stopGrokSession,
 } = await import("./grok");
 import type { HarnessEvent } from "../../core/types";
@@ -184,6 +186,150 @@ describe("grok live turn sequence", () => {
     reply(promptId, { stopReason: "end_turn" });
     await turn;
     await stopGrokSession("t2");
+  });
+
+  it("serializes overlapping ask-user questions", async () => {
+    const events: HarnessEvent[] = [];
+    const turn = sendGrokTurn({
+      sessionId: "t5",
+      cwd: "/repo",
+      model: "grok:grok-4.6",
+      runtimeMode: "supervised",
+      text: "plan it",
+      attachments: [],
+      onEvent: (e) => events.push(e),
+    });
+    await handshake();
+    await waitFor(
+      () => parse().some((m) => m.method === "session/prompt"),
+      "prompt",
+    );
+    const promptId = parse().find((m) => m.method === "session/prompt")!.id;
+    for (const [id, prompt] of [
+      [21, "First?"],
+      [22, "Second?"],
+    ] as const) {
+      onLine!(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "_x.ai/ask_user_question",
+          params: {
+            sessionId: "S1",
+            questions: [
+              {
+                id: "q1",
+                question: prompt,
+                options: [{ label: "Yes" }, { label: "No" }],
+              },
+            ],
+          },
+        }),
+      );
+    }
+    await waitFor(
+      () => events.filter((e) => e.type === "question.asked").length === 1,
+      "first question.asked",
+    );
+    expect(
+      events
+        .filter((e) => e.type === "question.asked")
+        .map((e) => (e.type === "question.asked" ? e.requestId : 0)),
+    ).toEqual([21]);
+
+    respondGrokQuestion("t5", 21, {
+      kind: "answered",
+      answers: { q1: ["Yes"] },
+    });
+    await waitFor(
+      () =>
+        parse().some(
+          (m) => m.id === 21 && m.result?.outcome === "accepted",
+        ) && events.filter((e) => e.type === "question.asked").length === 2,
+      "second question.asked",
+    );
+    const asked = events.filter((e) => e.type === "question.asked");
+    expect(
+      asked.map((e) => (e.type === "question.asked" ? e.requestId : 0)),
+    ).toEqual([21, 22]);
+
+    respondGrokQuestion("t5", 22, { kind: "skipped" });
+    await waitFor(
+      () => parse().some((m) => m.id === 22 && m.result),
+      "second question response",
+    );
+    expect(parse().find((m) => m.id === 22 && m.result)!.result).toEqual({
+      outcome: "skip_interview",
+    });
+    expect(
+      events
+        .filter((e) => e.type === "question.resolved")
+        .map((e) => (e.type === "question.resolved" ? e.requestId : 0)),
+    ).toEqual([21, 22]);
+
+    reply(promptId, { stopReason: "end_turn" });
+    await turn;
+    await stopGrokSession("t5");
+  });
+
+  it("clears queued ask-user questions when the turn is cancelled", async () => {
+    const events: HarnessEvent[] = [];
+    const turn = sendGrokTurn({
+      sessionId: "t6",
+      cwd: "/repo",
+      model: "grok:grok-4.6",
+      runtimeMode: "supervised",
+      text: "plan it",
+      attachments: [],
+      onEvent: (e) => events.push(e),
+    });
+    await handshake();
+    await waitFor(
+      () => parse().some((m) => m.method === "session/prompt"),
+      "prompt",
+    );
+    for (const [id, prompt] of [
+      [31, "First?"],
+      [32, "Second?"],
+    ] as const) {
+      onLine!(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "_x.ai/ask_user_question",
+          params: {
+            sessionId: "S1",
+            questions: [
+              {
+                id: "q1",
+                question: prompt,
+                options: [{ label: "Yes" }, { label: "No" }],
+              },
+            ],
+          },
+        }),
+      );
+    }
+    await waitFor(
+      () => events.some((e) => e.type === "question.asked"),
+      "question.asked",
+    );
+
+    await cancelGrokTurn("t6");
+    await waitFor(
+      () =>
+        parse().some((m) => m.id === 31 && m.result) &&
+        parse().some((m) => m.id === 32 && m.result),
+      "skipped question responses",
+    );
+    for (const id of [31, 32]) {
+      expect(parse().find((m) => m.id === id && m.result)!.result).toEqual({
+        outcome: "skip_interview",
+      });
+    }
+    expect(events.filter((e) => e.type === "question.asked")).toHaveLength(1);
+    await turn;
+    await stopGrokSession("t6");
   });
 
   it("routes a late exit to the current turn's listener", async () => {
