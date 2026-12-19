@@ -7,6 +7,8 @@ import type { Attachment } from "../../sessions/model/session";
 
 /** As the phone's composer allows; bounds what one command can stage. */
 const MAX_MOBILE_ATTACHMENTS = 10;
+/** Combined inline base64 limit matching mobile's MAX_TOTAL_BASE64 (~18 MiB raw). */
+const MAX_MOBILE_TOTAL_BASE64 = 24 * 1024 * 1024;
 
 /** True when a phone command carries any files, before any are staged. */
 export function hasMobileAttachments(value: unknown): boolean {
@@ -24,6 +26,7 @@ export async function mobileAttachments(value: unknown): Promise<Attachment[]> {
     throw new Error(`Attach up to ${MAX_MOBILE_ATTACHMENTS} files`);
   const stagedRefs: Attachment[] = [];
   const files: File[] = [];
+  let totalInlineBase64 = 0;
   for (const item of value) {
     const { name, mimeType, data, path, size } = (item ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || !name.trim() || name.length > 255)
@@ -44,6 +47,9 @@ export async function mobileAttachments(value: unknown): Promise<Attachment[]> {
       continue;
     }
     if (typeof data !== "string") throw new Error(`${name} has no contents`);
+    totalInlineBase64 += data.length;
+    if (totalInlineBase64 > MAX_MOBILE_TOTAL_BASE64)
+      throw new Error("These attachments are too large to send together. Remove some and try again.");
     const type = typeof mimeType === "string" ? mimeType : "";
     files.push(new File([decodeBase64(data, name)], name, { type }));
   }

@@ -62,5 +62,10 @@ describe("mobileAttachments", () => {
     await expect(mobileAttachments([{ name: "a.png", data: "%%%" }])).rejects.toThrow("could not be read");
     const many = Array.from({ length: 11 }, (_, i) => ({ name: `${i}.txt`, data: "" }));
     await expect(mobileAttachments(many)).rejects.toThrow("up to 10");
+    const overTotal = [
+      { name: "a.bin", data: "A".repeat(12 * 1024 * 1024 + 4) },
+      { name: "b.bin", data: "A".repeat(12 * 1024 * 1024) },
+    ];
+    await expect(mobileAttachments(overTotal)).rejects.toThrow("too large to send together");
   });
 });
