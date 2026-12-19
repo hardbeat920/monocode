@@ -103,7 +103,7 @@ impl Profile {
             Kind::Codex => ("CODEX_HOME", ".codex"),
             Kind::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
             _ => {
-                return Err("Native transcript transfer is not supported for this provider".into())
+                return Err("Native transcript transfer is not supported for this provider".into());
             }
         };
         std::env::var_os(var)
@@ -216,11 +216,19 @@ impl Account {
         self.id == DEFAULT
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    Global,
+    Project(String),
+    Mono(String),
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Book {
     pub accounts: Vec<Account>,
+    pub defaults: HashMap<String, String>,
     pub selections: HashMap<String, HashMap<String, String>>,
+    pub mono_selections: HashMap<String, HashMap<String, String>>,
 }
 impl Book {
     pub fn list(&self, kind: Kind) -> Vec<Account> {
@@ -302,20 +310,84 @@ impl Book {
         }
         self.accounts
             .retain(|a| a.provider != kind.id() || a.id != id);
+        if self.defaults.get(kind.id()).is_some_and(|v| v == id) {
+            self.defaults.remove(kind.id());
+        }
         for selections in self.selections.values_mut() {
             if selections.get(kind.id()).is_some_and(|v| v == id) {
                 selections.remove(kind.id());
             }
         }
+        self.selections
+            .retain(|_, selections| !selections.is_empty());
+        for selections in self.mono_selections.values_mut() {
+            if selections.get(kind.id()).is_some_and(|v| v == id) {
+                selections.remove(kind.id());
+            }
+        }
+        self.mono_selections
+            .retain(|_, selections| !selections.is_empty());
         Ok(())
     }
-    pub fn selected(&self, kind: Kind, project: &str) -> String {
+    pub fn default_account(&self, kind: Kind) -> String {
+        self.defaults
+            .get(kind.id())
+            .filter(|id| self.exists(kind, id))
+            .cloned()
+            .unwrap_or_else(default_id)
+    }
+    pub fn set_default(&mut self, kind: Kind, id: &str) -> Result<(), String> {
+        if !self.exists(kind, id) {
+            return Err("Provider account no longer exists".into());
+        }
+        if id == DEFAULT {
+            self.defaults.remove(kind.id());
+        } else {
+            self.defaults.insert(kind.id().into(), id.into());
+        }
+        Ok(())
+    }
+    pub fn project_override(&self, kind: Kind, project: &str) -> Option<&str> {
         self.selections
             .get(&project_key(project))
             .and_then(|s| s.get(kind.id()))
             .filter(|id| self.exists(kind, id))
-            .cloned()
-            .unwrap_or_else(default_id)
+            .map(String::as_str)
+    }
+    pub fn mono_override(&self, kind: Kind, mono_id: &str) -> Option<&str> {
+        let key = mono_key(mono_id);
+        if key.is_empty() {
+            return None;
+        }
+        self.mono_selections
+            .get(key)
+            .and_then(|s| s.get(kind.id()))
+            .filter(|id| self.exists(kind, id))
+            .map(String::as_str)
+    }
+    pub fn override_for(&self, kind: Kind, scope: &Scope) -> Option<&str> {
+        match scope {
+            Scope::Global => None,
+            Scope::Project(project) => self.project_override(kind, project),
+            Scope::Mono(mono_id) => self.mono_override(kind, mono_id),
+        }
+    }
+    pub fn selected(&self, kind: Kind, project: &str) -> String {
+        self.project_override(kind, project)
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.default_account(kind))
+    }
+    pub fn selected_for_mono(&self, kind: Kind, mono_id: &str) -> String {
+        self.mono_override(kind, mono_id)
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.default_account(kind))
+    }
+    pub fn selected_for(&self, kind: Kind, scope: &Scope) -> String {
+        match scope {
+            Scope::Global => self.default_account(kind),
+            Scope::Project(project) => self.selected(kind, project),
+            Scope::Mono(mono_id) => self.selected_for_mono(kind, mono_id),
+        }
     }
     pub fn select(&mut self, kind: Kind, project: &str, id: &str) -> Result<(), String> {
         if !self.exists(kind, id) {
@@ -327,8 +399,54 @@ impl Book {
             .insert(kind.id().into(), id.into());
         Ok(())
     }
+    pub fn clear_selection(&mut self, kind: Kind, project: &str) {
+        let key = project_key(project);
+        if let Some(selections) = self.selections.get_mut(&key) {
+            selections.remove(kind.id());
+            if selections.is_empty() {
+                self.selections.remove(&key);
+            }
+        }
+    }
+    pub fn select_mono(&mut self, kind: Kind, mono_id: &str, id: &str) -> Result<(), String> {
+        if !self.exists(kind, id) {
+            return Err("Provider account no longer exists".into());
+        }
+        let key = mono_key(mono_id);
+        if key.is_empty() {
+            return Err("Invalid Mono id".into());
+        }
+        self.mono_selections
+            .entry(key.to_owned())
+            .or_default()
+            .insert(kind.id().into(), id.into());
+        Ok(())
+    }
+    pub fn clear_mono_selection(&mut self, kind: Kind, mono_id: &str) {
+        let key = mono_key(mono_id);
+        if let Some(selections) = self.mono_selections.get_mut(key) {
+            selections.remove(kind.id());
+            if selections.is_empty() {
+                self.mono_selections.remove(key);
+            }
+        }
+    }
+    pub fn set_for_scope(&mut self, kind: Kind, scope: &Scope, id: &str) -> Result<(), String> {
+        match scope {
+            Scope::Global => self.set_default(kind, id),
+            Scope::Project(project) => self.select(kind, project, id),
+            Scope::Mono(mono_id) => self.select_mono(kind, mono_id, id),
+        }
+    }
+    pub fn clear_scope(&mut self, kind: Kind, scope: &Scope) {
+        match scope {
+            Scope::Global => {}
+            Scope::Project(project) => self.clear_selection(kind, project),
+            Scope::Mono(mono_id) => self.clear_mono_selection(kind, mono_id),
+        }
+    }
 }
-fn project_key(project: &str) -> String {
+pub fn project_key(project: &str) -> String {
     let key = project.trim().replace('\\', "/");
     let key = key.trim_end_matches('/');
     let key = if key.is_empty() { "~" } else { key };
@@ -337,4 +455,7 @@ fn project_key(project: &str) -> String {
     } else {
         key.into()
     }
+}
+fn mono_key(mono_id: &str) -> &str {
+    mono_id.trim()
 }

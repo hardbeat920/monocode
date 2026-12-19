@@ -13,6 +13,7 @@ import {
   newCommitTab,
   newFileTab,
   newEditorWorkspaceTab,
+  newPullRequestTab,
   newReleaseNotesWorkspaceTab,
   newSessionChangesTab,
   newTab,
@@ -745,3 +746,36 @@ describe("worktree tab cleanup", () => {
     expect(snapshot.sessions.map((stub) => stub.id)).toEqual(["main"]);
   });
 });
+
+describe("pullRequest tab snapshots", () => {
+  it("round-trips pullRequest tabs and rejects malformed pullRequest payloads", () => {
+    const pr = newPullRequestTab("/repo", {
+      repo: "acme/mono",
+      kind: "pr",
+      number: 5,
+      title: "Add PR tabs",
+      url: "https://github.com/acme/mono/pull/5",
+    });
+    const tab = newEditorWorkspaceTab(pr);
+    const snapshot = collectWorkspaceSnapshot(
+      [tab],
+      [],
+      tab.id,
+      "/repo",
+      new Map(),
+    );
+    const restored = parseWorkspaceSnapshot(snapshot);
+    expect(restored?.tabs[0]?.editorPanes[0]?.files[0]?.pullRequest).toEqual({
+      repo: "acme/mono",
+      kind: "pr",
+      number: 5,
+      title: "Add PR tabs",
+      url: "https://github.com/acme/mono/pull/5",
+    });
+
+    const malformed = JSON.parse(JSON.stringify(snapshot));
+    malformed.tabs[0].editorPanes[0].files[0].pullRequest = { number: 0 };
+    expect(parseWorkspaceSnapshot(malformed)).toBeNull();
+  });
+});
+

@@ -19,6 +19,7 @@ import {
   antigravitySpawnCwd,
   permissionOptionId,
   permissionRequestFromAcp,
+  readAvailableModeIds,
   readConfigOptions,
   resolveSettingConfigId,
   sessionIdFromResult,
@@ -35,6 +36,7 @@ type SessionSetupResult = {
   sessionId?: string;
   session_id?: string;
   configOptions?: unknown;
+  modes?: unknown;
 };
 
 type Live = {
@@ -48,6 +50,7 @@ type Live = {
   cwd: string;
   modelConfigId: string;
   configOptions: SessionConfigOption[];
+  availableModes: string[];
   muteUpdates: boolean;
   cancelled: boolean;
   /** Server state is unknowable after a mid-prompt cancel; recycle before reuse. */
@@ -130,7 +133,7 @@ const pendingSetupByThread = new Map<
 const turnsByThread = new Map<string, Promise<void>>();
 let childSeq = 0;
 
-/** Live Antigravity adapter. Spawns `agy_acp_server.par`, not `agy acp`. */
+/** Live Antigravity adapter. Spawns `agy acp` (or legacy `agy_acp_server.par`). */
 export async function sendAntigravityTurn(input: SendTurnInput): Promise<void> {
   const epoch = cancelEpoch.get(input.sessionId) ?? 0;
   const cancelled = () => (cancelEpoch.get(input.sessionId) ?? 0) !== epoch;
@@ -548,6 +551,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
     if (retired()) throw new Error("Antigravity session stopped during startup");
 
     const configOptions = readConfigOptions(setup?.configOptions);
+    const availableModes = readAvailableModeIds(setup);
     const live: Live = {
       threadId: input.sessionId,
       childKey,
@@ -557,6 +561,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       cwd: input.cwd,
       modelConfigId: extractModelConfigId(configOptions),
       configOptions,
+      availableModes,
       muteUpdates: didLoad,
       cancelled: false,
       stale: false,
@@ -633,7 +638,7 @@ async function applyRuntimeMode(
       "session/set_mode",
       {
         sessionId: live.acpSessionId,
-        modeId: antigravityModeId(runtimeMode, planning),
+        modeId: antigravityModeId(runtimeMode, planning, live.availableModes),
       },
       CONTROL_TIMEOUT_MS,
     );

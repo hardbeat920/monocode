@@ -165,7 +165,14 @@ describe("project chat background settings", () => {
       ...settings,
       emptyOpacity: 0.4,
       effect: "dither",
+      positionX: 0.2,
+      positionY: 0.8,
+      zoom: 1.8,
     });
     expect(projectChatBackgroundImageRevision()).toBe(imageRevision + 1);
+    const saved = loadProjectChatBackgroundSettings("/work/alpha")!;
+    expect(saved.positionX).toBe(0.2);
+    expect(saved.positionY).toBe(0.8);
+    expect(saved.zoom).toBe(1.8);
   });
 });

@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { vi, describe, expect, it } from "vitest";
 import type { Block } from "../model/session";
+import { OpenWorkItemContext } from "../../inbox/model/openWorkItemContext";
 import { AgentTranscript } from "./AgentTranscript";
 
 function tool(id: string, approval?: Block["approval"]): Block {
@@ -186,6 +187,26 @@ describe("AgentTranscript collapsed work", () => {
     expect(markup).toContain(
       "Checked commit: abc123\n\nRun tests: expected &lt;main&gt;, received &lt;script&gt;",
     );
+  });
+
+  it("turns PR references in user messages into clickable links when OpenWorkItemContext is active", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        OpenWorkItemContext.Provider,
+        { value: vi.fn() },
+        createElement(AgentTranscript, {
+          blocks: [
+            {
+              id: "pr-refs",
+              role: "user",
+              text: "Please review #42 and acme/mono#7.",
+            },
+          ],
+        }),
+      ),
+    );
+    expect(markup).toMatch(/<a\b[^>]*role="link"[^>]*>#42<\/a>/);
+    expect(markup).toMatch(/<a\b[^>]*role="link"[^>]*>acme\/mono#7<\/a>/);
   });
 
   it("hides provider authentication errors handled by the sign-in modal", () => {

@@ -44,6 +44,11 @@ import {
 } from "../../../shared/lib/paths";
 import type { EditorNavigation, OpenFileFn } from "../../search/model/search";
 import { remarkWorkspaceFileLinks } from "../../files/model/markdownFileLinks";
+import {
+  parseGithubWorkItemUrl,
+  parseMonocodePrHref,
+  remarkPrReferences,
+} from "../../files/model/prReferences";
 import { isAtxHeadingLine } from "../../files/model/markdownSource";
 import { useColorScheme } from "../../../shared/hooks/useColorScheme";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
@@ -53,6 +58,10 @@ import {
   INBOX_MEDIA_PREFIXES,
   isInboxMediaUrl,
 } from "../../inbox/model/inboxMedia";
+import {
+  useOpenWorkItem,
+  type OpenWorkItemRequest,
+} from "../../inbox/model/openWorkItemContext";
 import { isNoteImagePath } from "../../notes";
 import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
 import { InboxMedia } from "../../inbox/ui/InboxMedia";
@@ -162,6 +171,12 @@ type FileLinkMenu = {
   navigation?: EditorNavigation;
 };
 
+type WorkItemLinkMenu = {
+  x: number;
+  y: number;
+  request: OpenWorkItemRequest;
+};
+
 const FileOpenContext = createContext<{
   cwd?: string;
   onOpenFile?: OpenFileFn;
@@ -169,6 +184,10 @@ const FileOpenContext = createContext<{
     event: ReactMouseEvent,
     path: string,
     navigation?: EditorNavigation,
+  ) => void;
+  onWorkItemContextMenu?: (
+    event: ReactMouseEvent,
+    request: OpenWorkItemRequest,
   ) => void;
   /**
    * The Markdown file a preview shows and the project it may load images
@@ -208,6 +227,38 @@ function fileLinkMenuItems(
             kind: "item" as const,
             id: "copy-relative-path",
             label: "Copy Relative Path",
+          },
+        ]
+      : []),
+  ];
+}
+
+function workItemLinkMenuItems(
+  request: OpenWorkItemRequest,
+  canOpenInMonoCode: boolean,
+): ExplorerMenuItem[] {
+  const hasUrl = !!(request.url || request.repo);
+  return [
+    {
+      kind: "item",
+      id: "open-monocode",
+      label: "Open in MonoCode",
+      disabled: !canOpenInMonoCode,
+    },
+    {
+      kind: "item",
+      id: "open-github",
+      label: "Open on GitHub",
+      disabled: !canOpenInMonoCode && !hasUrl,
+    },
+    { kind: "sep" },
+    { kind: "item", id: "copy-number", label: `Copy #${request.number}` },
+    ...(hasUrl
+      ? [
+          {
+            kind: "item" as const,
+            id: "copy-url",
+            label: "Copy Link Address",
           },
         ]
       : []),
@@ -289,8 +340,30 @@ function MarkdownLink({
   ...props
 }: MarkdownLinkProps) {
   const allowRemoteMedia = useContext(RemoteMediaContext);
-  const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
-  const file = href ? resolveWorkspaceFileReference(href, cwd) : undefined;
+  const { cwd, onOpenFile, onFileContextMenu, onWorkItemContextMenu } =
+    useContext(FileOpenContext);
+  const openWorkItem = useOpenWorkItem();
+  const prRef = href ? parseMonocodePrHref(href) : null;
+  const ghWork = !prRef && href ? parseGithubWorkItemUrl(href) : null;
+  const workItemRequest: OpenWorkItemRequest | null = prRef
+    ? {
+        repo: prRef.repo,
+        number: prRef.number,
+        cwd,
+      }
+    : ghWork
+      ? {
+          repo: ghWork.repo,
+          kind: ghWork.kind,
+          number: ghWork.number,
+          url: href,
+          cwd,
+        }
+      : null;
+  const file =
+    href && !workItemRequest
+      ? resolveWorkspaceFileReference(href, cwd)
+      : undefined;
   const label = textContent(children);
   const localMedia = useContext(LocalMediaContext);
   if (allowRemoteMedia && href && isInboxMediaUrl(href)) {
@@ -299,13 +372,27 @@ function MarkdownLink({
 
   const link = (
     <a
-      href={href}
-      className={`text-sky-400/90 hover:text-sky-300 hover:underline ${className ?? ""}`}
+      href={prRef ? undefined : href}
+      className={`text-sky-400/90 hover:text-sky-300 hover:underline ${prRef ? "cursor-pointer" : ""} ${className ?? ""}`}
       {...props}
       dir={dir ?? "auto"}
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented) return;
+        if (workItemRequest) {
+          event.preventDefault();
+          const external = event.metaKey || event.ctrlKey;
+          if (openWorkItem) {
+            openWorkItem({ ...workItemRequest, external });
+            return;
+          }
+          if (ghWork && href) {
+            void openUrl(href).catch((error) => {
+              console.error("Failed to open web link:", error);
+            });
+          }
+          return;
+        }
         if (file && onOpenFile) {
           event.preventDefault();
           onOpenFile(file.path, file.navigation);
@@ -320,7 +407,12 @@ function MarkdownLink({
       }}
       onContextMenu={(event) => {
         onContextMenu?.(event);
-        if (event.defaultPrevented || !file || !onFileContextMenu) return;
+        if (event.defaultPrevented) return;
+        if (workItemRequest && onWorkItemContextMenu) {
+          onWorkItemContextMenu(event, workItemRequest);
+          return;
+        }
+        if (!file || !onFileContextMenu) return;
         onFileContextMenu(event, file.path, file.navigation);
       }}
     >
@@ -657,13 +749,27 @@ export const AgentMarkdown = memo(function AgentMarkdown({
    */
   documentPath?: string;
 }) {
+  const openWorkItem = useOpenWorkItem();
   const [fileMenu, setFileMenu] = useState<FileLinkMenu | null>(null);
+  const [workItemMenu, setWorkItemMenu] = useState<WorkItemLinkMenu | null>(
+    null,
+  );
   const [fileActionError, setFileActionError] = useState<string | null>(null);
   const onFileContextMenu = useCallback(
     (event: ReactMouseEvent, path: string, navigation?: EditorNavigation) => {
       event.preventDefault();
       event.stopPropagation();
+      setWorkItemMenu(null);
       setFileMenu({ x: event.clientX, y: event.clientY, path, navigation });
+    },
+    [],
+  );
+  const onWorkItemContextMenu = useCallback(
+    (event: ReactMouseEvent, request: OpenWorkItemRequest) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setFileMenu(null);
+      setWorkItemMenu({ x: event.clientX, y: event.clientY, request });
     },
     [],
   );
@@ -672,15 +778,17 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       cwd,
       onOpenFile,
       onFileContextMenu,
+      onWorkItemContextMenu,
       documentImages:
         documentPath && cwd ? { documentPath, root: cwd } : undefined,
     }),
-    [cwd, onOpenFile, onFileContextMenu, documentPath],
+    [cwd, onOpenFile, onFileContextMenu, onWorkItemContextMenu, documentPath],
   );
   const remarkPlugins = useMemo<PluggableList>(
     () => [
       ...Object.values(defaultRemarkPlugins),
       [remarkWorkspaceFileLinks, { cwd }],
+      remarkPrReferences,
     ],
     [cwd],
   );
@@ -794,6 +902,36 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     });
   };
 
+  const onWorkItemMenuPick = (id: string) => {
+    if (!workItemMenu) return;
+    const { request } = workItemMenu;
+    setWorkItemMenu(null);
+    const resolvedUrl =
+      request.url ??
+      (request.repo
+        ? `https://github.com/${request.repo}/${request.kind === "issue" ? "issues" : "pull"}/${request.number}`
+        : undefined);
+    if (id === "open-monocode") {
+      openWorkItem?.({ ...request, external: false });
+      return;
+    }
+    if (id === "open-github") {
+      if (openWorkItem) {
+        openWorkItem({ ...request, external: true });
+      } else if (resolvedUrl) {
+        void openUrl(resolvedUrl).catch(() => {});
+      }
+      return;
+    }
+    if (id === "copy-number") {
+      void copyText(`#${request.number}`).catch(() => {});
+      return;
+    }
+    if (id === "copy-url" && resolvedUrl) {
+      void copyText(resolvedUrl).catch(() => {});
+    }
+  };
+
   return (
     <RemoteMediaContext.Provider value={remoteMedia}>
       <LocalMediaContext.Provider value={!!localMedia}>
@@ -827,6 +965,19 @@ export const AgentMarkdown = memo(function AgentMarkdown({
                 ariaLabel="File link actions"
                 onPick={onFileMenuPick}
                 onClose={() => setFileMenu(null)}
+              />
+            ) : null}
+            {workItemMenu ? (
+              <ExplorerMenu
+                x={workItemMenu.x}
+                y={workItemMenu.y}
+                items={workItemLinkMenuItems(
+                  workItemMenu.request,
+                  !!openWorkItem,
+                )}
+                ariaLabel="Pull request link actions"
+                onPick={onWorkItemMenuPick}
+                onClose={() => setWorkItemMenu(null)}
               />
             ) : null}
             {fileActionError ? (

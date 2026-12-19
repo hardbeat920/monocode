@@ -9,7 +9,10 @@ use serde_json::Value;
 pub(crate) struct DesktopOverrides {
     accounts: Vec<Account>,
     removed: Vec<(String, String)>,
+    defaults: HashMap<String, String>,
     selections: HashMap<String, HashMap<String, String>>,
+    cleared_selections: Vec<(String, String)>,
+    mono_selections: HashMap<String, HashMap<String, String>>,
 }
 
 impl Book {
@@ -76,14 +79,37 @@ impl Book {
                         .push((account.provider.clone(), account.id.clone()));
                 }
             }
+            let desired_default = self.default_account(kind);
+            if desired_default != source.default_account(kind) {
+                changes.defaults.insert(kind.id().into(), desired_default);
+            }
+            let mut seen_projects = std::collections::HashSet::new();
             for project in source.selections.keys().chain(self.selections.keys()) {
-                let id = self.selected(kind, project);
-                if id != source.selected(kind, project) {
+                let key = project_key(project);
+                if !seen_projects.insert(key.clone()) {
+                    continue;
+                }
+                let desired = self.project_override(kind, &key);
+                let previous = source.project_override(kind, &key);
+                if desired != previous {
+                    if let Some(id) = desired {
+                        changes
+                            .selections
+                            .entry(key)
+                            .or_default()
+                            .insert(kind.id().into(), id.into());
+                    } else {
+                        changes.cleared_selections.push((key, kind.id().into()));
+                    }
+                }
+            }
+            for (mono_id, selected) in &self.mono_selections {
+                if let Some(id) = selected.get(kind.id()).filter(|id| self.exists(kind, id)) {
                     changes
-                        .selections
-                        .entry(project_key(project))
+                        .mono_selections
+                        .entry(mono_id.clone())
                         .or_default()
-                        .insert(kind.id().into(), id);
+                        .insert(kind.id().into(), id.clone());
                 }
             }
         }
@@ -121,10 +147,27 @@ impl Book {
                 self.accounts.push(Account { label, ..account });
             }
         }
+        for (provider, id) in changes.defaults {
+            if let Some(kind) = Kind::parse(&provider).filter(|k| supports_accounts(*k)) {
+                let _ = self.set_default(kind, &id);
+            }
+        }
+        for (project, provider) in changes.cleared_selections {
+            if let Some(kind) = Kind::parse(&provider).filter(|k| supports_accounts(*k)) {
+                self.clear_selection(kind, &project);
+            }
+        }
         for (project, selected) in changes.selections {
             for (provider, id) in selected {
                 if let Some(kind) = Kind::parse(&provider).filter(|k| supports_accounts(*k)) {
                     let _ = self.select(kind, &project, &id);
+                }
+            }
+        }
+        for (mono_id, selected) in changes.mono_selections {
+            for (provider, id) in selected {
+                if let Some(kind) = Kind::parse(&provider).filter(|k| supports_accounts(*k)) {
+                    let _ = self.select_mono(kind, &mono_id, &id);
                 }
             }
         }
@@ -195,5 +238,42 @@ mod tests {
         reloaded.apply_desktop_overrides(native.desktop_overrides(&source));
         assert_eq!(reloaded.list(Kind::Codex)[1].label, "Native name");
         assert_eq!(reloaded.list(Kind::Claude)[1], added);
+    }
+
+    #[test]
+    fn native_default_project_clear_and_mono_overrides_survive_desktop_reload() {
+        let source = Book::from_desktop(
+            &json!({"claude":[{"id":"account-work","label":"Work"},{"id":"account-mono","label":"Mono"}]}),
+            &json!({"/project":{"claude":"default"},"/pinned":{"claude":"default"}}),
+        )
+        .unwrap();
+        let mut native = source.clone();
+        native.set_default(Kind::Claude, "account-work").unwrap();
+        native.clear_selection(Kind::Claude, "/project");
+        native
+            .select_mono(Kind::Claude, "mono-1", "account-mono")
+            .unwrap();
+        let mut reloaded = source.clone();
+        reloaded.apply_desktop_overrides(native.desktop_overrides(&source));
+        assert_eq!(reloaded.default_account(Kind::Claude), "account-work");
+        // Cleared project inherits global default.
+        assert_eq!(reloaded.project_override(Kind::Claude, "/project"), None);
+        assert_eq!(reloaded.selected(Kind::Claude, "/project"), "account-work");
+        // Explicitly pinned project retains its override.
+        assert_eq!(reloaded.selected(Kind::Claude, "/pinned"), DEFAULT);
+        // New project inherits global default.
+        assert_eq!(
+            reloaded.selected(Kind::Claude, "/new-project"),
+            "account-work"
+        );
+        // Mono override survives reload, while unpinned monos inherit global.
+        assert_eq!(
+            reloaded.selected_for_mono(Kind::Claude, "mono-1"),
+            "account-mono"
+        );
+        assert_eq!(
+            reloaded.selected_for_mono(Kind::Claude, "mono-2"),
+            "account-work"
+        );
     }
 }

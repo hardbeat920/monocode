@@ -137,6 +137,9 @@ where
                             Err("Device revoked".into())
                         }
                     });
+                if request.is_ok() {
+                    gate.seen(&key, connection.remote_address());
+                }
                 if let Some(request) = request
                     .as_ref()
                     .ok()

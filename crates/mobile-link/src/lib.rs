@@ -158,14 +158,39 @@ fn url_parts(value: &str) -> LinkResult<Address> {
 }
 
 /// TLS admits only paired identities and unexpired invitation identities.
+/// The second map remembers where each identity last connected from.
 #[derive(Clone, Default, Debug)]
-pub struct Gate(pub Arc<RwLock<HashMap<String, Option<u64>>>>);
+pub struct Gate(
+    pub Arc<RwLock<HashMap<String, Option<u64>>>>,
+    pub Arc<RwLock<HashMap<String, Seen>>>,
+);
+
+/// Where and when an identity last made a request, since the desktop started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub from: std::net::IpAddr,
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+}
+
 impl Gate {
+    pub fn seen(&self, key: &str, from: std::net::SocketAddr) {
+        let seen = Seen {
+            // A dual-stack listener reports IPv4 phones as `::ffff:a.b.c.d`.
+            from: from.ip().to_canonical(),
+            at: now(),
+        };
+        self.1.write().unwrap().insert(key.to_owned(), seen);
+    }
+    pub fn last_seen(&self, key: &str) -> Option<Seen> {
+        self.1.read().unwrap().get(key).copied()
+    }
     pub fn allow(&self, key: String, expires: Option<u64>) {
         self.0.write().unwrap().insert(key, expires);
     }
     pub fn remove(&self, key: &str) {
         self.0.write().unwrap().remove(key);
+        self.1.write().unwrap().remove(key);
     }
     pub fn admits(&self, key: &str) -> bool {
         self.0

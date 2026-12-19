@@ -95,6 +95,7 @@ export type Mono = {
   name: string;
   mascot: string;
   color: string;
+  pinned?: boolean;
   projectIds: string[];
   unread: number;
   status: MascotStatus;

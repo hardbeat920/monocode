@@ -6,11 +6,14 @@ use gpui::{
     rgb,
 };
 
-fn action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
     plain_action(id, label).hover(|s| s.bg(content(0.07)).text_color(content(1.)))
 }
 /// An [`action`] without its hover, for callers that set their own.
-fn plain_action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn plain_action(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     let id: SharedString = id.into();
     let label = label.into();
     div()
@@ -30,18 +33,22 @@ fn plain_action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> 
         .child(label)
 }
 /// The green of the tick that confirms a copy.
-const COPIED: Hsla = Hsla {
+pub(super) const COPIED: Hsla = Hsla {
     h: 0.396,
     s: 0.72,
     l: 0.56,
     a: 1.,
 };
-const COPIED_POP: Duration = Duration::from_millis(260);
+pub(super) const COPIED_POP: Duration = Duration::from_millis(260);
 
-fn icon_action(id: impl Into<SharedString>, label: &str, name: &'static str) -> Stateful<Div> {
+pub(super) fn icon_action(
+    id: impl Into<SharedString>,
+    label: &str,
+    name: &'static str,
+) -> Stateful<Div> {
     icon_action_ink(id, label, name, content(0.7))
 }
-fn icon_action_ink(
+pub(super) fn icon_action_ink(
     id: impl Into<SharedString>,
     label: &str,
     name: &'static str,
@@ -49,7 +56,7 @@ fn icon_action_ink(
 ) -> Stateful<Div> {
     icon_action_with(id, label, action_icon(name, ink), ink)
 }
-fn icon_action_with(
+pub(super) fn icon_action_with(
     id: impl Into<SharedString>,
     label: &str,
     glyph: impl IntoElement,
@@ -80,7 +87,7 @@ fn icon_action_with(
         .child(glyph)
         .child(label.to_owned())
 }
-fn action_icon(name: &'static str, ink: Hsla) -> gpui::Svg {
+pub(super) fn action_icon(name: &'static str, ink: Hsla) -> gpui::Svg {
     icon(name, 14.).text_color(ink)
 }
 pub(crate) fn relative_time(iso: &str) -> String {
@@ -124,7 +131,7 @@ pub(crate) fn relative_time(iso: &str) -> String {
         }
     }
 }
-fn review_label(state: &str) -> String {
+pub(super) fn review_label(state: &str) -> String {
     match state.trim().to_uppercase().as_str() {
         "APPROVED" => "Approved".into(),
         "CHANGES_REQUESTED" => "Changes requested".into(),
@@ -135,13 +142,77 @@ fn review_label(state: &str) -> String {
         _ => state.replace('_', " ").to_lowercase(),
     }
 }
-fn failed_check(state: &str) -> bool {
-    matches!(
-        state.to_lowercase().as_str(),
-        "failure" | "failed" | "error" | "timed_out" | "cancelled" | "action_required"
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CheckOutcome {
+    Pass,
+    Fail,
+    Pending,
+    Skipped,
+    Cancelled,
+    Stale,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CheckStyle {
+    pub(super) outcome: CheckOutcome,
+    pub(super) color: Hsla,
+    pub(super) icon: &'static str,
+    pub(super) label: String,
+}
+
+pub(super) fn classify_check(state: &str) -> CheckOutcome {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "pass" | "passed" | "success" => CheckOutcome::Pass,
+        "fail" | "failed" | "failure" | "error" | "timed_out" | "action_required"
+        | "startup_failure" => CheckOutcome::Fail,
+        "pending" | "queued" | "in_progress" | "waiting" | "requested" | "expected" => {
+            CheckOutcome::Pending
+        }
+        "skipping" | "skipped" | "neutral" => CheckOutcome::Skipped,
+        "cancel" | "cancelled" | "canceled" => CheckOutcome::Cancelled,
+        "stale" => CheckOutcome::Stale,
+        _ => CheckOutcome::Unknown,
+    }
+}
+
+pub(super) fn failed_check(state: &str) -> bool {
+    classify_check(state) == CheckOutcome::Fail
+}
+
+pub(super) fn failing_checks_label(count: usize) -> String {
+    format!(
+        "{count} failing {}",
+        if count == 1 { "check" } else { "checks" }
     )
 }
-fn review_event(comment: &model::Comment) -> bool {
+
+pub(super) fn check_style(state: &str) -> CheckStyle {
+    let outcome = classify_check(state);
+    let (color, icon_name) = match outcome {
+        CheckOutcome::Pass => (rgb(0x4ade80).into(), "check-circle"),
+        CheckOutcome::Fail => (rgb(0xf87171).into(), "circle-x"),
+        CheckOutcome::Pending => (rgb(0xfbbf24).into(), "circle-dot"),
+        CheckOutcome::Skipped => (content(0.45), "circle-dashed-hi"),
+        CheckOutcome::Cancelled => (content(0.45), "minus-sign"),
+        // GitHub gave up waiting for it: no longer pending, but not a failure.
+        CheckOutcome::Stale => (content(0.45), "clock"),
+        CheckOutcome::Unknown => (content(0.45), "circle-dot"),
+    };
+    let normalized = state.trim().to_ascii_lowercase();
+    let label = match normalized.as_str() {
+        "skipping" => "skipped".into(),
+        "cancel" => "cancelled".into(),
+        _ => normalized.replace('_', " "),
+    };
+    CheckStyle {
+        outcome,
+        color,
+        icon: icon_name,
+        label,
+    }
+}
+pub(super) fn review_event(comment: &model::Comment) -> bool {
     comment.kind == "review" && comment.body.trim().is_empty() && comment.replies.is_empty()
 }
 #[derive(Clone)]
@@ -151,11 +222,11 @@ pub(super) enum Activity {
 }
 #[derive(Default)]
 pub(super) struct SummaryRows {
-    revision: u64,
-    discussion: bool,
-    keys: Vec<SharedString>,
+    pub(super) revision: u64,
+    pub(super) discussion: bool,
+    pub(super) keys: Vec<SharedString>,
 }
-fn timeline_event(name: &str, action: &str, time: &str) -> Div {
+pub(super) fn timeline_event(name: &str, action: &str, time: &str) -> Div {
     div()
         .h(px(20.))
         .min_w_0()
@@ -219,7 +290,7 @@ fn caption(text: impl Into<SharedString>) -> Div {
         .text_color(content(0.4))
         .child(text.into())
 }
-fn message(text: impl Into<SharedString>) -> Div {
+pub(super) fn message(text: impl Into<SharedString>) -> Div {
     div()
         .p(px(12.))
         .text_size(px(12.))
@@ -227,10 +298,10 @@ fn message(text: impl Into<SharedString>) -> Div {
         .text_color(content(0.5))
         .child(text.into())
 }
-fn error(text: impl Into<SharedString>) -> Div {
+pub(super) fn error(text: impl Into<SharedString>) -> Div {
     message(text).text_color(rgb(0xf87171))
 }
-fn provider_mark(provider: &str) -> gpui::Svg {
+pub(super) fn provider_mark(provider: &str) -> gpui::Svg {
     let (path, color) = match provider {
         "linear" => ("inbox-linear", content(0.8)),
         "jira" => ("inbox-jira", rgb(0x2684ff).into()),
@@ -240,7 +311,7 @@ fn provider_mark(provider: &str) -> gpui::Svg {
     };
     icon(path, 14.).text_color(color)
 }
-fn status_color(item: &Item) -> Hsla {
+pub(super) fn status_color(item: &Item) -> Hsla {
     match item.status() {
         "Merged" => rgb(0xa78bfa).into(),
         "Closed" => rgb(0xf87171).into(),
@@ -248,7 +319,7 @@ fn status_color(item: &Item) -> Hsla {
         _ => rgb(0x4ade80).into(),
     }
 }
-fn status_icon(item: &Item) -> &'static str {
+pub(super) fn status_icon(item: &Item) -> &'static str {
     if item.kind == "pr" {
         "git-pull-request"
     } else if item.status() == "Closed" {
@@ -306,7 +377,7 @@ fn project_name(path: &std::path::Path) -> String {
         .into_owned()
 }
 
-fn label_badge(label: &model::Label, compact: bool) -> Div {
+pub(super) fn label_badge(label: &model::Label, compact: bool) -> Div {
     let color = u32::from_str_radix(label.color.trim().trim_start_matches('#'), 16)
         .ok()
         .filter(|_| label.color.trim().trim_start_matches('#').len() == 6);
@@ -328,7 +399,7 @@ fn label_badge(label: &model::Label, compact: bool) -> Div {
 }
 
 #[derive(Clone, Copy)]
-enum CommentStyle {
+pub(super) enum CommentStyle {
     Plain,
     Timeline,
     Reply,
@@ -2055,10 +2126,10 @@ impl Inbox {
             .when(self.extra_loading, |d| d.child(message("Loading checks…")))
             .when_some(self.extra_error.clone(), |d, text| d.child(error(text)))
             .when_some(self.checks.clone(), |d, checks| {
-                let failed = checks.checks.iter().filter(|c| matches!(c.state.to_lowercase().as_str(), "failure" | "failed" | "error" | "timed_out" | "cancelled" | "action_required")).cloned().collect::<Vec<_>>();
+                let failed = checks.checks.iter().filter(|c| failed_check(&c.state)).cloned().collect::<Vec<_>>();
                 d.when(checks.checks.is_empty(), |d| d.child(message("No checks reported")))
                     .when(!failed.is_empty(), |d| d.child(div().mb(px(12.)).flex().items_center().gap(px(8.))
-                        .child(div().flex_1().text_size(px(12.)).text_color(content(0.7)).child(format!("{} failing checks", failed.len())))
+                        .child(div().flex_1().text_size(px(12.)).text_color(content(0.7)).child(failing_checks_label(failed.len())))
                         .child(action("inbox-fix-checks", "Fix with agent").bg(content(0.1)).on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(mut item) = this.item() {
                                 if item.project_path.is_empty() { item.project_path = this.start_project.to_string_lossy().into_owned(); }
@@ -2068,16 +2139,13 @@ impl Inbox {
                             }
                         })))))
                     .children(checks.checks.iter().enumerate().map(|(ix, check)| {
-                        let state = check.state.to_lowercase();
-                        let color: Hsla = if matches!(state.as_str(), "success" | "neutral" | "skipped") { rgb(0x4ade80).into() }
-                            else if matches!(state.as_str(), "failure" | "failed" | "error" | "timed_out" | "cancelled" | "action_required") { rgb(0xf87171).into() }
-                            else { rgb(0xfbbf24).into() };
+                        let style = check_style(&check.state);
                         let url = check.url.clone();
                         div().id(("inbox-check", ix)).py(px(12.)).border_b_1().border_color(content(0.07)).flex().items_center().gap(px(10.))
-                            .child(icon(if state == "success" { "check-circle" } else { "circle-dot" }, 15.).text_color(color))
+                            .child(icon(style.icon, 15.).text_color(style.color))
                             .child(div().flex_1().min_w_0().child(div().text_size(px(12.)).text_color(content(0.85)).child(check.name.clone()))
                                 .child(div().text_size(px(11.)).text_color(content(0.4)).child(check.workflow.clone())))
-                            .child(div().text_size(px(11.)).text_color(color).child(check.state.replace('_', " ").to_lowercase()))
+                            .child(div().text_size(px(11.)).text_color(style.color).child(style.label))
                             .when(url.is_some(), |d| d.child(action(format!("inbox-check-link-{ix}"), "Details ↗").on_click(move |_, _, cx| { if let Some(url) = &url { cx.open_url(url); } })))
                     }))
             }).into_any_element()
@@ -3243,6 +3311,140 @@ mod tests {
             assert_eq!(icon.style().text.color, Some(ink));
             let bytes = crate::assets::Assets.load(name).unwrap().unwrap();
             assert!(std::str::from_utf8(&bytes).unwrap().contains("<svg"));
+        }
+    }
+
+    #[test]
+    fn failing_checks_label_is_singular_only_for_one() {
+        for (count, label) in [
+            (0, "0 failing checks"),
+            (1, "1 failing check"),
+            (2, "2 failing checks"),
+            (11, "11 failing checks"),
+        ] {
+            assert_eq!(failing_checks_label(count), label);
+        }
+    }
+
+    #[test]
+    fn check_style_maps_normalized_and_raw_states_to_expected_colors_and_icons() {
+        let green: Hsla = rgb(0x4ade80).into();
+        let red: Hsla = rgb(0xf87171).into();
+        let yellow: Hsla = rgb(0xfbbf24).into();
+        let muted = content(0.45);
+
+        for (state, outcome, color, icon_name, label, is_failed) in [
+            (
+                "pass",
+                CheckOutcome::Pass,
+                green,
+                "check-circle",
+                "pass",
+                false,
+            ),
+            (
+                "SUCCESS",
+                CheckOutcome::Pass,
+                green,
+                "check-circle",
+                "success",
+                false,
+            ),
+            ("fail", CheckOutcome::Fail, red, "circle-x", "fail", true),
+            (
+                "FAILURE",
+                CheckOutcome::Fail,
+                red,
+                "circle-x",
+                "failure",
+                true,
+            ),
+            (
+                "TIMED_OUT",
+                CheckOutcome::Fail,
+                red,
+                "circle-x",
+                "timed out",
+                true,
+            ),
+            (
+                "pending",
+                CheckOutcome::Pending,
+                yellow,
+                "circle-dot",
+                "pending",
+                false,
+            ),
+            (
+                "IN_PROGRESS",
+                CheckOutcome::Pending,
+                yellow,
+                "circle-dot",
+                "in progress",
+                false,
+            ),
+            (
+                "skipping",
+                CheckOutcome::Skipped,
+                muted,
+                "circle-dashed-hi",
+                "skipped",
+                false,
+            ),
+            (
+                "NEUTRAL",
+                CheckOutcome::Skipped,
+                muted,
+                "circle-dashed-hi",
+                "neutral",
+                false,
+            ),
+            (
+                "cancel",
+                CheckOutcome::Cancelled,
+                muted,
+                "minus-sign",
+                "cancelled",
+                false,
+            ),
+            (
+                "CANCELLED",
+                CheckOutcome::Cancelled,
+                muted,
+                "minus-sign",
+                "cancelled",
+                false,
+            ),
+            (
+                "EXPECTED",
+                CheckOutcome::Pending,
+                yellow,
+                "circle-dot",
+                "expected",
+                false,
+            ),
+            ("stale", CheckOutcome::Stale, muted, "clock", "stale", false),
+            (
+                "unknown",
+                CheckOutcome::Unknown,
+                muted,
+                "circle-dot",
+                "unknown",
+                false,
+            ),
+        ] {
+            let style = check_style(state);
+            assert_eq!(style.outcome, outcome, "state={state}");
+            assert_eq!(style.color, color, "state={state}");
+            assert_eq!(style.icon, icon_name, "state={state}");
+            assert_eq!(style.label, label, "state={state}");
+            assert_eq!(failed_check(state), is_failed, "state={state}");
+            let bytes = crate::assets::Assets.load(style.icon).unwrap().unwrap();
+            assert!(
+                std::str::from_utf8(&bytes).unwrap().contains("<svg"),
+                "missing svg for {}",
+                style.icon
+            );
         }
     }
 }

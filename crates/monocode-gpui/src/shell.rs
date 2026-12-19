@@ -7,6 +7,7 @@ mod classic_sidebar;
 #[cfg(test)]
 mod classic_surface_tests;
 mod classic_surfaces;
+mod clone_project;
 mod file_panes;
 mod github_star;
 mod idle_agents;
@@ -21,6 +22,7 @@ mod new_chat_choice;
 #[cfg(test)]
 mod new_chat_choice_tests;
 mod notifications;
+mod offscreen_monos;
 mod orchestration;
 mod picker_preferences;
 mod pinned_tabs;
@@ -97,6 +99,7 @@ actions!(
         NewCodex,
         NewClaude,
         OpenProject,
+        CloneProject,
         CloseTab,
         CloseAllTabs,
         ArchiveSession,
@@ -559,8 +562,10 @@ enum PaneMark {
     Session(String, Option<i64>),
     /// A file's name, or `None` for changes and commits.
     File(Option<String>),
-    /// A Mono's mascot and colour.
-    Mono(String, u32),
+    /// A pull request (`false`) or issue (`true`) tab.
+    PullRequest(bool),
+    /// A Mono's photo, mascot and colour.
+    Mono(Option<String>, String, u32),
     /// A terminal pulled out of its dock.
     Terminal,
 }
@@ -612,6 +617,7 @@ pub(crate) struct Shell {
     monos: Option<Entity<crate::monos::Monos>>,
     quick_open: Option<quick_open::Open>,
     image_lightbox: Option<(Entity<crate::image_lightbox::ImageLightbox>, Subscription)>,
+    html_modal: Option<(Entity<crate::inline_html::HtmlModal>, Subscription)>,
     app_bridge: Option<monocode_core::mono::bridge::Server>,
     mobile: mobile_host::Mobile,
     app_results: HashMap<(i64, String), (String, Result<serde_json::Value, String>)>,
@@ -629,6 +635,7 @@ pub(crate) struct Shell {
     sidebar_frame: Entity<Chrome>,
     projects_frame: Entity<Chrome>,
     project_rail_list: project_rail::ProjectRailList,
+    offscreen_monos_edge: offscreen_monos::OffscreenMonosEdge,
     project_rail_drag: Option<project_rail::ProjectRailDrag>,
     space_reorder: space_reorder::SpaceReorder,
     project_rail_stats: project_rail::ProjectRailStats,
@@ -661,6 +668,7 @@ pub(crate) struct Shell {
     tabs_frame: Entity<Chrome>,
     store: Database,
     remote: Arc<monocode_core::remote::Connections>,
+    clone_project_picker: Option<clone_project::Open>,
     remote_project_picker: Option<remote_projects::Open>,
     remote_refreshing: bool,
     remote_marks: HashMap<i64, (bool, bool)>,
@@ -979,15 +987,14 @@ impl Shell {
             }
             cx.notify();
         });
-        // A real change, such as a discard from the Changes panel: chats in
-        // this checkout reread their recorded changes, which drops reverted
-        // files from the changes pill and its card.
+        // A real change, such as a discard from the Changes panel, invalidates
+        // recorded changes for chats in this checkout.
         let git_changes = cx.subscribe(&git, |this, git, _: &crate::git_status::GitChanged, cx| {
             let cwd = git.read(cx).root.clone();
             for view in this.sessions.values() {
                 if view.read(cx).review.read(cx).session().1 == cwd {
                     view.update(cx, |view, cx| {
-                        view.review.update(cx, |review, cx| review.refresh(cx))
+                        view.review.update(cx, |review, cx| review.git_changed(cx))
                     });
                 }
             }
@@ -1016,6 +1023,7 @@ impl Shell {
             monos: None,
             quick_open: None,
             image_lightbox: None,
+            html_modal: None,
             app_bridge: None,
             mobile: mobile_host::Mobile::default(),
             app_results: HashMap::new(),
@@ -1029,6 +1037,7 @@ impl Shell {
             sidebar_frame,
             projects_frame,
             project_rail_list: project_rail::ProjectRailList::new(cx),
+            offscreen_monos_edge: Default::default(),
             project_rail_drag: None,
             space_reorder: Default::default(),
             project_rail_stats: Default::default(),
@@ -1053,6 +1062,7 @@ impl Shell {
             tabs_frame,
             store,
             remote,
+            clone_project_picker: None,
             remote_project_picker: None,
             remote_refreshing: false,
             remote_marks: HashMap::new(),
@@ -1372,11 +1382,13 @@ impl Shell {
         }
         for (&id, view) in &self.sessions {
             view.update(cx, |v, cx| {
-                if shown.contains(&id) {
+                let visible = shown.contains(&id);
+                if visible {
                     v.load(cx);
                 }
-                v.transcript
-                    .update(cx, |t, cx| t.visible(shown.contains(&id), cx))
+                v.review
+                    .update(cx, |review, cx| review.set_visible(visible, cx));
+                v.transcript.update(cx, |t, cx| t.visible(visible, cx))
             });
         }
         self.trim_session_histories(&shown, cx);
@@ -1505,7 +1517,11 @@ impl Shell {
             self.unseen_finished.remove(&id);
         }
         let state = if busy {
-            MarkState::Working
+            if session.transcript.read(cx).is_waiting() {
+                MarkState::Waiting
+            } else {
+                MarkState::Working
+            }
         } else if self.unseen_finished.contains(&id) {
             MarkState::Done
         } else {
@@ -1643,7 +1659,11 @@ impl Shell {
         }
     }
     fn reveal_active_tab(&self, cx: &App) {
-        if self.workspace.classic_layout {
+        if self.workspace.classic_layout
+            && !self.mono_active(cx)
+            && !self.app_view_open()
+            && !self.search_page()
+        {
             self.reveal_active_project_rail();
         }
         if let Some(ix) = self
@@ -2097,6 +2117,9 @@ impl Shell {
                         let owner = this.workspace.session_for_pane(id);
                         this.add_to_chat(owner, text, cx);
                     }
+                    ReviewEvent::StartSession { item, prompt } => {
+                        this.start_inbox_session(item.as_ref().clone(), prompt.clone(), cx);
+                    }
                     ReviewEvent::Empty => this.close_review(id, cx),
                     ReviewEvent::DragPane(position) => {
                         this.tab_drag = None;
@@ -2265,7 +2288,7 @@ impl Shell {
             } else {
                 "\n\n"
             };
-            input.set_text(format!("{draft}{separator}{}\n\n", text.trim()), cx);
+            input.replace_all(format!("{draft}{separator}{}\n\n", text.trim()), cx);
         });
         self.chat_hidden_off(id, cx);
         self.pending_composer_focus = Some(id);
@@ -4150,9 +4173,8 @@ impl Shell {
         })
         .detach();
     }
-    fn update_usage_provider(&self, cx: &mut Context<Self>) {
-        let view = self
-            .monos
+    pub(super) fn active_usage_view(&self, cx: &App) -> Option<Entity<Conversation>> {
+        self.monos
             .as_ref()
             .filter(|_| self.mono_active(cx))
             .and_then(|m| m.read(cx).chat())
@@ -4162,8 +4184,27 @@ impl Shell {
                         .get(&self.workspace.session_for_pane(id))
                         .cloned()
                 })
-            });
-        if let Some(view) = view {
+            })
+    }
+    pub(super) fn active_usage_mono(&self, cx: &App) -> Option<crate::accounts::MonoBadge> {
+        self.monos
+            .as_ref()
+            .filter(|_| self.mono_active(cx))
+            .and_then(|m| {
+                let monos = m.read(cx);
+                let mono = monos.current()?;
+                monos.open_chat(&mono.id)?;
+                Some(crate::accounts::MonoBadge::from_mono(mono))
+            })
+            .or_else(|| {
+                let view = self.active_usage_view(cx)?;
+                let mono = &view.read(cx).settings.mono.as_ref()?.mono;
+                Some(crate::accounts::MonoBadge::from_mono(mono))
+            })
+    }
+    fn update_usage_provider(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_usage_view(cx) {
+            let mono = self.active_usage_mono(cx);
             let view = view.read(cx);
             let kind = Kind::from_id(&view.summary.provider);
             let profile = view.settings.account.clone();
@@ -4171,9 +4212,10 @@ impl Shell {
             let project = view.summary.cwd.clone();
             let session = Some(view.summary.id);
             self.usage_footer.update(cx, |footer, cx| {
-                footer.context(kind, profile, model.as_deref(), project, session, cx)
+                footer.context(kind, profile, model.as_deref(), project, mono, session, cx)
             });
         }
+        self.sync_account_usage_notice(cx);
     }
     pub(crate) fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_visible_idle_agents(cx);
@@ -5602,6 +5644,9 @@ impl Shell {
                     MenuAction::new("open-project", "Open folder…")
                         .icon("folder-add")
                         .into(),
+                    MenuAction::new("clone-project", "Clone from Git…")
+                        .icon("git-branch")
+                        .into(),
                     MenuAction::new("open-remote-project", "Open folder on a machine…")
                         .icon("globe")
                         .into(),
@@ -5625,6 +5670,7 @@ impl Shell {
                                 name: mono.label(),
                                 mascot: mono.mascot.clone(),
                                 color: mono.color,
+                                logo: mono.logo.clone(),
                             })
                             .collect();
                         (monos, manager.active.clone())
@@ -5633,6 +5679,7 @@ impl Shell {
                 let picker = cx.new(|cx| {
                     ProjectPicker::new(&self.workspace.projects, &self.workspace.project, cx)
                         .appearance(self.workspace.project_appearance.clone())
+                        .allow_clone()
                         .allow_remote()
                         .monos(monos, active, cx)
                 });
@@ -5651,6 +5698,10 @@ impl Shell {
                                 }
                             }
                             ProjectPicked::New => this.open_project(cx),
+                            ProjectPicked::Clone(prefill) => {
+                                this.open_clone_project(prefill.clone(), window, cx);
+                                return;
+                            }
                             ProjectPicked::Remote => {
                                 this.open_remote_project(window, cx);
                                 return;
@@ -5674,6 +5725,7 @@ impl Shell {
                 let picker = cx.new(|cx| {
                     ProjectPicker::new(&self.workspace.projects, &self.workspace.project, cx)
                         .appearance(self.workspace.project_appearance.clone())
+                        .allow_clone()
                         .allow_remote()
                 });
                 events.push(cx.subscribe_in(
@@ -5687,6 +5739,10 @@ impl Shell {
                             }
                             ProjectPicked::Project(_) | ProjectPicked::Mono(_) => {}
                             ProjectPicked::New => this.open_project(cx),
+                            ProjectPicked::Clone(prefill) => {
+                                this.open_clone_project(prefill.clone(), window, cx);
+                                return;
+                            }
                             ProjectPicked::Remote => {
                                 this.open_remote_project(window, cx);
                                 return;
@@ -5909,6 +5965,7 @@ impl Shell {
             MenuTarget::Folder(folder) => self.run_folder_menu(folder, action, window, cx),
             MenuTarget::ProjectRailAdd => match action {
                 "open-project" => self.open_project(cx),
+                "clone-project" => self.open_clone_project(None, window, cx),
                 "open-remote-project" => self.open_remote_project(window, cx),
                 _ => {}
             },
@@ -7329,9 +7386,13 @@ impl Shell {
                 panes.push(TabPane {
                     key: (id, true),
                     title: t.label(),
-                    mark: PaneMark::File(
-                        matches!(t, crate::review::ReviewTab::File { .. }).then(|| t.label()),
-                    ),
+                    mark: match t {
+                        crate::review::ReviewTab::PullRequest { kind, .. } => {
+                            PaneMark::PullRequest(kind.as_deref() == Some("issue"))
+                        }
+                        crate::review::ReviewTab::File { .. } => PaneMark::File(Some(t.label())),
+                        _ => PaneMark::File(None),
+                    },
                 });
             }
         }
@@ -7361,11 +7422,26 @@ impl Shell {
                 crate::file_icons::file_type_icon(name, false, false, 14.)
             }
             PaneMark::File(None) => icon("git-compare", 14.).text_color(ink).into_any_element(),
+            PaneMark::PullRequest(issue) => icon(
+                if *issue {
+                    "circle-dot"
+                } else {
+                    "git-pull-request"
+                },
+                14.,
+            )
+            .text_color(ink)
+            .into_any_element(),
             PaneMark::Terminal => icon("terminal", 14.).text_color(ink).into_any_element(),
-            PaneMark::Mono(mascot, color) => div()
+            PaneMark::Mono(logo, mascot, color) => div()
                 .opacity(if active { 1. } else { 0.55 })
-                .child(crate::monos::avatar::avatar(
-                    mascot, *color, "idle", 14., true,
+                .child(crate::monos::avatar::portrait(
+                    logo.as_deref(),
+                    mascot,
+                    *color,
+                    "idle",
+                    14.,
+                    true,
                 ))
                 .into_any_element(),
         };
@@ -7545,6 +7621,19 @@ impl Shell {
                     .text_color(crate::tab_tile::tile_ink())
                     .into_any_element(),
             ),
+            PaneMark::PullRequest(issue) => (
+                Face::Neutral,
+                icon(
+                    if *issue {
+                        "circle-dot"
+                    } else {
+                        "git-pull-request"
+                    },
+                    14.,
+                )
+                .text_color(crate::tab_tile::tile_ink())
+                .into_any_element(),
+            ),
             PaneMark::Terminal => (
                 Face::Neutral,
                 icon("terminal", 14.)
@@ -7596,10 +7685,20 @@ impl Shell {
                 .text_size(px(12.))
                 .text_color(content(1.))
                 .child(if let Some(tab) = review {
-                    if matches!(tab, crate::review::ReviewTab::File { .. }) {
-                        crate::file_icons::file_type_icon(&tab.label(), false, false, 14.)
-                    } else {
-                        icon("git-compare", 14.).into_any_element()
+                    match tab {
+                        crate::review::ReviewTab::File { .. } => {
+                            crate::file_icons::file_type_icon(&tab.label(), false, false, 14.)
+                        }
+                        crate::review::ReviewTab::PullRequest { kind, .. } => icon(
+                            if kind.as_deref() == Some("issue") {
+                                "circle-dot"
+                            } else {
+                                "git-pull-request"
+                            },
+                            14.,
+                        )
+                        .into_any_element(),
+                        _ => icon("git-compare", 14.).into_any_element(),
                     }
                 } else {
                     provider_icon(&session.summary.provider, 14.).into_any_element()
@@ -8685,6 +8784,7 @@ impl Render for Shell {
             self.sidebar_fraction = 1.;
         }
         let sidebar_width = self.workspace.sidebar_width * self.sidebar_fraction;
+        self.reset_hidden_offscreen_monos();
         if !self.window_observed {
             self.window_observed = true;
             self.shortcuts = Some(shortcuts::install(cx.weak_entity(), window, cx));
@@ -8702,7 +8802,10 @@ impl Render for Shell {
             self.observations
                 .push(cx.observe_window_activation(window, |this, window, cx| {
                     this.window_active = window.is_window_active();
+                    let active = this.window_active || crate::pulse::app_active(cx);
+                    crate::native_view_gate::set_app_active(active);
                     this.refresh_notification_permission();
+                    cx.refresh_windows();
                     cx.notify();
                 }));
             self.start_native_notifications(cx);
@@ -8842,6 +8945,21 @@ impl Render for Shell {
                     cx.notify();
                 }),
             )
+            .on_action(
+                cx.listener(|this, open: &crate::inline_html::ExpandHtml, window, cx| {
+                    let view =
+                        cx.new(|cx| crate::inline_html::HtmlModal::new(open.clone(), window, cx));
+                    let closed = cx.subscribe(
+                        &view,
+                        |this, _, _: &crate::inline_html::HtmlModalClosed, cx| {
+                            this.html_modal = None;
+                            cx.notify();
+                        },
+                    );
+                    this.html_modal = Some((view, closed));
+                    cx.notify();
+                }),
+            )
             .flex()
             .flex_col()
             .size_full()
@@ -8880,6 +8998,11 @@ impl Render for Shell {
                 }),
             )
             .on_action(
+                cx.listener(|this, event: &crate::inbox::OpenWorkItem, window, cx| {
+                    this.open_work_item(event, window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &crate::Quit, window, cx| this.request_quit(window, cx)),
             )
             .on_action(
@@ -8895,7 +9018,11 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &OpenInbox, window, cx| this.open_inbox(window, cx)))
             .on_action(cx.listener(|this, _: &OpenNotes, window, cx| this.open_notes(window, cx)))
-            .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
+            .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
+                if this.notification_state.updater.read(cx).is_disabled() {
+                    this.open_settings(crate::settings::Section::General, window, cx);
+                    return;
+                }
                 this.notification_state
                     .updater
                     .update(cx, |updater, cx| updater.check(true, cx));
@@ -8909,7 +9036,10 @@ impl Render for Shell {
                 this.open_settings(crate::settings::Section::Appearance, window, cx)
             }))
             .on_action(|_: &About, window, cx| {
-                let detail = format!("Version {}", crate::notifications::updater::version());
+                let detail = format!(
+                    "Version {}",
+                    crate::notifications::updater::display_version()
+                );
                 drop(window.prompt(
                     gpui::PromptLevel::Info,
                     "Monocode Native",
@@ -8942,6 +9072,9 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|this, _: &NewClaude, _, cx| this.create(Kind::Claude, cx)))
             .on_action(cx.listener(|this, _: &OpenProject, _, cx| this.open_project(cx)))
+            .on_action(cx.listener(|this, _: &CloneProject, window, cx| {
+                this.open_clone_project(None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 // A pinned tab stays put: ⌘W only closes what sits inside
                 // it, a dock terminal, a review file or one pane of a split.
@@ -9052,6 +9185,10 @@ impl Render for Shell {
                     return;
                 }
                 if this.cancel_classic_sidebar_tab(cx) {
+                    return;
+                }
+                if this.clone_project_picker.is_some() {
+                    this.dismiss_clone_project(window, cx);
                     return;
                 }
                 if this.remote_project_picker.is_some() {
@@ -9292,27 +9429,73 @@ impl Render for Shell {
                         p.side(Side::Top).align(crate::popover::Align::End)
                     })
             }))
-            .children(self.drag_ghost(cx))
-            .children(self.background_modal(window, cx))
-            .children(self.link_modal(window, cx))
-            .children(self.action_modal(window, cx))
-            .children(self.resource_modal(window, cx))
-            .children(self.quick_open_modal(window, cx))
-            .children(self.search_modal(window, cx))
-            .children(self.remote_project_modal(window, cx))
-            .children(self.notice_modals(window, cx))
-            .children(self.folder_picker_popover(window, cx))
-            .children(crate::accounts::get(cx))
-            .children(
-                self.settings
+            .children({
+                let drag_ghost = self.drag_ghost(cx);
+                let background_modal = self.background_modal(window, cx);
+                let link_modal = self.link_modal(window, cx);
+                let action_modal = self.action_modal(window, cx);
+                let resource_modal = self.resource_modal(window, cx);
+                let quick_open_modal = self.quick_open_modal(window, cx);
+                let search_modal = self.search_modal(window, cx);
+                let remote_project_modal = self.remote_project_modal(window, cx);
+                let clone_project_modal = self.clone_project_modal(window, cx);
+                let notice_modals = self.notice_modals(window, cx);
+                let folder_picker_popover = self.folder_picker_popover(window, cx);
+                let accounts_overlay = crate::accounts::get(cx);
+                let mobile_overlay = self
+                    .settings
                     .clone()
-                    .and_then(|view| view.update(cx, |view, cx| view.mobile_overlay(window, cx))),
-            )
-            .children(
-                self.image_lightbox
-                    .as_ref()
-                    .map(|(view, _)| crate::image_lightbox::overlay(view)),
-            )
+                    .and_then(|view| view.update(cx, |view, cx| view.mobile_overlay(window, cx)));
+                let shell_obscured = self.menu.is_some()
+                    || drag_ghost.is_some()
+                    || background_modal.is_some()
+                    || link_modal.is_some()
+                    || action_modal.is_some()
+                    || resource_modal.is_some()
+                    || quick_open_modal.is_some()
+                    || search_modal.is_some()
+                    || remote_project_modal.is_some()
+                    || clone_project_modal.is_some()
+                    || !notice_modals.is_empty()
+                    || folder_picker_popover.is_some()
+                    || accounts_overlay
+                        .as_ref()
+                        .is_some_and(|a| a.read(cx).has_modal_auth())
+                    || mobile_overlay.is_some()
+                    || self.image_lightbox.is_some()
+                    || self.html_modal.is_some()
+                    || self.sidebar_peek.is_some();
+                if crate::native_view_gate::set_shell_obscured(shell_obscured)
+                    == crate::native_view_gate::GateTransition::Revealed
+                {
+                    cx.refresh_windows();
+                }
+                let mut overlays: Vec<AnyElement> = Vec::new();
+                overlays.extend(drag_ghost);
+                overlays.extend(background_modal);
+                overlays.extend(link_modal);
+                overlays.extend(action_modal);
+                overlays.extend(resource_modal);
+                overlays.extend(quick_open_modal);
+                overlays.extend(search_modal);
+                overlays.extend(remote_project_modal);
+                overlays.extend(clone_project_modal);
+                overlays.extend(notice_modals);
+                overlays.extend(folder_picker_popover);
+                overlays.extend(accounts_overlay.map(|v| v.into_any_element()));
+                overlays.extend(mobile_overlay);
+                overlays.extend(
+                    self.image_lightbox
+                        .as_ref()
+                        .map(|(view, _)| crate::image_lightbox::overlay(view).into_any_element()),
+                );
+                overlays.extend(
+                    self.html_modal.as_ref().map(|(view, _)| {
+                        crate::inline_html::modal_overlay(view).into_any_element()
+                    }),
+                );
+                overlays
+            })
             .map(|root| {
                 #[cfg(target_os = "linux")]
                 let caption = self.client_decorations;
@@ -9355,6 +9538,63 @@ mod tests {
                 assert_eq!(restored.window.bounds(cx).get_bounds().size, dimensions);
             })
             .unwrap();
+    }
+    #[gpui::test]
+    fn shell_render_does_not_obscure_native_views_when_accounts_installed(cx: &mut TestAppContext) {
+        crate::native_view_gate::set_shell_obscured(false);
+        crate::native_view_gate::set_conversation_obscured(false);
+        crate::native_view_gate::set_transcript_obscured(false);
+        crate::native_view_gate::set_app_active(true);
+
+        let (window, _, _) = window(cx);
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |shell, window, cx| {
+                // Regression: `accounts::get(cx)` is always `Some` once installed
+                // at startup and must not obscure inline HTML / video cards unless
+                // a modal auth dialog is actually open.
+                assert!(crate::accounts::get(cx).is_some());
+                assert!(!crate::native_view_gate::is_obscured());
+
+                // Opening an overlay modal obscures native views.
+                let modal = cx.new(|cx| {
+                    crate::inline_html::HtmlModal::new(
+                        crate::inline_html::ExpandHtml {
+                            title: "Preview".into(),
+                            html: "<p>ok</p>".into(),
+                            source_path: None,
+                        },
+                        window,
+                        cx,
+                    )
+                });
+                let sub = cx.subscribe(
+                    &modal,
+                    |this, _, _: &crate::inline_html::HtmlModalClosed, cx| {
+                        this.html_modal = None;
+                        cx.notify();
+                    },
+                );
+                shell.html_modal = Some((modal, sub));
+                cx.notify();
+            })
+            .unwrap();
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        assert!(crate::native_view_gate::is_obscured());
+
+        // Closing the modal clears occlusion again.
+        window
+            .update(cx, |shell, _, cx| {
+                shell.html_modal = None;
+                cx.notify();
+            })
+            .unwrap();
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        assert!(!crate::native_view_gate::is_obscured());
     }
     #[gpui::test]
     fn window_state_preserves_fullscreen_when_backend_bounds_report_windowed(
@@ -10208,6 +10448,7 @@ mod tests {
         let dialog = visual.debug_bounds("project-background-dialog").unwrap();
         let header = visual.debug_bounds("background-dialog-header").unwrap();
         let preview = visual.debug_bounds("background-dialog-preview").unwrap();
+        let framing = visual.debug_bounds("background-framing-bar").unwrap();
         let change = visual
             .debug_bounds("project-settings-Change image")
             .unwrap();
@@ -10219,12 +10460,12 @@ mod tests {
         let remove = visual
             .debug_bounds("project-settings-Remove background image")
             .unwrap();
-        // Modal.tsx + ProjectBackgroundDialog.tsx: match the React box metrics.
         assert_eq!(dialog.size.width, px(418.));
-        assert_eq!(preview.size, gpui::size(px(386.), px(162.)));
+        assert_eq!(preview.size, gpui::size(px(386.), px(218.)));
         assert_eq!(preview.left() - dialog.left(), px(16.));
         assert_eq!(preview.top() - header.bottom(), px(16.));
-        assert_eq!(change.top() - preview.bottom(), px(8.));
+        assert_eq!(framing.top() - preview.bottom(), px(8.));
+        assert_eq!(change.top() - framing.bottom(), px(8.));
         assert_eq!(change.size.height, px(32.));
         assert_eq!(effect.size.height, px(57.5));
         assert_eq!(scope_control.size, gpui::size(px(176.), px(32.)));
@@ -10684,6 +10925,99 @@ mod tests {
                 .unwrap();
             cx.run_until_parked();
         }
+    }
+
+    #[gpui::test]
+    fn dragging_tab_with_cached_session_mark_after_tabs_frame_reuse_does_not_panic(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, a, b) = window(cx);
+        window
+            .update(cx, |shell, w, cx| {
+                shell.sessions[&a].update(cx, |session, cx| {
+                    session.busy = true;
+                    cx.emit(SessionChanged);
+                });
+                // Give the window extra text layouts before tabs_frame so
+                // shrinking them on a reused frame invalidates Frame-1 indices.
+                shell.sessions[&b].update(cx, |session, cx| {
+                    session.summary.has_messages = true;
+                    let rows = (0..40)
+                        .map(|i| monocode_core::transcript::Row {
+                            role: "assistant".into(),
+                            text: format!("Line {i} of text before tabs reuse"),
+                            first: i == 0,
+                            sent_at: None,
+                        })
+                        .collect();
+                    session.transcript.update(cx, |t, cx| t.patch(0, rows, cx));
+                    cx.notify();
+                });
+                shell.focus_active(w, cx);
+                shell.invalidate_chrome(cx);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, w, cx| {
+                w.draw(cx).clear(cx);
+            })
+            .unwrap();
+        };
+        // Frame 1: start dragging the first tab (offset 0) so `deferred(tab)`
+        // prepaints `tab_marks[&a]` at the end of Frame 1, after the transcript.
+        draw(cx);
+        window
+            .update(cx, |shell, _, cx| {
+                let bounds: Vec<_> = (0..shell.workspace.tabs.len())
+                    .filter_map(|ix| shell.tab_scroll.bounds_for_item(ix))
+                    .collect();
+                assert!(bounds.len() >= 2);
+                shell.tab_drag = Some(TabDrag {
+                    id: TitleTab::Session(a),
+                    from: 0,
+                    to: 0,
+                    origin: bounds[0].center().x,
+                    offset: px(0.),
+                    active: true,
+                    bounds,
+                    armed: false,
+                });
+                shell.tabs_frame.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            })
+            .unwrap();
+        draw(cx);
+        let tabs_renders_before_reuse = window
+            .read_with(cx, |shell, cx| shell.tabs_frame.read(cx).renders)
+            .unwrap();
+        // Frame 2: shrink the transcript while tabs_frame is NOT dirty so
+        // tabs_frame (and its deferred tab) is reused, carrying tab_marks[&a]'s
+        // stale Frame-1 state forward without updating its prepaint_range.
+        window
+            .update(cx, |shell, _, cx| {
+                shell.sessions[&b].update(cx, |session, cx| {
+                    session
+                        .transcript
+                        .update(cx, |t, cx| t.patch(0, vec![], cx));
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        draw(cx);
+        let tabs_renders_after_reuse = window
+            .read_with(cx, |shell, cx| shell.tabs_frame.read(cx).renders)
+            .unwrap();
+        assert_eq!(tabs_renders_after_reuse, tabs_renders_before_reuse);
+        // Frame 3: re-render tabs_frame while the tab is still deferred at the
+        // same bounds; tab_marks[&a] must not reuse Frame 1's out-of-bounds range.
+        window
+            .update(cx, |shell, _, cx| {
+                shell.tabs_frame.update(cx, |_, cx| cx.notify());
+            })
+            .unwrap();
+        draw(cx);
     }
 
     #[gpui::test]
@@ -13467,5 +13801,81 @@ mod tests {
             transcript.read_with(cx, |view, _| view.render_passes),
             before.2
         );
+    }
+
+    #[gpui::test]
+    fn open_work_item_opens_and_deduplicates_pr_tabs(cx: &mut TestAppContext) {
+        let (window, _, _id) = window(cx);
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        window
+            .update(visual, |shell, window, cx| {
+                shell.focus_active(window, cx);
+                window.dispatch_action(
+                    Box::new(crate::inbox::OpenWorkItem {
+                        repo: Some("acme/mono".into()),
+                        kind: Some("pr".into()),
+                        number: 5,
+                        url: None,
+                        external: false,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        visual.run_until_parked();
+        window
+            .update(visual, |shell, _, cx| {
+                let review = shell
+                    .active_review(cx)
+                    .expect("OpenWorkItem should open a review pane beside the active session");
+                let state = &review.read(cx).state;
+                assert_eq!(state.tabs.len(), 1);
+                assert_eq!(state.active, 0);
+                assert!(matches!(
+                    &state.tabs[0],
+                    crate::review::ReviewTab::PullRequest {
+                        repo,
+                        number: 5,
+                        ..
+                    } if repo == "acme/mono"
+                ));
+            })
+            .unwrap();
+
+        // Opening a second PR adds a second tab; clicking #5 again focuses tab 0 without duplicating.
+        window
+            .update(visual, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::inbox::OpenWorkItem {
+                        repo: Some("acme/mono".into()),
+                        kind: Some("pr".into()),
+                        number: 12,
+                        url: None,
+                        external: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_action(
+                    Box::new(crate::inbox::OpenWorkItem {
+                        repo: Some("ACME/MONO".into()),
+                        kind: None,
+                        number: 5,
+                        url: None,
+                        external: false,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        visual.run_until_parked();
+        window
+            .update(visual, |shell, _, cx| {
+                let review = shell.active_review(cx).unwrap();
+                let state = &review.read(cx).state;
+                assert_eq!(state.tabs.len(), 2);
+                assert_eq!(state.active, 0);
+            })
+            .unwrap();
     }
 }

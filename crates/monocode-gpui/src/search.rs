@@ -657,10 +657,13 @@ impl SearchView {
                 .logos
                 .get(path)
                 .map(|logo| {
-                    crate::image_memory::thumbnail(std::path::PathBuf::from(logo))
-                        .size(px(16.))
-                        .rounded_sm()
-                        .into_any_element()
+                    crate::project_settings::project_logo(logo, 16., || {
+                        icon("folder", 14.)
+                            .text_color(content(0.6))
+                            .into_any_element()
+                    })
+                    .rounded_sm()
+                    .into_any_element()
                 })
                 .unwrap_or_else(|| {
                     icon("folder", 14.)
@@ -785,10 +788,11 @@ impl SearchView {
                         .logos
                         .get(path)
                         .map(|logo| {
-                            crate::image_memory::thumbnail(std::path::PathBuf::from(logo))
-                                .size(px(14.))
-                                .rounded_sm()
-                                .into_any_element()
+                            crate::project_settings::project_logo(logo, 14., || {
+                                icon("folder", 14.).into_any_element()
+                            })
+                            .rounded_sm()
+                            .into_any_element()
                         })
                         .unwrap_or_else(|| icon("folder", 14.).into_any_element()),
                 };
@@ -1064,12 +1068,13 @@ impl SearchView {
                 this.pick(this.active, cx);
                 cx.stop_propagation();
             }))
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                let k = &event.keystroke;
-                if k.key == "tab" && !k.modifiers.platform && !k.modifiers.control {
-                    this.cycle_scope(if k.modifiers.shift { -1 } else { 1 }, cx);
-                    cx.stop_propagation();
-                }
+            .capture_action(cx.listener(|this, _: &crate::shell::FocusNext, _, cx| {
+                this.cycle_scope(1, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &crate::shell::FocusPrevious, _, cx| {
+                this.cycle_scope(-1, cx);
+                cx.stop_propagation();
             }))
             .on_action(cx.listener(|this, _: &crate::shell::DismissMenu, _, cx| {
                 if !this.input.read(cx).is_composing() {
@@ -1180,7 +1185,7 @@ impl SearchView {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(list)
-                    .when(self.hits.is_empty() && !(loading && !suggesting), |d| {
+                    .when(self.hits.is_empty() && (suggesting || !loading), |d| {
                         d.child(empty_message(if suggesting {
                             match self.scope {
                                 Scope::Projects => "No projects yet".into(),
@@ -1465,5 +1470,44 @@ mod tests {
         window
             .update(visual, |view, _, _| assert_eq!(view.scope, Scope::All))
             .unwrap();
+    }
+    #[gpui::test]
+    fn missing_project_logos_show_the_folder_icon_on_the_page_and_panel(cx: &mut TestAppContext) {
+        let project = "/nonexistent-search-logo/alpha";
+        for (panel, side) in [(false, 14.), (true, 16.)] {
+            let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+            let window = cx.update(|cx| {
+                input::bind(cx);
+                cx.open_window(Default::default(), |_, cx| {
+                    cx.new(|cx| {
+                        SearchView::new(
+                            project.into(),
+                            Arc::new(Mutex::new(store)),
+                            Sources {
+                                projects: vec![project.into()],
+                                logos: [(project.into(), format!("{project}/logo.png"))].into(),
+                                panel,
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })
+                })
+                .unwrap()
+            });
+            let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+            window
+                .update(visual, |view, _, cx| {
+                    view.query = "alpha".into();
+                    view.scope = Scope::Projects;
+                    view.rank(cx);
+                })
+                .unwrap();
+            visual.run_until_parked();
+            visual.refresh().unwrap();
+            assert!(visual.debug_bounds("app-search-row-0").is_some());
+            let fallback = visual.debug_bounds("project-logo-fallback").unwrap();
+            assert_eq!(fallback.size, size(px(side), px(side)), "panel: {panel}");
+        }
     }
 }

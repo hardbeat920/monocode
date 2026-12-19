@@ -222,7 +222,13 @@ pub(crate) const INDEX: &[(&str, Section, &str, &str)] = &[
         "update",
         Section::General,
         "Version",
-        "update upgrade release what's new build changelog",
+        "update upgrade release what's new build changelog homebrew",
+    ),
+    (
+        "harness-updates",
+        Section::General,
+        "Agent CLIs",
+        "harness cli claude codex opencode cursor update upgrade",
     ),
     (
         "sounds",
@@ -265,6 +271,12 @@ pub(crate) const INDEX: &[(&str, Section, &str, &str)] = &[
         Section::General,
         "Terminal",
         "terminal placement dock bottom side right panel title bar tab shell focused layout",
+    ),
+    (
+        "default-clone-dir",
+        Section::General,
+        "Default clone folder",
+        "git clone repository url folder directory destination path",
     ),
     (
         "file-tabs",
@@ -446,6 +458,18 @@ pub(crate) const INDEX: &[(&str, Section, &str, &str)] = &[
         Section::Providers,
         "Agent CLIs",
         "codex opencode cursor grok pi omp fx hermes antigravity devin binary path",
+    ),
+    (
+        "local-models",
+        Section::Providers,
+        "Local models",
+        "ollama lm studio llama.cpp vllm jan koboldcpp openai compatible self-hosted endpoint server pi omp offline",
+    ),
+    (
+        "local-models-tailnet",
+        Section::Providers,
+        "Search my tailnet",
+        "tailscale tailnet remote gpu local models server",
     ),
     (
         "background-model",

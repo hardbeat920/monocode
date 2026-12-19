@@ -31,6 +31,8 @@ pub(crate) struct Preferences {
     /// Terminal tab) or "title" (their own title bar tabs). Empty falls back
     /// to `terminal_in_panel`.
     pub terminal_placement: String,
+    /// Optional default parent folder for repositories cloned from Git.
+    pub default_clone_dir: Option<String>,
     // Appearance
     pub theme: String,
     pub wayland_window_decorations: bool,
@@ -52,6 +54,9 @@ pub(crate) struct Preferences {
     pub chat_background_scope: String,
     pub chat_background_empty: u32,
     pub chat_background_session: u32,
+    pub chat_background_x: f32,
+    pub chat_background_y: f32,
+    pub chat_background_zoom: f32,
     pub collapsed_project_rail: String,
     pub ui_scale: u32,
     pub show_excluded_files: bool,
@@ -86,6 +91,10 @@ pub(crate) struct Preferences {
     pub default_provider: Option<String>,
     pub default_models: HashMap<String, String>,
     pub hidden_providers: Vec<String>,
+    pub added_providers: Vec<String>,
+    pub removed_providers: Vec<String>,
+    pub added_account_providers: Vec<String>,
+    pub removed_account_providers: Vec<String>,
     pub project_providers: HashMap<String, ProviderDefaults>,
     pub favorite_models: Vec<ModelChoice>,
     pub recent_models: Vec<ModelChoice>,
@@ -130,6 +139,7 @@ impl Default for Preferences {
             action_opens_terminal: true,
             terminal_in_panel: false,
             terminal_placement: String::new(),
+            default_clone_dir: None,
             theme: "dark".into(),
             wayland_window_decorations: true,
             workspace_theme: "default".into(),
@@ -147,6 +157,9 @@ impl Default for Preferences {
             chat_background_scope: "all".into(),
             chat_background_empty: 24,
             chat_background_session: 24,
+            chat_background_x: 0.5,
+            chat_background_y: 0.5,
+            chat_background_zoom: 1.,
             collapsed_project_rail: "compact".into(),
             ui_scale: 100,
             show_excluded_files: false,
@@ -174,6 +187,10 @@ impl Default for Preferences {
             default_provider: None,
             default_models: HashMap::new(),
             hidden_providers: Vec::new(),
+            added_providers: Vec::new(),
+            removed_providers: Vec::new(),
+            added_account_providers: Vec::new(),
+            removed_account_providers: Vec::new(),
             project_providers: HashMap::new(),
             favorite_models: Vec::new(),
             recent_models: Vec::new(),
@@ -253,8 +270,45 @@ impl Preferences {
         self.diff_palette = d.diff_palette;
         self.chat_background_effect = d.chat_background_effect;
         self.chat_background = d.chat_background;
+        self.chat_background_x = d.chat_background_x;
+        self.chat_background_y = d.chat_background_y;
+        self.chat_background_zoom = d.chat_background_zoom;
         self.ui_scale = d.ui_scale;
         self.collapsed_project_rail = d.collapsed_project_rail;
+    }
+
+    /// Global chat background settings converted to a normalized `Background`.
+    pub(crate) fn chat_background_settings(
+        &self,
+    ) -> Option<monocode_core::project_appearance::Background> {
+        use monocode_core::project_appearance::{Background, Effect, Scope};
+        let path = self.chat_background.as_ref()?.trim();
+        if path.is_empty() {
+            return None;
+        }
+        let mut background = Background {
+            path: path.to_owned(),
+            effect: match self.chat_background_effect.as_str() {
+                "dither" => Effect::Dither,
+                "ascii" => Effect::Ascii,
+                "halftone" => Effect::Halftone,
+                "scanlines" => Effect::Scanlines,
+                "gradient-blur" => Effect::GradientBlur,
+                _ => Effect::None,
+            },
+            scope: if self.chat_background_scope == "empty" {
+                Scope::Empty
+            } else {
+                Scope::All
+            },
+            empty_opacity: self.chat_background_empty.clamp(5, 65) as f32 / 100.,
+            session_opacity: self.chat_background_session.clamp(5, 65) as f32 / 100.,
+            position_x: self.chat_background_x,
+            position_y: self.chat_background_y,
+            zoom: self.chat_background_zoom,
+        };
+        background.normalize();
+        Some(background)
     }
 }
 
@@ -281,6 +335,7 @@ impl Preferences {
     }
     pub(crate) fn hidden_for(&self, project: &str) -> Vec<String> {
         let mut hidden = self.hidden_providers.clone();
+        hidden.extend(self.removed_providers.clone());
         if let Some(settings) = self.project_providers.get(project) {
             hidden.extend(settings.hidden.clone());
         }
@@ -288,11 +343,107 @@ impl Preferences {
         hidden.dedup();
         hidden
     }
+
+    /// Whether a CLI provider appears in Settings → Providers → Agent CLIs.
+    pub(crate) fn show_cli_provider(&self, kind: Kind, installed: bool, scope: &str) -> bool {
+        let id = kind.id();
+        if self.removed_providers.iter().any(|p| p == id) {
+            return false;
+        }
+        if installed
+            || self.added_providers.iter().any(|p| p == id)
+            || self.binary_paths.contains_key(id)
+        {
+            return true;
+        }
+        let default_for_scope = if scope == "global" {
+            self.default_provider.as_deref()
+        } else {
+            self.project_providers
+                .get(scope)
+                .and_then(|p| p.provider.as_deref())
+                .or(self.default_provider.as_deref())
+        };
+        default_for_scope == Some(id)
+    }
+
+    /// Whether an account-capable provider appears in Settings → Providers → Accounts.
+    pub(crate) fn show_account_provider(
+        &self,
+        kind: Kind,
+        installed: bool,
+        has_extra_accounts: bool,
+    ) -> bool {
+        if !monocode_core::accounts::supports_accounts(kind) {
+            return false;
+        }
+        let id = kind.id();
+        if self.removed_account_providers.iter().any(|p| p == id) {
+            return false;
+        }
+        if self.added_account_providers.iter().any(|p| p == id) {
+            return true;
+        }
+        if self.removed_providers.iter().any(|p| p == id) {
+            return false;
+        }
+        installed || has_extra_accounts
+    }
+
+    /// Add a provider to Settings → Providers → Agent CLIs and restore it in the model picker.
+    pub(crate) fn add_cli_provider(&mut self, kind: Kind) {
+        let id = kind.id();
+        self.removed_providers.retain(|p| p != id);
+        self.hidden_providers.retain(|p| p != id);
+        if !self.added_providers.iter().any(|p| p == id) {
+            self.added_providers.push(id.into());
+        }
+    }
+
+    /// Remove a provider from Settings → Providers → Agent CLIs and hide it from the model picker.
+    pub(crate) fn remove_cli_provider(&mut self, kind: Kind) {
+        let id = kind.id();
+        self.added_providers.retain(|p| p != id);
+        self.added_account_providers.retain(|p| p != id);
+        if !self.removed_providers.iter().any(|p| p == id) {
+            self.removed_providers.push(id.into());
+        }
+        if !self.hidden_providers.iter().any(|p| p == id) {
+            self.hidden_providers.push(id.into());
+        }
+        if self.default_provider.as_deref() == Some(id) {
+            self.default_provider = None;
+        }
+        for project in self.project_providers.values_mut() {
+            if project.provider.as_deref() == Some(id) {
+                project.provider = None;
+            }
+        }
+    }
+
+    /// Add an account-capable provider to Settings → Providers → Accounts.
+    pub(crate) fn add_account_provider(&mut self, kind: Kind) {
+        let id = kind.id();
+        self.removed_account_providers.retain(|p| p != id);
+        if !self.added_account_providers.iter().any(|p| p == id) {
+            self.added_account_providers.push(id.into());
+        }
+    }
+
+    /// Remove an account-capable provider from Settings → Providers → Accounts.
+    pub(crate) fn remove_account_provider(&mut self, kind: Kind) {
+        let id = kind.id();
+        self.added_account_providers.retain(|p| p != id);
+        if !self.removed_account_providers.iter().any(|p| p == id) {
+            self.removed_account_providers.push(id.into());
+        }
+    }
 }
 
 #[cfg(test)]
 mod decoration_tests {
     use super::Preferences;
+    use monocode_core::provider::Kind;
 
     #[test]
     fn decoration_requests_are_scoped_to_the_wayland_backend() {
@@ -325,5 +476,56 @@ mod decoration_tests {
         assert!(!restored.wayland_window_decorations);
         restored.restore_appearance();
         assert!(restored.wayland_window_decorations);
+    }
+
+    #[test]
+    fn provider_visibility_hides_uninstalled_and_supports_add_remove() {
+        let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+
+        // By default, installed providers are shown and uninstalled providers are hidden.
+        assert!(prefs.show_cli_provider(Kind::Claude, true, "global"));
+        assert!(!prefs.show_cli_provider(Kind::Grok, false, "global"));
+        assert!(prefs.show_account_provider(Kind::Codex, true, false));
+        assert!(!prefs.show_account_provider(Kind::Devin, false, false));
+        assert!(!prefs.show_account_provider(Kind::Antigravity, true, false));
+
+        // Removing an installed CLI hides it from Agent CLIs, the model picker, and Accounts.
+        prefs.default_provider = Some("codex".into());
+        prefs.remove_cli_provider(Kind::Codex);
+        assert!(!prefs.show_cli_provider(Kind::Codex, true, "global"));
+        assert!(!prefs.show_account_provider(Kind::Codex, true, false));
+        assert!(prefs.hidden_for("/work/app").contains(&"codex".to_owned()));
+        assert_eq!(prefs.default_provider, None);
+
+        // Re-adding brings it back to Agent CLIs, the model picker, and Accounts.
+        prefs.add_cli_provider(Kind::Codex);
+        assert!(prefs.show_cli_provider(Kind::Codex, true, "global"));
+        assert!(prefs.show_account_provider(Kind::Codex, true, false));
+        assert!(!prefs.hidden_for("/work/app").contains(&"codex".to_owned()));
+
+        // Explicitly adding an uninstalled CLI or Account provider makes it visible.
+        prefs.add_cli_provider(Kind::Grok);
+        assert!(prefs.show_cli_provider(Kind::Grok, false, "global"));
+        prefs.add_account_provider(Kind::Devin);
+        assert!(prefs.show_account_provider(Kind::Devin, false, false));
+
+        // Removing an account provider hides it from Accounts without removing the CLI.
+        prefs.remove_account_provider(Kind::Codex);
+        assert!(!prefs.show_account_provider(Kind::Codex, true, true));
+        assert!(prefs.show_cli_provider(Kind::Codex, true, "global"));
+
+        // Persists across JSON round-trip.
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: Preferences = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.added_providers, prefs.added_providers);
+        assert_eq!(restored.removed_providers, prefs.removed_providers);
+        assert_eq!(
+            restored.added_account_providers,
+            prefs.added_account_providers
+        );
+        assert_eq!(
+            restored.removed_account_providers,
+            prefs.removed_account_providers
+        );
     }
 }

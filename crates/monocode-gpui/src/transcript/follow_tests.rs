@@ -126,6 +126,7 @@ fn mono_new_turn_keeps_its_pending_message_below_the_previous_answer(cx: &mut Te
                     error: None,
                     sent_at: None,
                     attachments: Vec::new(),
+                    ..Default::default()
                 }],
                 cx,
             );
@@ -165,7 +166,7 @@ fn mono_new_turn_keeps_its_pending_message_below_the_previous_answer(cx: &mut Te
 
             view.set_pending(vec![PendingMessage {
                 id: "follow-up".into(), text: "Another detail".into(), error: None,
-                sent_at: None, attachments: Vec::new(),
+                sent_at: None, attachments: Vec::new(), ..Default::default()
             }], cx);
             assert!(view.stacks_on_next(2));
             let follow_up = view.rows.iter().position(|r| matches!(r.body, Body::Pending(0))).unwrap();
@@ -202,6 +203,7 @@ fn mono_pending_messages_show_thinking_and_keep_the_same_height_on_delivery(
                             error: None,
                             sent_at: None,
                             attachments: Vec::new(),
+                            ..Default::default()
                         }],
                         cx,
                     );
@@ -287,6 +289,7 @@ fn mono_steered_bubbles_align_and_stay_together_after_the_answer_and_reload(
                         error: None,
                         sent_at: None,
                         attachments: Vec::new(),
+                        ..Default::default()
                     }],
                     cx,
                 );
@@ -498,6 +501,7 @@ fn mono_follow_ups_stay_above_thinking_until_the_final_answer(cx: &mut TestAppCo
                 error: None,
                 sent_at: None,
                 attachments: Vec::new(),
+                ..Default::default()
             }],
             cx,
         );
@@ -933,7 +937,7 @@ fn multiline_sends_keep_sliding_when_the_composer_shrinks_and_delivery_is_immedi
             window.update(cx, |chat, _, cx| {
                 let sent = chat.input.update(cx, |input, cx| input.take(cx)).unwrap();
                 chat.transcript.update(cx, |view, cx| {
-                    view.set_pending(vec![PendingMessage {id:"queued".into(),text:sent.clone().into(),error:None,sent_at:None,attachments:Vec::new()}], cx);
+                    view.set_pending(vec![PendingMessage {id:"queued".into(),text:sent.clone().into(),error:None,sent_at:None,attachments:Vec::new(),..Default::default()}], cx);
                     let born = Instant::now() - std::time::Duration::from_millis(10);
                     view.pending_entrances.insert("queued".into(), born);
                     if remove_first {
@@ -1031,6 +1035,7 @@ fn delivery_does_not_restart_settled_bubbles_or_override_reduced_motion(cx: &mut
                         error: None,
                         sent_at: None,
                         attachments: Vec::new(),
+                        ..Default::default()
                     }],
                     cx,
                 );
@@ -1719,6 +1724,7 @@ fn queued_messages_contribute_their_height_once(cx: &mut TestAppContext) {
                     error: None,
                     sent_at: None,
                     attachments: Vec::new(),
+                    ..Default::default()
                 }],
                 cx,
             );
@@ -2853,4 +2859,75 @@ fn a_reinstalled_history_keeps_following_the_tail(cx: &mut TestAppContext) {
         assert!(same, "the list stopped following the tail at {after:?}");
         assert!(consumed, "the suspended position is still pending");
     }
+}
+
+#[gpui::test]
+fn mono_waiting_tool_beats_hidden_prose_and_stale_typing_transitions_to_waiting(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let view = cx.new(|_| {
+        let mut view = TranscriptView::new();
+        view.mono_mode("robot", 0x9aa0a6, "MonoShip");
+        view
+    });
+    let mut watch = ToolCall::new("watch-1", "run_command");
+    watch.input = serde_json::json!({"CommandLine": "gh pr checks 42 --watch"}).to_string();
+    watch.state = ToolState::Running;
+    let watch_row = row("tool", &serde_json::to_string(&watch).unwrap());
+
+    view.update(cx, |view, cx| {
+        view.streaming(true, cx);
+        view.patch(
+            0,
+            vec![
+                row("user", "Merge PR #42 once CI is green"),
+                watch_row,
+                row("assistant", "Watching CI checks on PR #42 now."),
+            ],
+            cx,
+        );
+        // Even with fresh trailing hidden assistant prose, the still-running
+        // watch tool takes priority over "Typing…".
+        assert_eq!(
+            view.mono_live_activity(),
+            Some(LiveActivity::waiting("Waiting on CI…"))
+        );
+        assert!(view.is_waiting());
+    });
+
+    // Now simulate an async timer tool that completes immediately while the
+    // model emits an interim status line and then goes quiet waiting on wakeup.
+    let mut timer = ToolCall::new("timer-1", "schedule");
+    timer.input = serde_json::json!({"DurationSeconds": 120, "Prompt": "Recheck CI"}).to_string();
+    timer.state = ToolState::Completed;
+    let timer_row = row("tool", &serde_json::to_string(&timer).unwrap());
+
+    view.update(cx, |view, cx| {
+        view.patch(
+            1,
+            vec![
+                timer_row,
+                row("assistant", "Scheduled a timer to check GitHub CI."),
+            ],
+            cx,
+        );
+        // Fresh prose briefly shows Typing… (working).
+        assert_eq!(
+            view.mono_live_activity(),
+            Some(LiveActivity::working("Typing…"))
+        );
+        assert!(!view.is_waiting());
+
+        // Once prose stops streaming past TYPING_STALE, fall back to the
+        // completed async timer tool's waiting state instead of getting stuck
+        // on "Typing…".
+        view.last_assistant_text_at =
+            Some(Instant::now() - TYPING_STALE - std::time::Duration::from_secs(1));
+        assert_eq!(
+            view.mono_live_activity(),
+            Some(LiveActivity::waiting("Waiting for timer…"))
+        );
+        assert!(view.is_waiting());
+    });
 }

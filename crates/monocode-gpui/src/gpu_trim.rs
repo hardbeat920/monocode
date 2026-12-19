@@ -31,6 +31,11 @@ pub(crate) fn start(cx: &mut App) {
         loop {
             cx.background_executor().timer(CHECK).await;
             let active = cx.update(crate::pulse::app_active);
+            if crate::native_view_gate::set_app_active(active)
+                == crate::native_view_gate::GateTransition::Revealed
+            {
+                cx.update(|cx| cx.refresh_windows());
+            }
             let now = Instant::now();
             if active {
                 if inactive_since.take().is_some() {
@@ -58,6 +63,9 @@ pub(crate) fn start(cx: &mut App) {
 fn trim(cx: &mut App) {
     #[cfg(target_os = "macos")]
     gpui_apple::metal_renderer::trim();
+    if !crate::pulse::app_active(cx) {
+        crate::inline_html::suspend_all();
+    }
     cx.clear_sprite_atlases();
 }
 

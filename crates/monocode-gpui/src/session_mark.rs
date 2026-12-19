@@ -50,6 +50,8 @@ pub(crate) fn spinner_at(fraction: f32) -> gpui::Div {
 pub(crate) enum State {
     Idle,
     Working,
+    /// Open turn waiting on CI, a timer, a background task, or a subagent.
+    Waiting,
     Done,
     /// Waiting on an approval or a question.
     Attention,
@@ -108,6 +110,12 @@ impl Render for SessionMark {
                 .child(spinner("session-working-spinner", Rate::Smooth))
                 .role(Role::Image)
                 .aria_label("Working")
+                .into_any_element(),
+            State::Waiting => div()
+                .id("session-waiting")
+                .role(Role::Image)
+                .aria_label("Waiting")
+                .child(icon("clock", 14.).text_color(crate::card_surface::amber_ink()))
                 .into_any_element(),
             // Tailwind teal-400 and amber-400, as TitleBar.tsx.
             State::Done => div()

@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub use review::{
-    commit_file_diff, commit_files, diff_files, file_diff, file_diff_versions, review_index,
-    stage_contents, FileDiff, FileDiffVersion, MAX_TEXT_FILE_BYTES,
+    commit_file_diff, commit_files, diff_files, editor_file_diff, file_diff, file_diff_versions,
+    review_index, stage_contents, FileDiff, FileDiffVersion, MAX_TEXT_FILE_BYTES,
 };
 pub(crate) use shell::{expand_home, path_to_js};
 
@@ -24,6 +24,10 @@ pub(crate) use shell::{expand_home, path_to_js};
 /// Finder-launched app inherits launchd's bare PATH.
 pub fn terminal_search_path() -> String {
     shell::gui_search_path()
+}
+/// Resolve the user's home directory across platforms (`USERPROFILE` first on Windows).
+pub fn home_dir() -> Option<String> {
+    shell::dirs_home()
 }
 /// Resolve a CLI using the login-shell PATH available to Finder-launched apps.
 pub fn resolve_gui_binary(name: &str) -> Option<std::path::PathBuf> {

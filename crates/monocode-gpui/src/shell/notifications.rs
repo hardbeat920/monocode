@@ -1,6 +1,7 @@
 //! Hosts the same notification stack as App.tsx, and routes native clicks.
 use super::*;
 use crate::notifications::{
+    account_usage::{AccountUsageEvent, AccountUsageNotice},
     app_update::{self, AppUpdateEvent, InstalledUpdateNotice, WhatsNew, WhatsNewEvent},
     approvals::{self, ApprovalNotices, SessionInputs},
     delivery::{self, Permission, Target},
@@ -17,6 +18,7 @@ use std::{sync::mpsc::Receiver, time::Duration};
 
 pub(super) struct State {
     pub region: AnchorSlot,
+    pub account_usage: Entity<AccountUsageNotice>,
     pub harness: Entity<HarnessUpdates>,
     pub approvals: Entity<ApprovalNotices>,
     pub reminders: Entity<reminders::View>,
@@ -52,6 +54,7 @@ impl State {
     pub(super) fn new(workspace: &Workspace, store: Database, cx: &mut Context<Shell>) -> Self {
         Self {
             region: AnchorSlot::default(),
+            account_usage: cx.new(|_| AccountUsageNotice::default()),
             harness: cx
                 .new(|cx| HarnessUpdates::new(workspace.preferences.hidden_providers.clone(), cx)),
             approvals: cx.new(|_| ApprovalNotices::default()),
@@ -118,6 +121,7 @@ impl Shell {
     /// frames still produces exactly one completion. Render sync shares the set.
     pub(super) fn notification_session_changed(&mut self, id: i64, cx: &mut Context<Self>) {
         self.process_notification_inputs(cx);
+        self.sync_account_usage_notice(cx);
         let Some(view) = self.sessions.get(&id) else {
             return;
         };
@@ -155,10 +159,79 @@ impl Shell {
     pub(super) fn bind_notices(&mut self, cx: &mut Context<Self>) {
         self.bind_linked_activity(cx);
         self.observations.push(cx.subscribe(
+            &self.notification_state.account_usage,
+            |_this, _, event: &AccountUsageEvent, cx| match event {
+                AccountUsageEvent::Switch {
+                    kind,
+                    account_id,
+                    project,
+                    mono,
+                    session,
+                    set_default,
+                } => {
+                    if let Some(center) = crate::accounts::get(cx) {
+                        center.update(cx, |center, cx| {
+                            if *set_default {
+                                center.choose_and_set_default(
+                                    *kind,
+                                    account_id.clone(),
+                                    project.clone(),
+                                    mono.clone(),
+                                    *session,
+                                    cx,
+                                );
+                            } else {
+                                center.choose(
+                                    *kind,
+                                    account_id.clone(),
+                                    project.clone(),
+                                    mono.clone(),
+                                    *session,
+                                    cx,
+                                );
+                            }
+                        });
+                    }
+                    cx.notify();
+                }
+                AccountUsageEvent::ManageAccounts => {
+                    cx.spawn(async move |this, cx| {
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.open_settings(crate::settings::Section::Providers, window, cx)
+                        });
+                    })
+                    .detach();
+                }
+                AccountUsageEvent::Dismiss => cx.notify(),
+            },
+        ));
+        self.observations.push(cx.subscribe(
             &self.notification_state.updater,
             |this, _, event: &UpdaterEvent, cx| {
-                if let UpdaterEvent::Error(error) = event {
-                    this.error = Some(error.clone());
+                match event {
+                    UpdaterEvent::Error(error) => {
+                        this.error = Some(error.clone());
+                    }
+                    UpdaterEvent::UpToDate(message) if this.settings.is_none() => {
+                        let message = message.clone();
+                        cx.spawn(async move |_, cx| {
+                            cx.update(|cx| {
+                                if let Some(handle) = cx.active_window() {
+                                    let _ = handle.update(cx, |_, window, cx| {
+                                        drop(window.prompt(
+                                            gpui::PromptLevel::Info,
+                                            "You’re up to date",
+                                            Some(&message),
+                                            &["OK"],
+                                            cx,
+                                        ));
+                                    });
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    UpdaterEvent::UpToDate(_) | UpdaterEvent::Changed => {}
                 }
                 this.invalidate_chrome(cx);
                 if let Some(settings) = &this.settings {
@@ -178,8 +251,8 @@ impl Shell {
                             });
                         }
                     }
-                    this.sync_settings(cx);
                 }
+                this.sync_settings(cx);
                 cx.notify();
             },
         ));
@@ -913,19 +986,69 @@ impl Shell {
 
     pub(super) fn open_whats_new(&mut self, version: String, cx: &mut Context<Self>) {
         let view = cx.new(|_| WhatsNew::new(version.clone()));
+        let needs_remote = view.read(cx).needs_remote_notes();
+        if needs_remote && !cfg!(test) {
+            view.update(cx, |view, cx| view.set_loading(true, cx));
+        }
         let weak = view.downgrade();
         let store = self.store.clone();
+        let fork = monocode_core::app_update::parse_fork_version(&version);
+        let release_version = fork
+            .as_ref()
+            .map(|f| f.release_version())
+            .unwrap_or_else(|| version.clone());
+        let releases_url = crate::notifications::updater::releases_url();
         let work = cx.background_executor().spawn(async move {
-            locked(&store).and_then(|store| store.setting("monocode.nativeReleaseNotes"))
+            let cached = locked(&store)
+                .and_then(|store| store.setting("monocode.nativeReleaseNotes"))
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|notes| {
+                    let stored_version = notes["version"].as_str()?;
+                    if stored_version != version && stored_version != release_version {
+                        return None;
+                    }
+                    let body = notes["body"].as_str()?.trim();
+                    if body.is_empty() {
+                        return None;
+                    }
+                    let date = notes["date"].as_str().map(str::to_owned);
+                    Some((body.to_owned(), date))
+                });
+            if cached.is_some() {
+                return cached;
+            }
+            if !needs_remote || cfg!(test) {
+                return None;
+            }
+            let fork = fork?;
+            let remote =
+                monocode_core::app_update::fetch_github_release_notes(releases_url, &fork.tag())
+                    .ok()
+                    .flatten()?;
+            let _ = locked(&store).and_then(|store| {
+                store.save_setting(
+                    "monocode.nativeReleaseNotes",
+                    &serde_json::json!({
+                        "version": release_version,
+                        "date": remote.date,
+                        "body": remote.body,
+                    })
+                    .to_string(),
+                )
+            });
+            Some((remote.body, remote.date))
         });
         cx.spawn(async move |_, cx| {
-            if let Ok(Some(raw)) = work.await
-                && let Ok(notes) = serde_json::from_str::<serde_json::Value>(&raw)
-                && notes["version"].as_str() == Some(version.as_str())
-                && let Some(body) = notes["body"].as_str()
-            {
-                let _ = weak.update(cx, |view, cx| view.set_release_notes(body, cx));
-            }
+            let resolved = work.await;
+            let _ = weak.update(cx, |view, cx| {
+                if let Some((body, date)) = resolved {
+                    view.set_release_notes(&body, date.as_deref(), cx);
+                } else {
+                    view.set_loading(false, cx);
+                }
+            });
         })
         .detach();
         let events = cx.subscribe(&view, |this, _, _: &WhatsNewEvent, cx| {
@@ -982,6 +1105,14 @@ impl Shell {
             })
             .when(state.file_error.read(cx).is_visible(), |stack| {
                 stack.child(state.file_error.clone())
+            })
+            .when(state.account_usage.read(cx).is_visible(), |d| {
+                d.child(
+                    div()
+                        .w(px(340.))
+                        .max_w_full()
+                        .child(state.account_usage.clone()),
+                )
             })
             .when(!state.reminders.read(cx).is_empty(), |d| {
                 d.child(

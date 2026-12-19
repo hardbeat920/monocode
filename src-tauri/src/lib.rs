@@ -1,6 +1,7 @@
 use tauri::Manager;
 
 mod account_identity;
+mod antigravity_usage;
 mod artifacts;
 mod automations;
 mod azure_devops;
@@ -72,10 +73,10 @@ mod worktrees;
 #[tauri::command]
 fn default_cwd() -> String {
     if let Ok(cwd) = std::env::current_dir() {
-        return fs::path_to_js(&cwd);
+        return fs::path_to_js(&fs::simplify_windows_path(cwd));
     }
     dirs_home()
-        .map(|home| fs::path_to_js(std::path::Path::new(&home)))
+        .map(|home| fs::path_to_js(&fs::simplify_windows_path(std::path::PathBuf::from(home))))
         .unwrap_or_else(|| "~".into())
 }
 
@@ -524,6 +525,7 @@ pub fn run() {
             rate_limits::fetch_claude_usage,
             rate_limits::fetch_opencode_go_usage,
             devin_usage::fetch_devin_usage,
+            antigravity_usage::fetch_antigravity_usage,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

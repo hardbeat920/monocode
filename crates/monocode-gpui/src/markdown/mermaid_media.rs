@@ -2,14 +2,14 @@
 //! maximum height in a flex child leaves excess space in min-content layouts.
 use gpui::{prelude::*, *};
 
-pub(super) struct FittedMedia {
+pub(crate) struct FittedMedia {
     child: AnyElement,
     ratio: f32,
     max_height: f32,
 }
 
 impl FittedMedia {
-    pub(super) fn new(child: AnyElement, ratio: f32, max_height: f32) -> Self {
+    pub(crate) fn new(child: AnyElement, ratio: f32, max_height: f32) -> Self {
         Self {
             child: div()
                 .relative()

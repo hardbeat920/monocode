@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
+import os from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const cpuCount = os.availableParallelism?.() ?? os.cpus().length;
 const env = {
   ...process.env,
-  CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || "1",
+  CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || String(Math.max(2, cpuCount - 2)),
 };
 
 function run(command, args, capture = false) {

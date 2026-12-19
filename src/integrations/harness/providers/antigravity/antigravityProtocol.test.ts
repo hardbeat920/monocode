@@ -13,6 +13,20 @@ describe.each(providers)("$id ACP protocol", ({ id, protocol, mode, blocks, mode
   it("maps every runtime mode and overrides full access for planning", () => {
     expect(RUNTIME_MODES.map((runtimeMode) => mode(runtimeMode))).toEqual(modes);
     for (const runtimeMode of RUNTIME_MODES) expect(mode(runtimeMode, true)).toBe(plan);
+    const modern = ["default", "accept-edits", "auto", "plan"];
+    expect(RUNTIME_MODES.map((runtimeMode) => mode(runtimeMode, false, modern))).toEqual([
+      "default",
+      "accept-edits",
+      "auto",
+      "auto",
+    ]);
+    for (const runtimeMode of RUNTIME_MODES) {
+      expect(mode(runtimeMode, true, modern)).toBe("plan");
+    }
+    expect(protocol.antigravitySpawnCwd("/Users/me/.local/bin/agy", "/repo")).toBe("/repo");
+    expect(
+      protocol.antigravitySpawnCwd("/Users/me/.local/bin/agy_acp_server.par", "/repo"),
+    ).toBe("/Users/me/.local/bin/");
   });
 
   it("delivers image-only prompts and leaves attachments enabled", () => {

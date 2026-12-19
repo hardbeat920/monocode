@@ -8,8 +8,7 @@ use gpui::{
 };
 
 #[cfg(target_os = "macos")]
-#[path = "video.rs"]
-mod video;
+use crate::native_video as video;
 
 pub(super) fn prepare_document(doc: Document) -> Result<Document, String> {
     #[cfg(target_os = "macos")]

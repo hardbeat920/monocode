@@ -122,4 +122,84 @@ describe("LiveAgentsPreview", () => {
     expect(liveRegion.textContent).not.toMatch(/\d+s/);
     expect(container.querySelector("[role=status]")).toBeNull();
   });
+
+  it("collapses to a slim row with deduplicated working-area icons and persists state", () => {
+    render({
+      agents: [
+        agent("a-1", "/repo/a"),
+        agent("b-1", "/repo/b"),
+        agent("a-2", "/repo/a"),
+        agent("c-1", "/repo/c"),
+        agent("d-1", "/repo/d"),
+      ],
+      groupLabels: {
+        "/repo/a": "Alpha",
+        "/repo/b": "Beta",
+        "/repo/c": "Gamma",
+        "/repo/d": "Delta",
+      },
+      groupColors: {},
+      groupCustomColors: {},
+      groupLogos: {},
+      groupMascots: {},
+    });
+
+    const toggle = () =>
+      container.querySelector<HTMLButtonElement>("[data-live-agents-toggle]")!;
+
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector("[data-live-agents-areas]")).toBeNull();
+    expect(container.querySelectorAll("[data-live-agent-card]")).toHaveLength(
+      4,
+    );
+
+    act(() => toggle().click());
+
+    expect(
+      container
+        .querySelector("[data-live-agents-preview]")
+        ?.getAttribute("data-live-agents-preview"),
+    ).toBe("collapsed");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelectorAll("[data-live-agent-card]")).toHaveLength(
+      0,
+    );
+    expect(container.textContent).not.toContain("1 more");
+    expect(container.textContent).toContain("Working");
+    expect(container.textContent).toContain("5");
+
+    const areas = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-live-agent-area]"),
+    );
+    expect(areas.map((el) => el.dataset.liveAgentArea)).toEqual([
+      "/repo/a",
+      "/repo/b",
+      "/repo/c",
+    ]);
+    expect(localStorage.getItem("monocode-live-agents-collapsed")).toBe("1");
+
+    // Re-mounting restores the collapsed state from localStorage.
+    act(() => root.unmount());
+    root = createRoot(container);
+    render({
+      agents: [agent("a-1", "/repo/a"), agent("b-1", "/repo/b")],
+      groupLabels: {},
+      groupColors: {},
+      groupCustomColors: {},
+      groupLogos: {},
+      groupMascots: {},
+    });
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelectorAll("[data-live-agent-card]")).toHaveLength(
+      0,
+    );
+
+    act(() => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelectorAll("[data-live-agent-card]")).toHaveLength(
+      2,
+    );
+    expect(container.querySelector("[data-live-agents-areas]")).toBeNull();
+    expect(localStorage.getItem("monocode-live-agents-collapsed")).toBe("0");
+  });
 });

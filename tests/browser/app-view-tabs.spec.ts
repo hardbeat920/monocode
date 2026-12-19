@@ -12,7 +12,8 @@ test("app tabs retain their state and keep usage and resource pressure in the fo
   page,
 }) => {
   test.setTimeout(60_000);
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.clock.install();
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await page.locator(".inset-shell").waitFor();
   await page.evaluate(() => {
     const fixture = window as unknown as {
@@ -82,9 +83,16 @@ test("app tabs retain their state and keep usage and resource pressure in the fo
   await nav.getByRole("button", { name: /^search/i }).click();
   await expect(appTab("search")).toHaveCount(1);
 
-  await expect(
-    footer.getByRole("button", { name: "High resource usage", exact: true }),
-  ).toBeVisible({ timeout: 15_000 });
+  const highUsage = footer.getByRole("button", {
+    name: "High resource usage",
+    exact: true,
+  });
+  for (let poll = 0; poll < 4; poll++) {
+    await page.clock.runFor(3_500);
+    if (await highUsage.isVisible()) break;
+  }
+  await page.clock.resume();
+  await expect(highUsage).toBeVisible({ timeout: 15_000 });
   for (const view of ["inbox", "notes", "automations", "search"]) {
     await appTab(view).click();
     await expect(
@@ -123,7 +131,7 @@ test("closing a tab selects its neighbor across app and session tabs", async ({
   // Linux also shows a window title beside the strip. Keep all eight tabs
   // visible so dragging Notes starts on the tab, not outside the scroll clip.
   await page.setViewportSize({ width: 2400, height: 900 });
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await page.locator(".inset-shell").waitFor();
   const nav = page.getByRole("navigation", { name: "Views" });
   const tab = (id: string) =>
@@ -140,12 +148,22 @@ test("closing a tab selects its neighbor across app and session tabs", async ({
   const modifier = await page.evaluate(() =>
     /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control",
   );
+  let lastCloseAt = 0;
   const closeWithShortcut = async () => {
-    // Let the tab-close animation settle between repeated shortcut presses.
-    await page.waitForTimeout(180);
+    // Let tab animations settle and clear App's 80ms shortcut dedupe window.
+    await expect(
+      page.locator("[data-opening-tab], [data-closing-tab]"),
+    ).toHaveCount(0);
+    const remaining = 110 - (Date.now() - lastCloseAt);
+    if (remaining > 0) await page.waitForTimeout(remaining);
     await page.keyboard.press(`${modifier}+w`);
+    lastCloseAt = Date.now();
   };
   await tab("app-view:notes").click();
+  await expect(tab("app-view:notes")).toHaveAttribute(
+    "data-title-tab-active",
+    "true",
+  );
   await closeWithShortcut();
   await expect(tab("app-view:automations")).toHaveAttribute(
     "data-title-tab-active",
@@ -193,17 +211,28 @@ test("closing a tab selects its neighbor across app and session tabs", async ({
     steps: 12,
   });
   await page.mouse.up();
-  await page.waitForTimeout(400);
-  const reordered = await page
-    .locator("[data-title-tab-id]")
-    .evaluateAll((tabs) =>
-      tabs.map((tab) => tab.getAttribute("data-title-tab-id")!),
-    );
+  const tabIds = () =>
+    page
+      .locator("[data-title-tab-id]")
+      .evaluateAll((tabs) =>
+        tabs.map((tab) => tab.getAttribute("data-title-tab-id")!),
+      );
+  await expect
+    .poll(async () => {
+      const ids = await tabIds();
+      return ids.indexOf("app-view:notes") < ids.indexOf("app-view:search");
+    })
+    .toBe(true);
+  const reordered = await tabIds();
   const noteIndex = reordered.indexOf("app-view:notes");
   const nextToNotes = reordered[noteIndex + 1];
   expect(noteIndex).toBeLessThan(reordered.indexOf("app-view:search"));
   expect(nextToNotes).not.toMatch(/^app-view:/);
   await tab("app-view:notes").click();
+  await expect(tab("app-view:notes")).toHaveAttribute(
+    "data-title-tab-active",
+    "true",
+  );
   await closeWithShortcut();
   await expect(tab(nextToNotes)).toHaveAttribute(
     "data-title-tab-active",
@@ -212,6 +241,10 @@ test("closing a tab selects its neighbor across app and session tabs", async ({
 
   const lastWorkspaceId = workspaceTabs.at(-1)!;
   await tab(lastWorkspaceId).click();
+  await expect(tab(lastWorkspaceId)).toHaveAttribute(
+    "data-title-tab-active",
+    "true",
+  );
   await closeWithShortcut();
   await expect(tab(lastWorkspaceId)).toHaveCount(0);
   await expect(tab("app-view:search")).toHaveAttribute(
@@ -232,7 +265,7 @@ test("sidebar session selection switches away from app tabs", async ({
   page,
 }) => {
   test.setTimeout(60_000);
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await page.locator(".inset-shell").waitFor();
   await page.evaluate(() => {
     const fixture = window as unknown as {
@@ -322,7 +355,7 @@ test("sidebar session selection switches away from app tabs", async ({
 test("new tabs append chronologically across sessions and app views", async ({
   page,
 }) => {
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await page.locator(".inset-shell").waitFor();
   const nav = page.getByRole("navigation", { name: "Views" });
   const tab = (id: string) =>

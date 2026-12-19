@@ -2,15 +2,20 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   addMonoProject,
+  addMonoProjects,
   createMono,
   findMono,
   listMonos,
+  loadMonoOthersCollapsed,
   monoLook,
   monoProjectsPhrase,
   monoWorksOn,
+  partitionMonos,
   removeMono,
   removeMonoProject,
   reorderMonos,
+  saveMonoOthersCollapsed,
+  setMonoPinned,
 } from "./mono";
 import { monoBackgroundKey, monoChatBackground } from "./monoBackground";
 import { saveProjectChatBackgroundSettings } from "../../projects/model/projectChatBackground";
@@ -44,6 +49,12 @@ it("adds each project once and takes one away by its path", () => {
   expect(findMono(id)?.projects).toEqual(["/code/site"]);
 });
 
+it("adds multiple projects at once without duplicates", () => {
+  const { id } = createMono(["/code/app"]);
+  addMonoProjects(id, ["/code/app/", "/code/api", "/code/web", "/code/api/"]);
+  expect(findMono(id)?.projects).toEqual(["/code/app", "/code/api", "/code/web"]);
+});
+
 it("keeps the rail's order and forgets a removed Mono", () => {
   const a = createMono();
   const b = createMono();
@@ -52,6 +63,62 @@ it("keeps the rail's order and forgets a removed Mono", () => {
   expect(listMonos().map((mono) => mono.id)).toEqual([c.id, a.id, b.id]);
   removeMono(a.id);
   expect(listMonos().map((mono) => mono.id)).toEqual([c.id, b.id]);
+});
+
+it("loads legacy Monos unpinned with Others open by default", () => {
+  localStorage.setItem(
+    "monocode:mono-roster",
+    JSON.stringify([
+      {
+        id: "legacy-1",
+        name: "Legacy",
+        mascot: "robot",
+        color: "#60a5fa",
+        projects: ["/code/app"],
+        createdAt: 1000,
+      },
+    ]),
+  );
+  const [mono] = listMonos();
+  expect(mono?.id).toBe("legacy-1");
+  expect(mono?.pinned).toBeFalsy();
+  expect(mono?.projects).toEqual(["/code/app"]);
+  expect(loadMonoOthersCollapsed()).toBe(false);
+});
+
+it("keeps pinned Monos on top across pinning, reordering, and reload without changing project access", () => {
+  const a = createMono(["/code/a"]);
+  const b = createMono(["/code/b"]);
+  const c = createMono(["/code/a", "/code/b"]);
+
+  setMonoPinned(c.id, true);
+  setMonoPinned(a.id, true);
+  expect(listMonos().map((mono) => mono.id)).toEqual([c.id, a.id, b.id]);
+  expect(partitionMonos(listMonos()).pinned.map((mono) => mono.id)).toEqual([
+    c.id,
+    a.id,
+  ]);
+  expect(partitionMonos(listMonos()).others.map((mono) => mono.id)).toEqual([
+    b.id,
+  ]);
+
+  // Reordering even with an unpinned ID first still keeps pinned Monos on top.
+  reorderMonos([b.id, a.id, c.id]);
+  expect(listMonos().map((mono) => mono.id)).toEqual([a.id, c.id, b.id]);
+
+  // Unpinning moves the Mono to the top of Others and preserves projects.
+  setMonoPinned(a.id, false);
+  expect(listMonos().map((mono) => mono.id)).toEqual([c.id, a.id, b.id]);
+  expect(findMono(a.id)?.pinned).toBeFalsy();
+  expect(findMono(c.id)?.pinned).toBe(true);
+  expect(findMono(a.id)?.projects).toEqual(["/code/a"]);
+  expect(findMono(b.id)?.projects).toEqual(["/code/b"]);
+  expect(findMono(c.id)?.projects).toEqual(["/code/a", "/code/b"]);
+
+  saveMonoOthersCollapsed(true);
+  expect(loadMonoOthersCollapsed()).toBe(true);
+  saveMonoOthersCollapsed(false);
+  expect(loadMonoOthersCollapsed()).toBe(false);
 });
 
 it("names its projects the way a sentence would", () => {

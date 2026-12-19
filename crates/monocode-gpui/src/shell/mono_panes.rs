@@ -215,7 +215,7 @@ impl Shell {
     pub(super) fn mono_pane_mark(&self, pane: i64, cx: &App) -> Option<PaneMark> {
         let id = self.mono_pane_id(pane)?;
         let mono = self.monos.as_ref()?.read(cx).roster.get(id)?.clone();
-        Some(PaneMark::Mono(mono.mascot, mono.color))
+        Some(PaneMark::Mono(mono.logo, mono.mascot, mono.color))
     }
 }
 

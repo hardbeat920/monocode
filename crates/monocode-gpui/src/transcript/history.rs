@@ -346,6 +346,7 @@ impl TranscriptView {
         self.phase_layouts.clear();
         self.attachment_images.clear();
         self.visuals.clear();
+        self.inline_media.clear(cx);
         self.reveals.clear();
         self.markdown_cache = Default::default();
         self.measurements = Default::default();
@@ -385,6 +386,7 @@ impl TranscriptView {
                     .len()
                     .saturating_mul(monocode_core::visual::MEMORY_LIMIT_BYTES),
             )
+            .saturating_add(self.inline_media.history_weight())
     }
     pub(crate) fn suspend_history(&mut self, cx: &mut Context<Self>) -> bool {
         if self.visible
@@ -419,6 +421,7 @@ impl TranscriptView {
         self.mono_groups = Default::default();
         self.attachment_images = HashMap::new();
         self.visuals = HashMap::new();
+        self.inline_media.clear(cx);
         self.messages = Vec::new();
         self.rows = Vec::new();
         self.reveals = HashMap::new();

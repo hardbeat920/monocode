@@ -1,6 +1,116 @@
 //! Display-path helpers ported from paths.ts and fileTree.ts. Paths use `/`;
 //! Windows drive and UNC paths compare without case.
+use std::path::PathBuf;
+
 use super::name::path_segments;
+
+const WINDOWS_MAX_PATH: usize = 259;
+
+const WINDOWS_RESERVED_NAMES: [&str; 22] = [
+    "AUX", "NUL", "PRN", "CON", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_valid_win32_component(segment: &str) -> bool {
+    if segment.is_empty() || segment == "." || segment == ".." {
+        return false;
+    }
+    if segment.encode_utf16().count() > 255 {
+        return false;
+    }
+    if segment.bytes().any(|b| {
+        matches!(
+            b,
+            0..=31 | b'<' | b'>' | b':' | b'"' | b'/' | b'\\' | b'|' | b'?' | b'*'
+        )
+    }) {
+        return false;
+    }
+    if segment.ends_with([' ', '.']) {
+        return false;
+    }
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches([' ', '.']);
+    if stem.len() <= 4
+        && WINDOWS_RESERVED_NAMES
+            .iter()
+            .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        return false;
+    }
+    true
+}
+
+fn simplify_windows_verbatim_str(raw: &str) -> Option<String> {
+    let body = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))?;
+
+    let (prefix, tail, min_components) = if body.len() >= 4
+        && body.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+        && matches!(body.as_bytes()[3], b'\\' | b'/')
+    {
+        (r"\\".to_owned(), &body[4..], 2usize)
+    } else if body.len() >= 3
+        && body.as_bytes()[0].is_ascii_alphabetic()
+        && body.as_bytes()[1] == b':'
+        && matches!(body.as_bytes()[2], b'\\' | b'/')
+    {
+        (format!(r"{}:\", &body[..1]), &body[3..], 0usize)
+    } else {
+        return None;
+    };
+
+    if tail.starts_with(['\\', '/']) {
+        return None;
+    }
+    let trailing_sep = !tail.is_empty() && tail.ends_with(['\\', '/']);
+    let body_without_trailing = if trailing_sep {
+        &tail[..tail.len() - 1]
+    } else {
+        tail
+    };
+    let mut parts = Vec::new();
+    if !body_without_trailing.is_empty() {
+        for segment in body_without_trailing.split(['\\', '/']) {
+            if !is_valid_win32_component(segment) {
+                return None;
+            }
+            parts.push(segment);
+        }
+    }
+    if parts.len() < min_components {
+        return None;
+    }
+
+    let mut simplified = prefix;
+    if !parts.is_empty() {
+        simplified.push_str(&parts.join(r"\"));
+        if trailing_sep {
+            simplified.push('\\');
+        }
+    }
+    if simplified.encode_utf16().count() > WINDOWS_MAX_PATH {
+        return None;
+    }
+    Some(simplified)
+}
+
+/// Convert Windows verbatim extended-length paths (`\\?\C:\...`, `//?/C:/...`,
+/// `\\?\UNC\server\share\...`) to normal Win32 paths whenever doing so is safe
+/// for `CreateProcessW`, PowerShell, and `cmd.exe`. No-op on non-Windows.
+pub fn simplify_windows_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(simplified) = path.to_str().and_then(simplify_windows_verbatim_str) {
+            return PathBuf::from(simplified);
+        }
+    }
+    path
+}
 
 fn is_drive(path: &str) -> bool {
     let bytes = path.as_bytes();
@@ -26,8 +136,23 @@ fn slash(path: &str) -> String {
     }
 }
 
+fn strip_verbatim_slash(slashed: &str) -> String {
+    if let Some(rest) = slashed.strip_prefix("//?/") {
+        if rest.len() >= 4
+            && rest.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+            && rest.as_bytes()[3] == b'/'
+        {
+            return format!("//{}", &rest[4..]);
+        }
+        if starts_with_drive(rest) && matches!(rest.as_bytes().get(2), None | Some(b'/')) {
+            return rest.to_owned();
+        }
+    }
+    slashed.to_owned()
+}
+
 fn trim_slash(path: &str) -> String {
-    let path = slash(path);
+    let path = strip_verbatim_slash(&slash(path));
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
         "/".into()
@@ -327,5 +452,97 @@ mod tests {
         assert_eq!(dirs_touched_by_create("/repo", "src/"), ["/repo"]);
         assert_eq!(dirs_touched_by_move("/r/a/x", "/r/a/y"), ["/r/a"]);
         assert_eq!(dirs_touched_by_move("/r/a/x", "/r/b/x"), ["/r/a", "/r/b"]);
+    }
+
+    #[test]
+    fn simplifies_safe_windows_verbatim_paths() {
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\dev\OneDrive\repo").as_deref(),
+            Some(r"C:\Users\dev\OneDrive\repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\").as_deref(),
+            Some(r"C:\")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\repo\").as_deref(),
+            Some(r"C:\repo\")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str("//?/C:/Users/dev/repo").as_deref(),
+            Some(r"C:\Users\dev\repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\UNC\server\share\repo").as_deref(),
+            Some(r"\\server\share\repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str("//?/unc/server/share/repo").as_deref(),
+            Some(r"\\server\share\repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\repo\.git").as_deref(),
+            Some(r"C:\repo\.git")
+        );
+    }
+
+    #[test]
+    fn preserves_unsafe_or_non_verbatim_windows_paths() {
+        let too_long = format!(r"\\?\C:\{}", "a".repeat(257));
+        for unchanged in [
+            r"C:\Users\dev\repo",
+            "/Users/dev/repo",
+            r"\\.\C:\repo",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\repo",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\repo",
+            r"\\?\C:relative",
+            r"\\?\C:\\double",
+            r"\\?\UNC\server",
+            r"\\?\C:\repo\.\sub",
+            r"\\?\C:\repo\..\sub",
+            r"\\?\C:\repo\CON\sub",
+            r"\\?\C:\repo\nul.txt",
+            r"\\?\C:\repo\trailing ",
+            r"\\?\C:\repo\trailing.",
+            too_long.as_str(),
+        ] {
+            assert_eq!(
+                simplify_windows_verbatim_str(unchanged),
+                None,
+                "expected {unchanged} to stay untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn normalizes_windows_verbatim_paths_for_keys_and_display() {
+        assert_eq!(
+            path_key(r"\\?\C:\Users\dev\Repo"),
+            path_key("C:/Users/dev/Repo")
+        );
+        assert_eq!(
+            path_key("//?/C:/Users/dev/Repo"),
+            path_key("C:/Users/dev/Repo")
+        );
+        assert_eq!(
+            path_key(r"\\?\UNC\Server\Share\Repo"),
+            path_key(r"\\Server\Share\Repo")
+        );
+        assert!(is_equal_or_inside(
+            r"\\?\C:\Users\dev\Repo\src",
+            "C:/Users/dev/Repo"
+        ));
+        assert_eq!(
+            display_path(r"\\?\C:\Users\dev\Repo\src\main.rs", Some("C:/Users/dev/Repo")),
+            "src/main.rs"
+        );
+        assert_eq!(
+            rebase_path(
+                r"\\?\C:\Users\dev\Repo\src\main.rs",
+                "C:/Users/dev/Repo",
+                "D:/work"
+            ),
+            "D:/work/src/main.rs"
+        );
     }
 }

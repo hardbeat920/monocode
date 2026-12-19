@@ -293,7 +293,17 @@ impl Monos {
                             .map(|s| s.read(cx).settings.account.clone())
                             .unwrap_or_else(|| {
                                 crate::accounts::get(cx)
-                                    .map(|center| center.read(cx).selected(kind, &project))
+                                    .map(|center| {
+                                        let center = center.read(cx);
+                                        if let Some(id) = center.book.mono_override(kind, &mono.id)
+                                        {
+                                            center.profile(id)
+                                        } else if project.is_empty() {
+                                            center.selected_for_mono(kind, &mono.id)
+                                        } else {
+                                            center.selected(kind, &project)
+                                        }
+                                    })
                                     .unwrap_or_default()
                             });
                         (kind, profile)
@@ -322,7 +332,7 @@ impl Monos {
                         .unwrap_or_else(|| provider.clone());
                     let mut settings = source
                         .as_ref()
-                        .map(|v| v.read(cx).settings.clone())
+                        .map(|v| v.read(cx).mono_launch_settings())
                         .unwrap_or_default();
                     if source
                         .as_ref()
@@ -332,7 +342,16 @@ impl Monos {
                     }
                     if source_provider != provider {
                         settings.account = crate::accounts::get(cx)
-                            .map(|center| center.read(cx).selected(kind, &project))
+                            .map(|center| {
+                                let center = center.read(cx);
+                                if let Some(id) = center.book.mono_override(kind, &mono.id) {
+                                    center.profile(id)
+                                } else if project.is_empty() {
+                                    center.selected_for_mono(kind, &mono.id)
+                                } else {
+                                    center.selected(kind, &project)
+                                }
+                            })
                             .unwrap_or_default();
                     }
                     let placement = self
@@ -658,6 +677,18 @@ impl Monos {
                 self.save(cx);
                 Ok(card)
             }
+            "monos.list" => Ok(self.list_monos(&mono.id, cx)),
+            "monos.propose" => self.propose_mono(call.session, &mono, &input, cx),
+            "monos.ask" => {
+                self.peer_request(call.session, &mono, mono::PeerPurpose::Question, &input, cx)
+            }
+            "monos.handoff" => {
+                self.peer_request(call.session, &mono, mono::PeerPurpose::Handoff, &input, cx)
+            }
+            "monos.create" => Err(
+                "Only the user can create a Mono. Use monos.propose to show a proposal card in chat."
+                    .into(),
+            ),
             "artifacts.write" => {
                 let kind = input
                     .get("kind")

@@ -15,6 +15,16 @@ import {
   applyPreparedNewThreadBackground,
   clearPreparedNewThreadBackground,
 } from "./newThreadBackgroundEffects";
+import {
+  backgroundFramingCssVars,
+  clampBackgroundPosition,
+  clampBackgroundZoom,
+  CHAT_BACKGROUND_POSITION_DEFAULT,
+  CHAT_BACKGROUND_ZOOM_DEFAULT,
+  DEFAULT_BACKGROUND_FRAMING,
+  normalizeBackgroundFraming,
+  type BackgroundFraming,
+} from "./backgroundFraming";
 
 const ACCENT_COLOR_KEY = "monocode.accentColor";
 const THEME_HUE_KEY = "monocode.themeHue";
@@ -42,6 +52,9 @@ const CHAT_BACKGROUND_OPACITY_KEY = "monocode.chatBackgroundOpacity";
 const CHAT_BACKGROUND_EMPTY_OPACITY_KEY = "monocode.chatBackgroundEmptyOpacity";
 const CHAT_BACKGROUND_SESSION_OPACITY_KEY =
   "monocode.chatBackgroundSessionOpacity";
+const CHAT_BACKGROUND_POSITION_X_KEY = "monocode.chatBackgroundPositionX";
+const CHAT_BACKGROUND_POSITION_Y_KEY = "monocode.chatBackgroundPositionY";
+const CHAT_BACKGROUND_ZOOM_KEY = "monocode.chatBackgroundZoom";
 const CHAT_BACKGROUND_SCOPE_KEY = "monocode.chatBackgroundScope";
 const NEW_THREAD_BACKGROUND_EFFECT_KEY = "monocode.newThreadBackgroundEffect";
 const CHANGES_VIEW_KEY = "monocode.changesView";
@@ -435,6 +448,7 @@ export function initAppearance() {
   applyChatBackground(loadChatBackgroundPath());
   applyChatBackgroundEmptyOpacity(loadChatBackgroundEmptyOpacity());
   applyChatBackgroundSessionOpacity(loadChatBackgroundSessionOpacity());
+  applyChatBackgroundFraming(loadChatBackgroundFraming());
   applyChatBackgroundScope(loadChatBackgroundScope());
   applyDiffPalette(loadDiffPalette());
   void applyUiScale(loadUiScale());
@@ -899,6 +913,54 @@ export function applyChatBackgroundSessionOpacity(value: number) {
     "--chat-background-session-opacity",
     value,
   );
+}
+
+export function loadChatBackgroundFraming(): BackgroundFraming {
+  return {
+    positionX: clampBackgroundPosition(
+      readNumber(CHAT_BACKGROUND_POSITION_X_KEY) ??
+        CHAT_BACKGROUND_POSITION_DEFAULT,
+    ),
+    positionY: clampBackgroundPosition(
+      readNumber(CHAT_BACKGROUND_POSITION_Y_KEY) ??
+        CHAT_BACKGROUND_POSITION_DEFAULT,
+    ),
+    zoom: clampBackgroundZoom(
+      readNumber(CHAT_BACKGROUND_ZOOM_KEY) ?? CHAT_BACKGROUND_ZOOM_DEFAULT,
+    ),
+  };
+}
+
+export function saveChatBackgroundFraming(value: BackgroundFraming) {
+  const next = normalizeBackgroundFraming(value);
+  writeNumber(CHAT_BACKGROUND_POSITION_X_KEY, next.positionX);
+  writeNumber(CHAT_BACKGROUND_POSITION_Y_KEY, next.positionY);
+  writeNumber(CHAT_BACKGROUND_ZOOM_KEY, next.zoom);
+  return next;
+}
+
+export function applyChatBackgroundFraming(value: BackgroundFraming) {
+  const next = normalizeBackgroundFraming(value);
+  const vars = backgroundFramingCssVars(next);
+  document.documentElement.style.setProperty(
+    "--chat-background-position-x",
+    vars["--chat-background-position-x"],
+  );
+  document.documentElement.style.setProperty(
+    "--chat-background-position-y",
+    vars["--chat-background-position-y"],
+  );
+  document.documentElement.style.setProperty(
+    "--chat-background-zoom",
+    vars["--chat-background-zoom"],
+  );
+  return next;
+}
+
+export function resetChatBackgroundFraming(): BackgroundFraming {
+  const next = applyChatBackgroundFraming(DEFAULT_BACKGROUND_FRAMING);
+  saveChatBackgroundFraming(next);
+  return next;
 }
 
 function isChatBackgroundScope(value: unknown): value is ChatBackgroundScope {

@@ -36,70 +36,95 @@ pub(super) fn render(
     })
 }
 fn task_list(list: &TaskList, start: usize) -> AnyElement {
-    div()
+    let in_progress = list
+        .items
+        .iter()
+        .any(|task| task.status == TaskStatus::InProgress);
+    let all_done = !list.items.is_empty()
+        && list
+            .items
+            .iter()
+            .all(|task| matches!(task.status, TaskStatus::Completed | TaskStatus::Cancelled));
+    let tone = if in_progress {
+        crate::card_surface::CardTone::Working
+    } else if all_done {
+        crate::card_surface::CardTone::Emerald
+    } else {
+        crate::card_surface::CardTone::Neutral
+    };
+    let icon_color = if in_progress {
+        crate::card_surface::working_ink()
+    } else if all_done {
+        crate::card_surface::emerald_ink()
+    } else {
+        content(0.55)
+    };
+    let status = if in_progress {
+        crate::card_surface::status_loud(
+            list.progress(),
+            crate::card_surface::CardTone::Working,
+            Some(
+                crate::card_surface::status_dot(crate::card_surface::working_ink())
+                    .into_any_element(),
+            ),
+        )
+    } else if all_done {
+        crate::card_surface::status_quiet(list.progress(), crate::card_surface::emerald_ink())
+    } else {
+        crate::card_surface::status_quiet(list.progress(), crate::card_surface::quiet_ink())
+    };
+    crate::card_surface::plate(tone)
         .id(("task-progress", start))
         .role(Role::Group)
         .aria_label(format!("Task progress: {}", list.progress()))
-        .w_full()
-        .min_w_0()
         .my_1()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(content(0.1))
-        .bg(content(0.035))
         .child(
             div()
-                .px_2p5()
-                .py_2()
-                .border_b_1()
-                .border_color(content(0.1))
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .child(crate::card_surface::lead_mark(
+                    icon("list-bullet", 16.).text_color(icon_color),
+                ))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(icon("list-bullet", 16.).text_color(content(0.45)))
+                        .flex_col()
+                        .gap(px(2.))
                         .child(
                             div()
-                                .flex_1()
-                                .text_size(px(12.))
-                                .text_color(content(0.85))
+                                .text_size(px(13.5))
+                                .line_height(px(20.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(content(0.95))
                                 .child("Tasks"),
                         )
-                        .child(
-                            div()
-                                .rounded_full()
-                                .px_2()
-                                .py_0p5()
-                                .bg(content(0.07))
-                                .text_size(px(10.))
-                                .text_color(content(0.5))
-                                .child(list.progress()),
-                        ),
+                        .when(!list.explanation.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .line_height(px(18.))
+                                    .text_color(crate::card_surface::secondary_ink())
+                                    .child(list.explanation.clone()),
+                            )
+                        }),
                 )
-                .when(!list.explanation.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .mt_1()
-                            .text_size(px(12.))
-                            .text_color(content(0.5))
-                            .child(list.explanation.clone()),
-                    )
-                }),
+                .child(status),
         )
         .child(
-            div()
+            crate::card_surface::well()
                 .id(("task-items", start))
                 .max_h(px(320.))
                 .overflow_y_scroll()
-                .py_1()
                 .when(list.items.is_empty(), |d| {
                     d.child(
                         div()
-                            .px_2p5()
-                            .py_1()
+                            .px(px(10.))
+                            .py(px(6.))
                             .text_size(px(12.))
-                            .text_color(content(0.5))
+                            .text_color(crate::card_surface::quiet_ink())
                             .child("No tasks"),
                     )
                 })
@@ -110,10 +135,14 @@ fn task_list(list: &TaskList, start: usize) -> AnyElement {
                         .enumerate()
                         .map(|(index, task)| {
                             let (glyph, color) = match task.status {
-                                TaskStatus::Completed => ("check", rgb(0x6ee7b7).into()),
-                                TaskStatus::InProgress => ("circle-dashed", rgb(0x7dd3fc).into()),
-                                TaskStatus::Cancelled => ("minus", content(0.35)),
-                                TaskStatus::Pending => ("context-ring", content(0.35)),
+                                TaskStatus::Completed => {
+                                    ("check", crate::card_surface::emerald_ink())
+                                }
+                                TaskStatus::InProgress => {
+                                    ("circle-dashed", crate::card_surface::working_ink())
+                                }
+                                TaskStatus::Cancelled => ("minus", content(0.38)),
+                                TaskStatus::Pending => ("context-ring", content(0.42)),
                             };
                             div()
                                 .id(("task-item", index))
@@ -122,8 +151,12 @@ fn task_list(list: &TaskList, start: usize) -> AnyElement {
                                 .flex()
                                 .items_start()
                                 .gap_2p5()
-                                .px_2p5()
-                                .py_1p5()
+                                .px(px(10.))
+                                .py(px(6.))
+                                .rounded(px(8.))
+                                .when(task.status == TaskStatus::InProgress, |d| {
+                                    d.bg(crate::card_surface::well_row_selected())
+                                })
                                 .child(
                                     icon(glyph, 14.)
                                         .mt(px(2.))
@@ -136,11 +169,18 @@ fn task_list(list: &TaskList, start: usize) -> AnyElement {
                                         .flex_1()
                                         .text_size(px(13.))
                                         .line_height(px(18.))
-                                        .text_color(content(match task.status {
-                                            TaskStatus::Completed | TaskStatus::Cancelled => 0.4,
-                                            TaskStatus::InProgress => 0.85,
-                                            _ => 0.6,
-                                        }))
+                                        .text_color(match task.status {
+                                            TaskStatus::Completed | TaskStatus::Cancelled => {
+                                                content(0.45)
+                                            }
+                                            TaskStatus::InProgress => content(0.95),
+                                            TaskStatus::Pending => {
+                                                crate::card_surface::secondary_ink()
+                                            }
+                                        })
+                                        .when(task.status == TaskStatus::InProgress, |d| {
+                                            d.font_weight(gpui::FontWeight::MEDIUM)
+                                        })
                                         .when(
                                             matches!(
                                                 task.status,
@@ -155,10 +195,10 @@ fn task_list(list: &TaskList, start: usize) -> AnyElement {
                 .when(list.items.len() > 100, |d| {
                     d.child(
                         div()
-                            .px_2p5()
-                            .py_1()
-                            .text_size(px(11.))
-                            .text_color(content(0.45))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .text_size(px(11.5))
+                            .text_color(crate::card_surface::quiet_ink())
                             .child(format!("Showing 100 of {} tasks", list.items.len())),
                     )
                 }),

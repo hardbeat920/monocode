@@ -193,6 +193,7 @@ export async function mobileCatalog(
         name: monoLook(mono).name,
         mascot: mono.mascot,
         color: mono.color,
+        pinned: Boolean(mono.pinned),
         projectIds: mono.projects.map(mobileProjectId),
         unread: 0,
         status: session ? monoState(session).status : "idle",

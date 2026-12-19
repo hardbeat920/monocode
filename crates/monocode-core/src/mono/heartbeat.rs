@@ -172,7 +172,7 @@ pub fn standing_instructions(soul: &str) -> Option<String> {
         .take_while(|l| !l.starts_with("## ") && !l.starts_with("# "))
         .filter(|l| {
             let t = l.trim().trim_start_matches(['-', '*']).trim();
-            !t.is_empty() && !(t.starts_with('(') && t.ends_with(')'))
+            !(t.is_empty() || (t.starts_with('(') && t.ends_with(')')))
         })
         .collect::<Vec<_>>()
         .join("\n");

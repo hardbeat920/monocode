@@ -2884,6 +2884,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "monocode-git-clone"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "monocode-mobile-link"
 version = "0.1.0"
 dependencies = [

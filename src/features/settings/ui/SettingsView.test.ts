@@ -333,6 +333,33 @@ describe("settings pages", () => {
     expect(container.querySelector(".gradient-blur-background")).not.toBeNull();
   });
 
+  it("frames and resets the global chat background preview", async () => {
+    localStorage.setItem("monocode.chatBackgroundPath", "/background.png");
+    await render("appearance");
+
+    const zoomIn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in"]',
+    )!;
+    await act(async () => zoomIn.click());
+    expect(Number(localStorage.getItem("monocode.chatBackgroundZoom"))).toBeCloseTo(
+      1.1,
+      2,
+    );
+    expect(
+      document.documentElement.style.getPropertyValue("--chat-background-zoom"),
+    ).toBe("1.1");
+
+    const reset = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        "[data-background-framing-bar] button",
+      ),
+    ).find((button) => button.textContent === "Reset")!;
+    await act(async () => reset.click());
+    expect(localStorage.getItem("monocode.chatBackgroundZoom")).toBe("1");
+    expect(localStorage.getItem("monocode.chatBackgroundPositionX")).toBe("0.5");
+    expect(localStorage.getItem("monocode.chatBackgroundPositionY")).toBe("0.5");
+  });
+
   it("manages named accounts independently for each supported provider", async () => {
     saveProviderAccount({
       id: "account-work",

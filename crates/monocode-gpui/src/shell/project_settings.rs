@@ -30,7 +30,7 @@ impl Shell {
     pub(super) fn project_mark(&self, path: &str, side: f32) -> AnyElement {
         project_icon(&self.appearance(path), path, side)
     }
-    pub(super) fn save_project_appearance(
+    pub(crate) fn save_project_appearance(
         &mut self,
         path: String,
         mut appearance: ProjectAppearance,
@@ -45,6 +45,10 @@ impl Shell {
             }
         }
         self.workspace.project_appearance.insert(path, appearance);
+        if let Some(monos) = self.monos.clone() {
+            let appearances = self.workspace.project_appearance.clone();
+            monos.update(cx, |m, cx| m.set_project_appearances(appearances, cx));
+        }
         self.invalidate_chrome(cx);
         self.persist(cx);
         cx.notify();
@@ -193,7 +197,7 @@ impl Shell {
         let width = 420f32.min(viewport.width.as_f32() - 24.);
         let (measured, popup_region, view): (_, _, gpui::AnyView) = match view {
             ProjectDialog::Background(view) => (
-                view.read(cx).measured_height().unwrap_or(622.),
+                view.read(cx).measured_height().unwrap_or(708.),
                 view.read(cx).popup_region(),
                 view.into(),
             ),
@@ -246,26 +250,7 @@ impl Shell {
         };
         let mut appearance = self.appearance(&path);
         if appearance.background.is_none() {
-            use monocode_core::project_appearance::{Background, Effect, Scope};
-            let p = &self.workspace.preferences;
-            appearance.background = p.chat_background.as_ref().map(|path| Background {
-                path: path.clone(),
-                effect: match p.chat_background_effect.as_str() {
-                    "dither" => Effect::Dither,
-                    "ascii" => Effect::Ascii,
-                    "halftone" => Effect::Halftone,
-                    "scanlines" => Effect::Scanlines,
-                    "gradient-blur" => Effect::GradientBlur,
-                    _ => Effect::None,
-                },
-                scope: if p.chat_background_scope == "empty" {
-                    Scope::Empty
-                } else {
-                    Scope::All
-                },
-                empty_opacity: p.chat_background_empty.clamp(5, 65) as f32 / 100.,
-                session_opacity: p.chat_background_session.clamp(5, 65) as f32 / 100.,
-            });
+            appearance.background = self.workspace.preferences.chat_background_settings();
         }
         let classic = self.workspace.boxy_layout();
         chat.update(cx, |session, cx| {

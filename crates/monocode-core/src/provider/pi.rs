@@ -61,6 +61,11 @@ pub(super) fn configure(command: &mut Command, request: &Request, probe: bool) {
     }) {
         command.args(["--model", model]);
     }
+    // Explicit `-e` paths still load under `--no-extensions`, but omp refuses
+    // `-e` beside `--no-tools`; its text-only turns go without local servers.
+    if !(request.kind == Kind::Omp && request.settings.text_only) {
+        crate::local_models::apply(request.kind, command);
+    }
 }
 impl Protocol {
     fn pi_send(

@@ -565,6 +565,261 @@ fn restored_panel_views_keep_only_pages_whose_subject_exists() {
         view(Route::Habit("h".into())).restored(|_| true).route,
         None
     );
+    assert_eq!(
+        view(Route::WorkItems).restored(|_| true).route,
+        Some(Route::WorkItems)
+    );
+    assert_eq!(view(Route::WorkItems).restored(|_| false).route, None);
+}
+
+/// A checkout under the test's folder whose `origin` is `repo`.
+fn github_checkout(s: &Setup, name: &str, repo: &str) -> String {
+    let dir = std::path::Path::new(&s.project).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = format!("https://github.com/{repo}.git");
+    for args in [
+        &["init", "-q"][..],
+        &["remote", "add", "origin", url.as_str()][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    dir.to_string_lossy().into_owned()
+}
+fn work_item(repo: Option<&str>, number: i64) -> crate::inbox::OpenWorkItem {
+    crate::inbox::OpenWorkItem {
+        repo: repo.map(str::to_owned),
+        kind: Some("pr".into()),
+        number,
+        url: None,
+        external: false,
+    }
+}
+fn click_work_item(
+    window: gpui::AnyWindowHandle,
+    item: crate::inbox::OpenWorkItem,
+    cx: &mut TestAppContext,
+) {
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(item), cx)
+        })
+        .unwrap();
+}
+/// A Mono's work item tabs as `(cwd, repo, number)`, and the selected one.
+fn work_item_tabs(m: &Monos, mono: &str, cx: &App) -> (Vec<(String, String, i64)>, usize) {
+    let Some(pane) = m.work_items.pane(mono) else {
+        return (Vec::new(), 0);
+    };
+    let state = &pane.read(cx).state;
+    let tabs = state
+        .tabs
+        .iter()
+        .map(|tab| match tab {
+            crate::review::ReviewTab::PullRequest {
+                cwd, repo, number, ..
+            } => (cwd.clone(), repo.clone(), *number),
+            tab => panic!("unexpected tab {tab:?}"),
+        })
+        .collect();
+    (tabs, state.active)
+}
+
+#[gpui::test]
+fn work_item_links_open_as_tabs_beside_the_mono(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let s = setup(cx);
+    let api = github_checkout(&s, "api", "acme-test/api");
+    let web = github_checkout(&s, "web", "acme-test/web");
+    s.manager.update(cx, |m, _| {
+        m.settings = None;
+        // The workspace's own project is not one of the Mono's.
+        m.roster.get_mut(&s.id).unwrap().projects = vec![api.clone(), web.clone()];
+    });
+    let window = s.window;
+    window
+        .update(cx, |shell, w, cx| {
+            shell.close_mono_overview(w, cx);
+            assert!(!shell.workspace.right_panel_open);
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    // Clicked together: a bare number means the first project, and the same
+    // number elsewhere is another tab. The last click ends up selected.
+    for item in [
+        work_item(Some("acme-test/web"), 6),
+        work_item(None, 6),
+        work_item(None, 7),
+        work_item(Some("ACME-Test/Web"), 6),
+    ] {
+        click_work_item(window.into(), item, cx);
+    }
+    cx.run_until_parked();
+    window
+        .update(cx, |shell, _, cx| {
+            assert!(shell.workspace.right_panel_open, "the panel opens itself");
+            assert!(
+                shell.workspace.reviews.is_empty(),
+                "the workspace behind the Mono is untouched"
+            );
+            let m = s.manager.read(cx);
+            assert_eq!(m.active.as_deref(), Some(s.id.as_str()));
+            assert_eq!(m.route, Some(Route::WorkItems));
+            assert!(m.review.is_none(), "Changes keeps its own review");
+            assert_eq!(
+                work_item_tabs(m, &s.id, cx),
+                (
+                    vec![
+                        (web.clone(), "acme-test/web".into(), 6),
+                        (api.clone(), "acme-test/api".into(), 6),
+                        (api.clone(), "acme-test/api".into(), 7),
+                    ],
+                    0
+                )
+            );
+        })
+        .unwrap();
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.refresh().unwrap();
+    assert!(visual.debug_bounds("mono-composer").is_some());
+    assert!(visual.debug_bounds("review-tab-strip").is_some());
+    assert!(visual.debug_bounds("mono-open-work-item").is_some());
+}
+
+#[gpui::test]
+fn each_mono_keeps_its_work_items_until_they_close(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let s = setup(cx);
+    s.manager.update(cx, |m, _| m.settings = None);
+    click_work_item(s.window.into(), work_item(Some("acme-test/api"), 6), cx);
+    cx.run_until_parked();
+
+    let other = s
+        .window
+        .update(cx, |_, w, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.create(Vec::new(), w, cx);
+                m.active.clone().unwrap()
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    s.manager.read_with(cx, |m, cx| {
+        assert_eq!(m.route, None);
+        assert!(work_item_tabs(m, &other, cx).0.is_empty());
+    });
+    s.window
+        .update(cx, |_, w, cx| {
+            s.manager.update(cx, |m, cx| m.open(&s.id, w, cx))
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let pane = s.manager.read_with(cx, |m, cx| {
+        assert_eq!(m.route, Some(Route::WorkItems));
+        assert_eq!(work_item_tabs(m, &s.id, cx).0.len(), 1);
+        m.work_items.pane(&s.id).unwrap().clone()
+    });
+
+    pane.update(cx, |pane, cx| pane.close_active(cx));
+    cx.run_until_parked();
+    s.manager.read_with(cx, |m, _| {
+        assert_eq!(m.route, None, "closing the last tab leaves the page");
+        assert!(m.work_items.pane(&s.id).is_none());
+    });
+}
+
+#[gpui::test]
+fn a_monos_work_item_pops_out_into_the_workspace(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let s = setup(cx);
+    s.manager.update(cx, |m, _| m.settings = None);
+    s.window
+        .update(cx, |shell, _, cx| {
+            let session = locked(&s.store)
+                .unwrap()
+                .create("codex", &s.project)
+                .unwrap();
+            shell.mono_install_app(session, Settings::default(), true, cx);
+        })
+        .unwrap();
+    click_work_item(s.window.into(), work_item(Some("acme-test/api"), 6), cx);
+    cx.run_until_parked();
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.refresh().unwrap();
+    let button = visual.debug_bounds("mono-open-work-item").unwrap();
+    visual.simulate_click(button.center(), Default::default());
+    visual.run_until_parked();
+    s.window
+        .update(visual, |shell, _, cx| {
+            let m = s.manager.read(cx);
+            assert_eq!(m.active, None, "popping out leaves the Mono");
+            assert_eq!(work_item_tabs(m, &s.id, cx).0.len(), 1);
+            let opened = shell.workspace.active.unwrap();
+            assert!(matches!(
+                shell.workspace.reviews[&opened].tabs.as_slice(),
+                [crate::review::ReviewTab::PullRequest { repo, number: 6, .. }]
+                    if repo == "acme-test/api"
+            ));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn external_work_item_links_use_the_browser_and_the_monos_project(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    let api = github_checkout(&s, "api", "acme-test/api");
+    s.manager.update(cx, |m, _| {
+        m.settings = None;
+        m.roster.get_mut(&s.id).unwrap().projects = vec![api];
+    });
+    let item = crate::inbox::OpenWorkItem {
+        external: true,
+        ..work_item(None, 6)
+    };
+    click_work_item(s.window.into(), item, cx);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/acme-test/api/pull/6")
+    );
+    s.manager.read_with(cx, |m, _| {
+        assert_eq!(m.route, None);
+        assert!(m.work_items.pane(&s.id).is_none());
+    });
+}
+
+#[gpui::test]
+fn floating_chat_links_open_beside_their_mono_in_the_workspace(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let s = setup(cx);
+    let workspace: gpui::AnyWindowHandle = s.window.into();
+    let floating = workspace
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.bind_window(window, cx);
+                let id = m.create_floating(vec![s.project.clone()], cx);
+                m.open_floating(id.clone(), cx);
+                id
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let panel = s.manager.read_with(cx, |m, _| m.floating[0]);
+    click_work_item(panel, work_item(Some("acme-test/api"), 6), cx);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let m = s.manager.read(cx);
+        assert_eq!(m.active.as_deref(), Some(floating.as_str()));
+        assert_eq!(m.route, Some(Route::WorkItems));
+        assert!(!m.floating_shows(&floating, cx));
+        assert_eq!(work_item_tabs(m, &floating, cx).0.len(), 1);
+        assert!(work_item_tabs(m, &s.id, cx).0.is_empty());
+    });
 }
 
 fn setup(cx: &mut TestAppContext) -> Setup {
@@ -648,6 +903,58 @@ fn heartbeat_runs_keep_the_monos_selected_permissions(cx: &mut TestAppContext) {
             );
         });
     }
+}
+
+#[gpui::test]
+fn background_runs_and_child_launches_use_the_model_picked_after_a_switch(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    s.manager.update(cx, |m, cx| {
+        m.chats[&s.id].update(cx, |chat, cx| {
+            // A saved Claude chat: the stored settings and live model agree.
+            chat.mono_config(Kind::Claude, Some("fable".into()), Default::default(), cx)
+                .unwrap();
+            chat.settings.model = Some("fable".into());
+            chat.mono_config(
+                Kind::Codex,
+                Some("gpt-6.2-astra".into()),
+                Default::default(),
+                cx,
+            )
+            .unwrap();
+            // Stop the run before triage swaps in a heartbeat model. Set after
+            // the switch: changing provider clears the old account's limit.
+            chat.settings.usage_limit = Some(Default::default());
+        });
+        m.start_heartbeat(&s.id, "Check for follow-ups".into(), cx);
+    });
+    cx.run_until_parked();
+    s.manager.read_with(cx, |m, cx| {
+        assert!(m.error.is_none(), "run failed: {:?}", m.error);
+        let run = &m.running[&m.active_run.expect("run session was created")];
+        assert_eq!(
+            run.view.read(cx).mono_model().as_deref(),
+            Some("gpt-6.2-astra")
+        );
+    });
+
+    let started = call(
+        &s,
+        "after-switch",
+        "sessions.start",
+        json!({"project":s.project,"prompt":"Follow up","draft":true}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap();
+    let child = started["sessionId"].as_i64().unwrap();
+    s.window
+        .update(cx, |shell, _, cx| {
+            let view = shell.mono_session_entity(child).expect("child session");
+            assert_eq!(view.read(cx).summary.provider, "codex");
+            assert_eq!(view.read(cx).mono_model().as_deref(), Some("gpt-6.2-astra"));
+        })
+        .unwrap();
 }
 
 fn call(
@@ -868,6 +1175,7 @@ fn failed_completion_focus_scrolls_after_moving_between_windows(cx: &mut TestApp
                         sent_at: None,
                         error: Some("Long failure. ".repeat(500)),
                         attachments: Vec::new(),
+                        ..Default::default()
                     });
                 }
                 m.configure_chat(&s.id, cx);
@@ -1224,6 +1532,7 @@ fn internal_completion_queue_stays_hidden_until_delivery_fails(cx: &mut TestAppC
                     sent_at: None,
                     error: None,
                     attachments: Vec::new(),
+                    ..Default::default()
                 });
                 // Keep the notification queued without starting a provider.
                 m.configure_chat(&s.id, cx);
@@ -1268,6 +1577,7 @@ fn long_completion_error_keeps_composer_in_view(cx: &mut TestAppContext) {
                     sent_at: None,
                     error: Some("Long failure message. ".repeat(500)),
                     attachments: Vec::new(),
+                    ..Default::default()
                 });
                 m.configure_chat(&s.id, cx);
             });
@@ -1302,6 +1612,7 @@ fn failed_completion_keyboard_recovery_reveals_controls(cx: &mut TestAppContext)
                         sent_at: None,
                         error: Some("Long failure. ".repeat(500)),
                         attachments: Vec::new(),
+                        ..Default::default()
                     });
                 }
                 m.configure_chat(&s.id, cx);
@@ -1370,6 +1681,7 @@ fn failed_completion_keyboard_recovery_reveals_controls(cx: &mut TestAppContext)
             sent_at: None,
             error: Some("new failure".into()),
             attachments: Vec::new(),
+            ..Default::default()
         });
         m.configure_chat(&s.id, cx);
     });
@@ -1501,6 +1813,7 @@ fn failed_completion_keyboard_recovery_reveals_controls(cx: &mut TestAppContext)
             sent_at: None,
             error: Some("Long failure. ".repeat(500)),
             attachments: Vec::new(),
+            ..Default::default()
         });
         m.configure_chat(&s.id, cx);
     });
@@ -1611,6 +1924,7 @@ fn queued_messages_are_saved_before_dispatch_and_do_not_run_while_blocked(cx: &m
                 internal: false,
                 error: Some("Retry required".into()),
                 attachments: Vec::new(),
+                ..Default::default()
             });
             m.save(cx);
             m.configure_chat(&s.id, cx);
@@ -2491,6 +2805,203 @@ fn sidebar_right_click_opens_mono_menu_outside_the_mono_and_edits_its_look(
     assert!(visual.debug_bounds("mono-mascot-0").is_none());
 }
 
+/// Opens the Mono's menu, with photos kept in the test's own folder.
+fn open_look(s: &Setup, visual: &mut gpui::VisualTestContext) {
+    s.window
+        .update(visual, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.settings = None;
+                m.photos = PathBuf::from(&s.project).join("mono-images");
+                let at = gpui::point(px(40.), px(80.));
+                m.open_options(&s.id, Some(at), window, cx);
+            })
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+}
+fn click(selector: &'static str, visual: &mut gpui::VisualTestContext) {
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not shown"));
+    visual.simulate_click(bounds.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+}
+
+#[gpui::test]
+fn a_chosen_photo_outlives_its_menu_and_later_look_changes(cx: &mut TestAppContext) {
+    cx.update(input::bind);
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let source = PathBuf::from(&s.project).join("me.png");
+    image::RgbaImage::from_pixel(8, 4, image::Rgba([90, 120, 200, 255]))
+        .save(&source)
+        .unwrap();
+    let photo = |visual: &mut gpui::VisualTestContext| {
+        s.manager
+            .read_with(visual, |m, _| m.roster.get(&s.id).unwrap().logo.clone())
+    };
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    open_look(&s, visual);
+    assert!(visual.debug_bounds("remove-mono-photo").is_none());
+    click("choose-mono-photo", visual);
+    assert!(visual.did_prompt_for_paths());
+    // The picker leaves the window usable, so its menu can close, and another
+    // open with the look from before the photo.
+    s.manager.update(visual, |m, cx| {
+        m.menu = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    open_look(&s, visual);
+    visual.simulate_path_prompt_response(|options| {
+        assert!(options.files && !options.directories && !options.multiple);
+        Some(vec![source.clone()])
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let logo = photo(visual).expect("the photo is kept without its first menu");
+    assert!(std::path::Path::new(&logo).starts_with(&s.project));
+    std::fs::remove_file(&source).unwrap();
+    assert!(
+        std::path::Path::new(&logo).is_file(),
+        "it is the app's copy"
+    );
+    assert!(visual.debug_bounds("remove-mono-photo").is_some());
+
+    click("mono-color-4", visual);
+    click("mono-mascot-3", visual);
+    assert_eq!(photo(visual).as_ref(), Some(&logo));
+    let saved = Roster::load(&locked(&s.store).unwrap()).unwrap();
+    let saved = saved.get(&s.id).unwrap();
+    assert_eq!(saved.logo.as_ref(), Some(&logo));
+    assert_eq!(saved.mascot, "cat");
+
+    click("remove-mono-photo", visual);
+    assert_eq!(photo(visual), None);
+    assert!(visual.debug_bounds("remove-mono-photo").is_none());
+    let saved = Roster::load(&locked(&s.store).unwrap()).unwrap();
+    assert_eq!(saved.get(&s.id).unwrap().logo, None);
+}
+
+#[gpui::test]
+fn cancelled_and_unreadable_photos_keep_the_current_one(cx: &mut TestAppContext) {
+    cx.update(input::bind);
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    s.manager.update(cx, |m, _| {
+        m.roster.get_mut(&s.id).unwrap().logo = Some("/photos/current.png".into());
+    });
+    let bad = PathBuf::from(&s.project).join("notes.png");
+    std::fs::write(&bad, "not an image").unwrap();
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    open_look(&s, visual);
+    for (answer, fails) in [(None, false), (Some(vec![bad]), true)] {
+        click("choose-mono-photo", visual);
+        // A second click waits for the first picker.
+        click("choose-mono-photo", visual);
+        visual.simulate_path_prompt_response(|_| answer);
+        visual.run_until_parked();
+        assert!(!visual.did_prompt_for_paths());
+        visual.refresh().unwrap();
+        s.manager.read_with(visual, |m, _| {
+            assert_eq!(
+                m.roster.get(&s.id).unwrap().logo.as_deref(),
+                Some("/photos/current.png")
+            );
+            assert!(m.choosing_photos.is_empty(), "another can be chosen");
+            assert_eq!(m.error.is_some(), fails);
+        });
+    }
+}
+
+struct Portrait {
+    mono: Mono,
+    status: &'static str,
+}
+impl gpui::Render for Portrait {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .p_4()
+            .child(avatar::mono_avatar(&self.mono, self.status, 16., true))
+    }
+}
+
+#[gpui::test]
+fn photos_show_status_and_fall_back_to_the_mascot(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        crate::image_memory::init(cx);
+    });
+    let dir = std::env::temp_dir().join(format!("native-photos-{}", mono::new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let photo = dir.join("photo.png");
+    image::RgbaImage::from_pixel(8, 4, image::Rgba([90, 120, 200, 255]))
+        .save(&photo)
+        .unwrap();
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), |_, cx| {
+            cx.new(|_| Portrait {
+                mono: Mono::default(),
+                status: "needs-you",
+            })
+        })
+        .unwrap()
+    });
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    let mut show = |logo: Option<PathBuf>, status| {
+        window
+            .update(visual, |view, _, cx| {
+                view.mono.logo = logo.map(|path| path.to_string_lossy().into_owned());
+                view.status = status;
+                cx.notify();
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+        [
+            "mono-photo",
+            "mono-photo-fallback",
+            "mono-photo-working",
+            "mono-photo-waiting",
+            "mono-photo-needs-you",
+        ]
+        .map(|selector| visual.debug_bounds(selector))
+    };
+    // The mascot shows its own status.
+    assert_eq!(show(None, "needs-you"), [None; 5]);
+
+    let [shown, fallback, working, waiting, needs_you] = show(Some(photo.clone()), "idle");
+    let shown = shown.unwrap();
+    // A wide photo is cropped to the mascot's square.
+    assert_eq!(shown.size, gpui::size(px(16.), px(16.)));
+    assert_eq!([fallback, working, waiting, needs_you], [None; 4]);
+
+    let [_, fallback, working, waiting, needs_you] = show(Some(photo.clone()), "working");
+    let dot = working.unwrap();
+    assert_eq!([fallback, waiting, needs_you], [None; 3]);
+    assert_eq!(dot.size, gpui::size(px(6.), px(6.)));
+    assert_eq!(dot.right(), shown.right() + px(2.));
+    assert_eq!(dot.top(), shown.top() - px(2.));
+
+    let [_, fallback, working, waiting, needs_you] = show(Some(photo.clone()), "waiting");
+    let wait_dot = waiting.unwrap();
+    assert_eq!([fallback, working, needs_you], [None; 3]);
+    assert_eq!(wait_dot.size, gpui::size(px(6.), px(6.)));
+
+    let [_, _, working, waiting, needs_you] = show(Some(photo), "needs-you");
+    assert!(working.is_none() && waiting.is_none() && needs_you.is_some());
+
+    let [missing, fallback, _, _, needs_you] = show(Some(dir.join("gone.png")), "needs-you");
+    assert_eq!(missing, Some(shown));
+    assert_eq!(fallback.unwrap().size, shown.size);
+    assert!(
+        needs_you.is_some(),
+        "a missing photo still shows the status"
+    );
+}
+
 #[gpui::test]
 fn habits_and_documents_search_like_sessions(cx: &mut TestAppContext) {
     let s = setup(cx);
@@ -2816,4 +3327,2424 @@ fn completion_report_flags_a_child_stopped_before_a_restart(cx: &mut TestAppCont
             "{report}"
         );
     });
+}
+
+#[gpui::test]
+fn monos_list_returns_fleet_summary_without_memory_and_refuses_direct_create(
+    cx: &mut TestAppContext,
+) {
+    let s = setup(cx);
+    mono::files::save(
+        &s.root,
+        &s.id,
+        None,
+        "SOUL.md",
+        "# Purpose\nReview pull requests calmly.\n",
+        None,
+    )
+    .unwrap();
+    mono::files::save(
+        &s.root,
+        &s.id,
+        None,
+        "MEMORY.md",
+        "SECRET_API_TOKEN=do-not-leak\n",
+        None,
+    )
+    .unwrap();
+
+    let listed = call(&s, "list-fleet", "monos.list", json!({}), cx)
+        .try_recv()
+        .unwrap()
+        .unwrap();
+    let serialized = listed.to_string();
+    assert!(
+        !serialized.contains("SECRET_API_TOKEN") && !serialized.contains("do-not-leak"),
+        "monos.list must never leak MEMORY.md: {serialized}"
+    );
+    let monos = listed["monos"].as_array().unwrap();
+    assert_eq!(monos.len(), 1);
+    assert_eq!(monos[0]["id"], s.id);
+    assert_eq!(monos[0]["isSelf"], true);
+    assert!(
+        monos[0]["purpose"]
+            .as_str()
+            .unwrap()
+            .contains("Review pull requests calmly"),
+        "{listed}"
+    );
+    let templates = listed["templates"].as_array().unwrap();
+    assert!(templates.iter().any(|t| t["id"] == "pr-review"));
+    assert!(templates.iter().any(|t| t["id"] == "release"));
+    assert!(templates.iter().any(|t| t["id"] == "triage"));
+
+    let create_err = call(
+        &s,
+        "forbid-create",
+        "monos.create",
+        json!({"name": "Rogue", "purpose": "Should fail"}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap_err();
+    assert!(
+        create_err.contains("monos.propose") && create_err.contains("Only the user"),
+        "{create_err}"
+    );
+    s.manager.read_with(cx, |m, _| {
+        assert_eq!(m.roster.monos.len(), 1);
+    });
+}
+
+#[gpui::test]
+fn monos_propose_offers_card_and_owner_create_seeds_soul_and_enqueues_kickoff(
+    cx: &mut TestAppContext,
+) {
+    let s = setup(cx);
+    // Pause live provider dispatch so queued kickoff turns remain inspectable in outbox.
+    s.manager.update(cx, |m, _| {
+        m.pause_dispatch = true;
+        m.roster.get_mut(&s.id).unwrap().name = "Lead".into();
+    });
+
+    // Duplicate name of an existing Mono is rejected before emitting a card.
+    let dup_err = call(
+        &s,
+        "dup-propose",
+        "monos.propose",
+        json!({"name": "Lead", "purpose": "Duplicate"}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap_err();
+    assert!(dup_err.contains("already exists"), "{dup_err}");
+
+    let offered = call(
+        &s,
+        "propose-reviewer",
+        "monos.propose",
+        json!({
+            "name": "Reviewer",
+            "purpose": "Review PRs for regressions",
+            "template": "pr-review",
+            "note": "Focused on Rust diffs."
+        }),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap();
+    assert_eq!(offered["offered"], true);
+    assert_eq!(offered["mascot"], "robot");
+    assert_eq!(offered["projects"], json!([s.project]));
+    let card_id = offered["cardId"].as_str().unwrap().to_string();
+
+    // Still owner-only: proposing emits a card into the transcript but never creates a Mono.
+    let card_payload: Value = s.manager.read_with(cx, |m, cx| {
+        assert_eq!(m.roster.monos.len(), 1);
+        m.chats[&s.id]
+            .read(cx)
+            .mono_rows(cx)
+            .iter()
+            .filter(|row| row.role == "mono-card")
+            .find_map(|row| serde_json::from_str::<Value>(&row.text).ok())
+            .filter(|v| v["id"] == card_id)
+            .expect("proposal card should be posted to transcript")
+    });
+    assert_eq!(card_payload["type"], "mono");
+    assert_eq!(card_payload["id"], card_id);
+
+    // Owner clicks Create Mono.
+    let mut create_action = card_payload.clone();
+    create_action["type"] = json!("mono-create");
+    s.manager.update(cx, |m, cx| {
+        m.card_action(&s.id, &create_action, cx);
+    });
+    cx.run_until_parked();
+
+    let new_mono_id = s.manager.read_with(cx, |m, cx| {
+        assert_eq!(m.roster.monos.len(), 2);
+        let created = m
+            .roster
+            .monos
+            .iter()
+            .find(|mono| mono.name == "Reviewer")
+            .expect("created Mono should exist");
+        assert_eq!(created.mascot, "robot");
+        assert_eq!(created.created_from_card.as_deref(), Some(card_id.as_str()));
+        assert_eq!(created.projects, vec![s.project.clone()]);
+        assert!(matches!(
+            m.roster.get(&s.id).unwrap().card_outcomes.get(&card_id),
+            Some(monocode_core::mono::CardOutcome::Created { mono_id }) if mono_id == &created.id
+        ));
+        let patched = m.chats[&s.id]
+            .read(cx)
+            .mono_rows(cx)
+            .iter()
+            .filter(|row| row.role == "mono-card")
+            .find_map(|row| serde_json::from_str::<Value>(&row.text).ok())
+            .filter(|v| v["id"] == card_id)
+            .expect("proposal card should remain in transcript");
+        assert_eq!(patched["status"], "created");
+        assert_eq!(patched["createdMonoId"], created.id);
+        created.id.clone()
+    });
+
+    // Seeded SOUL.md contains template guidance and purpose.
+    let soul = mono::files::read(&s.root, &new_mono_id, None, "SOUL.md")
+        .unwrap()
+        .text
+        .unwrap();
+    assert!(soul.contains("Review PRs for regressions"), "{soul}");
+    assert!(soul.contains("Focus reviews on correctness"), "{soul}");
+
+    // Orca-style hidden first-turn kickoff was enqueued for the new Mono.
+    let kickoff_seen = s.manager.read_with(cx, |m, _| {
+        m.roster
+            .get(&new_mono_id)
+            .unwrap()
+            .outbox
+            .iter()
+            .any(|msg| {
+                msg.internal
+                    && msg
+                        .text
+                        .contains("You were just created to help with: Review PRs for regressions")
+                    && msg.text.contains("Run no tools")
+            })
+    });
+    assert!(
+        kickoff_seen,
+        "creating a Mono from a card must trigger the hidden first-turn kickoff"
+    );
+
+    // Repeating mono-create for the same card is idempotent.
+    s.manager.update(cx, |m, cx| {
+        m.card_action(&s.id, &create_action, cx);
+    });
+    cx.run_until_parked();
+    s.manager.read_with(cx, |m, _| {
+        assert_eq!(m.roster.monos.len(), 2);
+    });
+}
+
+#[gpui::test]
+fn mono_proposal_dismiss_records_outcome_and_enqueues_quiet_note(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    s.manager.update(cx, |m, _| {
+        m.pause_dispatch = true;
+    });
+
+    let offered = call(
+        &s,
+        "propose-release",
+        "monos.propose",
+        json!({
+            "name": "Release Bot",
+            "purpose": "Prepare changelogs and release checks",
+            "template": "release"
+        }),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap();
+    let card_id = offered["cardId"].as_str().unwrap().to_string();
+
+    s.manager.update(cx, |m, cx| {
+        m.card_action(
+            &s.id,
+            &json!({
+                "type": "mono-dismiss",
+                "id": card_id,
+                "name": "Release Bot"
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    s.manager.read_with(cx, |m, cx| {
+        assert_eq!(m.roster.monos.len(), 1);
+        assert_eq!(
+            m.roster.get(&s.id).unwrap().card_outcomes.get(&card_id),
+            Some(&monocode_core::mono::CardOutcome::Dismissed)
+        );
+        let note = m
+            .roster
+            .get(&s.id)
+            .unwrap()
+            .outbox
+            .iter()
+            .find(|msg| msg.internal && msg.text.contains("User dismissed the Mono proposal"))
+            .expect("dismissing must enqueue a quiet internal note");
+        assert!(note.text.contains("Release Bot"), "{}", note.text);
+
+        let chat = m.chats[&s.id].read(cx);
+        let patched = chat
+            .mono_rows(cx)
+            .iter()
+            .filter(|row| row.role == "mono-card")
+            .find_map(|row| serde_json::from_str::<Value>(&row.text).ok())
+            .filter(|v| v["id"] == card_id)
+            .expect("patched proposal card in transcript");
+        assert_eq!(patched["status"], "dismissed");
+    });
+}
+
+#[gpui::test]
+fn monos_ask_and_handoff_coordinate_peers_enforce_guards_and_settle_cards(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    let peer_id = s.manager.update(cx, |m, cx| {
+        m.pause_dispatch = true;
+        m.roster.get_mut(&s.id).unwrap().name = "Lead".into();
+        let proposal = monocode_core::mono::MonoProposal {
+            name: "Reviewer".into(),
+            purpose: "Audit security and regressions".into(),
+            template: Some("pr-review".into()),
+            projects: vec![s.project.clone()],
+            ..Default::default()
+        };
+        let peer_id = m
+            .roster
+            .create_from_proposal("seed-card", &proposal)
+            .unwrap()
+            .id
+            .clone();
+        m.ensure_chat(&peer_id, cx);
+        peer_id
+    });
+    cx.run_until_parked();
+
+    // Self-targeting is refused.
+    let self_err = call(
+        &s,
+        "ask-self",
+        "monos.ask",
+        json!({"to": "Lead", "subject": "Ping", "body": "Hello myself"}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap_err();
+    assert!(self_err.contains("itself"), "{self_err}");
+
+    // Ask peer Mono a question.
+    let asked = call(
+        &s,
+        "ask-reviewer",
+        "monos.ask",
+        json!({
+            "to": "Reviewer",
+            "subject": "Check auth diff",
+            "body": "Any regression in token refresh?"
+        }),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap();
+    assert_eq!(asked["status"], "pending");
+    assert_eq!(asked["purpose"], "question");
+    assert_eq!(asked["to"], "Reviewer");
+    let req_id = asked["requestId"].as_str().unwrap().to_string();
+
+    // Verify Reviewer's outbox received the request, then settle as answered.
+    s.manager.update(cx, |m, cx| {
+        let peer_msg = m
+            .roster
+            .get(&peer_id)
+            .unwrap()
+            .outbox
+            .iter()
+            .find(|msg| msg.peer_request_id.as_deref() == Some(req_id.as_str()))
+            .expect("peer should receive the queued request");
+        assert!(peer_msg.internal);
+        assert_eq!(peer_msg.peer_depth, 1);
+        assert!(peer_msg.text.contains("Check auth diff"));
+
+        m.settle_peer_request(
+            &peer_id,
+            &req_id,
+            true,
+            "Token refresh looks clean.".into(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    s.manager.read_with(cx, |m, cx| {
+        let req = m
+            .roster
+            .peer_requests
+            .iter()
+            .find(|r| r.id == req_id)
+            .unwrap();
+        assert_eq!(req.status, monocode_core::mono::PeerStatus::Answered);
+        assert_eq!(req.answer.as_deref(), Some("Token refresh looks clean."));
+
+        let wakeup = m
+            .roster
+            .get(&s.id)
+            .unwrap()
+            .outbox
+            .iter()
+            .find(|msg| msg.internal && msg.text.contains("[Mono answer from Reviewer]"))
+            .expect("answered question must wake the asking Mono");
+        assert!(wakeup.text.contains("Token refresh looks clean."));
+
+        let chat = m.chats[&s.id].read(cx);
+        let patched = chat
+            .mono_rows(cx)
+            .iter()
+            .filter(|row| row.role == "mono-card")
+            .find_map(|row| serde_json::from_str::<Value>(&row.text).ok())
+            .filter(|v| v["requestId"] == req_id)
+            .expect("mono-request card in transcript");
+        assert_eq!(patched["status"], "answered");
+        assert_eq!(patched["answer"], "Token refresh looks clean.");
+    });
+
+    // Handoff defaults to notifyOnComplete: false — settling does not wake Lead.
+    let outbox_before = s
+        .manager
+        .read_with(cx, |m, _| m.roster.get(&s.id).unwrap().outbox.len());
+    let handed = call(
+        &s,
+        "handoff-reviewer",
+        "monos.handoff",
+        json!({
+            "to": "Reviewer",
+            "subject": "Own PR #42",
+            "body": "Take over review follow-ups."
+        }),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap();
+    let handoff_id = handed["requestId"].as_str().unwrap().to_string();
+    s.manager.update(cx, |m, cx| {
+        m.settle_peer_request(&peer_id, &handoff_id, true, "Reviewed PR #42.".into(), cx);
+    });
+    cx.run_until_parked();
+    s.manager.read_with(cx, |m, _| {
+        assert_eq!(
+            m.roster.get(&s.id).unwrap().outbox.len(),
+            outbox_before,
+            "handoff with notifyOnComplete=false must not wake the sender"
+        );
+    });
+
+    // Depth guard: peer_depth >= MAX_PEER_DEPTH (3) is refused.
+    s.manager.update(cx, |m, _| {
+        m.inflight.insert(
+            s.id.clone(),
+            Message {
+                id: "depth-msg".into(),
+                text: "deep".into(),
+                internal: true,
+                peer_depth: 3,
+                ..Default::default()
+            },
+        );
+    });
+    let depth_err = call(
+        &s,
+        "ask-too-deep",
+        "monos.ask",
+        json!({"to": "Reviewer", "subject": "Loop", "body": "Stop here"}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap_err();
+    assert!(
+        depth_err.contains("Maximum Mono delegation depth"),
+        "{depth_err}"
+    );
+    s.manager.update(cx, |m, _| {
+        m.inflight.remove(&s.id);
+    });
+
+    // Burst guard: more than 5 peer requests in the same turn is refused (2 already used above).
+    for i in 0..3 {
+        call(
+            &s,
+            &format!("burst-ok-{i}"),
+            "monos.ask",
+            json!({"to": "Reviewer", "subject": format!("Q{i}"), "body": "Checking"}),
+            cx,
+        )
+        .try_recv()
+        .unwrap()
+        .unwrap();
+    }
+    let burst_err = call(
+        &s,
+        "burst-over",
+        "monos.ask",
+        json!({"to": "Reviewer", "subject": "Q6", "body": "Too many"}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap_err();
+    assert!(burst_err.contains("Maximum peer requests"), "{burst_err}");
+}
+
+/// A second Mono named Reviewer with a question from `s.id` pending. Returns
+/// the Reviewer's ID, the request's ID and its card's ID.
+fn pending_question(s: &Setup, cx: &mut TestAppContext) -> (String, String, String) {
+    let peer_id = s.manager.update(cx, |m, cx| {
+        m.pause_dispatch = true;
+        m.roster.get_mut(&s.id).unwrap().name = "Lead".into();
+        let proposal = monocode_core::mono::MonoProposal {
+            name: "Reviewer".into(),
+            purpose: "Audit security and regressions".into(),
+            projects: vec![s.project.clone()],
+            ..Default::default()
+        };
+        let peer_id = m
+            .roster
+            .create_from_proposal("seed-card", &proposal)
+            .unwrap()
+            .id
+            .clone();
+        m.ensure_chat(&peer_id, cx);
+        peer_id
+    });
+    cx.run_until_parked();
+    let asked = call(
+        s,
+        "ask-reviewer",
+        "monos.ask",
+        json!({"to": "Reviewer", "subject": "Check auth diff", "body": "Any regression?"}),
+        cx,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap();
+    let text = |key: &str| asked[key].as_str().unwrap().to_string();
+    (peer_id, text("requestId"), text("cardId"))
+}
+
+/// The stored answer, the message relayed to the asker, and the asker's card.
+fn settled_question(
+    s: &Setup,
+    request_id: &str,
+    cx: &mut TestAppContext,
+) -> (String, String, Value) {
+    s.manager.read_with(cx, |m, cx| {
+        let request = m
+            .roster
+            .peer_requests
+            .iter()
+            .find(|r| r.id == request_id)
+            .unwrap();
+        assert_eq!(request.status, monocode_core::mono::PeerStatus::Answered);
+        let relay = m
+            .roster
+            .get(&s.id)
+            .unwrap()
+            .outbox
+            .iter()
+            .find(|msg| msg.internal && msg.text.starts_with("[Mono answer from Reviewer]"))
+            .expect("an answered question must wake the asking Mono");
+        let card = m.chats[&s.id]
+            .read(cx)
+            .mono_rows(cx)
+            .iter()
+            .filter(|row| row.role == "mono-card")
+            .find_map(|row| {
+                serde_json::from_str::<Value>(&row.text)
+                    .ok()
+                    .filter(|card| card["requestId"] == request_id)
+            })
+            .expect("mono-request card in transcript");
+        (request.answer.clone().unwrap(), relay.text.clone(), card)
+    })
+}
+
+/// The request queued for the Reviewer.
+fn queued_request(m: &Monos, peer_id: &str, request_id: &str) -> Message {
+    let queued = &m.roster.get(peer_id).unwrap().outbox;
+    queued
+        .iter()
+        .find(|msg| msg.peer_request_id.as_deref() == Some(request_id))
+        .unwrap()
+        .clone()
+}
+
+/// Saves a private exchange between the user and the Reviewer, as an earlier turn.
+fn private_exchange(chat: &Entity<Conversation>, store: &Database, cx: &mut TestAppContext) {
+    let mut earlier = monocode_core::transcript::Transcript::default();
+    for (role, text) in [
+        ("user", "Private question"),
+        ("assistant", "Private answer."),
+    ] {
+        earlier.begin(role);
+        earlier.append(text);
+    }
+    chat.update(cx, |chat, cx| {
+        assert!(chat.mono_rows(cx).is_empty());
+        locked(store)
+            .unwrap()
+            .write_rows(chat.summary.id, 0, &earlier.rows)
+            .unwrap();
+        chat.transcript
+            .update(cx, |t, cx| t.patch(0, earlier.rows, cx));
+    });
+}
+
+/// Finishes the Reviewer's turn for a request with `reply`'s rows, after an
+/// earlier private exchange, through the same event a real turn ends with.
+fn finish_peer_turn(
+    s: &Setup,
+    peer_id: &str,
+    request_id: &str,
+    reply: &[(&str, &str)],
+    cx: &mut TestAppContext,
+) {
+    let chat = s.manager.read_with(cx, |m, _| m.chats[peer_id].clone());
+    private_exchange(&chat, &s.store, cx);
+    s.manager.update(cx, |m, cx| {
+        let message = queued_request(m, peer_id, request_id);
+        let transcript = chat.read(cx).transcript.clone();
+        transcript.update(cx, |t, cx| {
+            let settings = Settings {
+                internal_message: message.internal,
+                ..Default::default()
+            };
+            t.submit_prompt(&message.text, &settings, cx);
+            let prompt = t.source_rows().iter().rfind(|row| row.is_prompt()).unwrap();
+            assert_eq!(prompt.role, "mono-system");
+            let mut rows = monocode_core::transcript::Transcript::default();
+            for (role, text) in reply {
+                rows.begin(role);
+                rows.append(text);
+            }
+            // Replaces the empty assistant row the send opened.
+            t.patch(t.source_rows().len() - 1, rows.rows, cx);
+        });
+        m.inflight.insert(peer_id.into(), message);
+    });
+    chat.update(cx, |chat, cx| {
+        assert!(!chat.busy);
+        assert!(chat.external_outcome(cx).0, "the turn must have succeeded");
+        cx.emit(SessionChanged);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn finished_peer_turn_relays_its_whole_reply_and_clips_only_the_notification(
+    cx: &mut TestAppContext,
+) {
+    let s = setup(cx);
+    let (peer_id, request_id, _) = pending_question(&s, cx);
+    let first = "The token refresh path is sound. ".repeat(12);
+    let first = first.trim();
+    let answer = format!("{first}\n\nSecond paragraph.\n\n- One caveat\n- Another caveat");
+    assert!(first.chars().count() > 240);
+
+    let notified = Arc::new(Mutex::new(Vec::new()));
+    let seen = notified.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&s.manager, move |_, event: &NotificationFinished, _| {
+            seen.lock().unwrap().push(event.body.clone());
+        })
+    });
+    finish_peer_turn(
+        &s,
+        &peer_id,
+        &request_id,
+        &[
+            ("assistant", "Let me check."),
+            ("tool", "{}"),
+            ("assistant", &answer),
+        ],
+        cx,
+    );
+
+    let whole = format!("Let me check.\n\n{answer}");
+    let (stored, relay, card) = settled_question(&s, &request_id, cx);
+    assert_eq!(stored, whole);
+    assert_eq!(
+        relay,
+        format!(
+            "[Mono answer from Reviewer]\nSubject: Check auth diff\n\n{whole}\n\nUse this answer to continue or finish your response to the user."
+        )
+    );
+    assert_eq!(card["answer"], whole.as_str());
+
+    let notified = notified.lock().unwrap();
+    assert_eq!(notified.len(), 1);
+    assert_eq!(notified[0].encode_utf16().count(), 240);
+    assert_eq!(
+        notified[0],
+        crate::notifications::delivery::clip_body(&answer)
+    );
+    assert!(notified[0].ends_with('…'));
+}
+
+#[gpui::test]
+fn peer_answer_survives_its_opening_note_and_a_closing_line_after_saving_memory(
+    cx: &mut TestAppContext,
+) {
+    let s = setup(cx);
+    let (peer_id, request_id, _) = pending_question(&s, cx);
+    let note = "Looking into the token refresh path first. ".repeat(4);
+    // Fits with the closing line, but not with the opening note as well.
+    let answer = "é".repeat(5_950);
+    finish_peer_turn(
+        &s,
+        &peer_id,
+        &request_id,
+        &[
+            ("assistant", &note),
+            ("tool", "{}"),
+            ("assistant", &answer),
+            ("tool", "{}"),
+            ("assistant", "Saved."),
+        ],
+        cx,
+    );
+    let (stored, relay, _) = settled_question(&s, &request_id, cx);
+    assert_eq!(stored, format!("{answer}\n\nSaved."));
+    assert!(relay.contains(&stored));
+}
+
+#[gpui::test]
+fn failed_peer_request_never_relays_an_earlier_private_turn(cx: &mut TestAppContext) {
+    // A turn can fail before its prompt is saved, when the latest prompt in
+    // the chat is still the private one, or after.
+    for prompt_saved in [false, true] {
+        let s = setup(cx);
+        let (peer_id, request_id, _) = pending_question(&s, cx);
+        let chat = s.manager.read_with(cx, |m, _| m.chats[&peer_id].clone());
+        private_exchange(&chat, &s.store, cx);
+        let session = chat.read_with(cx, |chat, _| chat.summary.id);
+        if !prompt_saved {
+            locked(&s.store)
+                .unwrap()
+                .mark_edit_recovery_required(session)
+                .unwrap();
+        }
+        // `dispatch` without its pause, so only this turn runs. It really runs,
+        // and neither failure gets as far as starting a provider.
+        s.manager.update(cx, |m, cx| {
+            let message = queued_request(m, &peer_id, &request_id);
+            chat.update(cx, |chat, cx| {
+                chat.summary.provider = "fixture".into();
+                chat.summary.cwd = "/missing/peer-project".into();
+                assert!(chat.mono_dispatch(&message, cx));
+            });
+            m.inflight.insert(peer_id.clone(), message);
+        });
+        cx.run_until_parked();
+
+        chat.read_with(cx, |chat, cx| {
+            let rows = chat.mono_rows(cx);
+            assert!(rows.iter().any(|row| row.text == "Private answer."));
+            let prompt = rows.iter().rfind(|row| row.is_prompt()).unwrap();
+            let expected = if prompt_saved { "mono-system" } else { "user" };
+            assert_eq!(prompt.role, expected, "prompt_saved: {prompt_saved}");
+        });
+        s.manager.read_with(cx, |m, _| {
+            let request = m
+                .roster
+                .peer_requests
+                .iter()
+                .find(|r| r.id == request_id)
+                .unwrap();
+            assert_eq!(request.status, monocode_core::mono::PeerStatus::Failed);
+            let answer = request.answer.as_deref().unwrap();
+            assert!(!answer.trim().is_empty(), "the error itself is relayed");
+            let relay = m
+                .roster
+                .get(&s.id)
+                .unwrap()
+                .outbox
+                .iter()
+                .find(|msg| msg.text.starts_with("[Mono request failed from Reviewer]"))
+                .expect("a failed question must wake the asking Mono");
+            assert!(relay.text.contains(answer));
+            for text in [answer, relay.text.as_str()] {
+                assert!(!text.contains("Private"), "{prompt_saved}: {text}");
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn long_peer_answer_is_capped_for_the_relay_and_previewed_on_its_card(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (peer_id, request_id, card_id) = pending_question(&s, cx);
+    // Multibyte, so a byte-based cap would cut a different amount.
+    let reply = "é finding\n\n".repeat(700);
+    let capped: String = reply.chars().take(6_000).collect();
+    assert!(reply.trim().chars().count() > 6_000);
+    s.manager.update(cx, |m, cx| {
+        m.settle_peer_request(&peer_id, &request_id, true, reply, cx)
+    });
+    cx.run_until_parked();
+
+    let (stored, relay, card) = settled_question(&s, &request_id, cx);
+    assert_eq!(stored.chars().count(), 6_000);
+    assert_eq!(stored, capped);
+    assert_eq!(
+        relay,
+        format!(
+            "[Mono answer from Reviewer]\nSubject: Check auth diff\n\n{capped}\n\nUse this answer to continue or finish your response to the user."
+        )
+    );
+    let preview = monocode_core::mono::cards::peer_answer_preview(&capped);
+    assert!(preview.ends_with('…'));
+    assert_eq!(card["answer"], preview.as_str());
+
+    // Expanded, the card stays a bounded height: about 20 lines of answer.
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| m.open(&s.id, window, cx));
+            s.manager.update(cx, |m, cx| m.dismiss_settings(window, cx));
+        })
+        .unwrap();
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let selector: &'static str = format!("mono-request-card-{card_id}").leak();
+    let collapsed = visual.debug_bounds(selector).unwrap().size.height;
+    let toggle = visual.debug_bounds("mono-request-toggle").unwrap();
+    visual.simulate_click(toggle.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let expanded = visual.debug_bounds(selector).unwrap().size.height;
+    assert!(expanded > collapsed, "{expanded:?} vs {collapsed:?}");
+    assert!(expanded < px(700.), "{expanded:?}");
+}
+
+#[gpui::test]
+fn variation_b_v2_cards_render_and_handle_proposal_edit_and_multi_choice(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let proposal = monocode_core::mono::MonoProposal {
+        name: "Reviewer".into(),
+        purpose: "Review pull requests".into(),
+        template: Some("pr-review".into()),
+        projects: vec![s.project.clone()],
+        note: Some("Watches Rust crates".into()),
+        ..Default::default()
+    };
+    let proposal_card =
+        monocode_core::mono::cards::mono_proposal_card("card-prop-1", &proposal, "robot", 0x459cf7);
+    let choices_card = json!({
+        "type": "choices",
+        "id": "card-choice-1",
+        "question": "Which checks should run?",
+        "note": "Select one or more",
+        "multi": true,
+        "options": [
+            {"label": "Clippy", "detail": "Deny warnings across crates", "recommended": true},
+            {"label": "Unit tests", "detail": "Run monocode-core and gpui tests"}
+        ]
+    });
+
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                m.dismiss_settings(window, cx);
+                m.chats[&s.id].update(cx, |chat, cx| {
+                    chat.mono_post("mono-card", proposal_card.to_string(), cx)
+                        .unwrap();
+                    chat.mono_post("mono-card", choices_card.to_string(), cx)
+                        .unwrap();
+                });
+            });
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Proposal card Variation B v2 controls are rendered.
+    let inspect = visual.debug_bounds("mono-proposal-inspect-soul").unwrap();
+    assert!(visual.debug_bounds("mono-proposal-edit").is_some());
+    assert!(visual.debug_bounds("mono-proposal-dismiss").is_some());
+    assert!(visual.debug_bounds("mono-proposal-create").is_some());
+
+    // Toggle Inspect SOUL disclosure.
+    visual.simulate_click(inspect.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let transcript = s
+        .manager
+        .read_with(visual, |m, cx| m.chats[&s.id].read(cx).transcript.clone());
+    assert!(transcript.read_with(visual, |t, _| {
+        t.mono_cards.expanded_soul.contains("card-prop-1")
+    }));
+
+    // Open inline Edit (re-query bounds after Inspect SOUL expanded the card), rename, and click Create Mono.
+    let edit = visual.debug_bounds("mono-proposal-edit").unwrap();
+    visual.simulate_click(edit.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    transcript.update(visual, |t, cx| {
+        let fields = t
+            .mono_cards
+            .editing_proposal
+            .get("card-prop-1")
+            .expect("inline edit fields should be open");
+        fields
+            .name
+            .update(cx, |f, cx| f.set_text("Custom Reviewer".into(), cx));
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let create_btn = visual.debug_bounds("mono-proposal-create").unwrap();
+    visual.simulate_click(create_btn.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    s.manager.read_with(visual, |m, _| {
+        assert!(
+            m.roster
+                .monos
+                .iter()
+                .any(|mono| mono.name == "Custom Reviewer"),
+            "inline edited proposal name should be used when creating the Mono"
+        );
+    });
+
+    // Multi-select choices card: select both options and click Send selected.
+    let opt0 = visual.debug_bounds("mono-choice-0").unwrap();
+    visual.simulate_click(opt0.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let opt1 = visual.debug_bounds("mono-choice-1").unwrap();
+    visual.simulate_click(opt1.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let send = visual.debug_bounds("mono-choice-send-selected").unwrap();
+    visual.simulate_click(send.center(), Default::default());
+    visual.run_until_parked();
+
+    s.manager.read_with(visual, |m, _| {
+        assert!(
+            m.roster
+                .get(&s.id)
+                .unwrap()
+                .outbox
+                .iter()
+                .any(|msg| !msg.internal && msg.text == "Clippy, Unit tests"),
+            "multi-select Send selected should enqueue comma-joined choices"
+        );
+    });
+}
+
+#[gpui::test]
+fn habit_card_instructions_disclosure_edit_prefill_and_quiet_dismiss(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let habit_card = json!({
+        "type": "habit",
+        "id": "card-habit-1",
+        "name": "Morning CI sweep",
+        "note": "Check main branch workflows every morning",
+        "instructions": "Inspect GitHub Actions failures on main and summarize blockers. Return NOTHING_TO_REPORT if green.",
+        "schedule": {
+            "scheduleKind": "daily",
+            "time": "09:00",
+            "minute": 0,
+            "dayOfWeek": 1
+        }
+    });
+
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                m.dismiss_settings(window, cx);
+                m.chats[&s.id].update(cx, |chat, cx| {
+                    chat.mono_post("mono-card", habit_card.to_string(), cx)
+                        .unwrap();
+                });
+            });
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Instructions disclosure toggle appears because note and instructions differ.
+    assert!(
+        visual
+            .debug_bounds("mono-habit-instructions-drawer")
+            .is_none()
+    );
+    let toggle = visual
+        .debug_bounds("mono-habit-instructions-toggle")
+        .expect("habit card should show Instructions toggle when note and instructions differ");
+    visual.simulate_click(toggle.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual
+            .debug_bounds("mono-habit-instructions-drawer")
+            .is_some()
+    );
+    let transcript = s
+        .manager
+        .read_with(visual, |m, cx| m.chats[&s.id].read(cx).transcript.clone());
+    assert!(transcript.read_with(visual, |t, _| {
+        t.mono_cards.expanded_habit.contains("card-habit-1")
+    }));
+
+    // Edit pre-fills the habit editor and routes to Route::NewHabit.
+    let edit_btn = visual.debug_bounds("mono-habit-card-edit").unwrap();
+    visual.simulate_click(edit_btn.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    s.manager.read_with(visual, |m, cx| {
+        assert!(matches!(m.route, Some(Route::NewHabit)));
+        assert_eq!(m.fields["habit-name"].read(cx).content, "Morning CI sweep");
+        assert!(
+            m.fields["habit-instructions"]
+                .read(cx)
+                .content
+                .contains("NOTHING_TO_REPORT")
+        );
+    });
+
+    // Quiet dismiss clears disclosure state, persists Dismissed outcome, and queues internal note.
+    let dismiss_btn = visual.debug_bounds("mono-habit-card-dismiss").unwrap();
+    visual.simulate_click(dismiss_btn.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(transcript.read_with(visual, |t, _| {
+        !t.mono_cards.expanded_habit.contains("card-habit-1")
+    }));
+    s.manager.read_with(visual, |m, _| {
+        assert_eq!(
+            m.roster
+                .get(&s.id)
+                .unwrap()
+                .card_outcomes
+                .get("card-habit-1"),
+            Some(&monocode_core::mono::CardOutcome::Dismissed)
+        );
+        assert!(
+            m.roster
+                .get(&s.id)
+                .unwrap()
+                .outbox
+                .iter()
+                .any(|msg| msg.internal && msg.text.contains("Morning CI sweep"))
+        );
+    });
+}
+
+#[gpui::test]
+fn soul_settings_starter_template_chip_populates_and_saves_soul(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    s.manager.update(cx, |m, cx| {
+        m.settings = Some(SettingsSection::Soul);
+        m.reload_files(&s.id, cx);
+        cx.notify();
+    });
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(visual.debug_bounds("mono-soul-templates").is_some());
+    let tpl_btn = visual
+        .debug_bounds("mono-soul-template-pr-review")
+        .expect("PR Reviewer template chip should render in Soul settings");
+    visual.simulate_click(tpl_btn.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let tpl = monocode_core::mono::templates::find("pr-review").unwrap();
+    let expected = monocode_core::mono::templates::render_soul(tpl.purpose, None, Some(tpl));
+    s.manager.read_with(visual, |m, cx| {
+        let key = format!("file:{}:SOUL.md", s.id);
+        let editor = m.fields.get(&key).expect("SOUL.md editor should exist");
+        assert_eq!(editor.read(cx).content, expected);
+    });
+    let on_disk = monocode_core::mono::files::read(&s.root, &s.id, None, "SOUL.md")
+        .unwrap()
+        .text
+        .unwrap_or_default();
+    assert_eq!(on_disk, expected);
+}
+
+#[gpui::test]
+fn choices_custom_reply_and_mono_proposal_name_taken_hint_render(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let choices_card = json!({
+        "type": "choices",
+        "id": "card-choice-custom",
+        "question": "Which test suite should run?",
+        "options": ["Unit tests", "Lint"]
+    });
+    let colliding = monocode_core::mono::MonoProposal {
+        name: "Lead".into(),
+        purpose: "Duplicate Lead proposal".into(),
+        projects: vec![s.project.clone()],
+        ..Default::default()
+    };
+    let proposal_card = monocode_core::mono::cards::mono_proposal_card(
+        "card-prop-collision",
+        &colliding,
+        "robot",
+        0x459cf7,
+    );
+
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                m.roster.get_mut(&s.id).unwrap().name = "Lead".into();
+                m.dismiss_settings(window, cx);
+                m.chats[&s.id].update(cx, |chat, cx| {
+                    chat.mono_post("mono-card", choices_card.to_string(), cx)
+                        .unwrap();
+                    chat.mono_post("user", "Run only integration tests".into(), cx)
+                        .unwrap();
+                    chat.mono_post("mono-card", proposal_card.to_string(), cx)
+                        .unwrap();
+                });
+                m.refresh_cards(cx);
+            });
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual.debug_bounds("mono-choices-custom-reply").is_some(),
+        "custom typed reply after choices card should render settled Replied footer"
+    );
+    assert!(
+        visual
+            .debug_bounds("mono-proposal-name-taken-hint")
+            .is_some(),
+        "colliding proposal name should render actionable Edit-to-rename hint"
+    );
+}
+
+#[gpui::test]
+fn multiple_choices_cards_answer_independently(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let card_one = json!({
+        "type": "choices",
+        "id": "card-kenning",
+        "question": "Kenning: what should we do with the uncommitted worktree?",
+        "options": [
+            {"label": "Commit prototype changes locally", "recommended": true},
+            {"label": "Review scorecard & diff first"},
+            {"label": "Discard ui-a11y-prototype worktree"}
+        ]
+    });
+    let card_two = json!({
+        "type": "choices",
+        "id": "card-monocode",
+        "question": "MonoCode: how do you want to handle the two local branches?",
+        "options": [
+            {"label": "Hand off port/upstream-fixes to MonoShip", "recommended": true},
+            {"label": "Hand off both branches to MonoShip"},
+            {"label": "Leave local for review"}
+        ]
+    });
+
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                m.dismiss_settings(window, cx);
+                m.chats[&s.id].update(cx, |chat, cx| {
+                    chat.mono_post("mono-card", card_one.to_string(), cx)
+                        .unwrap();
+                    chat.mono_post("mono-card", card_two.to_string(), cx)
+                        .unwrap();
+                });
+            });
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual
+            .debug_bounds("mono-choices-open-card-kenning")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("mono-choices-open-card-monocode")
+            .is_some()
+    );
+
+    // Clicking an option on the first card must answer only the first card.
+    let first_opt = visual
+        .debug_bounds("mono-choice-option-card-kenning-0")
+        .unwrap();
+    visual.simulate_click(first_opt.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual
+            .debug_bounds("mono-choices-answered-card-kenning")
+            .is_some(),
+        "first card should settle as Answered after clicking its option"
+    );
+    assert!(
+        visual
+            .debug_bounds("mono-choices-open-card-monocode")
+            .is_some(),
+        "second card must remain open while first card's reply is queued"
+    );
+    assert!(
+        visual
+            .debug_bounds("mono-choices-answered-card-monocode")
+            .is_none(),
+        "second card must not be marked Answered by clicking the first card"
+    );
+    assert!(
+        visual.debug_bounds("mono-choices-custom-reply").is_none(),
+        "second card must not render a Replied footer from the first card's choice"
+    );
+
+    let first_msg = s.manager.read_with(visual, |m, _| {
+        let mono = m.roster.get(&s.id).unwrap();
+        assert_eq!(
+            mono.card_outcomes.get("card-kenning"),
+            Some(&monocode_core::mono::CardOutcome::Answered {
+                answer: "Commit prototype changes locally".into(),
+                message: Some(
+                    "Kenning: what should we do with the uncommitted worktree?\nCommit prototype changes locally"
+                        .into()
+                ),
+            })
+        );
+        assert!(!mono.card_outcomes.contains_key("card-monocode"));
+        let msg = mono.outbox.last().unwrap();
+        assert_eq!(msg.source_card_id.as_deref(), Some("card-kenning"));
+        assert_eq!(
+            msg.text,
+            "Kenning: what should we do with the uncommitted worktree?\nCommit prototype changes locally"
+        );
+        msg.text.clone()
+    });
+
+    // Once the first reply lands as a persisted user row, the second card must still stay open.
+    s.manager.update(visual, |m, cx| {
+        m.roster.get_mut(&s.id).unwrap().outbox.clear();
+        m.configure_chat(&s.id, cx);
+        m.chats[&s.id].update(cx, |chat, cx| {
+            chat.mono_post("user", first_msg, cx).unwrap();
+        });
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual
+            .debug_bounds("mono-choices-answered-card-kenning")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("mono-choices-open-card-monocode")
+            .is_some(),
+        "second card must stay open even after the first card's user reply is in the transcript"
+    );
+    assert!(
+        visual.debug_bounds("mono-choices-custom-reply").is_none(),
+        "second card must not treat the first card's dispatched reply as its own custom reply"
+    );
+
+    // Now answer the second card independently.
+    let second_opt = visual
+        .debug_bounds("mono-choice-option-card-monocode-0")
+        .unwrap();
+    visual.simulate_click(second_opt.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual
+            .debug_bounds("mono-choices-answered-card-kenning")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("mono-choices-answered-card-monocode")
+            .is_some(),
+        "second card should settle as Answered once its own option is clicked"
+    );
+    assert!(
+        visual.debug_bounds("mono-choices-custom-reply").is_none(),
+        "both cards matched their own chosen options rather than falling back to Replied"
+    );
+    s.manager.read_with(visual, |m, cx| {
+        let mono = m.roster.get(&s.id).unwrap();
+        assert_eq!(
+            mono.card_outcomes.get("card-monocode"),
+            Some(&monocode_core::mono::CardOutcome::Answered {
+                answer: "Hand off port/upstream-fixes to MonoShip".into(),
+                message: Some(
+                    "MonoCode: how do you want to handle the two local branches?\nHand off port/upstream-fixes to MonoShip"
+                        .into()
+                ),
+            })
+        );
+        let msg = mono.outbox.last().unwrap();
+        assert_eq!(msg.source_card_id.as_deref(), Some("card-monocode"));
+        assert_eq!(
+            msg.text,
+            "MonoCode: how do you want to handle the two local branches?\nHand off port/upstream-fixes to MonoShip"
+        );
+        let cards: Vec<Value> = m.chats[&s.id]
+            .read(cx)
+            .mono_rows(cx)
+            .iter()
+            .filter(|r| r.role == "mono-card")
+            .map(|r| serde_json::from_str(&r.text).unwrap())
+            .collect();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0]["chosen"], "Commit prototype changes locally");
+        assert_eq!(cards[1]["chosen"], "Hand off port/upstream-fixes to MonoShip");
+    });
+}
+
+#[gpui::test]
+fn mono_proposal_renders_projects_with_logo_and_synced_appearance(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let other_project = format!("{}-other", s.project);
+    let proposal = monocode_core::mono::MonoProposal {
+        name: "Compass".into(),
+        purpose: "Everyday project lead".into(),
+        projects: vec![s.project.clone(), other_project.clone()],
+        ..Default::default()
+    };
+    let proposal_card = monocode_core::mono::cards::mono_proposal_card(
+        "card-prop-proj",
+        &proposal,
+        "robot",
+        0x459cf7,
+    );
+
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                m.dismiss_settings(window, cx);
+                m.chats[&s.id].update(cx, |chat, cx| {
+                    chat.mono_post("mono-card", proposal_card.to_string(), cx)
+                        .unwrap();
+                });
+                m.refresh_cards(cx);
+            });
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // What the first project's icon paints, relative to its item.
+    let icon_shapes = |visual: &mut gpui::VisualTestContext| {
+        let item = visual.debug_bounds("mono-proposal-project-0").unwrap();
+        visual.update(|window, _| {
+            let scale = window.scale_factor();
+            let (left, top) = (
+                f32::from(item.left()) * scale,
+                f32::from(item.top()) * scale,
+            );
+            let (right, bottom) = (left + 14. * scale, f32::from(item.bottom()) * scale);
+            window
+                .painted_quads()
+                .into_iter()
+                .filter_map(|quad| {
+                    let (x, y) = (quad.bounds.origin.x.0, quad.bounds.origin.y.0);
+                    let inside = x >= left && x < right && y >= top && y < bottom;
+                    inside.then(|| {
+                        let (x, y) = ((x - left).round(), (y - top).round());
+                        format!("{x} {y} {:?} {:?}", quad.bounds.size, quad.background)
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let default_icon = icon_shapes(visual);
+    assert!(!default_icon.is_empty());
+    let first_before = visual.debug_bounds("mono-proposal-project-0").unwrap();
+    let second_before = visual.debug_bounds("mono-proposal-project-1").unwrap();
+    assert!(first_before.size.width > px(14.));
+    assert!(second_before.size.width > px(14.));
+
+    // Saving a custom project appearance (custom label + logo) on Shell syncs
+    // live to the Mono transcript and updates the rendered project item.
+    s.window
+        .update(visual, |shell, _, cx| {
+            shell.save_project_appearance(
+                s.project.clone(),
+                monocode_core::project_appearance::ProjectAppearance {
+                    name: "App".into(),
+                    logo: Some("/tmp/monocode-test-logo.png".into()),
+                    ..Default::default()
+                },
+                cx,
+            );
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let transcript = s
+        .manager
+        .read_with(visual, |m, cx| m.chats[&s.id].read(cx).transcript.clone());
+    transcript.read_with(visual, |t, _| {
+        let appearance = t
+            .mono_cards
+            .project_appearances
+            .get(&s.project)
+            .expect("saved project appearance should sync to open Mono transcript");
+        assert_eq!(appearance.name, "App");
+        assert_eq!(
+            appearance.logo.as_deref(),
+            Some("/tmp/monocode-test-logo.png")
+        );
+    });
+    // That logo doesn't exist, so the card still paints the same default icon.
+    assert_eq!(icon_shapes(visual), default_icon);
+    let short_bounds = visual.debug_bounds("mono-proposal-project-0").unwrap();
+
+    s.window
+        .update(visual, |shell, _, cx| {
+            shell.save_project_appearance(
+                s.project.clone(),
+                monocode_core::project_appearance::ProjectAppearance {
+                    name: "Custom Monocode Workspace Label".into(),
+                    logo: Some("/tmp/monocode-test-logo.png".into()),
+                    ..Default::default()
+                },
+                cx,
+            );
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let long_bounds = visual.debug_bounds("mono-proposal-project-0").unwrap();
+    assert!(
+        long_bounds.size.width > short_bounds.size.width,
+        "custom project label should update rendered proposal project item ({:?} -> {:?})",
+        short_bounds.size.width,
+        long_bounds.size.width
+    );
+}
+
+#[gpui::test]
+fn rail_pin_and_collapsible_others_work_in_focused_classic_and_icon_rail(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let other_project = format!("{}-other", s.project);
+    let m1 = s.id.clone();
+
+    let (m2, m3, m4) = s
+        .window
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.create(vec![s.project.clone()], window, cx);
+                let m2 = m.active.clone().unwrap();
+                m.create(vec![other_project.clone()], window, cx);
+                let m3 = m.active.clone().unwrap();
+                m.create(vec![s.project.clone()], window, cx);
+                let m4 = m.active.clone().unwrap();
+                m.settings = None;
+                m.close(cx);
+                (m2, m3, m4)
+            })
+        })
+        .unwrap();
+
+    let row = |id: &str| -> &'static str { Box::leak(format!("mono-rail-{id}").into_boxed_str()) };
+    let r1 = row(&m1);
+    let r2 = row(&m2);
+    let r3 = row(&m3);
+    let r4 = row(&m4);
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(900.)));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Focused mode, 0 pinned: Others toggle is still shown (expanded by default),
+    // and only Monos assigned to the active project appear.
+    assert!(visual.debug_bounds("mono-rail-others-toggle").is_some());
+    assert!(visual.debug_bounds(r1).is_some());
+    assert!(visual.debug_bounds(r2).is_some());
+    assert!(visual.debug_bounds(r4).is_some());
+    assert!(
+        visual.debug_bounds(r3).is_none(),
+        "unassigned Mono must not appear in Focused mode"
+    );
+
+    // Pin an unassigned Mono (m3) and an assigned Mono (m2).
+    // m3 stays excluded from Focused for s.project; m2 moves above m1 and m4.
+    s.window
+        .update(visual, |_, _, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.set_pinned(&m3, true, cx);
+                m.set_pinned(&m2, true, cx);
+                m.chats[&m1].update(cx, |chat, cx| {
+                    chat.mono_post("assistant", "Unread update from m1".into(), cx)
+                        .unwrap();
+                    chat.busy = true;
+                });
+                m.chats[&m4].update(cx, |chat, cx| {
+                    chat.settings.usage_limit = Some(Default::default());
+                    cx.notify();
+                });
+            });
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(
+        visual.debug_bounds(r3).is_none(),
+        "pinning a Mono must not show it in Focused projects it is not assigned to"
+    );
+    let b2 = visual.debug_bounds(r2).expect("pinned m2 visible");
+    let b1 = visual.debug_bounds(r1).expect("unpinned m1 visible");
+    assert!(
+        b2.top() < b1.top(),
+        "pinned Mono must stay above unpinned Monos in Focused mode"
+    );
+
+    // Toggle sits in the Monos heading above pinned rows, with total count and secondary label.
+    let toggle = visual
+        .debug_bounds("mono-rail-others-toggle")
+        .expect("Monos header toggle visible in Focused mode");
+    assert!(
+        toggle.bottom() <= b2.top(),
+        "collapsible caret must live in the Monos heading above pinned rows"
+    );
+    assert!(visual.debug_bounds("mono-rail-count").is_some());
+    assert!(visual.debug_bounds("mono-rail-secondary").is_some());
+
+    // Collapse via click: unpinned rows hide, pinned stays visible, and
+    // working / needs-you / unread indicators surface on the header toggle.
+    visual.simulate_click(toggle.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(visual.debug_bounds(r2).is_some());
+    assert!(visual.debug_bounds(r1).is_none());
+    assert!(visual.debug_bounds(r4).is_none());
+    assert!(visual.debug_bounds("mono-rail-count").is_some());
+    assert!(visual.debug_bounds("mono-rail-secondary").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-working").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-needs-you").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-unread").is_some());
+
+    // Persistence check: pins, order, and others_collapsed survive restart.
+    {
+        let db = locked(&s.store).unwrap();
+        let reloaded = Roster::load(&db).unwrap();
+        assert!(reloaded.others_collapsed);
+        assert!(reloaded.get(&m2).unwrap().pinned);
+        assert!(reloaded.get(&m3).unwrap().pinned);
+        assert!(!reloaded.get(&m1).unwrap().pinned);
+        assert!(!reloaded.get(&m4).unwrap().pinned);
+    }
+
+    // Classic mode (expanded project rail): global pinned list (m3 & m2) visible,
+    // header toggle above pinned rows with all three status indicators.
+    s.window
+        .update(visual, |shell, _, cx| {
+            shell.workspace.classic_layout = true;
+            shell.workspace.project_rail_open = true;
+            cx.notify();
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let classic_toggle = visual.debug_bounds("mono-rail-others-toggle").unwrap();
+    let classic_r3 = visual.debug_bounds(r3).expect("pinned m3 visible");
+    assert!(
+        classic_toggle.bottom() <= classic_r3.top(),
+        "collapsible caret must sit in the Monos heading above pinned rows in Classic mode"
+    );
+    assert!(visual.debug_bounds(r2).is_some());
+    assert!(visual.debug_bounds(r1).is_none());
+    assert!(visual.debug_bounds(r4).is_none());
+    assert!(visual.debug_bounds("mono-rail-count").is_some());
+    assert!(visual.debug_bounds("mono-rail-secondary").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-working").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-needs-you").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-unread").is_some());
+
+    // Expand in Classic mode -> unpinned rows appear below pinned rows.
+    visual.simulate_click(classic_toggle.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    assert!(visual.debug_bounds(r1).is_some());
+    assert!(visual.debug_bounds(r4).is_some());
+    assert!(
+        visual.debug_bounds(r2).unwrap().top() < visual.debug_bounds(r1).unwrap().top(),
+        "pinned Monos stay above unpinned Monos in Classic mode"
+    );
+
+    // Re-collapse and switch to the compact icon rail with Monos pinned to the icon rail.
+    let classic_toggle = visual.debug_bounds("mono-rail-others-toggle").unwrap();
+    visual.simulate_click(classic_toggle.center(), Default::default());
+    s.window
+        .update(visual, |shell, _, cx| {
+            shell.workspace.classic_layout = true;
+            shell.workspace.project_rail_open = false;
+            shell.workspace.preferences.rail_monos_pinned = true;
+            cx.notify();
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(visual.debug_bounds(r3).is_some());
+    assert!(visual.debug_bounds(r2).is_some());
+    assert!(visual.debug_bounds(r1).is_none());
+    assert!(visual.debug_bounds(r4).is_none());
+    assert!(visual.debug_bounds("mono-rail-others-toggle").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-working").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-needs-you").is_some());
+    assert!(visual.debug_bounds("mono-rail-others-unread").is_some());
+
+    // Expand from the icon rail -> unpinned Monos appear in the icon rail.
+    let compact_toggle = visual.debug_bounds("mono-rail-others-toggle").unwrap();
+    visual.simulate_click(compact_toggle.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    assert!(visual.debug_bounds(r1).is_some());
+    assert!(visual.debug_bounds(r4).is_some());
+
+    // Project access was never modified by pinning, unpinning, or collapsing.
+    s.manager.read_with(visual, |m, _| {
+        assert_eq!(m.roster.get(&m1).unwrap().projects, vec![s.project.clone()]);
+        assert_eq!(m.roster.get(&m2).unwrap().projects, vec![s.project.clone()]);
+        assert_eq!(
+            m.roster.get(&m3).unwrap().projects,
+            vec![other_project.clone()]
+        );
+        assert_eq!(m.roster.get(&m4).unwrap().projects, vec![s.project.clone()]);
+    });
+}
+
+#[test]
+fn mono_header_labels_show_total_and_pinned_or_hidden_counts() {
+    assert_eq!(mono_header_secondary_label(3, 0, true), None);
+    assert_eq!(mono_header_secondary_label(0, 8, false), None);
+    assert_eq!(
+        mono_header_secondary_label(0, 8, true).as_deref(),
+        Some("8 hidden")
+    );
+    assert_eq!(
+        mono_header_secondary_label(3, 8, false).as_deref(),
+        Some("3 pinned")
+    );
+    assert_eq!(
+        mono_header_secondary_label(3, 8, true).as_deref(),
+        Some("8 hidden")
+    );
+
+    let summary = CollapsedMonosSummary {
+        working: 1,
+        needs_you: 1,
+        unread: 2,
+        ..Default::default()
+    };
+    assert_eq!(
+        mono_header_toggle_aria_label(3, 2, true, &summary),
+        "Monos, 5 monos, 2 hidden, 1 working, 1 needs you, 2 new replies"
+    );
+    assert_eq!(
+        mono_header_toggle_aria_label(3, 2, false, &summary),
+        "Monos, 5 monos, 3 pinned"
+    );
+    assert_eq!(
+        mono_header_toggle_aria_label(0, 2, false, &summary),
+        "Monos, 2 monos"
+    );
+}
+
+#[gpui::test]
+fn rail_reorder_keeps_pinned_on_top_and_preserves_project_access(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    let project_b = format!("{}-b", s.project);
+    let p1 = s.id.clone();
+
+    let (p2, u1, u2) = s
+        .window
+        .update(cx, |shell, window, cx| {
+            shell.workspace.classic_layout = true;
+            shell.workspace.project_rail_open = true;
+            cx.notify();
+            s.manager.update(cx, |m, cx| {
+                m.create(vec![s.project.clone(), project_b.clone()], window, cx);
+                let p2 = m.active.clone().unwrap();
+                m.create(vec![project_b.clone()], window, cx);
+                let u1 = m.active.clone().unwrap();
+                m.create(vec![s.project.clone()], window, cx);
+                let u2 = m.active.clone().unwrap();
+                m.set_pinned(&p1, true, cx);
+                m.set_pinned(&p2, true, cx);
+                m.settings = None;
+                m.close(cx);
+                (p2, u1, u2)
+            })
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(900.)));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let ids = |m: &Monos| -> Vec<String> { m.roster.monos.iter().map(|m| m.id.clone()).collect() };
+    let drag_onto = |from: &str, onto: &str, visual: &mut gpui::VisualTestContext| {
+        s.window
+            .update(visual, |_, _, cx| {
+                s.manager.update(cx, |m, cx| {
+                    m.drag = Some((
+                        from.to_owned(),
+                        gpui::Point::default(),
+                        Some(onto.to_owned()),
+                    ));
+                    m.skip_click = true;
+                    m.finish_reorder(cx);
+                });
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+    };
+
+    s.manager.read_with(visual, |m, _| {
+        assert_eq!(ids(m), vec![p1.clone(), p2.clone(), u1.clone(), u2.clone()]);
+    });
+
+    // Reorder within pinned.
+    drag_onto(&p1, &p2, visual);
+    s.manager.read_with(visual, |m, _| {
+        assert_eq!(ids(m), vec![p2.clone(), p1.clone(), u1.clone(), u2.clone()]);
+    });
+
+    // Reorder within Others.
+    drag_onto(&u1, &u2, visual);
+    s.manager.read_with(visual, |m, _| {
+        assert_eq!(ids(m), vec![p2.clone(), p1.clone(), u2.clone(), u1.clone()]);
+    });
+
+    // Cross-section drag is ignored so pinned always stays on top.
+    drag_onto(&p2, &u1, visual);
+    drag_onto(&u2, &p1, visual);
+    s.manager.read_with(visual, |m, _| {
+        assert_eq!(ids(m), vec![p2.clone(), p1.clone(), u2.clone(), u1.clone()]);
+    });
+
+    let db = locked(&s.store).unwrap();
+    let reloaded = Roster::load(&db).unwrap();
+    let reloaded_ids: Vec<String> = reloaded.monos.iter().map(|m| m.id.clone()).collect();
+    assert_eq!(
+        reloaded_ids,
+        vec![p2.clone(), p1.clone(), u2.clone(), u1.clone()]
+    );
+    assert_eq!(reloaded.get(&p1).unwrap().projects, vec![s.project.clone()]);
+    assert_eq!(
+        reloaded.get(&p2).unwrap().projects,
+        vec![s.project.clone(), project_b.clone()]
+    );
+    assert_eq!(reloaded.get(&u1).unwrap().projects, vec![project_b]);
+    assert_eq!(reloaded.get(&u2).unwrap().projects, vec![s.project.clone()]);
+}
+
+const EDGE_PILL: &str = "rail-offscreen-monos";
+
+/// The original layout's open project rail, with this many Monos and projects.
+/// The Monos are returned in the order the rail lists them.
+fn setup_rail(cx: &mut TestAppContext, monos: usize, projects: usize) -> (Setup, Vec<String>) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let ids = s
+        .window
+        .update(cx, |shell, window, cx| {
+            shell.workspace.classic_layout = true;
+            shell.workspace.project_rail_open = true;
+            for ix in 0..projects {
+                shell.workspace.add_project(&format!("/rail/project-{ix}"));
+            }
+            cx.notify();
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                for _ in 1..monos {
+                    m.create(vec![s.project.clone()], window, cx);
+                }
+                m.settings = None;
+                m.close(cx);
+                m.roster.monos.iter().map(|mono| mono.id.clone()).collect()
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (s, ids)
+}
+fn rail_row(id: &str) -> &'static str {
+    Box::leak(format!("mono-rail-{id}").into_boxed_str())
+}
+/// Changes a Mono's status as a turn starting or ending does.
+fn set_busy(s: &Setup, id: &str, busy: bool, visual: &mut gpui::VisualTestContext) {
+    s.manager.update(visual, |m, cx| {
+        m.chats[id].update(cx, |chat, cx| {
+            chat.busy = busy;
+            cx.emit(SessionChanged);
+        });
+    });
+    visual.run_until_parked();
+}
+/// Scrolls the rail down, as a trackpad does, with the pointer at its middle.
+fn scroll_rail(distance: f32, visual: &mut gpui::VisualTestContext) {
+    let rail = visual.debug_bounds("project-rail-scroll").unwrap();
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: rail.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-distance))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn rail_row_bottoms_match_the_painted_rows(cx: &mut TestAppContext) {
+    let (s, ids) = setup_rail(cx, 4, 0);
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(900.)));
+    for pinned in [0, 2, 4] {
+        for collapsed in [false, true] {
+            s.manager.update(visual, |m, cx| {
+                for (ix, id) in ids.iter().enumerate() {
+                    m.set_pinned(id, ix < pinned, cx);
+                }
+                m.set_others_collapsed(collapsed, cx);
+            });
+            visual.run_until_parked();
+            visual.refresh().unwrap();
+            let top = visual.debug_bounds("project-rail-scroll").unwrap().top();
+            let rows: Vec<(String, f32)> = s.manager.read_with(visual, |m, _| {
+                m.rail_row_bottoms()
+                    .into_iter()
+                    .map(|(mono, bottom)| (mono.id.clone(), bottom))
+                    .collect()
+            });
+            assert_eq!(rows.len(), ids.len());
+            for (ix, (id, bottom)) in rows.iter().enumerate() {
+                let selector = if collapsed && ix >= pinned {
+                    "mono-rail-others-toggle"
+                } else {
+                    rail_row(id)
+                };
+                let painted = visual.debug_bounds(selector).unwrap();
+                assert_eq!(
+                    painted.bottom() - top,
+                    px(*bottom),
+                    "row {ix} with {pinned} pinned, Others collapsed: {collapsed}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn rail_edge_pill_follows_busy_monos_above_the_rail(cx: &mut TestAppContext) {
+    let (s, ids) = setup_rail(cx, 3, 60);
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(700.)));
+    visual.run_until_parked();
+    let first = visual.debug_bounds(rail_row(&ids[0])).unwrap();
+    let rail = visual.debug_bounds("project-rail-scroll").unwrap();
+    let hidden_at = f32::from(first.bottom() - rail.top());
+
+    set_busy(&s, &ids[0], true, visual);
+    assert!(
+        visual.debug_bounds(EDGE_PILL).is_none(),
+        "a working Mono in view needs no pill"
+    );
+
+    // Any part of its row still showing keeps the pill away.
+    scroll_rail(hidden_at - 1., visual);
+    assert!(visual.debug_bounds(EDGE_PILL).is_none());
+    scroll_rail(1., visual);
+    let pill = visual.debug_bounds(EDGE_PILL).unwrap();
+    assert!(pill.top() >= rail.top() && pill.left() >= rail.left());
+    assert!(pill.right() <= rail.right());
+    assert!(
+        visual
+            .debug_bounds("rail-offscreen-monos-working")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("rail-offscreen-monos-needs-you")
+            .is_none()
+    );
+
+    // The wheel still scrolls the rail with the pointer on the pill.
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: pill.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(hidden_at))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(EDGE_PILL).is_none());
+    assert_eq!(
+        visual.debug_bounds(rail_row(&ids[0])).unwrap().top(),
+        first.top()
+    );
+
+    // Far enough that the list no longer paints the Monos at all, statuses
+    // and a collapsed Others still count.
+    for _ in 0..4 {
+        scroll_rail(200., visual);
+    }
+    assert!(visual.debug_bounds(EDGE_PILL).is_some());
+    set_busy(&s, &ids[0], false, visual);
+    assert!(
+        visual.debug_bounds(EDGE_PILL).is_none(),
+        "the pill goes once the Mono is idle"
+    );
+    s.manager.update(visual, |m, cx| {
+        m.set_others_collapsed(true, cx);
+        m.chats[&ids[1]].update(cx, |chat, cx| {
+            chat.settings.usage_limit = Some(Default::default());
+            cx.emit(SessionChanged);
+        });
+    });
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("rail-offscreen-monos-needs-you")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("rail-offscreen-monos-working")
+            .is_none()
+    );
+
+    // Clicking it scrolls to the Monos, without opening what is under it.
+    let project = s
+        .window
+        .update(visual, |shell, _, _| shell.workspace.project.clone())
+        .unwrap();
+    let pill = visual.debug_bounds(EDGE_PILL).unwrap();
+    visual.simulate_click(pill.center(), Default::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(EDGE_PILL).is_none());
+    let toggle = visual.debug_bounds("mono-rail-others-toggle").unwrap();
+    assert!(toggle.top() >= rail.top());
+    s.window
+        .update(visual, |shell, _, _| {
+            assert_eq!(shell.workspace.project, project)
+        })
+        .unwrap();
+    s.manager
+        .read_with(visual, |m, _| assert!(m.active.is_none()));
+}
+
+#[gpui::test]
+fn rail_edge_pill_goes_when_a_taller_window_brings_its_mono_back(cx: &mut TestAppContext) {
+    let (s, ids) = setup_rail(cx, 1, 8);
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(420.)));
+    visual.run_until_parked();
+    set_busy(&s, &ids[0], true, visual);
+    for _ in 0..4 {
+        scroll_rail(60., visual);
+    }
+    assert!(visual.debug_bounds(EDGE_PILL).is_some());
+
+    // The list scrolls itself back while it lays out, with no scroll event.
+    visual.simulate_resize(gpui::size(px(1500.), px(1400.)));
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(EDGE_PILL).is_none());
+}
+
+#[gpui::test]
+fn rail_edge_pill_never_scrolls_past_the_mono_it_reveals(cx: &mut TestAppContext) {
+    let (s, ids) = setup_rail(cx, 16, 60);
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(500.)));
+    visual.run_until_parked();
+    let (first, last) = (&ids[0], &ids[15]);
+    set_busy(&s, first, true, visual);
+    set_busy(&s, last, true, visual);
+    for _ in 0..8 {
+        scroll_rail(150., visual);
+    }
+    let rail = visual.debug_bounds("project-rail-scroll").unwrap();
+
+    // The Monos are taller than the rail, so jumping to the top would put the
+    // last one below it, where nothing points to it.
+    let pill = visual.debug_bounds(EDGE_PILL).unwrap();
+    visual.simulate_click(pill.center(), Default::default());
+    visual.run_until_parked();
+    let revealed = visual.debug_bounds(rail_row(last)).unwrap();
+    assert!(revealed.top() >= rail.top() && revealed.bottom() <= rail.bottom());
+
+    // The first is still above, and the pill leads on to it.
+    let pill = visual.debug_bounds(EDGE_PILL).unwrap();
+    visual.simulate_click(pill.center(), Default::default());
+    visual.run_until_parked();
+    let revealed = visual.debug_bounds(rail_row(first)).unwrap();
+    assert!(revealed.top() >= rail.top() && revealed.bottom() <= rail.bottom());
+    assert!(visual.debug_bounds(EDGE_PILL).is_none());
+}
+
+#[gpui::test]
+fn rail_edge_pill_slides_and_fades_in_and_out(cx: &mut TestAppContext) {
+    let (s, ids) = setup_rail(cx, 3, 60);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(700.)));
+    visual.run_until_parked();
+    let first = visual.debug_bounds(rail_row(&ids[0])).unwrap();
+    let rail = visual.debug_bounds("project-rail-scroll").unwrap();
+    let hidden_at = f32::from(first.bottom() - rail.top());
+
+    set_busy(&s, &ids[0], true, visual);
+    scroll_rail(hidden_at, visual);
+    let enter_start = visual.debug_bounds(EDGE_PILL).unwrap();
+
+    // Advances smoothly down into its resting position.
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    visual.update(|w, cx| {
+        w.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let settled = visual.debug_bounds(EDGE_PILL).unwrap();
+    assert!(
+        settled.top() > enter_start.top(),
+        "pill should glide down into place on enter: start={:?}, settled={:?}",
+        enter_start.top(),
+        settled.top()
+    );
+
+    // Scrolling the Mono back into view fades/slides the pill out instead of clipping it away.
+    scroll_rail(-hidden_at, visual);
+    assert!(
+        visual.debug_bounds(EDGE_PILL).is_some(),
+        "pill should stay mounted to transition out instead of clipping away"
+    );
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(90));
+    visual.update(|w, cx| {
+        w.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let exiting = visual.debug_bounds(EDGE_PILL).unwrap();
+    assert!(
+        exiting.top() < settled.top(),
+        "pill should slide upward as it exits: exiting={:?}, settled={:?}",
+        exiting.top(),
+        settled.top()
+    );
+
+    // Reversing mid-exit glides back smoothly to settled.
+    scroll_rail(hidden_at, visual);
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    visual.update(|w, cx| {
+        w.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(EDGE_PILL).unwrap().top(), settled.top());
+
+    // Once the exit completes, the pill unmounts cleanly.
+    set_busy(&s, &ids[0], false, visual);
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    visual.update(|w, cx| {
+        w.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(EDGE_PILL).is_none());
+}
+
+#[gpui::test]
+fn rail_edge_pill_is_forgotten_while_the_expanded_rail_is_away(cx: &mut TestAppContext) {
+    use crate::shell::{OpenSettings, ToggleLayout, ToggleSidebar, VisitBack};
+    let (s, ids) = setup_rail(cx, 3, 60);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(700.)));
+    visual.run_until_parked();
+    let first = visual.debug_bounds(rail_row(&ids[0])).unwrap();
+    let rail = visual.debug_bounds("project-rail-scroll").unwrap();
+    scroll_rail(f32::from(first.bottom() - rail.top()), visual);
+
+    fn go(action: impl gpui::Action, visual: &mut gpui::VisualTestContext) {
+        visual.dispatch_action(action);
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+    }
+    fn leave(way: &str, visual: &mut gpui::VisualTestContext) {
+        match way {
+            "settings" => go(OpenSettings, visual),
+            "icon rail" => go(ToggleSidebar, visual),
+            _ => go(ToggleLayout, visual),
+        }
+    }
+    fn come_back(way: &str, visual: &mut gpui::VisualTestContext) {
+        match way {
+            "settings" => go(VisitBack, visual),
+            "icon rail" => go(ToggleSidebar, visual),
+            _ => go(ToggleLayout, visual),
+        }
+    }
+    for way in ["settings", "icon rail", "focused"] {
+        // The clock only moves here, so a stale pill could not have faded out.
+        set_busy(&s, &ids[0], true, visual);
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        visual.update(|w, cx| {
+            w.simulate_next_frame(cx);
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(EDGE_PILL).is_some(), "{way}");
+
+        leave(way, visual);
+        assert!(
+            visual.debug_bounds("project-rail-scroll").is_none(),
+            "{way} should replace the expanded rail"
+        );
+        set_busy(&s, &ids[0], false, visual);
+        come_back(way, visual);
+        assert!(
+            visual.debug_bounds("project-rail-scroll").is_some(),
+            "{way} should give the expanded rail back"
+        );
+        assert!(
+            visual.debug_bounds(EDGE_PILL).is_none(),
+            "a finished Mono's pill flashed after {way}"
+        );
+
+        // One that is still working shows its pill again.
+        set_busy(&s, &ids[0], true, visual);
+        leave(way, visual);
+        come_back(way, visual);
+        assert!(visual.debug_bounds(EDGE_PILL).is_some(), "{way}");
+        set_busy(&s, &ids[0], false, visual);
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        visual.update(|w, cx| {
+            w.simulate_next_frame(cx);
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(EDGE_PILL).is_none(), "{way}");
+    }
+}
+
+#[gpui::test]
+fn soft_wash_cards_handle_multiple_prs_and_bounded_soul_drawer(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+
+    let long_soul = (0..60)
+        .map(|i| format!("Line {i}: Inspect pull requests, keep tone calm, and verify tests."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let proposal = monocode_core::mono::MonoProposal {
+        name: "Deep Reviewer".into(),
+        purpose: "Reviews long diffs".into(),
+        soul: Some(long_soul),
+        projects: vec![s.project.clone()],
+        ..Default::default()
+    };
+    let proposal_card = monocode_core::mono::cards::mono_proposal_card(
+        "card-long-soul",
+        &proposal,
+        "robot",
+        0x459cf7,
+    );
+    let pr_one = json!({
+        "type": "pr",
+        "id": "pr-card-1",
+        "title": "Add Soft Wash card surface",
+        "number": 101,
+        "state": "open",
+        "additions": 420,
+        "deletions": 85,
+        "url": "https://github.com/example/repo/pull/101"
+    });
+    let pr_two = json!({
+        "type": "pr",
+        "id": "pr-card-2",
+        "title": "Follow-up polish for composer overlays",
+        "number": 102,
+        "state": "merged",
+        "draft": false,
+        "additions": 64,
+        "deletions": 18,
+        "url": "https://github.com/example/repo/pull/102"
+    });
+
+    let handle: gpui::AnyWindowHandle = s.window.into();
+    handle
+        .update(cx, |_, window, cx| {
+            s.manager.update(cx, |m, cx| {
+                m.pause_dispatch = true;
+                m.dismiss_settings(window, cx);
+                m.chats[&s.id].update(cx, |chat, cx| {
+                    chat.mono_post("mono-card", proposal_card.to_string(), cx)
+                        .unwrap();
+                    chat.mono_post("mono-card", pr_one.to_string(), cx).unwrap();
+                    chat.mono_post("mono-card", pr_two.to_string(), cx).unwrap();
+                });
+            });
+        })
+        .unwrap();
+
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Both PR cards render simultaneously without element ID collision on Open buttons.
+    assert!(visual.debug_bounds("mono-card-open").is_some());
+
+    // Expanding a 60-line SOUL.md stays bounded by the 220px scroll-capped well.
+    let inspect = visual.debug_bounds("mono-proposal-inspect-soul").unwrap();
+    visual.simulate_click(inspect.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let edit = visual.debug_bounds("mono-proposal-edit").unwrap();
+    let create = visual.debug_bounds("mono-proposal-create").unwrap();
+    assert!(
+        create.bottom() - inspect.top() < px(420.),
+        "long SOUL.md drawer should stay scroll-capped and keep footer reachable"
+    );
+    // Opening Edit closes Inspect SOUL so the card doesn't stack both drawers.
+    visual.simulate_click(edit.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let transcript = s
+        .manager
+        .read_with(visual, |m, cx| m.chats[&s.id].read(cx).transcript.clone());
+    assert!(transcript.read_with(visual, |t, _| {
+        t.mono_cards.editing_proposal.contains_key("card-long-soul")
+            && !t.mono_cards.expanded_soul.contains("card-long-soul")
+    }));
+}
+
+#[gpui::test]
+fn settings_add_project_picker_can_add_all_projects(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    cx.update(|cx| {
+        crate::shell::bind_keys(cx);
+        crate::popover::bind(cx);
+    });
+    let visual = &mut gpui::VisualTestContext::from_window(s.window.into(), cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(1200.)));
+    let api = "/work/api".to_string();
+    let web = "/work/web".to_string();
+    let docs = "/work/docs".to_string();
+    let api_appearance = monocode_core::project_appearance::ProjectAppearance {
+        name: "API Service".into(),
+        logo: Some("/tmp/api-logo.png".into()),
+        ..Default::default()
+    };
+    s.window
+        .update(visual, |shell, _, cx| {
+            shell.workspace.add_project(&api);
+            shell.workspace.add_project(&web);
+            shell.workspace.add_project(&docs);
+            shell
+                .workspace
+                .project_appearance
+                .insert(api.clone(), api_appearance.clone());
+            cx.notify();
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Open the Add project menu from the Mono's General settings.
+    let add_button = visual.debug_bounds("mono-add-project").unwrap();
+    visual.simulate_click(add_button.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Project rows render their project logo/mascot, title, and quieter path description.
+    assert!(
+        visual.debug_bounds("menu-action-project-icon").is_some(),
+        "project rows should render a leading project icon"
+    );
+
+    // Menu lists "Add all projects" with the remaining count (excluding the already assigned project)
+    // and only shows unassigned workspace projects.
+    let action_rows: Vec<_> = s.manager.read_with(visual, |m, cx| {
+        let menu = m
+            .picker
+            .as_ref()
+            .expect("project picker open")
+            .menu
+            .read(cx);
+        menu.items()
+            .iter()
+            .filter_map(|item| match item {
+                crate::popover::MenuItem::Action(action) => Some((
+                    action.id.to_string(),
+                    action.label.to_string(),
+                    action.description.as_ref().map(|d| d.to_string()),
+                    action.value.as_ref().map(|v| v.to_string()),
+                    action.project_icon.is_some(),
+                )),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(
+        action_rows,
+        vec![
+            (
+                "all".into(),
+                "Add all projects".into(),
+                None,
+                Some("3".into()),
+                false
+            ),
+            (
+                "project:0".into(),
+                "API Service".into(),
+                Some("/work/api".into()),
+                None,
+                true
+            ),
+            (
+                "project:1".into(),
+                "web".into(),
+                Some("/work/web".into()),
+                None,
+                true
+            ),
+            (
+                "project:2".into(),
+                "docs".into(),
+                Some("/work/docs".into()),
+                None,
+                true
+            ),
+            ("browse".into(), "Open project…".into(), None, None, false),
+        ]
+    );
+    let api_icon = s.manager.read_with(visual, |m, cx| {
+        let menu = m.picker.as_ref().unwrap().menu.read(cx);
+        menu.items().iter().find_map(|item| match item {
+            crate::popover::MenuItem::Action(action) if action.id == "project:0" => {
+                action.project_icon.clone()
+            }
+            _ => None,
+        })
+    });
+    assert_eq!(api_icon, Some((api.clone(), api_appearance)));
+
+    // Selecting "Add all projects" assigns every remaining workspace project in one click.
+    let add_all = visual.debug_bounds("menu-action-all").unwrap();
+    visual.simulate_click(add_all.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    assert!(s.manager.read_with(visual, |m, _| m.picker.is_none()));
+    assert_eq!(
+        s.manager
+            .read_with(visual, |m, _| m.roster.get(&s.id).unwrap().projects.clone()),
+        vec![s.project.clone(), api, web, docs]
+    );
+
+    // Scroll the settings panel down so the Add project row (pushed down by the
+    // newly added project rows) is back inside the modal viewport, then reopen it.
+    let settings_body = visual.debug_bounds("mono-general-settings").unwrap();
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: settings_body.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-240.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    // Reopening the picker when every workspace project is already added omits "Add all projects"
+    // and leaves "Open project…" available.
+    let add_button = visual.debug_bounds("mono-add-project").unwrap();
+    visual.simulate_click(add_button.center(), Default::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let (actions_after, notes_after): (Vec<String>, Vec<String>) =
+        s.manager.read_with(visual, |m, cx| {
+            let menu = m
+                .picker
+                .as_ref()
+                .expect("project picker open")
+                .menu
+                .read(cx);
+            let mut actions = Vec::new();
+            let mut notes = Vec::new();
+            for item in menu.items() {
+                match item {
+                    crate::popover::MenuItem::Action(action) => actions.push(action.id.to_string()),
+                    crate::popover::MenuItem::Note(note) => notes.push(note.to_string()),
+                    _ => {}
+                }
+            }
+            (actions, notes)
+        });
+    assert_eq!(actions_after, vec!["browse".to_string()]);
+    assert_eq!(
+        notes_after,
+        vec!["All workspace projects are already added.".to_string()]
+    );
 }

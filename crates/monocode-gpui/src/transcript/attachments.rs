@@ -8,6 +8,9 @@ pub(crate) struct Attachment {
     path: Option<PathBuf>,
     mime: SharedString,
     image: bool,
+    /// Whether an image is decoded. The rest of an oversized batch shows as
+    /// plain files, so one message can't flood memory or the photo cache.
+    preview: bool,
     data: Option<Arc<str>>,
 }
 
@@ -42,26 +45,38 @@ impl Attachment {
             path,
             mime: mime.into(),
             image,
+            preview: image,
             data,
         }
+    }
+
+    /// Applies the embed budget to recorded sizes. Where none was recorded,
+    /// the count and the limit on each file read still apply.
+    fn from_values(values: Vec<serde_json::Value>) -> Arc<[Self]> {
+        let mut budget = monocode_core::composer::EmbedBudget::default();
+        values
+            .into_iter()
+            .map(|value| {
+                let size = value["size"].as_u64().unwrap_or(0);
+                let mut file = Self::from_value(value);
+                file.preview = file.image && budget.take(size).is_ok();
+                file
+            })
+            .collect()
     }
 
     /// Everything a chip's size depends on. Embedded image data is skipped:
     /// it can be large, and chips have a fixed size.
     pub(super) fn hash_layout(&self, state: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        (&self.name, &self.path, &self.mime, self.image).hash(state);
+        (&self.name, &self.path, &self.mime, self.image, self.preview).hash(state);
     }
 
     pub(super) fn from_paths(paths: &[PathBuf]) -> Arc<[Self]> {
-        let value = monocode_core::transcript::attachments::from_paths(paths);
-        value
-            .as_array()
-            .into_iter()
-            .flatten()
-            .cloned()
-            .map(Self::from_value)
-            .collect()
+        match monocode_core::transcript::attachments::from_paths(paths) {
+            serde_json::Value::Array(values) => Self::from_values(values),
+            _ => Arc::default(),
+        }
     }
 }
 
@@ -72,10 +87,7 @@ pub(crate) fn message(rows: &[Row], end: usize, text: &str) -> (Option<String>, 
     {
         let files: Vec<serde_json::Value> =
             serde_json::from_str(&manifest.text).unwrap_or_default();
-        return (
-            None,
-            files.into_iter().map(Attachment::from_value).collect(),
-        );
+        return (None, Attachment::from_values(files));
     }
     let (body, paths) = monocode_core::transcript::attachments::legacy_tail(text);
     (
@@ -113,7 +125,7 @@ impl Origin {
     fn read(&self) -> Result<Vec<u8>, String> {
         match self {
             Self::Embedded(data) => monocode_core::composer::decode_image_data(data),
-            Self::Path(path) => std::fs::read(path).map_err(|error| error.to_string()),
+            Self::Path(path) => monocode_core::composer::read_image(path),
         }
     }
 }
@@ -275,12 +287,14 @@ impl TranscriptView {
         key: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let shown = files.iter().take(crate::attachment_previews::MAX_CHIPS);
+        let hidden = files.len() - shown.len();
         div()
             .flex()
             .flex_wrap()
             .gap_1p5()
-            .children(files.iter().enumerate().map(|(ix, file)| {
-                if file.image {
+            .children(shown.enumerate().map(|(ix, file)| {
+                if file.preview {
                     self.image_tile(file, key, ix, false, cx)
                         .size(px(36.))
                         .into_any_element()
@@ -307,6 +321,14 @@ impl TranscriptView {
                         .into_any_element()
                 }
             }))
+            .when(hidden > 0, |d| {
+                d.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(content(0.5))
+                        .child(format!("+{hidden} more")),
+                )
+            })
             .into_any_element()
     }
 
@@ -424,7 +446,7 @@ pub(super) fn split_photos(files: &[Attachment]) -> (Vec<Attachment>, Vec<Attach
     files
         .iter()
         .cloned()
-        .partition(|file| file.image && Origin::of(file).is_some())
+        .partition(|file| file.preview && Origin::of(file).is_some())
 }
 
 #[cfg(test)]
@@ -450,6 +472,36 @@ mod tests {
         };
         assert_eq!(names(&photos), ["shot.png"]);
         assert_eq!(names(&rest), ["lost.png", "notes.txt"]);
+    }
+
+    #[test]
+    fn an_oversized_batch_previews_only_what_the_embed_budget_allows() {
+        let image = |name: &str, size: u64| serde_json::json!({"kind": "image", "name": name, "path": format!("/tmp/{name}"), "size": size});
+        let mb = 1024 * 1024;
+        let files = super::Attachment::from_values(vec![
+            image("huge.png", 21 * mb),
+            image("a.png", 12 * mb),
+            image("b.png", 12 * mb),
+            image("c.png", 8 * mb),
+        ]);
+        let previews: Vec<_> = files.iter().map(|file| file.preview).collect();
+        assert_eq!(previews, [false, true, false, true]);
+        assert_eq!(super::split_photos(&files).0.len(), 2);
+        // The decoded photo cache holds 32, so no one message may need more.
+        let paths: Vec<_> = (0..100).map(|i| format!("/tmp/{i}.png").into()).collect();
+        let files = super::Attachment::from_paths(&paths);
+        assert_eq!(files.iter().filter(|file| file.preview).count(), 20);
+    }
+
+    #[test]
+    fn oversized_files_are_never_read_for_a_preview() {
+        let path = std::env::temp_dir().join(format!("photo-huge-{}.png", std::process::id()));
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(monocode_core::composer::MAX_EMBED_BYTES + 1)
+            .unwrap();
+        assert!(super::Origin::Path(path.clone()).read().is_err());
+        std::fs::remove_file(path).unwrap();
     }
 
     use gpui::{

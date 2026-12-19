@@ -2884,7 +2884,7 @@ fn git_head_message_for(root: &Path) -> Result<String, String> {
 }
 
 fn git_push_for(root: &Path) -> Result<(), String> {
-    if git_stdout(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_some() {
+    if git_has_upstream(root)? {
         return git_checked(root, &["push"]);
     }
     let remote = git_remote_name(root).ok_or_else(|| "No git remote to push to".to_string())?;
@@ -2892,7 +2892,7 @@ fn git_push_for(root: &Path) -> Result<(), String> {
 }
 
 fn git_sync_changes_for(root: &Path) -> Result<(), String> {
-    if git_stdout(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_some() {
+    if git_has_upstream(root)? {
         git_checked(root, &["pull", "--no-edit", "--ff"]).map_err(with_signing_hint)?;
         return git_checked(root, &["push"]);
     }
@@ -4053,7 +4053,10 @@ fn github_check_conclusion_state(value: &str) -> String {
     match value.trim().to_ascii_uppercase().as_str() {
         "SUCCESS" => "pass".into(),
         "FAILURE" | "ERROR" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => "fail".into(),
-        "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" | "REQUESTED" => "pending".into(),
+        // A required status that has not reported yet is EXPECTED.
+        "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" | "REQUESTED" | "EXPECTED" => {
+            "pending".into()
+        }
         "NEUTRAL" | "SKIPPED" => "skipping".into(),
         "CANCELLED" => "cancel".into(),
         _ => "unknown".into(),
@@ -5081,15 +5084,82 @@ fn git_ahead_behind(root: &Path, base: &str) -> (i64, i64) {
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
-    let output = git_cmd().arg("-C").arg(root).args(args).output().ok()?;
-    if !output.status.success() {
+    let (status, stdout) = metadata_stdout(
+        git_cmd().arg("-C").arg(root).args(args),
+        Duration::from_secs(5),
+    )?;
+    if !status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let text = String::from_utf8_lossy(&stdout).trim().to_string();
     if text.is_empty() {
         None
     } else {
         Some(text)
+    }
+}
+
+/// Whether the current branch tracks an upstream. Push and sync choose between
+/// a plain push and `push -u` on this answer, so a lookup that timed out or
+/// could not run is an error here, never "no upstream": guessing would rewrite
+/// the branch's tracking and skip its pull.
+fn git_has_upstream(root: &Path) -> Result<bool, String> {
+    upstream_from_lookup(metadata_stdout(
+        git_cmd()
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        Duration::from_secs(5),
+    ))
+}
+
+fn upstream_from_lookup(
+    lookup: Option<(std::process::ExitStatus, Vec<u8>)>,
+) -> Result<bool, String> {
+    let (status, stdout) =
+        lookup.ok_or_else(|| "Git did not answer in time. Try again.".to_string())?;
+    Ok(status.success() && !String::from_utf8_lossy(&stdout).trim().is_empty())
+}
+
+/// Read-only metadata must release its worker when Git waits on folder access
+/// or a stalled filesystem. Drain stdout concurrently so a full pipe cannot
+/// deadlock the child. Mutating Git operations retain their existing lifetime.
+fn metadata_stdout(
+    command: &mut Command,
+    timeout: Duration,
+) -> Option<(std::process::ExitStatus, Vec<u8>)> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + timeout;
+    let mut stdout = child.stdout.take()?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stdout.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(read);
+    });
+    let bytes = match receiver.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => bytes,
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some((status, bytes)),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(1)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
 }
 
@@ -5384,6 +5454,143 @@ pub(crate) fn path_to_js(path: &Path) -> String {
     } else {
         text.into_owned()
     }
+}
+
+const WINDOWS_MAX_PATH: usize = 259;
+
+const WINDOWS_RESERVED_NAMES: [&str; 22] = [
+    "AUX", "NUL", "PRN", "CON", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_valid_win32_component(segment: &str) -> bool {
+    if segment.is_empty() || segment == "." || segment == ".." {
+        return false;
+    }
+    if segment.encode_utf16().count() > 255 {
+        return false;
+    }
+    if segment.bytes().any(|b| {
+        matches!(
+            b,
+            0..=31 | b'<' | b'>' | b':' | b'"' | b'/' | b'\\' | b'|' | b'?' | b'*'
+        )
+    }) {
+        return false;
+    }
+    if segment.ends_with([' ', '.']) {
+        return false;
+    }
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches([' ', '.']);
+    if stem.len() <= 4
+        && WINDOWS_RESERVED_NAMES
+            .iter()
+            .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        return false;
+    }
+    true
+}
+
+fn simplify_windows_verbatim_str(raw: &str) -> Option<String> {
+    let body = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))?;
+
+    let (prefix, tail, min_components) = if body.len() >= 4
+        && body.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+        && matches!(body.as_bytes()[3], b'\\' | b'/')
+    {
+        (r"\\".to_owned(), &body[4..], 2usize)
+    } else if body.len() >= 3
+        && body.as_bytes()[0].is_ascii_alphabetic()
+        && body.as_bytes()[1] == b':'
+        && matches!(body.as_bytes()[2], b'\\' | b'/')
+    {
+        (format!(r"{}:\", &body[..1]), &body[3..], 0usize)
+    } else {
+        return None;
+    };
+
+    if tail.starts_with(['\\', '/']) {
+        return None;
+    }
+    let trailing_sep = !tail.is_empty() && tail.ends_with(['\\', '/']);
+    let body_without_trailing = if trailing_sep {
+        &tail[..tail.len() - 1]
+    } else {
+        tail
+    };
+    let mut parts = Vec::new();
+    if !body_without_trailing.is_empty() {
+        for segment in body_without_trailing.split(['\\', '/']) {
+            if !is_valid_win32_component(segment) {
+                return None;
+            }
+            parts.push(segment);
+        }
+    }
+    if parts.len() < min_components {
+        return None;
+    }
+
+    let mut simplified = prefix;
+    if !parts.is_empty() {
+        simplified.push_str(&parts.join(r"\"));
+        if trailing_sep {
+            simplified.push('\\');
+        }
+    }
+    if simplified.encode_utf16().count() > WINDOWS_MAX_PATH {
+        return None;
+    }
+    Some(simplified)
+}
+
+/// Convert Windows verbatim extended-length paths (`\\?\C:\...`, `//?/C:/...`,
+/// `\\?\UNC\server\share\...`) to normal Win32 paths whenever safe for
+/// `CreateProcessW`, PowerShell, and `cmd.exe`. No-op on non-Windows.
+pub(crate) fn simplify_windows_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(simplified) = path.to_str().and_then(simplify_windows_verbatim_str) {
+            return PathBuf::from(simplified);
+        }
+    }
+    path
+}
+
+#[cfg(test)]
+#[test]
+fn simplifies_safe_windows_verbatim_paths() {
+    assert_eq!(
+        simplify_windows_verbatim_str(r"\\?\C:\Users\dev\repo").as_deref(),
+        Some(r"C:\Users\dev\repo")
+    );
+    assert_eq!(
+        simplify_windows_verbatim_str("//?/C:/Users/dev/repo").as_deref(),
+        Some(r"C:\Users\dev\repo")
+    );
+    assert_eq!(
+        simplify_windows_verbatim_str(r"\\?\UNC\server\share\repo").as_deref(),
+        Some(r"\\server\share\repo")
+    );
+    assert_eq!(
+        simplify_windows_verbatim_str(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\repo"),
+        None
+    );
+    assert_eq!(
+        simplify_windows_verbatim_str(r"\\?\C:\Users\dev\CON"),
+        None
+    );
+    assert_eq!(
+        simplify_windows_verbatim_str(&format!(r"\\?\C:\{}", "a".repeat(257))),
+        None
+    );
 }
 
 #[cfg(all(test, unix))]
@@ -6356,6 +6563,49 @@ pub async fn open_path_with_default_app(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_stdout_drains_output_larger_than_a_pipe() {
+        let (status, bytes) = metadata_stdout(
+            Command::new("/bin/sh").args([
+                "-c",
+                "i=0; while [ $i -lt 12000 ]; do printf 'metadata line\\n'; i=$((i+1)); done",
+            ]),
+            Duration::from_secs(5),
+        )
+        .expect("metadata output should not block on a full pipe");
+        assert!(status.success());
+        assert_eq!(bytes.len(), 12000 * "metadata line\n".len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_stdout_kills_and_reaps_a_stalled_child() {
+        let started = Instant::now();
+        let output = metadata_stdout(
+            Command::new("/bin/sh").args(["-c", "printf started; exec sleep 10"]),
+            Duration::from_millis(50),
+        );
+        assert!(output.is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn upstream_lookup_keeps_a_timeout_apart_from_a_missing_upstream() {
+        let lookup = |script: &str, timeout: Duration| {
+            upstream_from_lookup(metadata_stdout(
+                Command::new("/bin/sh").args(["-c", script]),
+                timeout,
+            ))
+        };
+        let limit = Duration::from_secs(5);
+        assert_eq!(lookup("printf 'origin/main\\n'", limit), Ok(true));
+        // What git prints nothing and exits 128 for: no upstream configured.
+        assert_eq!(lookup("exit 128", limit), Ok(false));
+        assert!(lookup("exec sleep 10", Duration::from_millis(50)).is_err());
+    }
 
     #[test]
     fn only_video_containers_can_join_the_stream_scope() {
@@ -9165,7 +9415,7 @@ mod tests {
         let states: Vec<&str> = checks.checks.iter().map(|c| c.state.as_str()).collect();
         assert_eq!(
             states,
-            ["skipping", "cancel", "fail", "unknown", "unknown", "pending"]
+            ["skipping", "cancel", "fail", "unknown", "pending", "pending"]
         );
     }
 

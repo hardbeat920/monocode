@@ -33,7 +33,8 @@ impl SettingsView {
                         .debug_selector(|| "settings-mono-mascot".into())
                         .size(px(16.))
                         .flex_shrink_0()
-                        .child(crate::monos::avatar::avatar(
+                        .child(crate::monos::avatar::portrait(
+                            mono.logo.as_deref(),
                             &mono.mascot,
                             mono.color,
                             "idle",

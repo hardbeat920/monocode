@@ -34,6 +34,7 @@ import {
   type LinkPreviewMetadata,
   type UserLink,
 } from "../model/linkPreview";
+import { useOpenWorkItem } from "../../inbox/model/openWorkItemContext";
 
 export function UserLinkPreview({
   link,
@@ -123,6 +124,7 @@ function GithubWorkItemPreview({
   cwd?: string;
   compact: boolean;
 }) {
+  const openWorkItem = useOpenWorkItem();
   const anchor = useRef<HTMLAnchorElement>(null);
   const openTimer = useRef<number | null>(null);
   const closeTimer = useRef<number | null>(null);
@@ -255,6 +257,19 @@ function GithubWorkItemPreview({
         onBlur={hideNow}
         onClick={(event) => {
           hideNow();
+          if (openWorkItem) {
+            event.preventDefault();
+            event.stopPropagation();
+            openWorkItem({
+              repo: workItem.repo,
+              kind: workItem.kind,
+              number: workItem.number,
+              url: link.url,
+              cwd,
+              external: event.metaKey || event.ctrlKey,
+            });
+            return;
+          }
           openExternalLink(event, link.url);
         }}
       >

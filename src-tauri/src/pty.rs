@@ -462,11 +462,13 @@ fn spawn_windows(
 }
 
 fn working_dir(cwd: &str) -> std::path::PathBuf {
-    let path = expand_home(cwd);
+    let path = crate::fs::simplify_windows_path(expand_home(cwd));
     if path.is_dir() {
         return path;
     }
-    dirs_home().map(std::path::PathBuf::from).unwrap_or(path)
+    dirs_home()
+        .map(|home| crate::fs::simplify_windows_path(std::path::PathBuf::from(home)))
+        .unwrap_or(path)
 }
 
 fn default_shell() -> (String, Vec<String>) {
@@ -854,5 +856,29 @@ mod tests {
         assert!(host.get("term").is_some());
         assert!(host.remove_if_pid("term", 42).is_some());
         assert!(host.get("term").is_none());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn working_dir_strips_windows_verbatim_prefix() {
+        let canonical = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let verbatim = canonical.to_string_lossy().into_owned();
+        assert!(verbatim.starts_with(r"\\?\"), "expected verbatim path: {verbatim}");
+
+        let resolved = working_dir(&verbatim);
+        assert!(resolved.is_dir());
+        assert!(
+            !resolved.to_string_lossy().starts_with(r"\\?\"),
+            "working_dir must not pass verbatim prefix to shells: {}",
+            resolved.display()
+        );
+
+        let forward_verbatim = verbatim.replace('\\', "/");
+        let resolved_fwd = working_dir(&forward_verbatim);
+        assert_eq!(resolved_fwd, resolved);
     }
 }

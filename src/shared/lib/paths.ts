@@ -9,8 +9,17 @@ export function slash(path: string): string {
     ? path.replace(/\\/g, "/") : path;
 }
 
+function stripVerbatimSlash(slashed: string): string {
+  if (slashed.startsWith("//?/")) {
+    const rest = slashed.slice(4);
+    if (/^unc\//i.test(rest)) return `//${rest.slice(4)}`;
+    if (/^[A-Za-z]:(?:\/|$)/.test(rest)) return rest;
+  }
+  return slashed;
+}
+
 function trimSlash(path: string): string {
-  return slash(path).replace(/\/+$/, "") || "/";
+  return stripVerbatimSlash(slash(path)).replace(/\/+$/, "") || "/";
 }
 
 /** Stable comparison key for Windows paths without changing their display case. */

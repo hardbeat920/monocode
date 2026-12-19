@@ -1,6 +1,50 @@
 //! Background session names never join or rewrite the user's provider history.
 use super::*;
-use monocode_core::session_title::{TextModel, display_title};
+use monocode_core::session_title::{TextModel, display_title, seed, supports};
+
+fn build_background_text_candidates(
+    session_kind: Kind,
+    session_account: monocode_core::accounts::Profile,
+    chosen: Option<(Kind, Option<String>)>,
+    removed_providers: &[String],
+    mut account_for: impl FnMut(Kind) -> monocode_core::accounts::Profile,
+) -> Vec<TextModel> {
+    let mut candidates = Vec::new();
+    let mut seen_kinds = Vec::new();
+    if let Some((chosen_kind, model)) = chosen
+        && supports(chosen_kind)
+    {
+        let account = if chosen_kind == session_kind {
+            session_account.clone()
+        } else {
+            account_for(chosen_kind)
+        };
+        candidates.push(TextModel {
+            kind: chosen_kind,
+            model,
+            account,
+        });
+        seen_kinds.push(chosen_kind);
+    }
+    if supports(session_kind) && !seen_kinds.contains(&session_kind) {
+        seen_kinds.push(session_kind);
+        candidates.push(TextModel::automatic(session_kind, session_account));
+    }
+    for fallback in [Kind::Claude, Kind::Codex, Kind::Antigravity]
+        .into_iter()
+        .chain(Kind::ALL)
+    {
+        if !supports(fallback)
+            || seen_kinds.contains(&fallback)
+            || removed_providers.iter().any(|id| id == fallback.id())
+        {
+            continue;
+        }
+        seen_kinds.push(fallback);
+        candidates.push(TextModel::automatic(fallback, account_for(fallback)));
+    }
+    candidates
+}
 
 impl Conversation {
     /// The background model picked in Settings, else this session's harness.
@@ -25,6 +69,26 @@ impl Conversation {
             },
             None => TextModel::automatic(kind, account),
         }
+    }
+    /// Ordered background title candidates: explicit Settings pick first, then
+    /// this session's own harness, then other installed supported harnesses as
+    /// automatic fallback (skipping removed providers).
+    pub(super) fn background_text_candidates(&self, cx: &gpui::App) -> Vec<TextModel> {
+        let kind = Kind::from_id(&self.summary.provider);
+        let account = self.settings.account.clone();
+        let prefs = cx.try_global::<crate::settings::Preferences>();
+        let chosen = prefs.and_then(|p| p.background_text_model());
+        let removed = prefs
+            .map(|p| p.removed_providers.as_slice())
+            .unwrap_or_default();
+        let cwd = &self.summary.cwd;
+        let center = crate::accounts::get(cx);
+        build_background_text_candidates(kind, account, chosen, removed, |candidate| {
+            center
+                .as_ref()
+                .map(|c| c.read(cx).selected(candidate, cwd))
+                .unwrap_or_default()
+        })
     }
     /// Tauri's sessionDisplayTitle: the harness prefix belongs to persistence,
     /// while every conversation headline shows only the user's title.
@@ -55,20 +119,14 @@ impl Conversation {
         }
         self.cancel_title_generation();
         let placeholder = self.summary.title.clone();
-        let seed = message
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(42)
-            .collect::<String>();
+        let seed = seed(message);
         if seed.is_empty() {
             return;
         }
         self.summary.title = seed.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         self.title_cancel = Some(cancel.clone());
-        let text = self.background_text_model(cx);
+        let candidates = self.background_text_candidates(cx);
         let cwd = self
             .settings
             .worktree_cwd
@@ -90,7 +148,12 @@ impl Conversation {
             let generated = if !titled || cfg!(test) {
                 None
             } else {
-                monocode_core::session_title::generate_for(text, Path::new(&cwd), &message, flag)
+                monocode_core::session_title::generate_first_available(
+                    &candidates,
+                    Path::new(&cwd),
+                    &message,
+                    flag,
+                )
             };
             // Tauri's resolveLinkedWorkItem: a pasted issue or PR links the
             // session even when a manual name kept the title. Tests never shell
@@ -263,6 +326,88 @@ mod tests {
         assert_eq!(
             view.read_with(cx, |v, _| v.summary.work_item.clone()),
             manual
+        );
+    }
+
+    #[test]
+    fn background_text_candidates_prefer_choice_then_session_then_fallbacks() {
+        let session_account =
+            monocode_core::accounts::Profile::new("session-acct", Path::new("/accounts"));
+        let fallback_account = |kind: Kind| {
+            monocode_core::accounts::Profile::new(
+                &format!("{}-acct", kind.id()),
+                Path::new("/accounts"),
+            )
+        };
+
+        // Automatic on Antigravity starts with Antigravity (using the session's
+        // account) and then lists fallback harnesses with their own accounts.
+        let candidates = build_background_text_candidates(
+            Kind::Antigravity,
+            session_account.clone(),
+            None,
+            &["codex".into()],
+            fallback_account,
+        );
+        assert_eq!(candidates[0].kind, Kind::Antigravity);
+        assert_eq!(candidates[0].account, session_account);
+        assert_eq!(candidates[1].kind, Kind::Claude);
+        assert_eq!(candidates[1].account.id, "claude-acct");
+        assert!(candidates.iter().all(|c| c.kind != Kind::Codex));
+
+        // Automatic on an unsupported provider (Hermes) skips Hermes and falls
+        // back directly to supported providers.
+        let hermes = build_background_text_candidates(
+            Kind::Hermes,
+            session_account.clone(),
+            None,
+            &[],
+            fallback_account,
+        );
+        assert_eq!(hermes[0].kind, Kind::Claude);
+        assert_eq!(hermes[1].kind, Kind::Codex);
+        assert_eq!(hermes[2].kind, Kind::Antigravity);
+        assert!(hermes.iter().all(|c| c.kind != Kind::Hermes));
+
+        // Explicit Settings pick wins first without duplicating its kind later.
+        let explicit = build_background_text_candidates(
+            Kind::Antigravity,
+            session_account.clone(),
+            Some((Kind::Codex, Some("gpt-5.6-luna".into()))),
+            &[],
+            fallback_account,
+        );
+        assert_eq!(explicit[0].kind, Kind::Codex);
+        assert_eq!(explicit[0].model.as_deref(), Some("gpt-5.6-luna"));
+        assert_eq!(explicit[0].account.id, "codex-acct");
+        assert_eq!(explicit[1].kind, Kind::Antigravity);
+        assert_eq!(explicit[1].account, session_account);
+        assert_eq!(explicit.iter().filter(|c| c.kind == Kind::Codex).count(), 1);
+    }
+
+    #[gpui::test]
+    fn scrawl_first_prompt_seeds_spoken_text_instead_of_capture_header(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let store = Arc::new(std::sync::Mutex::new(
+            monocode_core::store::Store::open(Path::new(":memory:")).unwrap(),
+        ));
+        let mut summary = locked(&store)
+            .unwrap()
+            .create("antigravity", "/tmp")
+            .unwrap();
+        summary.title = "New Antigravity session".into();
+        locked(&store)
+            .unwrap()
+            .title(summary.id, &summary.title)
+            .unwrap();
+        let view = cx.new(|cx| Conversation::new(summary, store.clone(), cx));
+        let prompt = "[scrawl 0:14 · Monocode Native · /tmp/capture.scrawl]\nOpen contact-sheet.png and frames/ in that folder before changing anything.\nCropped to: the activity in Monocode Native\n- #1 (0:01) “Propose a thread renaming feature like T3 Code.”";
+        view.update(cx, |v, cx| v.generate_title(prompt, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |v, _| v.summary.title.clone()),
+            "Propose a thread renaming feature like T3"
         );
     }
 }

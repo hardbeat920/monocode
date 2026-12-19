@@ -9,96 +9,110 @@ impl TranscriptView {
         let build = plan.clone();
         let enabled = plan.can_build(self.streaming);
         let summary = plan.summary();
-        div()
+        let tone = if plan.streaming {
+            crate::card_surface::CardTone::Working
+        } else {
+            crate::card_surface::CardTone::Neutral
+        };
+        let status = if plan.streaming {
+            crate::card_surface::status_loud(
+                "Drafting",
+                crate::card_surface::CardTone::Working,
+                Some(
+                    crate::card_surface::status_dot(crate::card_surface::working_ink())
+                        .into_any_element(),
+                ),
+            )
+        } else {
+            crate::card_surface::status_quiet("Plan", crate::card_surface::quiet_ink())
+        };
+        crate::card_surface::plate(tone)
             .id(SharedString::from(format!("remote-plan-{}", plan.id)))
-            .w_full()
             .my_2()
-            .p_3()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(content(0.1))
-            .bg(content(0.06))
-            .flex()
-            .items_start()
-            .gap_2()
             .child(
-                icon(
-                    if plan.streaming {
-                        "loader"
-                    } else {
-                        "file-text"
-                    },
-                    16.,
-                )
-                .text_color(content(0.45)),
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(crate::card_surface::lead_mark(
+                        icon(
+                            if plan.streaming {
+                                "loader"
+                            } else {
+                                "file-text"
+                            },
+                            16.,
+                        )
+                        .text_color(if plan.streaming {
+                            crate::card_surface::working_ink()
+                        } else {
+                            content(0.6)
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(content(0.95))
+                                    .truncate()
+                                    .child(plan.title()),
+                            )
+                            .when(!summary.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .line_height(px(18.))
+                                        .text_color(crate::card_surface::secondary_ink())
+                                        .child(summary),
+                                )
+                            }),
+                    )
+                    .child(status),
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
                     .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(content(0.9))
-                            .truncate()
-                            .child(plan.title()),
-                    )
-                    .when(!summary.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .text_color(content(0.5))
-                                .child(summary),
+                        crate::card_surface::tonal_btn(
+                            SharedString::from(format!("open-plan-{}", plan.id)),
+                            "Open",
                         )
-                    })
+                        .aria_label("Open plan")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ResponseRequest::RemotePlan {
+                                id: open.id.clone(),
+                                text: open.text.clone(),
+                                build: false,
+                            })
+                        })),
+                    )
                     .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                crate::settings::widgets::secondary_button(
-                                    SharedString::from(format!("open-plan-{}", plan.id)),
-                                    "Open plan",
-                                    false,
-                                    false,
-                                )
-                                .child("Open")
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        cx.emit(ResponseRequest::RemotePlan {
-                                            id: open.id.clone(),
-                                            text: open.text.clone(),
-                                            build: false,
-                                        })
-                                    },
-                                )),
-                            )
-                            .child(
-                                crate::settings::widgets::secondary_button(
-                                    SharedString::from(format!("build-plan-{}", plan.id)),
-                                    "Build approved plan",
-                                    false,
-                                    !enabled,
-                                )
-                                .child(plan.build_label())
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        if enabled {
-                                            cx.emit(ResponseRequest::RemotePlan {
-                                                id: build.id.clone(),
-                                                text: build.text.clone(),
-                                                build: true,
-                                            });
-                                        }
-                                    },
-                                )),
-                            ),
+                        crate::card_surface::primary_btn(
+                            SharedString::from(format!("build-plan-{}", plan.id)),
+                            plan.build_label(),
+                            enabled,
+                        )
+                        .aria_label("Build approved plan")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if enabled {
+                                cx.emit(ResponseRequest::RemotePlan {
+                                    id: build.id.clone(),
+                                    text: build.text.clone(),
+                                    build: true,
+                                });
+                            }
+                        })),
                     ),
             )
             .into_any_element()

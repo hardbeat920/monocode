@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "../../../platform/tauri/fs";
 import {
   errorRateLimits,
+  parseAntigravityUsage,
   parseClaudeOAuthUsage,
   parseCodexRateLimits,
   parseDevinUsage,
@@ -127,6 +128,42 @@ export async function fetchDevinRateLimits(): Promise<ProviderRateLimits> {
   // failure keeps the identity beside the last usage snapshot.
   if (result.httpStatus === 401 || result.httpStatus === 403) devinIdentity = null;
   return errorRateLimits("devin", result.error?.trim() || "Devin usage unavailable");
+}
+
+type AntigravityUsageFetch = {
+  status: "ok" | "error" | "unavailable" | string;
+  body?: string | null;
+  error?: string | null;
+};
+
+/**
+ * Fetch Antigravity grouped plan limits via `agy -p /usage --output-format json`.
+ */
+export async function fetchAntigravityRateLimits(): Promise<ProviderRateLimits> {
+  let result: AntigravityUsageFetch;
+  try {
+    result = await invoke<AntigravityUsageFetch>("fetch_antigravity_usage");
+  } catch (error) {
+    return errorRateLimits(
+      "antigravity",
+      error instanceof Error
+        ? error.message
+        : "Antigravity usage unavailable",
+    );
+  }
+  if (result.status === "ok" && result.body) {
+    return parseAntigravityUsage(result.body);
+  }
+  if (result.status === "unavailable") {
+    return unavailableRateLimits(
+      "antigravity",
+      result.error?.trim() || "Antigravity not connected",
+    );
+  }
+  return errorRateLimits(
+    "antigravity",
+    result.error?.trim() || "Antigravity usage unavailable",
+  );
 }
 
 export type CodexRateLimitResetOutcome =

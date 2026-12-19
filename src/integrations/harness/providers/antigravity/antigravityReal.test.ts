@@ -9,9 +9,13 @@ import type { HarnessEvent, SendTurnInput } from "../../core/types";
 
 const BIN =
   process.env.AGY_BIN ??
-  join(homedir(), ".local/bin/agy_acp_server.par");
+  join(homedir(), ".local/bin/agy");
 const REAL = process.env.AGY_REAL === "1" && existsSync(BIN);
-const ARGS = process.platform === "linux" ? ["--uid="] : [];
+const ARGS = /agy_acp_server\.par$/i.test(BIN)
+  ? process.platform === "linux"
+    ? ["--uid="]
+    : []
+  : ["acp"];
 
 const live = vi.hoisted(() => ({
   children: new Map<string, import("node:child_process").ChildProcess>(),

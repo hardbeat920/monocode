@@ -117,6 +117,10 @@ impl Shell {
         self.workspace.archived_projects.retain(|p| p != path);
         self.workspace.project_rail_assignments.remove(path);
         self.workspace.project_appearance.remove(path);
+        if let Some(monos) = self.monos.clone() {
+            let appearances = self.workspace.project_appearance.clone();
+            monos.update(cx, |m, cx| m.set_project_appearances(appearances, cx));
+        }
         self.workspace.project_focus.remove(path);
         self.workspace.collapsed.remove(path);
         self.persist(cx);

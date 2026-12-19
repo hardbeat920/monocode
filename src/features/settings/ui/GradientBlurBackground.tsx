@@ -4,13 +4,16 @@ import type { CSSProperties } from "react";
 export function GradientBlurBackground({
   className = "",
   style,
+  previewMode,
 }: {
   className?: string;
   style?: CSSProperties;
+  previewMode?: "empty" | "session";
 }) {
   return (
     <div
       aria-hidden
+      data-preview-mode={previewMode}
       className={`gradient-blur-background ${className}`}
       style={style}
     >

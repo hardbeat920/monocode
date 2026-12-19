@@ -402,7 +402,33 @@ impl DesktopPreferences {
                         .contains(s)
                     })
                     .unwrap_or("none");
-                out.entry(normalize_path(path)).or_insert_with(|| json!({})).as_object_mut().unwrap().insert("background".into(), json!({"path":path_value, "empty_opacity":empty, "session_opacity":session, "scope":scope, "effect":effect}));
+                let framing = |name: &str, default: f64, min: f64, max: f64| {
+                    settings[name]
+                        .as_f64()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(default)
+                        .clamp(min, max)
+                };
+                let position_x = framing("positionX", 0.5, 0., 1.);
+                let position_y = framing("positionY", 0.5, 0., 1.);
+                let zoom = framing("zoom", 1., 1., 3.);
+                out.entry(normalize_path(path))
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .unwrap()
+                    .insert(
+                        "background".into(),
+                        json!({
+                            "path": path_value,
+                            "empty_opacity": empty,
+                            "session_opacity": session,
+                            "scope": scope,
+                            "effect": effect,
+                            "position_x": position_x,
+                            "position_y": position_y,
+                            "zoom": zoom,
+                        }),
+                    );
             }
         }
         out

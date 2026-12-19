@@ -73,7 +73,19 @@ describe("project background dialog", () => {
     expect(dialog.textContent).toContain("Change image");
     expect(dialog.textContent).toContain("Remove background image");
     expect(dialog.textContent).not.toContain("Background effect");
-    expect(dialog.querySelector('input[type="range"]')).toBeNull();
+    expect(
+      dialog.querySelector(
+        'input[aria-label="Project background visibility in empty chats"]',
+      ),
+    ).toBeNull();
+    expect(
+      dialog.querySelector(
+        'input[aria-label="Project background visibility in sessions"]',
+      ),
+    ).toBeNull();
+    expect(
+      dialog.querySelector('input[aria-label="Background zoom"]'),
+    ).not.toBeNull();
     expect(dialog.querySelector('[role="radiogroup"]')).toBeNull();
     expect(dialog.querySelector(".gradient-blur-background")).not.toBeNull();
   });
@@ -177,5 +189,54 @@ describe("project background dialog", () => {
     expect(
       document.querySelector('[aria-label="Project background effect: Haze"]'),
     ).not.toBeNull();
+  });
+
+  it("zooms, switches preview mode, and resets framing per project", async () => {
+    saveProjectChatBackgroundSettings("/work/alpha", {
+      path: "/backgrounds/alpha.png",
+      emptyOpacity: 0.25,
+      sessionOpacity: 0.5,
+      scope: "all",
+      effect: "none",
+    });
+    await act(async () =>
+      root.render(
+        createElement(ProjectBackgroundDialog, {
+          project: "/work/alpha",
+          name: "Alpha",
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+
+    const zoomIn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in"]',
+    )!;
+    await act(async () => zoomIn.click());
+    expect(loadProjectChatBackgroundSettings("/work/alpha")?.zoom).toBeCloseTo(
+      1.1,
+      2,
+    );
+
+    const sessionToggle = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent === "Session")!;
+    await act(async () => sessionToggle.click());
+    expect(
+      document
+        .querySelector<HTMLElement>("[data-background-preview-stage]")
+        ?.getAttribute("data-preview-mode"),
+    ).toBe("session");
+
+    const reset = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        "[data-background-framing-bar] button",
+      ),
+    ).find((button) => button.textContent === "Reset")!;
+    await act(async () => reset.click());
+    const saved = loadProjectChatBackgroundSettings("/work/alpha")!;
+    expect(saved.zoom).toBe(1);
+    expect(saved.positionX).toBe(0.5);
+    expect(saved.positionY).toBe(0.5);
   });
 });

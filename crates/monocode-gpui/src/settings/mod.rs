@@ -65,6 +65,9 @@ pub(crate) struct SettingsContext {
     pub mobile: Option<monocode_core::mobile::Status>,
     /// The pairing code on show.
     pub mobile_invite: Option<monocode_core::mobile::Invite>,
+    /// Live status of the agent CLI ("harness") update checker for Settings → General.
+    pub harness_checking: bool,
+    pub harness_status: Option<String>,
 }
 impl PartialEq for SettingsContext {
     fn eq(&self, other: &Self) -> bool {
@@ -87,6 +90,8 @@ impl PartialEq for SettingsContext {
             && self.inbox_connections == other.inbox_connections
             && self.mobile == other.mobile
             && self.mobile_invite == other.mobile_invite
+            && self.harness_checking == other.harness_checking
+            && self.harness_status == other.harness_status
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +100,7 @@ pub(crate) struct MonoSetting {
     pub name: String,
     pub mascot: String,
     pub color: u32,
+    pub logo: Option<String>,
     pub projects: Vec<String>,
     pub show: bool,
     pub folders: bool,
@@ -130,6 +136,7 @@ pub(crate) enum SettingsEvent {
         open_router: bool,
         remote_address: String,
     },
+    MobileKeepAwake(bool),
     /// Start listening when needed, then make a new pairing code.
     MobilePair,
     MobileCancelInvite,
@@ -244,9 +251,13 @@ pub(crate) struct SettingsView {
     discovery_task: Option<Task<()>>,
     selected_project: String,
     provider_scope: String,
+    account_scope: String,
+    provider_picker_open: Option<&'static str>,
+    provider_picker_anchors: RefCell<HashMap<&'static str, AnchorSlot>>,
     mcp_filter: String,
     fields: HashMap<&'static str, Entity<Input>>,
     connections: pages::ConnectionsState,
+    local_models: pages::LocalModelsState,
     skill_preview: Option<std::path::PathBuf>,
     skill_preview_text: Option<Result<std::sync::Arc<skill_document::DocumentData>, String>>,
     skill_preview_generation: u64,
@@ -258,6 +269,7 @@ pub(crate) struct SettingsView {
     accent_custom: Entity<Input>,
     accent_custom_open: bool,
     accent_anchor: AnchorSlot,
+    background_cropper: Entity<crate::background_cropper::BackgroundCropper>,
     mobile: pages::MobileState,
     _subscriptions: Vec<Subscription>,
 }
@@ -336,6 +348,31 @@ impl SettingsView {
                 }
             }),
         ];
+        let background_cropper = cx.new(|cx| {
+            crate::background_cropper::BackgroundCropper::new(
+                236.,
+                "chat-background-preview",
+                "Choose an image",
+                true,
+                cx,
+            )
+        });
+        subscriptions.push(cx.observe(&background_cropper, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.subscribe(
+            &background_cropper,
+            |this, _, event: &crate::background_cropper::CropperEvent, cx| match *event {
+                crate::background_cropper::CropperEvent::FramingChanged { x, y, zoom } => {
+                    this.update(cx, |p| {
+                        p.chat_background_x = x;
+                        p.chat_background_y = y;
+                        p.chat_background_zoom = zoom;
+                    });
+                }
+                crate::background_cropper::CropperEvent::ChooseImage => {
+                    cx.emit(SettingsEvent::ChooseBackground);
+                }
+            },
+        ));
         if let Some(center) = crate::accounts::get(cx) {
             subscriptions.push(cx.observe(&center, |_, _, cx| cx.notify()));
         }
@@ -394,9 +431,13 @@ impl SettingsView {
             discovery_task: None,
             selected_project,
             provider_scope: "global".into(),
+            account_scope: "global".into(),
+            provider_picker_open: None,
+            provider_picker_anchors: Default::default(),
             mcp_filter: "all".into(),
             fields: HashMap::new(),
             connections: pages::ConnectionsState::default(),
+            local_models: pages::LocalModelsState::default(),
             skill_preview: None,
             skill_preview_text: None,
             skill_preview_generation: 0,
@@ -408,6 +449,7 @@ impl SettingsView {
             accent_custom,
             accent_custom_open: false,
             accent_anchor: AnchorSlot::default(),
+            background_cropper,
             mobile: pages::MobileState::default(),
             _subscriptions: subscriptions,
         };
@@ -421,12 +463,23 @@ impl SettingsView {
         this
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let force_accounts = !self.discovery.binaries.is_empty();
         if self.section == Section::Providers
+            && force_accounts
             && let Some(center) = crate::accounts::get(cx)
         {
+            let binaries = &self.discovery.binaries;
+            let prefs = &self.prefs;
             center.update(cx, |center, cx| {
                 for kind in monocode_core::accounts::PROVIDERS {
-                    center.load_provider(kind, true, cx);
+                    let installed = binaries
+                        .iter()
+                        .find(|(k, _)| *k == kind)
+                        .is_some_and(|(_, p)| p.is_some());
+                    let has_extra = center.book.list(kind).len() > 1;
+                    if prefs.show_account_provider(kind, installed, has_extra) {
+                        center.load_provider(kind, true, cx);
+                    }
                 }
             });
         }
@@ -441,6 +494,24 @@ impl SettingsView {
                 this.skill_documents.clear();
                 this.discovery = data;
                 this.discovery_loading = false;
+                if this.section == Section::Providers
+                    && let Some(center) = crate::accounts::get(cx)
+                {
+                    let binaries = &this.discovery.binaries;
+                    let prefs = &this.prefs;
+                    center.update(cx, |center, cx| {
+                        for kind in monocode_core::accounts::PROVIDERS {
+                            let installed = binaries
+                                .iter()
+                                .find(|(k, _)| *k == kind)
+                                .is_some_and(|(_, p)| p.is_some());
+                            let has_extra = center.book.list(kind).len() > 1;
+                            if prefs.show_account_provider(kind, installed, has_extra) {
+                                center.load_provider(kind, force_accounts, cx);
+                            }
+                        }
+                    });
+                }
                 if this.section == Section::Mcp {
                     this.refresh_mcp_health(cx);
                 }
@@ -488,6 +559,7 @@ impl SettingsView {
                 self.refresh_mcp_health(cx);
             }
             self.select_open = None;
+            self.provider_picker_open = None;
             self.recording = None;
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
             cx.notify();
@@ -515,6 +587,11 @@ impl SettingsView {
             return true;
         }
         if self.select_open.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return true;
+        }
+        if self.provider_picker_open.take().is_some() {
             window.focus(&self.focus, cx);
             cx.notify();
             return true;

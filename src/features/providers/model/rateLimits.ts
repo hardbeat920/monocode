@@ -1,6 +1,11 @@
 import { asRecord } from "../../../integrations/harness/providers/codex/codexProtocol";
 
-export type RateLimitProvider = "claude" | "codex" | "opencode" | "devin";
+export type RateLimitProvider =
+  | "claude"
+  | "codex"
+  | "opencode"
+  | "devin"
+  | "antigravity";
 
 export type RateLimitStatus =
   "idle" | "fetching" | "ok" | "error" | "unavailable";
@@ -30,11 +35,19 @@ export type RateLimitResetCredits = {
   credits: RateLimitResetCredit[] | null;
 };
 
+export type RateLimitWindowGroup = {
+  name: string;
+  description?: string | null;
+  windows: RateLimitWindow[];
+};
+
 export type ProviderRateLimits = {
   provider: RateLimitProvider;
   session: RateLimitWindow | null;
   weekly: RateLimitWindow | null;
   monthly: RateLimitWindow | null;
+  /** Model-group windows for providers like Antigravity that meter groups separately. */
+  groups?: RateLimitWindowGroup[] | null;
   /** Codex-only banked rate-limit reset rewards, when supplied by app-server. */
   resetCredits: RateLimitResetCredits | null;
   /** Devin-only extra (overage) usage balance in US dollars; negative once billed. */
@@ -242,7 +255,7 @@ export function parseResetTimestamp(value: unknown): number | null {
     return normalizeEpochMs(numeric);
   }
   const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
+  return Number.isNaN(parsed) || parsed <= 0 ? null : parsed;
 }
 
 function normalizeEpochMs(value: number): number | null {
@@ -394,6 +407,191 @@ export function parseOpencodeGoUsage(result: unknown): ProviderRateLimits {
     error: null,
     status: "ok",
   };
+}
+
+/**
+ * Parse `agy -p /usage --output-format json`. Antigravity meters model groups
+ * separately (e.g. "Gemini", "Claude and GPT", "Gemini 4 Argon"), each with
+ * remaining fractions and ISO-8601 reset timestamps.
+ */
+export function parseAntigravityUsage(body: string, now = Date.now()): ProviderRateLimits {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return errorRateLimits("antigravity", "Antigravity usage response was not JSON");
+  }
+  const root = asRecord(parsed);
+  const command = asRecord(root?.command);
+  const data = asRecord(command?.data) ?? root;
+  const rawGroups = Array.isArray(data?.groups) ? data.groups : [];
+  const groups: RateLimitWindowGroup[] = [];
+
+  for (const rawGroup of rawGroups) {
+    const groupRec = asRecord(rawGroup);
+    const rawName = stringField(groupRec ?? {}, "name");
+    if (!groupRec || !rawName) continue;
+    const name = cleanAntigravityGroupName(rawName);
+    const description = stringField(groupRec, "description");
+    const rawBuckets = Array.isArray(groupRec.buckets) ? groupRec.buckets : [];
+    const windows: RateLimitWindow[] = [];
+    for (const rawBucket of rawBuckets) {
+      const bucket = asRecord(rawBucket);
+      if (!bucket) continue;
+      const remaining = numberField(bucket, "remaining_fraction");
+      const rawWindow = stringField(bucket, "window");
+      const windowMinutes = rawWindow ? parseAntigravityWindowMinutes(rawWindow) : null;
+      if (remaining == null || windowMinutes == null) continue;
+      windows.push({
+        usedPercent: clampUsedPercent((1 - remaining) * 100),
+        windowMinutes,
+        resetsAt: parseResetTimestamp(bucket.reset_time ?? bucket.resetTime),
+      });
+    }
+    if (windows.length === 0) continue;
+    windows.sort((a, b) => a.windowMinutes - b.windowMinutes);
+    groups.push({ name, description, windows });
+  }
+
+  if (groups.length === 0) {
+    return unavailableRateLimits(
+      "antigravity",
+      "No Antigravity usage quota reported for this account.",
+    );
+  }
+
+  const primary = selectRateLimitGroup(groups, undefined, now) ?? groups[0];
+  const session =
+    primary.windows.find(
+      (w) =>
+        w.windowMinutes === SESSION_WINDOW_MINUTES ||
+        w.windowMinutes === DAILY_WINDOW_MINUTES ||
+        w.windowMinutes < WEEKLY_WINDOW_MINUTES,
+    ) ?? null;
+  const weekly =
+    primary.windows.find((w) => w.windowMinutes === WEEKLY_WINDOW_MINUTES) ?? null;
+  const monthly =
+    primary.windows.find((w) => w.windowMinutes === MONTHLY_WINDOW_MINUTES) ?? null;
+
+  return {
+    provider: "antigravity",
+    session,
+    weekly,
+    monthly,
+    groups,
+    resetCredits: null,
+    updatedAt: now,
+    error: null,
+    status: "ok",
+  };
+}
+
+export function selectRateLimitGroup(
+  groups: readonly RateLimitWindowGroup[] | null | undefined,
+  model?: string | null,
+  now = Date.now(),
+): RateLimitWindowGroup | null {
+  if (!groups || groups.length === 0) return null;
+  const trimmed = model?.trim();
+  if (trimmed) {
+    const matched = matchAntigravityGroupForModel(groups, trimmed);
+    if (matched) return matched;
+  }
+  let best: RateLimitWindowGroup | null = null;
+  let bestPeak = -1;
+  for (const group of groups) {
+    if (group.windows.length === 0) continue;
+    const peak = Math.max(
+      ...group.windows.map((w) =>
+        w.resetsAt != null && w.resetsAt <= now ? 0 : clampUsedPercent(w.usedPercent),
+      ),
+    );
+    if (peak > bestPeak) {
+      bestPeak = peak;
+      best = group;
+    }
+  }
+  return best ?? groups[0];
+}
+
+function cleanAntigravityGroupName(raw: string): string {
+  const stripped = raw.trim().replace(/\s+models$/i, "").trim();
+  return stripped || raw.trim();
+}
+
+function parseAntigravityWindowMinutes(window: string): number | null {
+  const normalized = window.trim().toLowerCase();
+  if (normalized === "daily") return DAILY_WINDOW_MINUTES;
+  if (normalized === "weekly") return WEEKLY_WINDOW_MINUTES;
+  if (normalized === "monthly") return MONTHLY_WINDOW_MINUTES;
+  const match = /^(\d+)\s*([mhd])$/.exec(normalized);
+  if (!match) return null;
+  const count = Number(match[1]);
+  if (!Number.isFinite(count) || count <= 0) return null;
+  if (match[2] === "m") return count;
+  if (match[2] === "h") return count * 60;
+  return count * DAILY_WINDOW_MINUTES;
+}
+
+function tokenizeModel(text: string): string[] {
+  return text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+}
+
+function allTokensIn(haystack: string[], needle: string[]): boolean {
+  return needle.length > 0 && needle.every((tok) => haystack.includes(tok));
+}
+
+function matchAntigravityGroupForModel(
+  groups: readonly RateLimitWindowGroup[],
+  model: string,
+): RateLimitWindowGroup | null {
+  const modelTokens = tokenizeModel(model);
+  if (modelTokens.length === 0) return null;
+
+  let bestDesc: { group: RateLimitWindowGroup; len: number } | null = null;
+  for (const group of groups) {
+    if (!group.description) continue;
+    const colon = group.description.indexOf(":");
+    const list = colon >= 0 ? group.description.slice(colon + 1) : group.description;
+    for (const entry of list.split(",")) {
+      const entryTokens = tokenizeModel(entry);
+      if (
+        allTokensIn(modelTokens, entryTokens) &&
+        (!bestDesc || entryTokens.length > bestDesc.len)
+      ) {
+        bestDesc = { group, len: entryTokens.length };
+      }
+    }
+  }
+  if (bestDesc) return bestDesc.group;
+
+  let bestName: { group: RateLimitWindowGroup; len: number } | null = null;
+  for (const group of groups) {
+    const nameTokens = tokenizeModel(group.name);
+    if (
+      allTokensIn(modelTokens, nameTokens) &&
+      (!bestName || nameTokens.length > bestName.len)
+    ) {
+      bestName = { group, len: nameTokens.length };
+    }
+  }
+  if (bestName) return bestName.group;
+
+  const isThirdParty = modelTokens.some((t) =>
+    ["claude", "gpt", "openai", "codex", "o1", "o3", "o4", "sonnet", "opus", "haiku"].includes(t),
+  );
+  if (isThirdParty) {
+    return (
+      groups.find((g) => {
+        const lower = g.name.toLowerCase();
+        return lower.includes("claude") || lower.includes("gpt");
+      }) ?? null
+    );
+  }
+  if (modelTokens.some((t) => t === "gemini" || t === "orchestrator")) {
+    return groups.find((g) => g.name.toLowerCase().includes("gemini")) ?? null;
+  }
+  return null;
 }
 
 function mapOpencodeGoWindow(

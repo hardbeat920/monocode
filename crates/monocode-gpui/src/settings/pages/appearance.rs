@@ -508,65 +508,18 @@ impl SettingsView {
     /// ChatBackgroundCard: the global image behind every chat pane.
     fn chat_background_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.prefs.clone();
-        let image = p
-            .chat_background
-            .clone()
-            .filter(|path| std::path::Path::new(path).is_file());
+        let background = p
+            .chat_background_settings()
+            .filter(|bg| std::path::Path::new(&bg.path).is_file());
+        let has_image = background.is_some();
+        self.background_cropper
+            .update(cx, |cropper, cx| cropper.configure(background, cx));
         let empty = p.chat_background_empty;
         let session = p.chat_background_session;
         let preview = div()
             .p_4()
-            .child(
-                div()
-                    .overflow_hidden()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(content(0.1))
-                    .map(|d| match &image {
-                        Some(path) => d.child(
-                            div()
-                                .relative()
-                                .h(px(144.))
-                                .child(
-                                    crate::image_memory::preview(std::path::PathBuf::from(path))
-                                        .size_full()
-                                        .object_fit(gpui::ObjectFit::Cover)
-                                        .opacity(empty as f32 / 100.),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .bottom_2()
-                                        .left_2()
-                                        .text_size(px(11.))
-                                        .text_color(content(0.4))
-                                        .child(format!("Empty chat preview at {empty}%")),
-                                ),
-                        ),
-                        None => d.child(
-                            div()
-                                .id("choose-chat-background")
-                                .role(Role::Button)
-                                .aria_label("Choose an image")
-                                .h(px(144.))
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap_2()
-                                .text_color(content(0.4))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(content(0.05)).text_color(content(0.7)))
-                                .child(icon("image-add", 20.).text_color(content(0.4)))
-                                .child(div().text_size(px(12.)).child("Choose an image"))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(SettingsEvent::ChooseBackground)
-                                })),
-                        ),
-                    }),
-            )
-            .when(image.is_some(), |d| {
+            .child(self.background_cropper.clone())
+            .when(has_image, |d| {
                 d.child(
                     div()
                         .mt_3()
@@ -585,14 +538,19 @@ impl SettingsView {
                             secondary_button("remove-chat-background", "Remove", true, false)
                                 .child("Remove")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.update(cx, |p| p.chat_background = None)
+                                    this.update(cx, |p| {
+                                        p.chat_background = None;
+                                        p.chat_background_x = 0.5;
+                                        p.chat_background_y = 0.5;
+                                        p.chat_background_zoom = 1.;
+                                    })
                                 })),
                         ),
                 )
             })
             .into_any_element();
         let mut rows = vec![preview];
-        if image.is_some() {
+        if has_image {
             rows.push(self.row(
                 None,
                 false,

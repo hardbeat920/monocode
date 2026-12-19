@@ -1133,9 +1133,24 @@ impl Shell {
                         cx.open_url(&url);
                     }
                 })
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    cx.open_url(&url);
+                .on_click({
+                    let repo = item.repo.clone();
+                    let kind = item.kind.clone();
+                    let number = item.number as i64;
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        let external = event.modifiers().platform || event.modifiers().control;
+                        window.dispatch_action(
+                            Box::new(crate::inbox::OpenWorkItem {
+                                repo: Some(repo.clone()),
+                                kind: Some(kind.clone()),
+                                number,
+                                url: Some(url.clone()),
+                                external,
+                            }),
+                            cx,
+                        );
+                    }
                 })
                 .into_any(),
         )

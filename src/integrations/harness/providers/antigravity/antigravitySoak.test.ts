@@ -11,9 +11,13 @@ import type { HarnessEvent, SendTurnInput } from "../../core/types";
 
 const BIN =
   process.env.AGY_BIN ??
-  join(homedir(), ".local/bin/agy_acp_server.par");
+  join(homedir(), ".local/bin/agy");
 const REAL = process.env.AGY_SOAK === "1" && existsSync(BIN);
-const ARGS = process.platform === "linux" ? ["--uid="] : [];
+const ARGS = /agy_acp_server\.par$/i.test(BIN)
+  ? process.platform === "linux"
+    ? ["--uid="]
+    : []
+  : ["acp"];
 const MODEL = "antigravity:gemini-3.8-flash-low";
 const LOW = { effort: "low" } as const;
 

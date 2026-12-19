@@ -20,7 +20,13 @@ export type ArchivedProject = {
 };
 
 export function normalizeProjectPath(path: string): string {
-  return slash(path).replace(/\/+$/, "") || "/";
+  let slashed = slash(path);
+  if (slashed.startsWith("//?/")) {
+    const rest = slashed.slice(4);
+    if (/^unc\//i.test(rest)) slashed = `//${rest.slice(4)}`;
+    else if (/^[A-Za-z]:(?:\/|$)/.test(rest)) slashed = rest;
+  }
+  return slashed.replace(/\/+$/, "") || "/";
 }
 
 function normalize(path: string): string {

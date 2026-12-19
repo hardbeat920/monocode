@@ -11,7 +11,6 @@ import {
   ExternalLink,
   FolderOpen,
   Globe,
-  ImagePlus,
   Loader,
   Pencil,
   Plus,
@@ -43,7 +42,10 @@ import {
 import { Popover } from "../../../shared/ui/Popover";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { JiraSettings } from "./JiraSettings";
-import { GradientBlurBackground } from "./GradientBlurBackground";
+import {
+  BackgroundCropPreview,
+  type BackgroundPreviewMode,
+} from "./BackgroundCropPreview";
 import { McpSettings } from "./McpSettings";
 import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
@@ -57,9 +59,11 @@ import {
   type WorkspacePalette,
   type WorkspaceThemeId,
 } from "../model/workspaceThemes";
+import type { BackgroundFraming } from "../model/backgroundFraming";
 import {
   applyChatBackground,
   applyChatBackgroundEmptyOpacity,
+  applyChatBackgroundFraming,
   applyChatBackgroundSessionOpacity,
   applyChatBackgroundScope,
   applyDiffPalette,
@@ -87,6 +91,7 @@ import {
   loadInsetGlass,
   loadAccentColor,
   loadChatBackgroundEmptyOpacity,
+  loadChatBackgroundFraming,
   loadChatBackgroundPath,
   loadChatBackgroundSessionOpacity,
   loadChatBackgroundScope,
@@ -101,12 +106,14 @@ import {
   loadWorkspaceTheme,
   loadTranscriptLayout,
   loadTranscriptAnchor,
+  resetChatBackgroundFraming,
   saveBodyGlass,
   saveInsetLayout,
   saveInsetGlass,
   subscribeInsetLayout,
   saveAccentColor,
   saveChatBackgroundEmptyOpacity,
+  saveChatBackgroundFraming,
   saveChatBackgroundPath,
   saveChatBackgroundSessionOpacity,
   saveChatBackgroundScope,
@@ -1979,6 +1986,8 @@ function useAppearanceSettings(
   );
   const [chatBackgroundSessionOpacity, setChatBackgroundSessionOpacity] =
     useState(loadChatBackgroundSessionOpacity);
+  const [chatBackgroundFraming, setChatBackgroundFraming] =
+    useState<BackgroundFraming>(loadChatBackgroundFraming);
   const [chatBackgroundScope, setChatBackgroundScope] =
     useState<ChatBackgroundScope>(loadChatBackgroundScope);
   const [diffPalette, setDiffPalette] = useState<DiffPalette>(loadDiffPalette);
@@ -2069,6 +2078,8 @@ function useAppearanceSettings(
     try {
       const path = await pickAndSaveChatBackground();
       if (!path) return;
+      const reset = resetChatBackgroundFraming();
+      setChatBackgroundFraming(reset);
       saveChatBackgroundPath(path);
       applyChatBackground(path);
       setChatBackgroundPath(path);
@@ -2086,6 +2097,8 @@ function useAppearanceSettings(
     setChatBackgroundError(null);
     try {
       await removeChatBackground();
+      const reset = resetChatBackgroundFraming();
+      setChatBackgroundFraming(reset);
       saveChatBackgroundPath(null);
       applyChatBackground(null);
       setChatBackgroundPath(null);
@@ -2108,6 +2121,12 @@ function useAppearanceSettings(
     const next = applyChatBackgroundSessionOpacity(percent / 100);
     saveChatBackgroundSessionOpacity(next);
     setChatBackgroundSessionOpacity(next);
+  }, []);
+
+  const onChatBackgroundFraming = useCallback((value: BackgroundFraming) => {
+    const next = applyChatBackgroundFraming(value);
+    saveChatBackgroundFraming(next);
+    setChatBackgroundFraming(next);
   }, []);
 
   const onChatBackgroundScope = useCallback((next: ChatBackgroundScope) => {
@@ -2163,6 +2182,7 @@ function useAppearanceSettings(
     onChatBackgroundSessionOpacity(
       Math.round(CHAT_BACKGROUND_SESSION_OPACITY_DEFAULT * 100),
     );
+    setChatBackgroundFraming(resetChatBackgroundFraming());
     onChatBackgroundScope(CHAT_BACKGROUND_SCOPE_DEFAULT);
     onDiffPalette(DIFF_PALETTE_DEFAULT);
     onNewThreadBackgroundEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT);
@@ -2208,6 +2228,7 @@ function useAppearanceSettings(
     chatBackgroundPath,
     chatBackgroundEmptyOpacity,
     chatBackgroundSessionOpacity,
+    chatBackgroundFraming,
     chatBackgroundScope,
     diffPalette,
     newThreadBackgroundEffect,
@@ -2230,6 +2251,7 @@ function useAppearanceSettings(
     onClearChatBackground,
     onChatBackgroundEmptyOpacity,
     onChatBackgroundSessionOpacity,
+    onChatBackgroundFraming,
     onChatBackgroundScope,
     onDiffPalette,
     onNewThreadBackgroundEffect,
@@ -2532,6 +2554,8 @@ function ChatBackgroundCard({
 }) {
   const src = chatBackgroundSrc(appearance.chatBackgroundPath);
   const hasImage = Boolean(appearance.chatBackgroundPath && src);
+  const [previewMode, setPreviewMode] =
+    useState<BackgroundPreviewMode>("empty");
   const emptyVisibility = Math.round(
     appearance.chatBackgroundEmptyOpacity * 100,
   );
@@ -2547,46 +2571,24 @@ function ChatBackgroundCard({
       description="An image behind your chat panes. It stays on this device."
     >
       <div className="border-b border-content/5 p-4 last:border-b-0">
-        <div className="overflow-hidden rounded-lg border border-content/10">
-          {hasImage ? (
-            <div
-              className={`relative h-36 ${appearance.newThreadBackgroundEffect === "gradient-blur" ? "bg-background-base" : ""}`}
-            >
-              {appearance.newThreadBackgroundEffect === "gradient-blur" ? (
-                <GradientBlurBackground
-                  className="gradient-blur-preview absolute inset-0"
-                  style={{ opacity: appearance.chatBackgroundEmptyOpacity }}
-                />
-              ) : (
-                <div
-                  aria-hidden
-                  className="chat-background-fade size-full bg-cover bg-center bg-no-repeat"
-                  style={{
-                    backgroundImage: "var(--chat-background-image)",
-                    opacity: appearance.chatBackgroundEmptyOpacity,
-                  }}
-                />
-              )}
-              <span className="pointer-events-none absolute bottom-2 left-2 text-[11px] text-content/40">
-                Empty chat preview at {emptyVisibility}%
-              </span>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void appearance.onChooseChatBackground()}
-              disabled={busy}
-              className="flex h-36 w-full flex-col items-center justify-center gap-2 text-content/40 hover:bg-content/5 hover:text-content/70 disabled:cursor-default disabled:opacity-40"
-            >
-              {busy ? (
-                <Loader className="size-5 animate-spin" aria-hidden />
-              ) : (
-                <ImagePlus className="size-5" aria-hidden />
-              )}
-              <span className="text-[12px]">Choose an image</span>
-            </button>
-          )}
-        </div>
+        <BackgroundCropPreview
+          src={hasImage ? src : null}
+          useRootImageVar
+          measureSrc={src}
+          effect={appearance.newThreadBackgroundEffect}
+          emptyOpacity={appearance.chatBackgroundEmptyOpacity}
+          sessionOpacity={appearance.chatBackgroundSessionOpacity}
+          scope={appearance.chatBackgroundScope}
+          framing={appearance.chatBackgroundFraming}
+          interactive={hasImage}
+          previewMode={previewMode}
+          onPreviewModeChange={setPreviewMode}
+          onFramingChange={appearance.onChatBackgroundFraming}
+          onEmptyClick={() => void appearance.onChooseChatBackground()}
+          emptyLabel="Choose an image"
+          busy={busy}
+          heightClassName="h-56"
+        />
         {hasImage ? (
           <div className="mt-3 flex items-center justify-end gap-2">
             <SecondaryButton
@@ -2658,7 +2660,10 @@ function ChatBackgroundCard({
               display={`${emptyVisibility}%`}
               min={Math.round(CHAT_BACKGROUND_OPACITY_MIN * 100)}
               max={Math.round(CHAT_BACKGROUND_OPACITY_MAX * 100)}
-              onChange={appearance.onChatBackgroundEmptyOpacity}
+              onChange={(percent) => {
+                setPreviewMode("empty");
+                appearance.onChatBackgroundEmptyOpacity(percent);
+              }}
             />
           </Row>
           <Row
@@ -2671,7 +2676,10 @@ function ChatBackgroundCard({
               display={`${sessionVisibility}%`}
               min={Math.round(CHAT_BACKGROUND_OPACITY_MIN * 100)}
               max={Math.round(CHAT_BACKGROUND_OPACITY_MAX * 100)}
-              onChange={appearance.onChatBackgroundSessionOpacity}
+              onChange={(percent) => {
+                setPreviewMode("session");
+                appearance.onChatBackgroundSessionOpacity(percent);
+              }}
             />
           </Row>
         </>

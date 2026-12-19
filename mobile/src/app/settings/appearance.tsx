@@ -10,8 +10,6 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
 import { Fragment, useState } from "react";
 import {
-  ActivityIndicator,
-  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -20,6 +18,8 @@ import {
   View,
 } from "react-native";
 
+import { BackgroundCropPreview } from "@/features/background/BackgroundCropPreview";
+import { isDefaultFraming, ZOOM_RANGE } from "@/features/background/framing";
 import {
   OPACITY_RANGE,
   useEmptyBackground,
@@ -57,14 +57,18 @@ export default function AppearanceScreen() {
   const styles = useStyles();
   const { projectId } = useLocalSearchParams<{ projectId?: string }>();
   const project = projectForRoute(useWorkspace().projects, projectId);
+  const [framingActive, setFramingActive] = useState(false);
   return (
-    <SettingsPage>
+    <SettingsPage scrollEnabled={!framingActive}>
       {project ? (
         <>
           <Text style={[styles.heading, styles.firstHeading]}>
             Background image
           </Text>
-          <BackgroundSection projectId={project.id} />
+          <BackgroundSection
+            projectId={project.id}
+            onFramingInteractionChange={setFramingActive}
+          />
         </>
       ) : null}
       <Text style={[styles.heading, !project && styles.firstHeading]}>
@@ -290,42 +294,104 @@ function Swatch({ name }: { name: ThemeName }) {
   );
 }
 
-/** The project's empty-session background: the photo as the session shows
- *  it, picked, changed or removed here, and how strongly it shows. */
-function BackgroundSection({ projectId }: { projectId: string }) {
+/** The project's empty-session background: interactive framing preview,
+ *  picked, changed or removed here, zoom & visibility controls. */
+function BackgroundSection({
+  projectId,
+  onFramingInteractionChange,
+}: {
+  projectId: string;
+  onFramingInteractionChange?: (active: boolean) => void;
+}) {
   const colors = useColors();
   const styles = useStyles();
   const controls = useEmptyBackground(projectId);
-  const { settings, background, busy } = controls;
+  const { settings, sourceUri, background, framingReady, busy } = controls;
+  const framing = {
+    positionX: settings.positionX,
+    positionY: settings.positionY,
+    zoom: settings.zoom,
+  };
+  const framingIsDefault = isDefaultFraming(framing);
   return (
     <View style={[styles.card, styles.backgroundCard]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={settings.image ? "Change photo" : "Choose photo"}
-        onPress={() => void controls.pickImage()}
-        style={[styles.preview, { backgroundColor: colors.background }]}
-      >
-        {background ? (
-          <Image
-            source={background.source}
-            resizeMode="cover"
-            style={[StyleSheet.absoluteFill, { opacity: background.opacity }]}
-          />
-        ) : null}
-        {busy ? (
-          <ActivityIndicator color={colors.muted} />
-        ) : settings.image ? null : (
-          <View style={styles.previewEmpty}>
-            <Icon name="image" size={26} color={colors.muted} />
-            <Text style={styles.previewHint}>Choose a photo</Text>
-          </View>
-        )}
-      </Pressable>
+      <BackgroundCropPreview
+        sourceUri={sourceUri}
+        background={background}
+        framingReady={framingReady}
+        opacity={settings.opacity}
+        framing={framing}
+        busy={busy}
+        onFramingChange={controls.setFraming}
+        onChoosePhoto={() => void controls.pickImage()}
+        onInteractionChange={onFramingInteractionChange}
+      />
 
       <View style={styles.backgroundRows}>
         {settings.image ? (
           <>
-            <View style={styles.visibility}>
+            <View style={styles.sliderSection}>
+              <View style={styles.sliderHeader}>
+                <Text style={styles.sliderLabel}>Zoom</Text>
+                <View style={styles.sliderHeaderRight}>
+                  <Text style={styles.sliderValue}>
+                    {Math.round(settings.zoom * 100)}%
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reset framing"
+                    disabled={framingIsDefault}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      controls.resetFraming();
+                    }}
+                    style={({ pressed }) => [
+                      styles.resetButton,
+                      framingIsDefault && styles.resetButtonDisabled,
+                      pressed && !framingIsDefault && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.resetButtonLabel}>Reset</Text>
+                  </Pressable>
+                </View>
+              </View>
+              {Platform.OS === "android" ? (
+                <UniversalHost style={styles.slider}>
+                  <UniversalSlider
+                    value={settings.zoom}
+                    min={ZOOM_RANGE.min}
+                    max={ZOOM_RANGE.max}
+                    onValueChange={(nextZoom) =>
+                      controls.setFraming({ ...framing, zoom: nextZoom })
+                    }
+                  />
+                </UniversalHost>
+              ) : (
+                <Host style={styles.slider}>
+                  <Slider
+                    value={settings.zoom}
+                    min={ZOOM_RANGE.min}
+                    max={ZOOM_RANGE.max}
+                    step={0.01}
+                    onValueChange={(nextZoom) =>
+                      controls.setFraming({ ...framing, zoom: nextZoom })
+                    }
+                    modifiers={[
+                      tint(colors.accent),
+                      accessibilityLabel("Background zoom"),
+                    ]}
+                  />
+                </Host>
+              )}
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.sliderSection}>
+              <View style={styles.sliderHeader}>
+                <Text style={styles.sliderLabel}>Visibility</Text>
+                <Text style={styles.sliderValue}>
+                  {Math.round(settings.opacity * 100)}%
+                </Text>
+              </View>
               {Platform.OS === "android" ? (
                 <UniversalHost style={styles.slider}>
                   <UniversalSlider
@@ -335,19 +401,21 @@ function BackgroundSection({ projectId }: { projectId: string }) {
                     onValueChange={controls.setOpacity}
                   />
                 </UniversalHost>
-              ) : <Host style={styles.slider}>
-                <Slider
-                  value={settings.opacity}
-                  min={OPACITY_RANGE.min}
-                  max={OPACITY_RANGE.max}
-                  step={0.01}
-                  onValueChange={controls.setOpacity}
-                  modifiers={[
-                    tint(colors.accent),
-                    accessibilityLabel("Background visibility"),
-                  ]}
-                />
-              </Host>}
+              ) : (
+                <Host style={styles.slider}>
+                  <Slider
+                    value={settings.opacity}
+                    min={OPACITY_RANGE.min}
+                    max={OPACITY_RANGE.max}
+                    step={0.01}
+                    onValueChange={controls.setOpacity}
+                    modifiers={[
+                      tint(colors.accent),
+                      accessibilityLabel("Background visibility"),
+                    ]}
+                  />
+                </Host>
+              )}
             </View>
             <View style={styles.divider} />
           </>
@@ -413,27 +481,51 @@ const useStyles = themedStyles((colors) => ({
     paddingHorizontal: 12,
     gap: 4,
   },
-  preview: {
-    height: 220,
-    borderRadius: radii.card - 8,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.stroke,
-  },
-  previewEmpty: {
-    alignItems: "center",
-    gap: 8,
-  },
-  previewHint: {
-    color: colors.muted,
-    fontSize: 15,
-  },
   // Under the preview, in line with the other cards' rows.
   backgroundRows: {
     marginTop: 6,
     marginHorizontal: -2,
+  },
+  sliderSection: {
+    paddingTop: 8,
+    paddingBottom: 2,
+    paddingHorizontal: 8,
+  },
+  sliderHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 2,
+  },
+  sliderHeaderRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  sliderLabel: {
+    color: colors.content,
+    fontSize: 14,
+    fontWeight: "500",
+  },
+  sliderValue: {
+    color: colors.muted,
+    fontSize: 13,
+    fontVariant: ["tabular-nums"],
+  },
+  resetButton: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.stroke,
+  },
+  resetButtonDisabled: {
+    opacity: 0.35,
+  },
+  resetButtonLabel: {
+    color: colors.content,
+    fontSize: 12,
+    fontWeight: "500",
   },
   swatch: {
     width: 24,
@@ -488,10 +580,6 @@ const useStyles = themedStyles((colors) => ({
     borderRadius: 5,
     borderWidth: 2,
     borderColor: "#ffffff",
-  },
-  visibility: {
-    paddingVertical: 4,
-    paddingHorizontal: 6,
   },
   slider: {
     height: 44,

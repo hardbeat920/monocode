@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -20,6 +29,7 @@ test("Finder launches use development data for dev bundles and installed data fo
   for (const [name, script] of [
     ["uname", "#!/bin/sh\nprintf 'Darwin\\n'\n"],
     ["codesign", "#!/bin/sh\nexit 0\n"],
+    ["open", "#!/bin/sh\nprintf 'OPEN:%s\\n' \"$*\"\n"],
   ]) {
     await writeFile(join(bin, name), script);
     await chmod(join(bin, name), 0o755);
@@ -36,7 +46,7 @@ test("Finder launches use development data for dev bundles and installed data fo
       const executable = join(output, "monocode-gpui");
       await writeFile(executable, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
       await chmod(executable, 0o755);
-      const args = ["scripts/bundle-native-macos.sh", profile, target, "0.16.0"];
+      const args = ["scripts/bundle-native-macos.sh", profile, target, "0.16.0-fork.3"];
       if (override) args.push(override);
       const packaged = spawnSync("bash", args, {
         cwd: root,
@@ -48,6 +58,9 @@ test("Finder launches use development data for dev bundles and installed data fo
       const bundle = join(output, "Monocode Native.app/Contents");
       const plist = await readFile(join(bundle, "Info.plist"), "utf8");
       assert.ok(plist.includes(`<key>MonocodeDataMode</key><string>${mode}</string>`));
+      assert.ok(plist.includes("<key>CFBundleShortVersionString</key><string>0.16.0</string>"));
+      assert.ok(plist.includes("<key>CFBundleVersion</key><string>3</string>"));
+      assert.ok(plist.includes("<key>MonocodeNativeVersion</key><string>0.16.0-fork.3</string>"));
       // macOS rejects menu bar items from a process that exec'd after launch.
       assert.ok(plist.includes("<key>CFBundleExecutable</key><string>monocode-gpui</string>"));
       await assert.rejects(access(join(bundle, "MacOS/monocode-launcher")));
@@ -57,6 +70,29 @@ test("Finder launches use development data for dev bundles and installed data fo
       assert.ifError(launched.error);
       assert.equal(launched.status, 0, launched.stderr);
       assert.deepEqual(launched.stdout.trim().split("\n"), ["--cwd", "a project with spaces"]);
+
+      const cli = join(bundle, "Resources/bin/monocode");
+      await access(cli);
+      const linkDir = join(directory, `links-${profile}-${override ?? "default"}`);
+      await mkdir(linkDir, { recursive: true });
+      const linked = join(linkDir, "monocode");
+      await symlink(cli, linked);
+      const cliRun = spawnSync(linked, ["update", "--check"], {
+        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+        encoding: "utf8",
+      });
+      assert.ifError(cliRun.error);
+      assert.equal(cliRun.status, 0, cliRun.stderr);
+      assert.deepEqual(cliRun.stdout.trim().split("\n"), ["update", "--check"]);
+
+      const guiRun = spawnSync(linked, [linkDir], {
+        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+        encoding: "utf8",
+      });
+      assert.ifError(guiRun.error);
+      assert.equal(guiRun.status, 0, guiRun.stderr);
+      assert.ok(guiRun.stdout.includes("OPEN:-a "));
+      assert.ok(guiRun.stdout.includes("--args --cwd"));
     });
   }
 });

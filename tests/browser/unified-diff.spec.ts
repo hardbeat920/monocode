@@ -35,7 +35,7 @@ const fixture = <Key extends NoArgumentAction>(page: Page, action: Key) =>
 
 test("reads and stages changes with stable gutters and native scrolling", async ({
   page,
-}, info) => {
+}) => {
   await page.goto("/tests/browser/unified-diff.html");
   const surface = page.getByRole("region", {
     name: "Unified diff",
@@ -194,9 +194,6 @@ test("reads and stages changes with stable gutters and native scrolling", async 
   expect(transition.nextTop).toBeCloseTo(16, 0);
   expect(transition.headerLeft).toBeCloseTo(0, 0);
   expect(transition.gutterLeft).toBeCloseTo(0, 0);
-  await page.screenshot({
-    path: info.outputPath("unified-horizontal-sticky.png"),
-  });
   await surface.evaluate((node) => {
     node.scrollTop = 0;
   });
@@ -204,7 +201,6 @@ test("reads and stages changes with stable gutters and native scrolling", async 
     node.scrollLeft = 0;
   });
   await expect(page.locator("[data-diff-file-id='file-0']")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("unified-dark.png") });
   const darkInk = await page
     .locator("[data-diff-code] [style]")
     .first()
@@ -218,7 +214,6 @@ test("reads and stages changes with stable gutters and native scrolling", async 
         .evaluate((node) => getComputedStyle(node).color),
     )
     .not.toBe(darkInk);
-  await page.screenshot({ path: info.outputPath("unified-light.png") });
 });
 
 test("navigates hunks across folded files and preserves folds on refresh", async ({

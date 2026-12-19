@@ -65,6 +65,7 @@ pub(crate) fn install(prefs: &crate::settings::Preferences, cx: &mut App) {
         ]),
         Menu::new("File").items([
             MenuItem::action("Open Project…", OpenProject),
+            MenuItem::action("Clone Repository…", CloneProject),
             MenuItem::action("Search…", FocusSearch),
             MenuItem::action("Go to File…", GoToFile),
             MenuItem::action("Command Palette…", OpenCommandPalette),

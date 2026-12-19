@@ -10,6 +10,7 @@ use curves::flowchart_curves;
 mod input;
 #[path = "mermaid_media.rs"]
 mod media;
+pub(crate) use media::FittedMedia;
 #[path = "mermaid_sequence.rs"]
 mod sequence;
 

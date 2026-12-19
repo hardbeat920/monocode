@@ -33,6 +33,7 @@ import {
   ListFilter,
   PanelLeft,
   Pin,
+  PinOff,
   Plus,
   Search,
   Share,
@@ -218,7 +219,12 @@ import {
   listMonos,
   MONO_STATUS_LABEL,
   monoLook,
+  monoOthersCollapsedSnapshot,
   monosSnapshot,
+  partitionMonos,
+  saveMonoOthersCollapsed,
+  setMonoPinned,
+  subscribeMonoOthersCollapsed,
   subscribeMonos,
   type MonoStatus,
 } from "../../features/monos/model/mono";
@@ -228,6 +234,8 @@ import type { PickerMonos } from "../../features/projects/ui/SearchableProjectPi
 import { isHabitRun } from "../../features/monos/model/monoHabits";
 import {
   MonoRailSection,
+  othersToggleLabel,
+  summarizeCollapsedMonos,
   unreadBadge,
   unreadLabel,
   type MonoRailProps,
@@ -3592,16 +3600,43 @@ function CompactProjectRail({
   monoViewActive?: boolean;
 }) {
   const monosSnap = useSyncExternalStore(subscribeMonos, monosSnapshot);
+  const othersCollapsed = useSyncExternalStore(
+    subscribeMonoOthersCollapsed,
+    monoOthersCollapsedSnapshot,
+  );
   const monosPinned = useRailMonosPinned();
   const monoItems = useMemo(() => {
     if (!monos) return [];
     return listMonos().map((mono) => ({
       id: mono.id,
+      pinned: Boolean(mono.pinned),
       ...monoLook(mono),
       status: monos.states.get(mono.id)?.status ?? "idle",
     }));
     // The roster is read through its snapshot.
   }, [monos, monosSnap]);
+  const { pinned: pinnedMonoItems, others: otherMonoItems } = useMemo(
+    () => partitionMonos(monoItems),
+    [monoItems],
+  );
+  const compactOthersSummary = useMemo(
+    () =>
+      monos
+        ? summarizeCollapsedMonos(
+            otherMonoItems,
+            monos.activeId,
+            monos.states,
+            monos.unseenCounts,
+          )
+        : { working: 0, needsYou: 0, unread: 0, anyActive: false },
+    [monos, otherMonoItems],
+  );
+  const [compactMonoMenu, setCompactMonoMenu] = useState<{
+    id: string;
+    pinned: boolean;
+    x: number;
+    y: number;
+  } | null>(null);
   const pickerMonos = useMemo((): PickerMonos | undefined => {
     if (!monos) return undefined;
     return {
@@ -3629,6 +3664,26 @@ function CompactProjectRail({
     onTabChange(nextTab);
   };
   const railTooltip = useRailTooltip();
+
+  const renderCompactMono = (mono: (typeof monoItems)[number]) => (
+    <CompactRailMono
+      key={mono.id}
+      name={mono.name}
+      mascot={mono.mascot}
+      color={mono.color}
+      status={mono.status}
+      active={mono.id === monos?.activeId}
+      unseen={
+        mono.id === monos?.activeId
+          ? 0
+          : (monos?.unseenCounts?.get(mono.id) ?? 0)
+      }
+      onClick={() => monos?.onOpen(mono.id)}
+      onContextMenu={(x, y) =>
+        setCompactMonoMenu({ id: mono.id, pinned: mono.pinned, x, y })
+      }
+    />
+  );
 
   return (
     <nav
@@ -3668,22 +3723,77 @@ function CompactProjectRail({
               data-compact-rail-monos
               className="flex flex-col items-center gap-1.5"
             >
-              {monoItems.map((mono) => (
-                <CompactRailMono
-                  key={mono.id}
-                  name={mono.name}
-                  mascot={mono.mascot}
-                  color={mono.color}
-                  status={mono.status}
-                  active={mono.id === monos.activeId}
-                  unseen={
-                    mono.id === monos.activeId
-                      ? 0
-                      : (monos.unseenCounts?.get(mono.id) ?? 0)
-                  }
-                  onClick={() => monos.onOpen(mono.id)}
-                />
-              ))}
+              {pinnedMonoItems.map(renderCompactMono)}
+              {otherMonoItems.length > 0 ? (
+                <button
+                  type="button"
+                  data-compact-rail-mono-others
+                  data-rail-tip="Others"
+                  data-rail-tip-detail={othersToggleLabel(
+                    otherMonoItems.length,
+                    othersCollapsed,
+                    compactOthersSummary,
+                  )}
+                  aria-expanded={!othersCollapsed}
+                  aria-label={othersToggleLabel(
+                    otherMonoItems.length,
+                    othersCollapsed,
+                    compactOthersSummary,
+                  )}
+                  onClick={() => saveMonoOthersCollapsed(!othersCollapsed)}
+                  className={`relative grid size-8 shrink-0 place-items-center rounded-md active:scale-[0.97] ${
+                    othersCollapsed && compactOthersSummary.anyActive
+                      ? "bg-selection opacity-100"
+                      : othersCollapsed &&
+                          (compactOthersSummary.working > 0 ||
+                            compactOthersSummary.needsYou > 0 ||
+                            compactOthersSummary.unread > 0)
+                        ? "opacity-100 hover:bg-content/10"
+                        : "opacity-65 hover:bg-content/10 hover:opacity-100"
+                  }`}
+                >
+                  {othersCollapsed ? (
+                    <ChevronRight className="size-3.5 text-content/70" />
+                  ) : (
+                    <ChevronDown className="size-3.5 text-content/70" />
+                  )}
+                  {othersCollapsed && compactOthersSummary.unread > 0 ? (
+                    <span
+                      aria-hidden
+                      data-mono-others-unread={compactOthersSummary.unread}
+                      className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent px-0.5 text-[9px] font-medium tabular-nums leading-none text-white"
+                    >
+                      {unreadBadge(compactOthersSummary.unread)}
+                    </span>
+                  ) : null}
+                  {othersCollapsed &&
+                  (compactOthersSummary.working > 0 ||
+                    compactOthersSummary.needsYou > 0) ? (
+                    <span className="absolute bottom-0.5 right-0.5 flex items-center gap-0.5">
+                      {compactOthersSummary.working > 0 ? (
+                        <span
+                          aria-hidden
+                          data-mono-others-working={compactOthersSummary.working}
+                          className="size-1.5 rounded-full ring-1 ring-background-base motion-safe:animate-pulse"
+                          style={{
+                            backgroundColor: compactOthersSummary.workingColor,
+                          }}
+                        />
+                      ) : null}
+                      {compactOthersSummary.needsYou > 0 ? (
+                        <span
+                          aria-hidden
+                          data-mono-others-needs-you={
+                            compactOthersSummary.needsYou
+                          }
+                          className="size-1.5 rounded-full bg-amber-500 ring-1 ring-background-base"
+                        />
+                      ) : null}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+              {!othersCollapsed ? otherMonoItems.map(renderCompactMono) : null}
             </div>
             <span
               aria-hidden
@@ -3796,6 +3906,38 @@ function CompactProjectRail({
           }}
         />
       ) : null}
+      {compactMonoMenu ? (
+        <Popover
+          anchor={{ x: compactMonoMenu.x, y: compactMonoMenu.y }}
+          side="right"
+          align="start"
+          gap={0}
+          width={180}
+          constrainHeight={false}
+          onDismiss={() => setCompactMonoMenu(null)}
+          role="menu"
+          aria-label="Mono options"
+          onContextMenu={(event) => event.preventDefault()}
+          className="p-1.5"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMonoPinned(compactMonoMenu.id, !compactMonoMenu.pinned);
+              setCompactMonoMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-content/85 hover:bg-content/8"
+          >
+            {compactMonoMenu.pinned ? (
+              <PinOff className="size-3.5 shrink-0" strokeWidth={1.75} />
+            ) : (
+              <Pin className="size-3.5 shrink-0" strokeWidth={1.75} />
+            )}
+            {compactMonoMenu.pinned ? "Unpin mono" : "Pin mono"}
+          </button>
+        </Popover>
+      ) : null}
       {railTooltip.tooltip}
     </nav>
   );
@@ -3809,6 +3951,7 @@ function CompactRailMono({
   active,
   unseen,
   onClick,
+  onContextMenu,
 }: {
   name: string;
   mascot: string;
@@ -3818,6 +3961,7 @@ function CompactRailMono({
   /** Replies the user has not read. */
   unseen: number;
   onClick: () => void;
+  onContextMenu?: (x: number, y: number) => void;
 }) {
   const label = `${name}, ${MONO_STATUS_LABEL[status]}`;
   return (
@@ -3833,6 +3977,14 @@ function CompactRailMono({
       aria-current={active ? "true" : undefined}
       data-compact-rail-mono
       onClick={onClick}
+      onContextMenu={
+        onContextMenu
+          ? (event) => {
+              event.preventDefault();
+              onContextMenu(event.clientX, event.clientY);
+            }
+          : undefined
+      }
       className={`relative grid size-8 shrink-0 place-items-center rounded-md active:scale-[0.97] ${
         active
           ? "bg-selection"

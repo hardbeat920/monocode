@@ -29,19 +29,17 @@ pub(super) fn card(id: &'static str, classic_layout: bool) -> Stateful<Div> {
 
 /// The ledge card's edge and fill, for contents that bring their own padding.
 pub(super) fn frame(classic_layout: bool) -> Div {
-    let border_alpha = if classic_layout {
-        0.1
-    } else if content(1.).l > 0.5 {
-        0.06
+    let border = if classic_layout {
+        crate::card_surface::border_hover()
     } else {
-        0.08
+        crate::card_surface::border_color()
     };
     div()
-        .rounded_t(px(10.))
+        .rounded_t(px(12.))
         .border_1()
         .border_b_0()
-        .border_color(content(border_alpha))
-        .bg(content(0.03))
+        .border_color(border)
+        .bg(crate::card_surface::surface_fill())
 }
 
 impl Motion {

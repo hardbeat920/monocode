@@ -5,7 +5,7 @@ use crate::{
     right_panel::{DIFF_ADD, DIFF_DEL, format_integer, tabular},
     workspace,
 };
-use gpui::{ListAlignment, ListState, list};
+use gpui::{ListAlignment, ListOffset, ListState, list};
 use monocode_core::scm::DiffStats;
 
 const ICON_RAIL_WIDTH: f32 = 48.;
@@ -35,14 +35,7 @@ impl ProjectRailList {
         let owner = cx.weak_entity();
         state.set_scroll_handler(move |_, _, cx| {
             let _ = owner.update(cx, |this, cx| {
-                for bounds in this
-                    .project_rail_list
-                    .bounds
-                    .values()
-                    .chain(this.project_rail_list.group_bounds.values())
-                {
-                    bounds.set(None);
-                }
+                this.project_rail_list.forget_bounds();
                 this.projects_frame.update(cx, |_, cx| cx.notify());
             });
         });
@@ -56,6 +49,34 @@ impl ProjectRailList {
             settling: None,
             skip_click: false,
         }
+    }
+    /// Scrolling leaves every row's painted bounds out of date.
+    fn forget_bounds(&self) {
+        for bounds in self.bounds.values().chain(self.group_bounds.values()) {
+            bounds.set(None);
+        }
+    }
+    /// How much of the Monos section is above the rail's top edge. Once a
+    /// later row leads the list, all of it is.
+    pub(super) fn monos_scrolled(&self) -> Option<Pixels> {
+        (self.rows.first() == Some(&ProjectRailRow::Monos)).then(|| {
+            let top = self.state.logical_scroll_top();
+            if top.item_ix == 0 {
+                top.offset_in_item
+            } else {
+                Pixels::MAX
+            }
+        })
+    }
+    /// Scrolls up as far as keeps `bottom`, an offset into the Monos section,
+    /// in view: to the very top unless the section is taller than the rail.
+    pub(super) fn reveal_monos(&self, bottom: Pixels) {
+        let height = self.state.viewport_bounds().size.height;
+        self.forget_bounds();
+        self.state.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: (bottom - height).max(px(0.)),
+        });
     }
     fn update(&mut self, rows: Vec<ProjectRailRow>, compact: bool) {
         if compact != self.compact {
@@ -320,10 +341,13 @@ impl Shell {
             .child(
                 div()
                     .id("project-rail-scroll")
+                    .debug_selector(|| "project-rail-scroll".into())
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(rows),
+                    .child(rows)
+                    .child(self.offscreen_monos_edge(cx)),
             )
             .children(self.live_agents_preview(cx))
             .child(self.app_update_footer(cx))
@@ -693,15 +717,17 @@ impl Shell {
                 tabs.push(tab);
             }
         }
-        let mono_rail =
-            if self.workspace.project_rail_monos_pinned && self.workspace.preferences.monos {
-                self.monos
-                    .clone()
-                    .filter(|m| !m.read(cx).roster.monos.is_empty())
-                    .map(|m| m.update(cx, |m, cx| m.project_navigation_rail(true, cx)))
-            } else {
-                None
-            };
+        let mono_rail = if (self.workspace.preferences.rail_monos_pinned
+            || self.workspace.project_rail_monos_pinned)
+            && self.workspace.preferences.monos
+        {
+            self.monos
+                .clone()
+                .filter(|m| !m.read(cx).roster.monos.is_empty())
+                .map(|m| m.update(cx, |m, cx| m.project_navigation_rail(true, cx)))
+        } else {
+            None
+        };
         let active_mono = self
             .monos
             .as_ref()
@@ -711,10 +737,10 @@ impl Shell {
                 manager.current().map(|mono| {
                     let status = manager
                         .chat()
-                        .map_or("idle", |chat| chat.read(cx).mono_status());
+                        .map_or("idle", |chat| chat.read(cx).mono_status(cx));
                     (
                         mono.label(),
-                        crate::monos::avatar::avatar(&mono.mascot, mono.color, status, 16., true),
+                        crate::monos::avatar::mono_avatar(mono, status, 16., true),
                     )
                 })
             });
@@ -1185,11 +1211,7 @@ impl Shell {
             .cloned();
         let appearance = self.appearance(&path);
         let seed = workspace::project_name(&path);
-        let mark = if appearance.logo.is_some() {
-            self.project_mark(&path, 16.)
-        } else {
-            crate::project_settings::project_icon(&appearance, &seed, 12.)
-        };
+        let mark = crate::project_settings::project_icon_sized(&appearance, &seed, 16., 12.);
         let row = div()
             .id(("rail-project", ix))
             .debug_selector(move || format!("rail-project-{ix}"))
@@ -2149,6 +2171,124 @@ mod tests {
                 shell.toggle_layout(cx);
                 assert!(!shell.workspace.classic_layout && shell.workspace.new_layout_boxy);
                 assert!(shell.sessions.contains_key(&active));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn clicking_mono_in_classic_project_rail_preserves_scroll_position(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (window, _, _) = super::super::tests::window(cx);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(size(px(1200.), px(460.)));
+        let ids = window
+            .update(visual, |shell, _, cx| {
+                shell.workspace.preferences.monos = true;
+                shell.apply_preferences(cx);
+                let ids = shell.mono_manager().update(cx, |manager, cx| {
+                    let mut ids = Vec::new();
+                    for i in 0..10 {
+                        let id = manager.roster.create(Vec::new()).id.clone();
+                        manager.roster.get_mut(&id).unwrap().name = format!("Bot {i}");
+                        ids.push(id);
+                    }
+                    cx.notify();
+                    ids
+                });
+                for i in 0..8 {
+                    shell.workspace.add_project(&format!("/projects/extra-{i}"));
+                }
+                shell.toggle_layout(cx);
+                shell.workspace.project_rail_open = true;
+                shell.invalidate_chrome(cx);
+                cx.notify();
+                ids
+            })
+            .unwrap();
+        visual.run_until_parked();
+
+        // Scroll to the top of the Monos section while the active project sits below the fold.
+        let top = gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        };
+        window
+            .update(visual, |shell, _, cx| {
+                shell.project_rail_list.state.scroll_to(top);
+                shell.projects_frame.update(cx, |_, cx| cx.notify());
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        let first_selector: &'static str =
+            Box::leak(format!("mono-rail-{}", ids[0]).into_boxed_str());
+        let first_bounds = visual.debug_bounds(first_selector).unwrap();
+        visual.simulate_click(first_bounds.center(), Default::default());
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        window
+            .read_with(visual, |shell, cx| {
+                assert_eq!(shell.mono_manager().read(cx).active.as_ref(), Some(&ids[0]));
+                let actual = shell.project_rail_list.state.logical_scroll_top();
+                assert_eq!(actual.item_ix, top.item_ix);
+                assert_eq!(actual.offset_in_item, top.offset_in_item);
+            })
+            .unwrap();
+
+        // Scroll partway into the Monos block and click another bot; scroll position must stay put.
+        let mid = gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(64.),
+        };
+        window
+            .update(visual, |shell, _, cx| {
+                shell.project_rail_list.state.scroll_to(mid);
+                shell.projects_frame.update(cx, |_, cx| cx.notify());
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        let fourth_selector: &'static str =
+            Box::leak(format!("mono-rail-{}", ids[3]).into_boxed_str());
+        let fourth_bounds = visual.debug_bounds(fourth_selector).unwrap();
+        visual.simulate_click(fourth_bounds.center(), Default::default());
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        window
+            .read_with(visual, |shell, cx| {
+                assert_eq!(shell.mono_manager().read(cx).active.as_ref(), Some(&ids[3]));
+                let actual = shell.project_rail_list.state.logical_scroll_top();
+                assert_eq!(actual.item_ix, mid.item_ix);
+                assert_eq!(actual.offset_in_item, mid.offset_in_item);
+            })
+            .unwrap();
+
+        // Scroll partway into the Monos block so the active project is already visible, then
+        // reveal the active project; scroll_to_reveal_item must not jump upward.
+        let lower = gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(250.),
+        };
+        window
+            .update(visual, |shell, _, cx| {
+                shell.project_rail_list.state.scroll_to(lower);
+                shell.projects_frame.update(cx, |_, cx| cx.notify());
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        assert!(visual.debug_bounds("rail-project-0").is_some());
+        window
+            .update(visual, |shell, _, _| {
+                shell.reveal_active_project_rail();
+                let actual = shell.project_rail_list.state.logical_scroll_top();
+                assert_eq!(actual.item_ix, lower.item_ix);
+                assert_eq!(actual.offset_in_item, lower.offset_in_item);
             })
             .unwrap();
     }

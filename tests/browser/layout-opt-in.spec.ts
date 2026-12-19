@@ -12,7 +12,7 @@ async function openAppearance(page: Page) {
 
 test("keeps projects and Settings reachable when opting in without projects", async ({
   page,
-}, testInfo) => {
+}) => {
   await page.goto("/tests/browser/workspace-performance.html?empty");
   const notice = page.getByRole("status", { name: "Try the Focused layout" });
   await notice.getByRole("button", { name: "Try it", exact: true }).click();
@@ -26,9 +26,6 @@ test("keeps projects and Settings reachable when opting in without projects", as
   await expect(
     sidebar.getByRole("button", { name: "Open project", exact: true }),
   ).toBeVisible();
-  await page.screenshot({
-    path: testInfo.outputPath("new-layout-no-projects.png"),
-  });
 
   await toggle.click();
   await page.mouse.move(700, 400);
@@ -89,7 +86,7 @@ test("opens the first project from a collapsed projectless sidebar", async ({
 
 test("opts in from the invitation and switches back without changing glass", async ({
   page,
-}, testInfo) => {
+}) => {
   await page.addInitScript(() => {
     localStorage.setItem("monocode.insetGlass", "0");
   });
@@ -97,9 +94,6 @@ test("opts in from the invitation and switches back without changing glass", asy
   const notice = page.getByRole("status", { name: "Try the Focused layout" });
   await expect(notice).toBeVisible();
   await expect(page.locator(".inset-shell")).toHaveCount(0);
-  await page.screenshot({
-    path: testInfo.outputPath("classic-invitation.png"),
-  });
 
   await notice.getByRole("button", { name: "Try it", exact: true }).click();
   await expect(page.locator(".inset-shell")).toBeVisible();
@@ -107,7 +101,6 @@ test("opts in from the invitation and switches back without changing glass", asy
   await expect(
     page.locator('[data-session-drop="workspace-session-0"]'),
   ).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("new-layout.png") });
 
   await page.reload();
   await expect(page.locator(".inset-shell")).toBeVisible();
@@ -159,7 +152,7 @@ test("opts in from the invitation and switches back without changing glass", asy
 test("remembers Not now and still allows opting in from Settings", async ({
   page,
 }) => {
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   const notice = page.getByRole("status", { name: "Try the Focused layout" });
   await notice.getByRole("button", { name: "Not now", exact: true }).click();
   await expect(notice).toHaveCount(0);
@@ -184,7 +177,7 @@ test("keeps the classic workspace after switching to the Classic layout and leav
   await page.addInitScript(() => {
     localStorage.setItem("monocode.insetLayout", "1");
   });
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await expect(page.locator(".inset-shell")).toBeVisible({ timeout: 15_000 });
 
   await openAppearance(page);

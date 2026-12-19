@@ -12,6 +12,11 @@ import {
 } from "node:fs/promises";
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  MANAGE_PATH_PS1,
+  MONOCODE_CMD,
+  MONOCODE_SH,
+} from "./windows-cli-shims.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export function previewVersion(version) {
@@ -28,6 +33,23 @@ export function previewVersion(version) {
     base: match.slice(1, 4).join("."),
     sequence: match[4],
     windows: match.slice(1).join("."),
+  };
+}
+export function nativePackageVersion(version) {
+  const match =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-(preview|fork)\.(0|[1-9]\d*)$/.exec(
+      String(version ?? ""),
+    );
+  if (!match || [match[1], match[2], match[3], match[5]].some((n) => Number(n) > 65535))
+    throw new Error(
+      "Expected a native preview or fork version such as 0.16.0-preview.1 or 0.16.0-fork.1",
+    );
+  return {
+    version,
+    base: match.slice(1, 4).join("."),
+    channelKind: match[4],
+    sequence: match[5],
+    windows: `${match[1]}.${match[2]}.${match[3]}.${match[5]}`,
   };
 }
 function run(command, args, options = {}) {
@@ -134,7 +156,7 @@ export async function packageNative({
   version,
   arch = "x86_64",
 }) {
-  const parsed = previewVersion(version);
+  const parsed = nativePackageVersion(version);
   binary = resolve(binary);
   out = resolve(out);
   const embedded = run(binary, ["--version"], {
@@ -328,12 +350,26 @@ export async function packageNative({
     );
   } else if (kind === "windows") {
     const stage = join(work, "windows");
-    await mkdir(stage);
-    await cp(binary, join(stage, "monocode-gpui.exe"));
+    const binDir = join(stage, "bin");
+    await mkdir(binDir, { recursive: true });
+    const stagedExe = join(stage, "monocode-gpui.exe");
+    await cp(binary, stagedExe);
+    const signWindowsBinary = (filePath) => {
+      const signCmd = process.env.WINDOWS_SIGN_COMMAND?.trim();
+      if (!signCmd) return;
+      const expanded = signCmd.includes("{file}")
+        ? signCmd.replaceAll("{file}", `"${filePath}"`)
+        : `${signCmd} "${filePath}"`;
+      run(expanded, [], { shell: true });
+    };
+    signWindowsBinary(stagedExe);
     await writeFile(
       join(stage, "native-install.json"),
       JSON.stringify({ app_id: "dev.usemono.gpui", kind: "nsis" }),
     );
+    await writeFile(join(binDir, "monocode.cmd"), MONOCODE_CMD, "utf8");
+    await writeFile(join(binDir, "monocode"), MONOCODE_SH, "utf8");
+    await writeFile(join(binDir, "manage-path.ps1"), MANAGE_PATH_PS1, "utf8");
     await notices(join(stage, "licenses"));
     const installer = add(
       `MonocodeNative_${version}_x64-setup.exe`,
@@ -353,7 +389,8 @@ export async function packageNative({
       .replaceAll("@WINDOWS_VERSION@", parsed.windows);
     const nsi = join(work, "installer.nsi");
     await writeFile(nsi, script);
-    run("makensis", [nsi]);
+    run(process.env.MAKENSIS || "makensis", [nsi]);
+    signWindowsBinary(installer);
   } else throw new Error(`Unknown native package kind: ${kind}`);
   await writeFile(
     join(out, `artifacts-${kind}-${arch}.json`),

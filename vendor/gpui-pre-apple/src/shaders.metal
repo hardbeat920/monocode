@@ -1412,6 +1412,13 @@ float project_background_mask(float y, bool empty, bool haze) {
   return mix(0.05, 0., saturate((y - 0.64) / 0.08));
 }
 
+constant float BAYER4[16] = {
+   0.,  8.,  2., 10.,
+  12.,  4., 14.,  6.,
+   3., 11.,  1.,  9.,
+  15.,  7., 13.,  5.
+};
+
 fragment float4 project_background_fragment(
     BackdropVertexOutput input [[stage_in]],
     texture2d<float> before [[texture(0)]],
@@ -1425,9 +1432,35 @@ fragment float4 project_background_fragment(
   uint2 pixel = uint2(input.position.xy - params->origin);
   float2 local = input.position.xy - params->region_origin;
   float y = local.y / params->region_size.y;
-  bool haze = params->mode >= 3.;
-  bool empty = params->mode != 2. && params->mode != 4.;
-  float4 layer = artwork.read(pixel);
+  bool haze = params->mode >= 3. && params->mode <= 5.;
+  bool dither = params->mode >= 6.;
+  bool empty = params->mode != 2. && params->mode != 4. && params->mode != 7.;
+  float4 layer;
+  if (dither) {
+    float cell_px = max(2. * params->scale, 1.);
+    float2 cell = floor(local / cell_px);
+    float2 sample_local = clamp(
+        (cell + 0.5) * cell_px, float2(0.), max(params->region_size - 1., float2(0.)));
+    uint2 sample_px = uint2(clamp(
+        params->region_origin + sample_local - params->origin,
+        float2(0.),
+        max(params->size - 1., float2(0.))));
+    layer = artwork.read(sample_px);
+    if (layer.a > 1e-4) {
+      uint cx = uint(int(cell.x)) & 3u;
+      uint cy = uint(int(cell.y)) & 3u;
+      float thresh = (BAYER4[cy * 4u + cx] + 0.5) / 16.;
+      float peak = max(layer.r, max(layer.g, layer.b)) / layer.a;
+      if (peak > 1e-4) {
+        float q_peak = clamp(floor(peak * 2. + thresh) / 2., 0., 1.);
+        layer.rgb *= q_peak / peak;
+      } else {
+        layer.rgb = float3(0.);
+      }
+    }
+  } else {
+    layer = artwork.read(pixel);
+  }
   if (haze) {
     float soft_mask = saturate((y - 0.18) / (empty ? 0.42 : 0.52));
     float strong_mask = saturate((y - (empty ? 0.28 : 0.22)) / (empty ? 0.48 : 0.54));

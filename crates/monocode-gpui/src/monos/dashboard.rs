@@ -558,11 +558,12 @@ impl Monos {
             .iter()
             .filter(|v| mono.launches.iter().any(|l| l.session_id == v.id))
             .collect();
-        let state = self
-            .chats
-            .get(&mono.id)
-            .map(|chat| chat.read(cx).mono_status())
+        let chat = self.chats.get(&mono.id);
+        let state = chat
+            .map(|chat| chat.read(cx).mono_status(cx))
             .unwrap_or("idle");
+        let live_activity =
+            chat.and_then(|chat| chat.read(cx).transcript.read(cx).mono_live_activity());
         let busy: Vec<_> = mine.iter().filter(|v| v.busy).collect();
         let state = match state {
             "idle" if !busy.is_empty() => "working",
@@ -572,12 +573,23 @@ impl Monos {
         // Identity, with a live line about what it is doing right now.
         let (live, ticker) = match (state, busy.first()) {
             ("needs-you", _) => (true, "Waiting for your input".to_string()),
+            ("waiting", _) => (
+                true,
+                live_activity
+                    .map(|a| a.label)
+                    .unwrap_or_else(|| "Waiting…".to_string()),
+            ),
             (_, Some(v)) if busy.len() > 1 => (
                 true,
                 format!("Working on {} +{} more", v.title, busy.len() - 1),
             ),
             (_, Some(v)) => (true, format!("Working on {}", v.title)),
-            ("working", None) => (true, "Thinking…".to_string()),
+            ("working", None) => (
+                true,
+                live_activity
+                    .map(|a| a.label)
+                    .unwrap_or_else(|| "Thinking…".to_string()),
+            ),
             _ => match mine.iter().map(|v| v.updated_at).max().filter(|t| *t > 0) {
                 Some(at) => (
                     false,
@@ -603,13 +615,7 @@ impl Monos {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(avatar::avatar(
-                        &mono.mascot,
-                        mono.color,
-                        state,
-                        44.,
-                        state == "idle",
-                    )),
+                    .child(avatar::mono_avatar(mono, state, 44., state == "idle")),
             )
             .child(
                 div()
@@ -635,17 +641,17 @@ impl Monos {
                             .items_center()
                             .gap_1p5()
                             .text_size(px(12.))
-                            .text_color(if state == "needs-you" {
-                                accent_color()
-                            } else {
-                                content(0.55)
+                            .text_color(match state {
+                                "needs-you" => accent_color(),
+                                "waiting" => crate::card_surface::amber_ink(),
+                                _ => content(0.55),
                             })
                             .when(live, |d| {
                                 d.child(div().size(px(6.)).flex_shrink_0().rounded_full().bg(
-                                    if state == "needs-you" {
-                                        accent_color()
-                                    } else {
-                                        tint
+                                    match state {
+                                        "needs-you" => accent_color(),
+                                        "waiting" => crate::card_surface::amber_ink(),
+                                        _ => tint,
                                     },
                                 ))
                             })

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { parseDevArgs, startDev } from "./dev-native.mjs";
+import { defaultCargoBuildJobs, parseDevArgs, startDev } from "./dev-native.mjs";
 
 test("forwards app options and rejects the retired runner flags", () => {
   assert.deepEqual(parseDevArgs([]), { args: [] });
@@ -198,4 +198,21 @@ test("closing during compilation terminates Cargo and never launches an app", { 
   await f.dev.close();
   assert.equal(f.starts(await f.events()), 0);
   assert.ok(f.calls.every((call) => call.command === "cargo"));
+});
+
+test("defaults CARGO_BUILD_JOBS to multi-core parallelism and honors explicit overrides", async (t) => {
+  assert.equal(defaultCargoBuildJobs(1), "2");
+  assert.equal(defaultCargoBuildJobs(4), "2");
+  assert.equal(defaultCargoBuildJobs(10), "8");
+
+  const defaultRun = await fixture(t, { CARGO_BUILD_JOBS: "" });
+  await defaultRun.until((events) => defaultRun.starts(events) === 1);
+  const defaultBuild = defaultRun.calls.find((call) => call.command === "cargo" && call.args[0] === "build");
+  assert.equal(defaultBuild.options.env.CARGO_BUILD_JOBS, defaultCargoBuildJobs());
+  assert.ok(Number(defaultBuild.options.env.CARGO_BUILD_JOBS) >= 2);
+
+  const overrideRun = await fixture(t, { CARGO_BUILD_JOBS: "3" });
+  await overrideRun.until((events) => overrideRun.starts(events) === 1);
+  const overrideBuild = overrideRun.calls.find((call) => call.command === "cargo" && call.args[0] === "build");
+  assert.equal(overrideBuild.options.env.CARGO_BUILD_JOBS, "3");
 });

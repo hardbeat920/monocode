@@ -159,17 +159,28 @@ impl Conversation {
         }
         text
     }
-    pub(super) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn choose_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
-            directories: false,
+            // Some platforms' pickers choose either files or folders.
+            directories: !self.is_remote() && cx.can_select_mixed_files_and_dirs(),
             multiple: true,
             prompt: Some("Attach files".into()),
         });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
-                let _ = this.update(cx, |this, cx| this.add_attachments(paths, cx));
-            }
+        let before = window.focused(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = paths.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok(Ok(Some(paths))) = picked {
+                    this.add_attachments(paths, cx);
+                }
+                // Hand focus back so typing continues, unless the user moved
+                // it elsewhere (another session) while the panel was open.
+                let now = window.focused(cx);
+                if now.is_none() || now == before {
+                    window.focus(&this.input.focus_handle(cx), cx);
+                }
+            });
         })
         .detach();
     }
@@ -207,31 +218,24 @@ impl Conversation {
         self.attaching = true;
         let store = self.store.clone();
         let id = self.summary.id;
-        let mut all = self.attachments.clone();
-        let existing = all.len();
+        let existing = self.attachments.clone();
+        let remote = self.is_remote();
         let work = cx.background_executor().spawn(async move {
-            if all.len() + images.len() > monocode_core::composer::MAX_ATTACHMENTS
-                || images.iter().map(|i| i.bytes().len() as u64).sum::<u64>()
-                    > monocode_core::composer::MAX_EMBED_BYTES
-            {
-                return Err("Attach up to 20 files totalling 20 MB.".to_owned());
-            }
             // Kept with the conversation so deleting it removes them.
             let root = locked(&store)?
                 .thread_attachments_dir(id)?
                 .unwrap_or_else(|| std::env::temp_dir().join("monocode-attachments"));
-            std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            for image in images {
-                let path = root.join(format!(
-                    "pasted-{}.{}",
-                    monocode_core::mono::new_id(),
-                    image.format().extension()
-                ));
-                std::fs::write(&path, image.bytes()).map_err(|e| e.to_string())?;
-                all.push(path);
+            let (saved, skipped) = monocode_core::composer::save_pasted_images(
+                &existing,
+                images.iter().map(|i| (i.format().extension(), i.bytes())),
+                &root,
+            );
+            let (accepted, rejected) =
+                monocode_core::composer::accept_attachments(&existing, saved.clone(), remote);
+            for path in saved.iter().filter(|path| !accepted.contains(path)) {
+                let _ = std::fs::remove_file(path);
             }
-            monocode_core::composer::validate_attachments(&all)?;
-            Ok(all.split_off(existing))
+            Ok((accepted, rejected.or(skipped)))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -255,11 +259,13 @@ impl Conversation {
             return;
         }
         let incoming = std::mem::take(&mut self.pending_attachments);
-        let mut all = self.attachments.clone();
-        all.extend(incoming.iter().cloned());
+        let existing = self.attachments.clone();
+        let remote = self.is_remote();
         self.attaching = true;
         let work = cx.background_executor().spawn(async move {
-            monocode_core::composer::validate_attachments(&all).map(|_| incoming)
+            Ok(monocode_core::composer::accept_attachments(
+                &existing, incoming, remote,
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -272,19 +278,19 @@ impl Conversation {
     }
     fn finish_attachment_read(
         &mut self,
-        result: Result<Vec<PathBuf>, String>,
+        result: Result<(Vec<PathBuf>, Option<String>), String>,
         cx: &mut Context<Self>,
     ) {
         self.attaching = false;
         match result {
-            Ok(paths) => {
+            Ok((paths, problem)) => {
                 // Keep removals made while the background validation ran.
                 for path in paths {
                     if !self.attachments.contains(&path) {
                         self.attachments.push(path);
                     }
                 }
-                self.attachment_error = None;
+                self.attachment_error = problem;
             }
             Err(error) => self.attachment_error = Some(error),
         }
@@ -293,23 +299,20 @@ impl Conversation {
         cx.notify();
     }
     pub(super) fn attachment_chips(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Removed chips release their thumbnail sprites with the entity.
-        let attachments = &self.attachments;
-        self.attachment_photos
-            .retain(|path, _| attachments.contains(path));
+        self.attachment_previews
+            .sync(&self.attachments, |this| &mut this.attachment_previews, cx);
         if self.attachments.is_empty() && self.attachment_error.is_none() && !self.attaching {
             return None;
         }
-        for path in &self.attachments {
-            if let Some(mime) = monocode_core::composer::image_mime(path)
-                && !self.attachment_photos.contains_key(path)
-            {
-                let origin = crate::transcript::attachments::Origin::Path(path.clone());
-                let photo = cx
-                    .new(|cx| crate::transcript::attachments::Photo::new(origin, mime.into(), cx));
-                self.attachment_photos.insert(path.clone(), photo);
-            }
-        }
+        // A remote host gets the files themselves, never their paths.
+        let notice = (!self.is_remote())
+            .then(|| self.attachment_previews.notice())
+            .flatten();
+        let shown = self
+            .attachments
+            .iter()
+            .take(crate::attachment_previews::MAX_CHIPS);
+        let hidden = self.attachments.len() - shown.len();
         Some(
             div()
                 .debug_selector(|| "composer-attachments".into())
@@ -318,14 +321,15 @@ impl Conversation {
                 .flex()
                 .flex_wrap()
                 .gap_1p5()
-                .children(self.attachments.iter().enumerate().map(|(ix, path)| {
+                .children(shown.enumerate().map(|(ix, path)| {
                     let label = path
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .to_string();
-                    let photo = self.attachment_photos.get(path).cloned();
-                    let image = monocode_core::composer::image_mime(path).is_some();
+                    let photo = self.attachment_previews.photo(path);
+                    let image = self.attachment_previews.is_image(path);
+                    let folder = self.attachment_previews.is_folder(path);
                     let remove = div()
                         .id(("remove-attachment", ix))
                         .role(Role::Button)
@@ -396,17 +400,39 @@ impl Conversation {
                         .rounded_md()
                         .bg(content(0.06))
                         .text_size(px(11.))
-                        .child(crate::file_icons::file_type_icon(&label, false, false, 14.))
+                        .child(crate::file_icons::file_type_icon(
+                            &label, folder, false, 14.,
+                        ))
                         .child(div().max_w(px(190.)).truncate().child(label))
                         .child(remove)
                         .into_any_element()
                 }))
+                .when(hidden > 0, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(content(0.5))
+                            .child(format!("+{hidden} more")),
+                    )
+                })
                 .when(self.attaching, |d| {
                     d.child(
                         div()
                             .text_size(px(11.))
                             .text_color(content(0.5))
                             .child("Attaching…"),
+                    )
+                })
+                .when_some(notice, |d, notice| {
+                    d.child(
+                        div()
+                            .id("attachment-notice")
+                            .debug_selector(|| "attachment-notice".into())
+                            .role(Role::Status)
+                            .w_full()
+                            .text_size(px(11.))
+                            .text_color(content(0.5))
+                            .child(notice),
                     )
                 })
                 .when_some(self.attachment_error.clone(), |d, error| {
@@ -449,9 +475,12 @@ impl Conversation {
         cx.notify();
     }
     pub(crate) fn external_outcome(&self, cx: &gpui::App) -> (bool, String) {
-        let rows = self.transcript.read(cx).source_rows();
-        let start = rows.iter().rposition(|row| row.role == "user").unwrap_or(0);
-        let text = monocode_core::response::prose(&rows[start..]);
+        self.outcome_of(self.transcript.read(cx).source_rows())
+    }
+    /// Whether the conversation settled as Ready, and its status followed by
+    /// the prose of the latest turn in `rows`.
+    pub(super) fn outcome_of(&self, rows: &[monocode_core::transcript::Row]) -> (bool, String) {
+        let text = monocode_core::response::prose(monocode_core::response::latest_turn(rows));
         (
             self.status == "Ready",
             monocode_core::response::limit(&format!("{}\n{}", self.status, text), 12_000),

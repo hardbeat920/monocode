@@ -8,7 +8,8 @@ use crate::{
     runtime::{Database, locked},
 };
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, Global, Subscription, Task, Window, prelude::*,
+    App, Context, Entity, EventEmitter, Focusable, Global, SharedString, Subscription, Task,
+    Window, prelude::*,
 };
 use monocode_core::{
     accounts::{self, Account, AuthAction, Book, Profile},
@@ -52,6 +53,27 @@ pub(crate) fn install(store: Database, cx: &mut App) {
     cx.set_global(Shared(center));
 }
 
+/// Display metadata for a Mono scope in account settings, pickers, and notices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MonoBadge {
+    pub id: String,
+    pub name: String,
+    pub mascot: String,
+    pub color: u32,
+    pub logo: Option<String>,
+}
+impl MonoBadge {
+    pub(crate) fn from_mono(mono: &monocode_core::mono::Mono) -> Self {
+        Self {
+            id: mono.id.clone(),
+            name: mono.label(),
+            mascot: mono.mascot.clone(),
+            color: mono.color,
+            logo: mono.logo.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
     pub kind: Kind,
@@ -81,6 +103,11 @@ impl Key {
         (!self.billing.is_empty()).then(|| format!("{}/", self.billing))
     }
 }
+/// The first retry after a failed usage fetch; later ones double.
+const FAILED_RETRY: Duration = Duration::from_secs(30);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(900);
+const RESET_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+
 #[derive(Clone, Default)]
 pub(crate) struct Cached {
     pub snapshot: Option<Snapshot>,
@@ -89,6 +116,8 @@ pub(crate) struct Cached {
     pub attempted: Option<Instant>,
     pub generation: u64,
     pub queued: bool,
+    /// Failed fetches in a row, for the retry backoff.
+    pub failures: u32,
 }
 impl Cached {
     pub(crate) fn complete(&mut self, result: Result<Snapshot, FetchError>) {
@@ -97,17 +126,32 @@ impl Cached {
             Ok(snapshot) => {
                 self.snapshot = Some(snapshot);
                 self.error = None;
+                self.failures = 0;
             }
             Err(error) => {
                 if error.unavailable {
                     self.snapshot = None;
                 }
                 self.error = Some(error);
+                self.failures = self.failures.saturating_add(1);
             }
         }
     }
+    /// A fetch that failed for a passing reason (a timeout, a busy CLI), with
+    /// nothing earlier to show, is retried on a short backoff rather than
+    /// after the full refresh interval: one bad start must not leave the
+    /// footer saying "usage unavailable" for a quarter of an hour. Sign-in
+    /// and no-subscription answers keep the normal interval.
+    fn retry_after(&self) -> Option<Duration> {
+        (self.snapshot.is_none() && self.error.as_ref().is_some_and(|e| !e.unavailable)).then(
+            || {
+                (FAILED_RETRY * 2u32.saturating_pow(self.failures.saturating_sub(1).min(5)))
+                    .min(REFRESH_INTERVAL)
+            },
+        )
+    }
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
     Ready,
     Low,
@@ -128,10 +172,16 @@ pub(crate) enum AccountEvent {
     Manage,
     Authenticated(Kind, String),
     Removing(Kind, String),
+    ScopeChanged {
+        kind: Kind,
+        scope: accounts::Scope,
+        id: String,
+    },
     Select {
         kind: Kind,
         id: String,
         project: String,
+        mono: Option<String>,
         session: Option<i64>,
     },
 }
@@ -164,7 +214,9 @@ struct SignIn {
 struct Picker {
     kind: Kind,
     project: String,
+    mono: Option<String>,
     session: Option<i64>,
+    apply_global: bool,
     index: usize,
 }
 pub(crate) struct Accounts {
@@ -242,11 +294,13 @@ impl Accounts {
     pub(crate) fn hide_emails(&mut self) {
         self.revealed.clear();
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_picker(
         &mut self,
         kind: Kind,
         selected: &str,
         project: &str,
+        mono: Option<String>,
         session: Option<i64>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -254,7 +308,9 @@ impl Accounts {
         self.picker = Some(Picker {
             kind,
             project: project.into(),
+            mono,
             session,
+            apply_global: false,
             index: self
                 .book
                 .list(kind)
@@ -264,6 +320,17 @@ impl Accounts {
         });
         window.focus(&self.picker_focus, cx);
         cx.notify();
+    }
+    pub(crate) fn picker_apply_global(&self) -> bool {
+        self.picker.as_ref().is_some_and(|p| p.apply_global)
+    }
+    pub(crate) fn set_picker_apply_global(&mut self, global: bool, cx: &mut Context<Self>) {
+        if let Some(picker) = &mut self.picker
+            && picker.apply_global != global
+        {
+            picker.apply_global = global;
+            cx.notify();
+        }
     }
     fn picker_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = &mut self.picker else {
@@ -279,10 +346,19 @@ impl Accounts {
             "home" => picker.index = 0,
             "end" => picker.index = rows.len() - 1,
             "enter" | "space" => {
-                let (kind, project, session) =
-                    (picker.kind, picker.project.clone(), picker.session);
+                let (kind, project, mono, session, apply_global) = (
+                    picker.kind,
+                    picker.project.clone(),
+                    picker.mono.clone(),
+                    picker.session,
+                    picker.apply_global,
+                );
                 let id = rows[picker.index.min(rows.len() - 1)].id.clone();
-                self.choose(kind, id, project, session, cx);
+                if apply_global {
+                    self.choose_and_set_default(kind, id, project, mono, session, cx);
+                } else {
+                    self.choose(kind, id, project, mono, session, cx);
+                }
             }
             "escape" | "tab" => cx.emit(AccountEvent::PickerDismiss),
             _ => return,
@@ -290,31 +366,48 @@ impl Accounts {
         cx.stop_propagation();
         cx.notify();
     }
-    pub(crate) fn suggestion(&self, kind: Kind, selected: &str) -> Option<Account> {
-        let now = usage::now_ms();
-        let room = |id: &str| {
-            self.usage
-                .get(&Key::new(kind, self.profile(id), None))?
-                .snapshot
-                .as_ref()?
-                .headroom(now)
-        };
-        if room(selected)? > 20. {
+    pub(crate) fn headroom(&self, kind: Kind, id: &str, now: i64) -> Option<f64> {
+        self.usage
+            .get(&Key::new(kind, self.profile(id), None))?
+            .snapshot
+            .as_ref()?
+            .headroom(now)
+    }
+    pub(crate) fn best_alternative_for_headroom(
+        &self,
+        kind: Kind,
+        selected: &str,
+        current: f64,
+        now: i64,
+    ) -> Option<(Account, f64)> {
+        if current > 20. {
             return None;
         }
+        let min_room = if current <= 0. { 0. } else { 20. };
         self.book
             .list(kind)
             .into_iter()
             .filter(|a| a.id != selected)
             .filter_map(|a| {
-                let n = room(&a.id)?;
-                (n > 20.).then_some((a, n))
+                let n = self.headroom(kind, &a.id, now)?;
+                (n > min_room).then_some((a, n))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(a, _)| a)
+    }
+    pub(crate) fn best_alternative(&self, kind: Kind, selected: &str) -> Option<(Account, f64)> {
+        let now = usage::now_ms();
+        let current = self.headroom(kind, selected, now)?;
+        self.best_alternative_for_headroom(kind, selected, current, now)
+    }
+    pub(crate) fn suggestion(&self, kind: Kind, selected: &str) -> Option<Account> {
+        self.best_alternative(kind, selected)
+            .map(|(account, _)| account)
     }
     pub(crate) fn selected(&self, kind: Kind, project: &str) -> Profile {
         self.profile(&self.book.selected(kind, project))
+    }
+    pub(crate) fn selected_for_mono(&self, kind: Kind, mono_id: &str) -> Profile {
+        self.profile(&self.book.selected_for_mono(kind, mono_id))
     }
     /// React's `accountStatus`: a tone, a word, and an optional detail.
     pub(crate) fn status(&self, kind: Kind, id: &str) -> Status {
@@ -367,6 +460,20 @@ impl Accounts {
             detail: None,
         }
     }
+    /// Compact single-line status for lightweight account menus, omitted when no
+    /// usage probe has run yet.
+    pub(crate) fn compact_status(&self, kind: Kind, id: &str) -> Option<(Tone, SharedString)> {
+        let key = Key::new(kind, self.profile(id), None);
+        let state = self.usage.get(&key)?;
+        let status = self.status(kind, id);
+        match status.tone {
+            Tone::Ready => Some((Tone::Ready, "Ready".into())),
+            Tone::Low => Some((Tone::Low, status.detail.unwrap_or(status.label).into())),
+            Tone::Exhausted => Some((Tone::Exhausted, "Exhausted".into())),
+            Tone::Checking if state.fetching => Some((Tone::Checking, "Checking…".into())),
+            Tone::Checking | Tone::Unknown => None,
+        }
+    }
     pub(crate) fn refresh(&mut self, key: Key, force: bool, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
@@ -377,16 +484,17 @@ impl Accounts {
             return;
         }
         let reset = state.snapshot.as_ref().is_some_and(|s| {
-            s.windows.iter().any(|w| {
+            s.all_windows().into_iter().any(|w| {
                 w.resets_at
                     .is_some_and(|at| at > s.updated_at && at <= usage::now_ms())
             })
         });
-        if !force
-            && state
-                .attempted
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(if reset { 300 } else { 900 }))
-        {
+        let interval = state.retry_after().unwrap_or(if reset {
+            RESET_REFRESH_INTERVAL
+        } else {
+            REFRESH_INTERVAL
+        });
+        if !force && state.attempted.is_some_and(|at| at.elapsed() < interval) {
             return;
         }
         state.fetching = true;
@@ -421,8 +529,19 @@ impl Accounts {
                     this.identities
                         .insert((key.kind, key.profile.id.clone()), identity);
                 }
+                let low_or_exhausted = state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.headroom(usage::now_ms()))
+                    .is_some_and(|headroom| headroom <= 20.);
                 if queued {
-                    this.refresh(key, true, cx);
+                    this.refresh(key.clone(), true, cx);
+                }
+                if low_or_exhausted
+                    && accounts::supports_profiles(key.kind)
+                    && this.book.list(key.kind).len() > 1
+                {
+                    this.load_provider(key.kind, false, cx);
                 }
                 cx.notify();
             });
@@ -529,22 +648,150 @@ impl Accounts {
         kind: Kind,
         id: String,
         project: String,
+        mono: Option<String>,
         session: Option<i64>,
         cx: &mut Context<Self>,
     ) {
         if self.working || !self.book.exists(kind, &id) {
             return;
         }
+        let scope = match &mono {
+            Some(mono_id) => accounts::Scope::Mono(mono_id.clone()),
+            None => accounts::Scope::Project(project.clone()),
+        };
         let mut book = self.book.clone();
-        if let Err(error) = book.select(kind, &project, &id) {
+        if let Err(error) = book.set_for_scope(kind, &scope, &id) {
             self.error = Some(error);
             return;
         }
         self.persist(book, cx);
+        cx.emit(AccountEvent::ScopeChanged {
+            kind,
+            scope,
+            id: id.clone(),
+        });
         cx.emit(AccountEvent::Select {
             kind,
             id,
             project,
+            mono,
+            session,
+        });
+    }
+    pub(crate) fn set_for_scope(
+        &mut self,
+        kind: Kind,
+        scope: accounts::Scope,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.working || !self.book.exists(kind, &id) {
+            return;
+        }
+        let mut book = self.book.clone();
+        if let Err(error) = book.set_for_scope(kind, &scope, &id) {
+            self.error = Some(error);
+            return;
+        }
+        self.persist(book, cx);
+        cx.emit(AccountEvent::ScopeChanged { kind, scope, id });
+    }
+    pub(crate) fn clear_scope(
+        &mut self,
+        kind: Kind,
+        scope: accounts::Scope,
+        cx: &mut Context<Self>,
+    ) {
+        if self.working || scope == accounts::Scope::Global {
+            return;
+        }
+        let mut book = self.book.clone();
+        book.clear_scope(kind, &scope);
+        let id = book.selected_for(kind, &scope);
+        self.persist(book, cx);
+        cx.emit(AccountEvent::ScopeChanged { kind, scope, id });
+    }
+    pub(crate) fn use_global_default(
+        &mut self,
+        kind: Kind,
+        project: String,
+        mono: Option<String>,
+        session: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.working {
+            return;
+        }
+        let scope = match &mono {
+            Some(mono_id) => accounts::Scope::Mono(mono_id.clone()),
+            None => accounts::Scope::Project(project.clone()),
+        };
+        let mut book = self.book.clone();
+        book.clear_scope(kind, &scope);
+        let id = book.default_account(kind);
+        self.persist(book, cx);
+        cx.emit(AccountEvent::ScopeChanged {
+            kind,
+            scope,
+            id: id.clone(),
+        });
+        cx.emit(AccountEvent::Select {
+            kind,
+            id,
+            project,
+            mono,
+            session,
+        });
+    }
+    #[cfg(test)]
+    pub(crate) fn set_default(&mut self, kind: Kind, id: String, cx: &mut Context<Self>) {
+        self.set_for_scope(kind, accounts::Scope::Global, id, cx);
+    }
+    pub(crate) fn choose_and_set_default(
+        &mut self,
+        kind: Kind,
+        id: String,
+        project: String,
+        mono: Option<String>,
+        session: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.working || !self.book.exists(kind, &id) {
+            return;
+        }
+        let active_scope = match &mono {
+            Some(mono_id) => accounts::Scope::Mono(mono_id.clone()),
+            None => accounts::Scope::Project(project.clone()),
+        };
+        let mut book = self.book.clone();
+        if let Err(error) = book.set_default(kind, &id) {
+            self.error = Some(error);
+            return;
+        }
+        // Clear any conflicting override on the active project/Mono so it
+        // inherits the new global default while leaving other explicit overrides intact.
+        let cleared_active = book.override_for(kind, &active_scope).is_some();
+        if cleared_active {
+            book.clear_scope(kind, &active_scope);
+        }
+        self.persist(book, cx);
+        cx.emit(AccountEvent::ScopeChanged {
+            kind,
+            scope: accounts::Scope::Global,
+            id: id.clone(),
+        });
+        if cleared_active {
+            cx.emit(AccountEvent::ScopeChanged {
+                kind,
+                scope: active_scope,
+                id: id.clone(),
+            });
+        }
+        cx.emit(AccountEvent::Select {
+            kind,
+            id,
+            project,
+            mono,
             session,
         });
     }
@@ -912,5 +1159,158 @@ mod tests {
             Key::new(Kind::Pi, Profile::default(), Some("anthropic/model")),
             Key::new(Kind::Pi, Profile::default(), Some("openai-codex/model"))
         );
+    }
+
+    #[gpui::test]
+    fn compact_status_maps_usage_tones_and_omits_unprobed_or_unknown_states(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let store = std::sync::Arc::new(std::sync::Mutex::new(
+            monocode_core::store::Store::open(Path::new(":memory:")).unwrap(),
+        ));
+        let center =
+            cx.new(|cx| Accounts::new(PathBuf::from("/fixture"), Book::default(), store, cx));
+        center.update(cx, |accounts, _| {
+            let id = monocode_core::accounts::DEFAULT;
+            let key = Key::new(Kind::Claude, accounts.profile(id), None);
+
+            // Unprobed account has no entry -> None.
+            assert_eq!(accounts.compact_status(Kind::Claude, id), None);
+
+            // Entry exists but not fetching and no snapshot/error -> None.
+            accounts.usage.insert(key.clone(), Cached::default());
+            assert_eq!(accounts.compact_status(Kind::Claude, id), None);
+
+            // Actively fetching -> Checking….
+            accounts.usage.insert(
+                key.clone(),
+                Cached {
+                    fetching: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                accounts.compact_status(Kind::Claude, id),
+                Some((Tone::Checking, "Checking…".into()))
+            );
+
+            // Error with no snapshot -> Unknown -> None.
+            accounts.usage.insert(
+                key.clone(),
+                Cached {
+                    error: Some(FetchError {
+                        message: "Offline".into(),
+                        unavailable: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(accounts.compact_status(Kind::Claude, id), None);
+
+            // >20% headroom -> Ready.
+            accounts.usage.insert(
+                key.clone(),
+                Cached {
+                    snapshot: Some(Snapshot {
+                        windows: vec![usage::Window {
+                            used_percent: 40.,
+                            minutes: 300,
+                            resets_at: None,
+                        }],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                accounts.compact_status(Kind::Claude, id),
+                Some((Tone::Ready, "Ready".into()))
+            );
+
+            // <=20% headroom -> Low with percent left.
+            accounts.usage.insert(
+                key.clone(),
+                Cached {
+                    snapshot: Some(Snapshot {
+                        windows: vec![usage::Window {
+                            used_percent: 85.,
+                            minutes: 300,
+                            resets_at: None,
+                        }],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                accounts.compact_status(Kind::Claude, id),
+                Some((Tone::Low, "15% left".into()))
+            );
+
+            // 0% headroom -> Exhausted.
+            accounts.usage.insert(
+                key,
+                Cached {
+                    snapshot: Some(Snapshot {
+                        windows: vec![usage::Window {
+                            used_percent: 100.,
+                            minutes: 300,
+                            resets_at: None,
+                        }],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                accounts.compact_status(Kind::Claude, id),
+                Some((Tone::Exhausted, "Exhausted".into()))
+            );
+        });
+    }
+
+    #[test]
+    fn failed_fetch_without_snapshot_retries_with_exponential_backoff() {
+        let mut cached = Cached::default();
+        assert_eq!(cached.retry_after(), None);
+
+        // No subscription / sign-in required is an answer, not a passing failure.
+        cached.complete(Err(FetchError {
+            message: "No usage.".into(),
+            unavailable: true,
+        }));
+        assert_eq!(cached.retry_after(), None);
+
+        // Passing failure without prior snapshot backs off 30s -> 60s -> 120s ... capped at 900s.
+        let mut cached = Cached::default();
+        cached.complete(Err(FetchError {
+            message: "Antigravity usage request timed out.".into(),
+            unavailable: false,
+        }));
+        assert_eq!(cached.retry_after(), Some(FAILED_RETRY));
+        cached.complete(Err(FetchError {
+            message: "busy".into(),
+            unavailable: false,
+        }));
+        assert_eq!(cached.retry_after(), Some(FAILED_RETRY * 2));
+        for _ in 0..10 {
+            cached.complete(Err(FetchError {
+                message: "busy".into(),
+                unavailable: false,
+            }));
+        }
+        assert_eq!(cached.retry_after(), Some(REFRESH_INTERVAL));
+
+        // A succeeding fetch clears failure count and reverts to normal refresh interval.
+        cached.complete(Ok(Snapshot::default()));
+        assert_eq!(cached.failures, 0);
+        assert_eq!(cached.retry_after(), None);
+
+        // A passing failure while showing a stale snapshot keeps normal interval.
+        cached.complete(Err(FetchError {
+            message: "offline".into(),
+            unavailable: false,
+        }));
+        assert_eq!(cached.retry_after(), None);
     }
 }

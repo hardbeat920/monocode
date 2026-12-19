@@ -94,6 +94,8 @@ type Props = {
   /** A document it wrote, open over the list until Back. */
   shownDocumentId?: string;
   onBackFromDocument?: () => void;
+  /** The pull requests and issues its chat opened, open until Back. */
+  workItemsPage?: ReactNode;
   onOpenFile?: (path: string) => void;
   onOpenDocument: (id: string) => void;
   onClose: () => void;
@@ -124,6 +126,7 @@ export function MonoOverview({
   onOpenSessionInWorkspace = () => {},
   shownDocumentId,
   onBackFromDocument = () => {},
+  workItemsPage,
   onOpenFile,
   onOpenDocument,
   onClose,
@@ -220,6 +223,8 @@ export function MonoOverview({
         </div>
       ),
     });
+
+  if (workItemsPage) pages.push({ key: "work-items", node: workItemsPage });
 
   const habitsFull = !habits || habits.length >= HABITS_MAX;
   const counts: Record<(typeof TABS)[number]["id"], number | undefined> = {

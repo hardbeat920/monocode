@@ -3749,6 +3749,7 @@ dependencies = [
  "keyring",
  "libc",
  "minisign-verify",
+ "monocode-git-clone",
  "monocode-mobile-link",
  "natpmp",
  "quinn",
@@ -3774,6 +3775,14 @@ dependencies = [
  "uuid",
  "webpki-roots 0.26.11",
  "zstd",
+]
+
+[[package]]
+name = "monocode-git-clone"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

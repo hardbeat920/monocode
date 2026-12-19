@@ -145,8 +145,7 @@ impl Shell {
                 match mono {
                     Some(mono) => (
                         Face::Neutral,
-                        crate::monos::avatar::avatar(&mono.mascot, mono.color, "idle", 14., true)
-                            .into_any_element(),
+                        crate::monos::avatar::mono_avatar(&mono, "idle", 14., true),
                         mono.label().into(),
                     ),
                     None => (Face::Neutral, div().into_any_element(), "Mono".into()),

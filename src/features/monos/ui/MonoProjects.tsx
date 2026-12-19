@@ -2,25 +2,40 @@ import { useRef, useState } from "react";
 import { Plus, X } from "../../../shared/ui/icons";
 import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths";
 import { loadRecents, projectRailItems } from "../../projects/model/recents";
+import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
   loadTabGroupMascots,
   resolveTabGroupColor,
+  resolveTabGroupLogo,
   resolveTabGroupMascot,
 } from "../../workspace/model/tabGroups";
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { ProjectPickerPopover } from "../../projects/ui/SearchableProjectPicker";
 import {
   addMonoProject,
+  addMonoProjects,
   removeMonoProject,
   type MonoProject,
 } from "../model/mono";
 
-/** A project as the rail shows it: its mascot in its color, then its name. */
+/** A project as the rail shows it: its saved logo, else its mascot in its color. */
 function ProjectFace({ path }: { path: string }) {
+  const logos = useTabGroupLogos();
   const key = projectKey(path);
   const seed = projectName(path);
+  const logoPath = resolveTabGroupLogo(key, logos);
+  if (logoPath) {
+    return (
+      <ProjectLogoIcon
+        path={logoPath}
+        className="size-8 shrink-0 rounded-lg"
+        imageClassName="size-8 rounded-lg object-contain"
+      />
+    );
+  }
   return (
     <ProjectMascot
       project={seed}
@@ -31,7 +46,7 @@ function ProjectFace({ path }: { path: string }) {
         seed,
       )}
       name={resolveTabGroupMascot(key, loadTabGroupMascots())}
-      className="size-4 shrink-0"
+      className="size-6 shrink-0"
     />
   );
 }
@@ -65,7 +80,7 @@ export function MonoProjects({
           key={project.path}
           className="group flex min-h-12 min-w-0 items-center gap-3 px-3 py-2"
         >
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-content/5">
+          <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg">
             <ProjectFace path={project.path} />
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
@@ -109,6 +124,15 @@ export function MonoProjects({
           projects={choices}
           onDismiss={() => setAdding(false)}
           onSelectProject={(path) => addMonoProject(monoId, path)}
+          onSelectAllProjects={
+            choices.length > 0
+              ? () =>
+                  addMonoProjects(
+                    monoId,
+                    choices.map((item) => item.path),
+                  )
+              : undefined
+          }
           label="Add a project"
           emptyMessage={
             choices.length === 0

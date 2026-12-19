@@ -1,9 +1,12 @@
 import {
+  CircleDot,
   GitCompare,
+  GitPullRequest,
   GripVertical,
   Terminal,
   X,
 } from "../../../shared/ui/icons";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
@@ -18,6 +21,7 @@ import {
   isCommitTab,
   isFilesystemTab,
   isPlanTab,
+  isPullRequestTab,
   isReleaseNotesTab,
   isReviewTab,
   isSessionChangesTab,
@@ -76,6 +80,15 @@ const REVEAL_LABEL = IS_MAC
     ? "Reveal in File Explorer"
     : "Open Containing Folder";
 
+function pullRequestGithubUrl(file: FilePaneTab): string | null {
+  if (!file.pullRequest) return null;
+  if (file.pullRequest.url?.trim()) return file.pullRequest.url.trim();
+  const repo = file.pullRequest.repo?.trim();
+  if (!repo) return null;
+  const segment = file.pullRequest.kind === "issue" ? "issues" : "pull";
+  return `https://github.com/${repo}/${segment}/${file.pullRequest.number}`;
+}
+
 export function surfaceTabMenuItems(
   file: FilePaneTab,
   canCloseOthers = true,
@@ -91,6 +104,37 @@ export function surfaceTabMenuItems(
     label: "Close Others",
     disabled: !canCloseOthers,
   };
+  if (isPullRequestTab(file)) {
+    const url = pullRequestGithubUrl(file);
+    return [
+      ...(url
+        ? [
+            {
+              kind: "item" as const,
+              id: "open-github",
+              label: "Open on GitHub",
+            },
+          ]
+        : []),
+      {
+        kind: "item",
+        id: "copy-pr-ref",
+        label: `Copy #${file.pullRequest.number}`,
+      },
+      ...(url
+        ? [
+            {
+              kind: "item" as const,
+              id: "copy-pr-link",
+              label: "Copy Link Address",
+            },
+          ]
+        : []),
+      { kind: "sep" },
+      close,
+      closeOthers,
+    ];
+  }
   if (!isFilesystemTab(file) || isChangesTab(file)) {
     return [close, closeOthers];
   }
@@ -164,6 +208,21 @@ export function surfaceTabPresentation(
     };
   }
 
+  if (isPullRequestTab(file)) {
+    const ref = `#${file.pullRequest.number}`;
+    const title = file.pullRequest.title?.trim();
+    const label = title ? `${ref} ${title}` : ref;
+    const repoPrefix = file.pullRequest.repo?.trim()
+      ? `${file.pullRequest.repo.trim()} `
+      : "";
+    return {
+      name: label,
+      label,
+      iconName: file.pullRequest.kind === "issue" ? "ISSUE" : "PR",
+      tooltip: title ? `${repoPrefix}${ref} — ${title}` : `${repoPrefix}${ref}`,
+    };
+  }
+
   const review = isReviewTab(file);
   const terminal = isTerminalTab(file);
   const name = isPlanTab(file)
@@ -226,6 +285,27 @@ export function SurfaceTabs({
     }
     if (id === "close-others") {
       onCloseOtherFiles(menuFile.id);
+      return;
+    }
+    if (isPullRequestTab(menuFile)) {
+      const url = pullRequestGithubUrl(menuFile);
+      if (id === "open-github" && url) {
+        void openUrl(url).catch((error) => {
+          console.error("Failed to open pull request link:", error);
+        });
+        return;
+      }
+      if (id === "copy-pr-ref") {
+        const ref = menuFile.pullRequest.repo?.trim()
+          ? `${menuFile.pullRequest.repo.trim()}#${menuFile.pullRequest.number}`
+          : `#${menuFile.pullRequest.number}`;
+        void copyText(ref).catch(() => undefined);
+        return;
+      }
+      if (id === "copy-pr-link" && url) {
+        void copyText(url).catch(() => undefined);
+        return;
+      }
       return;
     }
     if (!isFilesystemTab(menuFile) || isChangesTab(menuFile)) return;
@@ -300,6 +380,7 @@ export function SurfaceTabs({
           const errors = fileErrorCounts.get(file.id) ?? 0;
           const changes = isChangesTab(file);
           const commit = isCommitTab(file);
+          const pullRequest = isPullRequestTab(file) ? file.pullRequest : null;
           const review = isReviewTab(file) && !changes;
           const terminal = isTerminalTab(file);
           const agent = isAgentTab(file) ? file.agent : null;
@@ -376,6 +457,18 @@ export function SurfaceTabs({
                     harness={agent.harness}
                     className="size-3.5 shrink-0"
                   />
+                ) : pullRequest ? (
+                  pullRequest.kind === "issue" ? (
+                    <CircleDot
+                      className="size-3.5 shrink-0"
+                      strokeWidth={1.75}
+                    />
+                  ) : (
+                    <GitPullRequest
+                      className="size-3.5 shrink-0"
+                      strokeWidth={1.75}
+                    />
+                  )
                 ) : changes || commit || review ? (
                   <GitCompare
                     className="size-3.5 shrink-0"

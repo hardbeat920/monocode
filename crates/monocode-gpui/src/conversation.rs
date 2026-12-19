@@ -33,7 +33,7 @@ use crate::{
         menu_popover, popover,
     },
     response_actions::{Request as ResponseRequest, Transfer},
-    runtime::{Database, locked, run_turn},
+    runtime::{Database, RunningModel, locked, run_turn},
     theme::*,
     transcript::TranscriptView,
 };
@@ -111,6 +111,7 @@ enum ComposerMenu {
     Recent,
     Access,
     Account,
+    WorkspaceAccount,
     Workspace,
     /// A Mono's model setting pill: 0 is effort, then each model control.
     Setting(usize),
@@ -133,6 +134,7 @@ pub(crate) struct Conversation {
     /// The composer box the /btw sheet morphs out of, and how visible the
     /// composer is under the sheet.
     btw_home: (AnchorSlot, f32),
+    btw_rendered: bool,
     _btw_observer: Option<Subscription>,
     pub(crate) summary: Session,
     remote_state: remote::State,
@@ -155,10 +157,7 @@ pub(crate) struct Conversation {
     changes: changes_shelf::ChangesShelf,
     attachments: Vec<std::path::PathBuf>,
     pending_attachments: Vec<std::path::PathBuf>,
-    attachment_photos: std::collections::HashMap<
-        std::path::PathBuf,
-        Entity<crate::transcript::attachments::Photo>,
-    >,
+    attachment_previews: crate::attachment_previews::Previews,
     attaching: bool,
     file_drag: bool,
     attachment_error: Option<String>,
@@ -217,6 +216,7 @@ pub(crate) struct Conversation {
     model_anchor: AnchorSlot,
     access_anchor: AnchorSlot,
     account_anchor: AnchorSlot,
+    workspace_account_anchor: AnchorSlot,
     workspace_anchor: AnchorSlot,
     git_action_anchor: AnchorSlot,
     /// Files this session's edit tools changed, across its whole history.
@@ -242,6 +242,7 @@ pub(crate) struct Conversation {
     worktree_name_cancel: Option<Arc<AtomicBool>>,
     _submission: Subscription,
     _alternate_submission: Subscription,
+    _activity_state: Subscription,
     response_events: Option<Subscription>,
     response_menu: Option<ResponseMenu>,
     response_request: Option<(usize, monocode_core::response::TransferKind, Instant)>,
@@ -565,6 +566,13 @@ impl Conversation {
             view.file_link_base = Some(summary.cwd.clone());
             view
         });
+        let activity_state = cx.subscribe(
+            &transcript,
+            |_, _, _: &crate::transcript::ActivityStateChanged, cx| {
+                cx.emit(SessionChanged);
+                cx.notify();
+            },
+        );
         let account = crate::accounts::get(cx)
             .map(|center| {
                 center
@@ -584,8 +592,15 @@ impl Conversation {
         });
         let account_usage = crate::accounts::get(cx).map(|center| {
             cx.observe(&center, |this, _, cx| {
+                this.refresh_open_account_menu(cx);
                 if this.settings.usage_limit.is_some() {
                     this.tick_usage(cx);
+                } else if !this.is_remote()
+                    && monocode_core::accounts::supports_profiles(Kind::from_id(
+                        &this.summary.provider,
+                    ))
+                {
+                    cx.notify();
                 }
             })
         });
@@ -594,6 +609,7 @@ impl Conversation {
             editing_last_turn: Default::default(),
             btw: None,
             btw_home: (AnchorSlot::default(), 1.),
+            btw_rendered: false,
             _btw_observer: None,
             store,
             mono_turn: 0,
@@ -616,7 +632,7 @@ impl Conversation {
             changes: Default::default(),
             attachments: Vec::new(),
             pending_attachments: Vec::new(),
-            attachment_photos: Default::default(),
+            attachment_previews: Default::default(),
             attaching: false,
             file_drag: false,
             attachment_error: None,
@@ -674,6 +690,7 @@ impl Conversation {
             model_anchor: AnchorSlot::default(),
             access_anchor: AnchorSlot::default(),
             account_anchor: AnchorSlot::default(),
+            workspace_account_anchor: AnchorSlot::default(),
             workspace_anchor: AnchorSlot::default(),
             git_action_anchor: AnchorSlot::default(),
             session_edits: Vec::new(),
@@ -694,6 +711,7 @@ impl Conversation {
             worktree_name_cancel: None,
             _submission: submission,
             _alternate_submission: alternate_submission,
+            _activity_state: activity_state,
             response_events: None,
             response_menu: None,
             response_request: None,
@@ -1094,7 +1112,7 @@ impl Conversation {
             if !self.summary.has_messages {
                 self.generate_worktree_branch(&worktree_message, cx);
             }
-            self.generate_title(&prompt, cx);
+            self.generate_title(&worktree_message, cx);
         }
         let model_label = self.model_label();
         self.sync_tool_paths(cx);
@@ -1259,6 +1277,7 @@ impl Conversation {
                             });
                         }
                         let needed_approval = this.needs_approval();
+                        let was_waiting = this.transcript.read(cx).is_waiting();
                         let incoming_notification_input = !stopping
                             && (!update.approvals.is_empty() || !update.questions.is_empty());
                         let mono_queue_changed = this.settings.mono.is_some()
@@ -1314,30 +1333,8 @@ impl Conversation {
                             this.save_settings(cx);
                         }
                         if let Some(model) = update.model {
-                            turn_model_id = Some(model.clone());
-                            let name: SharedString = this
-                                .catalog
-                                .iter()
-                                .find(|entry| source_selected && entry.id == model)
-                                .map(|entry| {
-                                    let name = model_display_name(
-                                        Kind::from_id(&source_provider),
-                                        &entry.id,
-                                        &entry.name,
-                                    );
-                                    name.strip_prefix("Claude ")
-                                        .unwrap_or(&name)
-                                        .to_owned()
-                                        .into()
-                                })
-                                .unwrap_or_else(|| {
-                                    model_name(Kind::from_id(&source_provider), Some(&model))
-                                });
-                            if source_selected {
-                                this.resolved_model = Some(model);
-                            }
-                            this.transcript
-                                .update(cx, |v, _| v.identity(&source_provider, &name));
+                            turn_model_id = Some(model.id.clone());
+                            this.show_running_model(&source_provider, source_selected, model, cx);
                         }
                         if let Some(context) = update.context.filter(|_| source_selected) {
                             this.context = Some(context);
@@ -1529,6 +1526,7 @@ impl Conversation {
                         } else if incoming_notification_input
                             || mono_queue_changed
                             || needed_approval != this.needs_approval()
+                            || was_waiting != this.transcript.read(cx).is_waiting()
                         {
                             cx.emit(SessionChanged);
                         }
@@ -1544,6 +1542,37 @@ impl Conversation {
         .detach();
         cx.emit(SessionChanged);
         cx.notify();
+    }
+    /// Names the model the provider reports for the running turn.
+    fn show_running_model(
+        &mut self,
+        provider: &str,
+        source_selected: bool,
+        model: RunningModel,
+        cx: &mut Context<Self>,
+    ) {
+        let RunningModel { id, effort } = model;
+        let kind = Kind::from_id(provider);
+        let mut name: SharedString = self
+            .catalog
+            .iter()
+            .find(|entry| source_selected && entry.id == id)
+            .map(|entry| {
+                let name = model_display_name(kind, &entry.id, &entry.name);
+                name.strip_prefix("Claude ")
+                    .unwrap_or(&name)
+                    .to_owned()
+                    .into()
+            })
+            .unwrap_or_else(|| model_name(kind, Some(&id)));
+        if let Some(effort) = effort {
+            name = format!("{name} {}", effort_name(&effort)).into();
+        }
+        if source_selected {
+            self.resolved_model = Some(id);
+        }
+        self.transcript
+            .update(cx, |v, _| v.identity(provider, &name));
     }
     fn begin_turn(&mut self, cx: &mut Context<Self>) {
         self.submission_generation = self.submission_generation.wrapping_add(1);
@@ -2026,14 +2055,12 @@ impl Conversation {
             }
             return;
         }
+        if let Some(id) = id.strip_prefix("workspace-account:") {
+            self.select_workspace_account(id, cx);
+            return;
+        }
         if let Some(id) = id.strip_prefix("usage-account:") {
-            if let Some(center) = crate::accounts::get(cx) {
-                let kind = Kind::from_id(&self.summary.provider);
-                if center.read(cx).book.exists(kind, id) {
-                    let profile = center.read(cx).profile(id);
-                    self.switch_account(profile, cx);
-                }
-            }
+            self.select_usage_account(id, cx);
             return;
         }
         if std::env::var_os("MONOCODE_NATIVE_TRACE").is_some() {
@@ -2373,6 +2400,7 @@ impl Conversation {
             ComposerMenu::Model | ComposerMenu::Recent => &self.model_anchor,
             ComposerMenu::Access => &self.access_anchor,
             ComposerMenu::Account => &self.account_anchor,
+            ComposerMenu::WorkspaceAccount => &self.workspace_account_anchor,
             ComposerMenu::Workspace => &self.workspace_anchor,
             ComposerMenu::GitActions => &self.git_action_anchor,
             ComposerMenu::Setting(ix) => self
@@ -2407,17 +2435,26 @@ impl Conversation {
             .update(cx, |completion, cx| completion.dismiss(cx));
         self.git_picker = None;
         self.git_events = None;
+        if matches!(kind, ComposerMenu::Account | ComposerMenu::WorkspaceAccount)
+            && let Some(center) = crate::accounts::get(cx)
+        {
+            let provider = Kind::from_id(&self.summary.provider);
+            center.update(cx, |center, cx| center.load_provider(provider, false, cx));
+        }
         let mut events = Vec::new();
         let (label, items, width, style) = self.menu_items(kind, &mut events, window, cx);
-        // The recent models open on the current one.
-        let current = (kind == ComposerMenu::Recent)
-            .then(|| {
-                items.iter().find_map(|item| match item {
-                    MenuItem::Action(action) if action.checked => Some(action.id.clone()),
-                    _ => None,
-                })
+        // The recent models and account pickers open on the current choice.
+        let current = matches!(
+            kind,
+            ComposerMenu::Recent | ComposerMenu::Account | ComposerMenu::WorkspaceAccount
+        )
+        .then(|| {
+            items.iter().find_map(|item| match item {
+                MenuItem::Action(action) if action.checked => Some(action.id.clone()),
+                _ => None,
             })
-            .flatten();
+        })
+        .flatten();
         let menu = cx.new(|cx| {
             let menu = Menu::new(label, items, window, cx)
                 .width(width)
@@ -2428,11 +2465,11 @@ impl Conversation {
             }
         });
         events.push(
-            cx.subscribe_in(&menu, window, |this, menu, event: &MenuEvent, _, cx| {
+            cx.subscribe_in(&menu, window, |this, menu, event: &MenuEvent, w, cx| {
                 if let MenuEvent::Picked(id, _) = event {
                     let toggle = menu.read(cx).toggle_state(id);
                     if id.as_ref() == "upload" {
-                        this.choose_attachments(cx);
+                        this.choose_attachments(w, cx);
                     } else {
                         this.menu_choice(id, cx);
                     }
@@ -2462,27 +2499,18 @@ impl Conversation {
     ) -> (&'static str, Vec<MenuItem>, f32, MenuStyle) {
         let provider = Kind::from_id(&self.summary.provider);
         match kind {
-            ComposerMenu::Account => {
-                let items = crate::accounts::get(cx)
-                    .map(|center| {
-                        center
-                            .read(cx)
-                            .book
-                            .list(provider)
-                            .into_iter()
-                            .map(|account| {
-                                MenuAction::new(
-                                    format!("usage-account:{}", account.id),
-                                    account.label,
-                                )
-                                .checked(account.id == self.settings.account.id)
-                                .into()
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ("Switch account", items, 250., MenuStyle::Explorer)
-            }
+            ComposerMenu::Account => (
+                "Switch account",
+                self.account_menu_items("usage-account", false, cx),
+                250.,
+                MenuStyle::Explorer,
+            ),
+            ComposerMenu::WorkspaceAccount => (
+                "Account",
+                self.account_menu_items("workspace-account", true, cx),
+                250.,
+                MenuStyle::Explorer,
+            ),
             ComposerMenu::Workspace => {
                 let picker = cx.new(|cx| {
                     GitPicker::new(
@@ -2829,9 +2857,13 @@ impl Conversation {
             .map(|open| {
                 menu_popover(&open.menu, Anchor::Slot(self.anchor(open.kind).clone()), cx)
                     .side(Side::Top)
-                    .when(open.kind == ComposerMenu::Account, |p| {
-                        p.width(250.).max_height(260.)
-                    })
+                    .when(
+                        matches!(
+                            open.kind,
+                            ComposerMenu::Account | ComposerMenu::WorkspaceAccount
+                        ),
+                        |p| p.width(250.).max_height(260.),
+                    )
             })
             .into_iter()
             .collect();
@@ -3178,6 +3210,7 @@ impl Conversation {
                         })),
                 )
             })
+            .children(self.workspace_account_trigger(cx))
             .child(
                 div()
                     .ml_auto()
@@ -3613,6 +3646,29 @@ mod composer_motion_tests {
         }
     }
     #[gpui::test]
+    fn composer_placeholder_stays_still_at_content_zoom(cx: &mut TestAppContext) {
+        let window = window(cx, 1000.);
+        window
+            .update(cx, |c, w, cx| {
+                c.input.update(cx, |i, cx| i.take(cx));
+                w.set_scale_factor(1.0);
+                w.set_content_zoom(1.2, cx);
+                cx.notify();
+            })
+            .unwrap();
+        let mut initial_position = None;
+        for _ in 0..8 {
+            cx.refresh().unwrap();
+            let geometry = window
+                .update(cx, |c, _, cx| c.input.read(cx).diagnostic_geometry())
+                .unwrap();
+            let bounds = geometry.0.unwrap();
+            assert_eq!(geometry.1, px(0.));
+            let position = bounds.top() - geometry.1;
+            assert_eq!(*initial_position.get_or_insert(position), position);
+        }
+    }
+    #[gpui::test]
     fn composer_uses_react_surface_and_equal_text_padding_with_attachments(
         cx: &mut TestAppContext,
     ) {
@@ -3825,10 +3881,41 @@ impl Render for Conversation {
             ));
         }
         if self.settings.mono.is_some() {
+            if crate::native_view_gate::set_conversation_obscured(
+                self.menu.is_some()
+                    || self.response_menu.is_some()
+                    || self.git_picker.is_some()
+                    || self.file_drag
+                    || self.mono_ui.models.is_some(),
+            ) == crate::native_view_gate::GateTransition::Revealed
+            {
+                cx.refresh_windows();
+            }
             return self.render_mono(window, cx);
         }
         if !self.summary.has_messages {
+            if crate::native_view_gate::set_conversation_obscured(false)
+                == crate::native_view_gate::GateTransition::Revealed
+            {
+                cx.refresh_windows();
+            }
             return self.empty(window, cx);
+        }
+        let remote_plan = self.remote_plan_reader(cx);
+        let conversation_obscured = self.menu.is_some()
+            || self.response_menu.is_some()
+            || self.git_picker.is_some()
+            || self
+                .btw
+                .as_ref()
+                .is_some_and(|btw| btw.read(cx).is_rendered())
+            || self.file_drag
+            || !self.questions.is_empty()
+            || remote_plan.is_some();
+        if crate::native_view_gate::set_conversation_obscured(conversation_obscured)
+            == crate::native_view_gate::GateTransition::Revealed
+        {
+            cx.refresh_windows();
         }
         self.attachment_drop_target("session-chat", cx)
             .relative()
@@ -3931,7 +4018,7 @@ impl Render for Conversation {
                     ),
             )
             .when_some(self.btw.as_ref(), |d, sheet| d.child(sheet.clone()))
-            .children(self.remote_plan_reader(cx))
+            .children(remote_plan)
             .into_any()
     }
 }
@@ -4203,6 +4290,70 @@ mod menu_tests {
                     "unknown saved models must not inherit a different model's controls"
                 );
                 assert!(view.trigger_effort_label().is_none());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn running_models_show_their_catalog_name_and_reported_effort(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        window
+            .update(cx, |view, _, cx| {
+                let entry = |id: &str, name: &str| Model {
+                    alias_target: None,
+                    id: id.into(),
+                    name: name.into(),
+                    efforts: vec!["medium".into(), "high".into()],
+                    default_effort: Some("high".into()),
+                    fast: false,
+                    thinking: false,
+                    default: id == "gemini-3.8-flash",
+                    tiers: Vec::new(),
+                    controls: Vec::new(),
+                };
+                view.summary.provider = "antigravity".into();
+                view.model = None;
+                view.catalog = vec![
+                    entry("gemini-3.8-flash", "Gemini 3.8 Flash"),
+                    entry("gemini-4-neon", "Gemini 4 Neon"),
+                    entry("tuned-medium", "Tuned Medium"),
+                ];
+                view.begin_turn(cx);
+                let settings = view.settings.clone();
+                view.transcript.update(cx, |transcript, cx| {
+                    transcript.submit_prompt("Hello", &settings, cx)
+                });
+                let label = |view: &Conversation, cx: &gpui::App| {
+                    let transcript = view.transcript.read(cx);
+                    let turn = transcript.active_turn().unwrap();
+                    transcript.turns[&turn].model.clone()
+                };
+                for (id, effort, name) in [
+                    ("gemini-4-neon", Some("high"), "Gemini 4 Neon High"),
+                    ("gemini-4-neon", Some("medium"), "Gemini 4 Neon Medium"),
+                    ("tuned-medium", None, "Tuned Medium"),
+                    ("unlisted-high", None, "unlisted-high"),
+                ] {
+                    let model = RunningModel {
+                        id: id.into(),
+                        effort: effort.map(str::to_owned),
+                    };
+                    view.show_running_model("antigravity", true, model, cx);
+                    assert_eq!(label(view, cx), name);
+                    assert_eq!(view.resolved_model.as_deref(), Some(id));
+                    assert_eq!(
+                        view.model, None,
+                        "the report never becomes an explicit choice"
+                    );
+                }
+                let model = RunningModel::from("gemini-4-neon".to_owned());
+                view.show_running_model("antigravity", true, model, cx);
+                assert_eq!(label(view, cx), "Gemini 4 Neon");
+                assert_eq!(
+                    view.model_info().map(|model| model.name.as_str()),
+                    Some("Gemini 4 Neon"),
+                    "a default conversation keeps its running model's controls"
+                );
             })
             .unwrap();
     }
@@ -4867,6 +5018,47 @@ mod menu_tests {
             .update(cx, |c, _, _| assert!(c.menu.is_none()))
             .unwrap();
         assert!(input_focused(window, cx));
+    }
+
+    #[gpui::test]
+    fn the_attach_picker_hands_focus_back_to_the_composer(cx: &mut TestAppContext) {
+        let window = conversation(cx);
+        let file = std::env::temp_dir().join(format!(
+            "monocode-attach-focus-{}.txt",
+            monocode_core::mono::new_id()
+        ));
+        std::fs::write(&file, "notes").unwrap();
+        for pick in [Some(vec![file.clone()]), None] {
+            window
+                .update(cx, |c, w, cx| {
+                    w.blur(cx);
+                    c.choose_attachments(w, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+            assert!(!input_focused(window, cx));
+            let pick = pick.clone();
+            cx.simulate_path_prompt_response(move |_| pick);
+            cx.run_until_parked();
+            // Attaching and cancelling both return to the draft.
+            assert!(input_focused(window, cx));
+        }
+        window
+            .update(cx, |c, _, _| assert_eq!(c.attachments, vec![file.clone()]))
+            .unwrap();
+        std::fs::remove_file(file).ok();
+        // Focus moved elsewhere while the panel was open (say, to another
+        // session) stays where the user put it.
+        let other = window.update(cx, |_, _, cx| cx.focus_handle()).unwrap();
+        window
+            .update(cx, |c, w, cx| c.choose_attachments(w, cx))
+            .unwrap();
+        cx.run_until_parked();
+        window.update(cx, |_, w, cx| w.focus(&other, cx)).unwrap();
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        assert!(!input_focused(window, cx));
+        assert!(window.update(cx, |_, w, _| other.is_focused(w)).unwrap());
     }
 }
 

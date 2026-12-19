@@ -450,6 +450,34 @@ html.is-mac.has-native-glass.has-native-glass-tint:not(.theme-light)
   background: color-mix(in srgb, var(--color-background-base) 0%, transparent);
 }
 
+/* Fades rows out under the project rail's busy-Mono pill, into the rail's
+   own surface with a little of the Mono's color. */
+.mono-edge-veil {
+  --mono-edge-surface: color-mix(
+    in srgb,
+    var(--color-background-base) 90%,
+    black
+  );
+  background: linear-gradient(
+    to bottom,
+    color-mix(
+      in srgb,
+      color-mix(
+          in srgb,
+          var(--mono-edge-tint) 12%,
+          var(--mono-edge-surface)
+        )
+        85%,
+      transparent
+    ),
+    transparent
+  );
+}
+
+html.theme-light .mono-edge-veil {
+  --mono-edge-surface: var(--color-background-base);
+}
+
 /* The activity dot sits at (23px, 9px) in a 32px button. Its icon is
    centered at (8px, 8px), so this cuts a 2px gap around the 6px dot. */
 .compact-rail-icon-with-dot {
@@ -666,18 +694,14 @@ html.theme-light .sidebar-peek-backdrop {
   }
 }
 
-.chat-pane-background::before {
-  content: "";
+.chat-pane-background > .chat-pane-background-layer {
   position: absolute;
   left: var(--chat-background-left, 0);
   top: var(--chat-background-top, 0);
   width: var(--chat-background-width, 100%);
   height: var(--chat-background-height, 100%);
   z-index: -1;
-  background-image: var(--chat-background-image, none);
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
+  overflow: hidden;
   -webkit-mask-image: var(--chat-background-image-fade-mask);
   mask-image: var(--chat-background-image-fade-mask);
   opacity: 0;
@@ -685,7 +709,21 @@ html.theme-light .sidebar-peek-backdrop {
   pointer-events: none;
 }
 
-.chat-pane-background[data-session-empty="false"]::before {
+.chat-pane-background > .chat-pane-background-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--chat-background-image, none);
+  background-position: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
+  background-size: cover;
+  background-repeat: no-repeat;
+  transform: scale(var(--chat-background-zoom, 1));
+  transform-origin: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
+}
+
+.chat-pane-background[data-session-empty="false"] > .chat-pane-background-layer {
   -webkit-mask-image: var(--chat-background-image-session-fade-mask);
   mask-image: var(--chat-background-image-session-fade-mask);
 }
@@ -693,6 +731,24 @@ html.theme-light .sidebar-peek-backdrop {
 .chat-background-fade {
   -webkit-mask-image: var(--chat-background-image-fade-mask);
   mask-image: var(--chat-background-image-fade-mask);
+}
+
+.chat-background-fade-session {
+  -webkit-mask-image: var(--chat-background-image-session-fade-mask);
+  mask-image: var(--chat-background-image-session-fade-mask);
+}
+
+.chat-background-framed-image {
+  position: absolute;
+  inset: 0;
+  background-image: var(--chat-background-image, none);
+  background-position: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
+  background-size: cover;
+  background-repeat: no-repeat;
+  transform: scale(var(--chat-background-zoom, 1));
+  transform-origin: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
 }
 
 /* Each masked copy samples the same artwork; only the image is blurred. */
@@ -719,12 +775,22 @@ html.theme-light .sidebar-peek-backdrop {
   --gradient-blur-mask: var(--chat-background-fade-mask);
   overflow: hidden;
   pointer-events: none;
-  background-image: var(--chat-background-image, none);
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
   -webkit-mask-image: var(--gradient-blur-mask);
   mask-image: var(--gradient-blur-mask);
+}
+
+.gradient-blur-background::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--chat-background-image, none);
+  background-position: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
+  background-size: cover;
+  background-repeat: no-repeat;
+  transform: scale(var(--chat-background-zoom, 1));
+  transform-origin: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
 }
 
 .gradient-blur-preview {
@@ -732,13 +798,44 @@ html.theme-light .sidebar-peek-backdrop {
   --gradient-blur-strong: 5px;
 }
 
+.gradient-blur-preview[data-preview-mode="session"] {
+  --gradient-blur-soft: 2px;
+  --gradient-blur-strong: 4px;
+  --gradient-blur-soft-mask: linear-gradient(
+    to bottom,
+    transparent 18%,
+    #000 70%
+  );
+  --gradient-blur-strong-mask: linear-gradient(
+    to bottom,
+    transparent 22%,
+    #000 76%
+  );
+  --gradient-blur-overlay: linear-gradient(
+    to bottom,
+    transparent 15%,
+    color-mix(in srgb, var(--color-background-base) 70%, transparent) 76%
+  );
+  --gradient-blur-mask: var(--chat-background-session-fade-mask);
+}
+
 .gradient-blur-background > span {
   position: absolute;
   inset: 0;
+}
+
+.gradient-blur-background > span::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background-image: var(--chat-background-image, none);
-  background-position: center;
+  background-position: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
   background-size: cover;
   background-repeat: no-repeat;
+  transform: scale(var(--chat-background-zoom, 1));
+  transform-origin: var(--chat-background-position-x, 50%)
+    var(--chat-background-position-y, 50%);
 }
 
 .gradient-blur-background-soft {
@@ -827,20 +924,24 @@ html.has-chat-background.chat-background-effect-ready.chat-background-gradient-b
 html.has-chat-background.chat-background-effect-ready:not(
     .chat-background-gradient-blur
   )
-  .chat-pane-background[data-project-chat-background="false"]::before,
+  .chat-pane-background[data-project-chat-background="false"]
+  > .chat-pane-background-layer,
 .chat-pane-background[data-project-chat-background="true"]:not(
     [data-project-background-effect="gradient-blur"]
-  )::before {
+  )
+  > .chat-pane-background-layer {
   opacity: var(--chat-background-empty-opacity);
 }
 
 html.has-chat-background.chat-background-effect-ready:not(
     .chat-background-gradient-blur
   )
-  .chat-pane-background[data-project-chat-background="false"][data-session-empty="false"]::before,
+  .chat-pane-background[data-project-chat-background="false"][data-session-empty="false"]
+  > .chat-pane-background-layer,
 .chat-pane-background[data-project-chat-background="true"]:not(
     [data-project-background-effect="gradient-blur"]
-  )[data-session-empty="false"]::before {
+  )[data-session-empty="false"]
+  > .chat-pane-background-layer {
   opacity: var(--chat-background-session-opacity);
 }
 
@@ -848,13 +949,14 @@ html.has-chat-background.chat-background-effect-ready:not(
  * Sending the first message eases the background into its session look (or
  * out entirely when it only shows on empty sessions) alongside the composer.
  */
-.chat-pane-background[data-session-empty="false"]::before {
+.chat-pane-background[data-session-empty="false"] > .chat-pane-background-layer {
   transition-duration: 600ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-pane-background::before,
-  .chat-pane-background[data-session-empty="false"]::before {
+  .chat-pane-background > .chat-pane-background-layer,
+  .chat-pane-background[data-session-empty="false"]
+    > .chat-pane-background-layer {
     transition-duration: 0ms;
   }
 }
@@ -862,8 +964,10 @@ html.has-chat-background.chat-background-effect-ready:not(
 html.has-chat-background.chat-background-effect-ready:not(
     .chat-background-gradient-blur
   ).chat-background-empty-only
-  .chat-pane-background[data-project-chat-background="false"][data-session-empty="false"]::before,
-.chat-pane-background[data-project-chat-background="true"][data-project-background-scope="empty"][data-session-empty="false"]::before {
+  .chat-pane-background[data-project-chat-background="false"][data-session-empty="false"]
+  > .chat-pane-background-layer,
+.chat-pane-background[data-project-chat-background="true"][data-project-background-scope="empty"][data-session-empty="false"]
+  > .chat-pane-background-layer {
   opacity: 0;
 }
 
@@ -2447,6 +2551,8 @@ html:not(.theme-light) .markdown-code-token {
   border: 0;
   border-radius: 0;
   background: transparent;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .agent-markdown [data-streamdown="table"] > :not(:last-child),

@@ -1,7 +1,7 @@
 //! FloatingMonoChat.tsx: the menu bar's chat panel. It floats over other
 //! apps without activating MonoCode, and its rail moves between Monos without
 //! touching the workspace window's selection.
-use super::*;
+use super::{avatar::status_fill, *};
 use gpui::{Bounds, WindowBounds, WindowKind, WindowOptions, point, size};
 /// A 384pt conversation plus the 56pt Mono rail beside it.
 const WIDTH: f32 = 440.;
@@ -42,17 +42,9 @@ fn header_button(
 fn status_label(state: &str) -> &'static str {
     match state {
         "working" => "Working",
+        "waiting" => "Waiting",
         "needs-you" => "Needs you",
         _ => "Idle",
-    }
-}
-/// MonoStatusDot and MonoStatus's dot: accent when it needs you, the Mono's
-/// color while it works, grey at rest.
-fn status_fill(state: &str, color: u32) -> gpui::Hsla {
-    match state {
-        "working" => rgb(color).into(),
-        "needs-you" => accent_color(),
-        _ => content(0.3),
     }
 }
 impl Floating {
@@ -90,7 +82,7 @@ impl Floating {
                 let state = owner
                     .chats
                     .get(&m.id)
-                    .map(|c| c.read(cx).mono_status().to_owned())
+                    .map(|c| c.read(cx).mono_status(cx).to_owned())
                     .unwrap_or_else(|| "idle".into());
                 (m.id.clone(), state)
             })
@@ -155,7 +147,7 @@ impl Floating {
                             .cursor_pointer()
                             .when(!selected, |d| d.opacity(0.4).hover(|s| s.opacity(1.)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(avatar::avatar(&mono.mascot, mono.color, "idle", 28., true))
+                            .child(avatar::mono_avatar(&mono, "idle", 28., true))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.selected != id {
                                     this.select(id.clone(), window, cx);
@@ -229,13 +221,7 @@ impl Floating {
             .border_b_1()
             .border_color(content(0.08))
             .on_mouse_down(MouseButton::Left, |_, window, _| drag(window))
-            .child(avatar::avatar(
-                &mono.mascot,
-                mono.color,
-                state,
-                28.,
-                state == "idle",
-            ))
+            .child(avatar::mono_avatar(mono, state, 28., state == "idle"))
             .child(
                 div()
                     .flex_1()
@@ -259,7 +245,11 @@ impl Floating {
                             .gap(px(6.))
                             .text_size(px(11.))
                             .line_height(px(14.))
-                            .text_color(content(0.45))
+                            .text_color(match state {
+                                "needs-you" => accent_color(),
+                                "waiting" => crate::card_surface::amber_ink(),
+                                _ => content(0.45),
+                            })
                             .child(
                                 div()
                                     .size(px(8.))
@@ -279,21 +269,8 @@ impl Floating {
             .child(
                 header_button("floating-reveal", "Open in MonoCode", "external-link").on_click(
                     cx.listener(|this, _, window, cx| {
-                        let id = this.selected.clone();
-                        let owner = this.owner.clone();
-                        let parent = owner.read(cx).parent_window;
-                        // As Tauri's reveal: the workspace takes the chat over,
-                        // so this panel steps aside.
-                        this.close(window, cx);
-                        let app: &mut App = cx;
-                        app.defer(move |cx| {
-                            if let Some(parent) = parent {
-                                let _ = parent.update(cx, |_, w, cx| {
-                                    owner.update(cx, |m, cx| m.open(&id, w, cx));
-                                    w.activate_window();
-                                    cx.activate(true);
-                                });
-                            }
+                        this.reveal(window, cx, |owner, id, w, cx| {
+                            owner.update(cx, |m, cx| m.open(id, w, cx));
                         });
                     }),
                 ),
@@ -302,6 +279,58 @@ impl Floating {
                 header_button("floating-close", "Hide chat", "close")
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
+    }
+    /// Hands this chat to the workspace window, where `show` opens it. As
+    /// Tauri's reveal: the workspace takes the chat over, so this panel steps
+    /// aside.
+    fn reveal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        show: impl FnOnce(&Entity<Monos>, &str, &mut Window, &mut App) + 'static,
+    ) {
+        let id = self.selected.clone();
+        let owner = self.owner.clone();
+        let parent = owner.read(cx).parent_window;
+        self.close(window, cx);
+        let app: &mut App = cx;
+        app.defer(move |cx| {
+            if let Some(parent) = parent {
+                let _ = parent.update(cx, |_, w, cx| {
+                    show(&owner, &id, w, cx);
+                    w.activate_window();
+                    cx.activate(true);
+                });
+            }
+        });
+    }
+    /// The panel has no room for a viewer, so a linked item opens beside this
+    /// Mono in the workspace window.
+    fn open_work_item(
+        &mut self,
+        event: &crate::inbox::OpenWorkItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shell = self.owner.read(cx).owner.clone();
+        if event.external {
+            let workspace = shell
+                .upgrade()
+                .map(|shell| shell.read(cx).mono_workspace_project(cx))
+                .unwrap_or_default();
+            let projects = self
+                .owner
+                .read(cx)
+                .work_item_projects(&self.selected, workspace);
+            event.open_external(projects, cx);
+            return;
+        }
+        let event = event.clone();
+        self.reveal(window, cx, move |_, id, w, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.mono_reveal_work_item(id, &event, w, cx)
+            });
+        });
     }
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(chat) = self.owner.read(cx).chats.get(&self.selected).cloned() {
@@ -330,7 +359,7 @@ impl gpui::Render for Floating {
         let failure = owner.error.clone();
         let (state, busy) = chat.as_ref().map_or(("idle".to_owned(), false), |c| {
             let c = c.read(cx);
-            (c.mono_status().to_owned(), c.busy)
+            (c.mono_status(cx).to_owned(), c.busy)
         });
         let light = is_light();
         div()
@@ -339,6 +368,11 @@ impl gpui::Render for Floating {
             .bg(shell_fill())
             .text_color(content(1.))
             .font_family(crate::fonts::UI)
+            .on_action(
+                cx.listener(|this, event: &crate::inbox::OpenWorkItem, window, cx| {
+                    this.open_work_item(event, window, cx)
+                }),
+            )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.stop(cx);
@@ -381,13 +415,7 @@ impl gpui::Render for Floating {
                                         .justify_center()
                                         .gap_4()
                                         .when_some(mono, |d, mono| {
-                                            d.child(avatar::avatar(
-                                                &mono.mascot,
-                                                mono.color,
-                                                "idle",
-                                                48.,
-                                                true,
-                                            ))
+                                            d.child(avatar::mono_avatar(&mono, "idle", 48., true))
                                         })
                                         .child(
                                             div()
@@ -445,7 +473,7 @@ impl Monos {
             .items_center()
             .justify_center()
             .gap_3()
-            .child(avatar::avatar(&mono.mascot, mono.color, "idle", 48., true))
+            .child(avatar::mono_avatar(mono, "idle", 48., true))
             .child(
                 div()
                     .text_size(px(13.))

@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod acp;
+mod antigravity;
 mod commands;
 pub use commands::{
     compact, discover_commands, native_invocation, native_prompt, prepare_prompt, supports_compact,
@@ -83,6 +84,12 @@ pub enum Event {
     SessionId(String),
     TurnId(String),
     Model(String),
+    /// The running model by its catalog id, with the effort the provider
+    /// reports as a separate option.
+    ModelConfigured {
+        model: String,
+        effort: Option<String>,
+    },
     Context {
         used: Option<u64>,
         window: Option<u64>,
@@ -131,6 +138,16 @@ fn codex_error(error: &Value, fallback: &str) -> String {
     } else {
         message.into()
     }
+}
+
+pub(crate) fn is_legacy_antigravity_par(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("agy_acp_server.par"))
+}
+
+pub(crate) fn matches_binary(kind: Kind, path: &Path) -> bool {
+    discovery::matches(kind, path)
 }
 
 /// GUI apps may not inherit the login shell PATH. Try the same common user and
@@ -208,6 +225,21 @@ pub fn resolve_auto(kind: Kind) -> Option<PathBuf> {
             .collect();
         candidates.extend(paths);
     }
+    #[cfg(not(windows))]
+    if kind == Kind::Antigravity {
+        // Prefer `agy` (`agy acp`), but keep the legacy `.par` ACP server as a
+        // fallback for older installations.
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            candidates.push(home.join(".local/bin/agy_acp_server.par"));
+            candidates.push(home.join(".local/share/agy-acp/agy_acp_server.par"));
+        }
+        let legacy: Vec<_> = candidates
+            .iter()
+            .filter_map(|p| p.parent().map(|dir| dir.join("agy_acp_server.par")))
+            .collect();
+        candidates.extend(legacy);
+    }
     candidates.into_iter().find_map(|p| {
         #[cfg(windows)]
         for ext in ["exe", "cmd", "bat", "com"] {
@@ -223,17 +255,14 @@ fn executable(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        meta.is_file()
     }
 }
 
@@ -263,6 +292,7 @@ struct Protocol {
     interrupt_id: Option<String>,
     claude_prompt_sent: bool,
     claude_result_seen: bool,
+    claude_context_compacted: bool,
     claude_usage_limit: Option<crate::usage::Limit>,
     claude_resume_at: Option<Instant>,
     follow_up_ready: bool,
@@ -304,6 +334,7 @@ impl Protocol {
             interrupt_id: None,
             claude_prompt_sent: false,
             claude_result_seen: false,
+            claude_context_compacted: false,
             claude_usage_limit: None,
             claude_resume_at: None,
             follow_up_ready: false,
@@ -467,6 +498,15 @@ impl Protocol {
                 .is_some_and(|subtype| subtype.starts_with("compact"))
             {
                 self.compaction(None, ToolState::Completed, &mut events);
+                if v["subtype"] == "compact_boundary" {
+                    self.claude_context_compacted = true;
+                }
+                if let Some(used) = crate::context::claude_compacted(&v) {
+                    events.push(Event::Context {
+                        used: Some(used),
+                        window: None,
+                    });
+                }
             }
         }
         if let Some(commands) = self.command_updates(&v) {
@@ -533,6 +573,12 @@ impl Protocol {
                             )
                             .into();
                         }
+                        params["developerInstructions"] = format!(
+                            "{}\n\n{}",
+                            params["developerInstructions"].as_str().unwrap_or_default(),
+                            crate::inline_media::AGENT_INSTRUCTIONS
+                        )
+                        .into();
                         if self.request.settings.text_only {
                             params["ephemeral"] = true.into();
                             params["developerInstructions"] = "Answer the supplied text request directly. Do not call tools or inspect the workspace.".into();
@@ -846,6 +892,7 @@ impl Protocol {
                         if v["parent_tool_use_id"].is_null() {
                             if let Some(used) = crate::context::claude_used(&v["message"]["usage"])
                             {
+                                self.claude_context_compacted = false;
                                 events.push(Event::Context {
                                     used: Some(used),
                                     window: None,
@@ -933,11 +980,24 @@ impl Protocol {
                         if metrics.reported() {
                             events.push(Event::Metrics(metrics));
                         }
-                        let last = v["usage"]["iterations"]
+                        // `usage` sums every request of the turn, so only the
+                        // last iteration is a level. Without one, a turn that
+                        // ran several requests would report its total and pin
+                        // the meter near 100% for the rest of the session.
+                        //
+                        // A boundary without a newer assistant reading makes
+                        // result usage the summarizer's pre-compaction request.
+                        let level = v["usage"]["iterations"]
                             .as_array()
                             .and_then(|iterations| iterations.last())
-                            .unwrap_or(&v["usage"]);
-                        let used = crate::context::claude_used(last);
+                            .or_else(|| {
+                                let requests = v["num_turns"].as_u64().unwrap_or(1);
+                                (requests <= 1).then_some(&v["usage"])
+                            });
+                        let used = level
+                            .filter(|_| !self.compact && !self.claude_context_compacted)
+                            .and_then(crate::context::claude_used);
+                        self.claude_context_compacted = false;
                         let window = v["modelUsage"]
                             .as_object()
                             .into_iter()
@@ -1312,7 +1372,7 @@ pub fn run_text(mut request: Request, cancel: Arc<AtomicBool>) -> Result<String,
         account: request.settings.account.clone(),
         text_only: true,
         access: AccessMode::ReadOnly,
-        effort: (request.kind == Kind::Codex).then(|| "low".into()),
+        effort: matches!(request.kind, Kind::Codex | Kind::Antigravity).then(|| "low".into()),
         ..Default::default()
     };
     let mut output = String::new();
@@ -1479,6 +1539,9 @@ fn run_operation(
                 allowed.push(crate::mono::bridge::CLAUDE_ALLOWED_TOOLS);
             }
             let mut system = Vec::new();
+            if !settings.text_only {
+                system.push(crate::inline_media::AGENT_INSTRUCTIONS.to_owned());
+            }
             if let Some(mono) = settings.mono.as_ref().filter(|_| !settings.text_only) {
                 system.push(crate::mono::instructions(&mono.mono, &mono.executable));
             }
@@ -1567,11 +1630,13 @@ fn run_operation(
         _ => acp::configure(&mut command, &request)?,
     }
     command
-        .current_dir(if request.kind == Kind::Antigravity {
-            request.binary.parent().unwrap_or(&request.cwd)
-        } else {
-            &request.cwd
-        })
+        .current_dir(
+            if request.kind == Kind::Antigravity && is_legacy_antigravity_par(&request.binary) {
+                request.binary.parent().unwrap_or(&request.cwd)
+            } else {
+                &request.cwd
+            },
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1580,9 +1645,14 @@ fn run_operation(
         return Err("Stopped".into());
     }
     let eligible = !probe && !command_probe && !request.settings.text_only;
-    let cached = eligible
-        .then(|| parked::take(&parked::key(&request)))
-        .flatten();
+    // Every Antigravity process owns its conversation from before it starts
+    // until its exit is confirmed. This may wait, on this worker, for the last.
+    let (cached, lease) = if request.kind == Kind::Antigravity {
+        parked::acquire(&request, eligible, &cancel)?
+    } else {
+        let cached = eligible.then(|| parked::take(&parked::key(&request)));
+        (cached.flatten(), None)
+    };
     let (mut wire, mut protocol, warm) = if let Some(cached) = cached {
         let mut protocol = Protocol::new(request);
         protocol.acp = cached.protocol.acp;
@@ -1595,12 +1665,22 @@ fn run_operation(
             // any cancelled process still draining for this provider binding.
             parked::discard_session(&request);
         }
+        if !probe && !command_probe && request.kind == Kind::Antigravity {
+            antigravity::repair_orphaned_tasks(&request);
+        }
         (
-            parked::Wire::spawn(&mut command, &request)?,
+            parked::Wire::spawn_owned(&mut command, &request, lease)?,
             Protocol::new(request),
             false,
         )
     };
+    if wire.lease.is_some() {
+        if process::shutting_down() {
+            return Err(parked::QUITTING.into());
+        }
+        wire.stdin.cancel = Some(cancel.clone());
+    }
+    let lease = &wire.lease;
     let rx = &wire.rx;
     let tail = &wire.tail;
     let mut stdin = &mut wire.stdin;
@@ -1649,8 +1729,14 @@ fn run_operation(
         let started = Instant::now();
         let mut ready_emitted = false;
         let mut interrupted = false;
+        let resumed = protocol.request.provider_id.is_some();
+        let mut claimed: Option<String> = None;
         loop {
             if cancel.load(Ordering::Relaxed) && !interrupted {
+                if lease.is_some() {
+                    // `retire_cancelled` sends the cancel, within its deadline.
+                    return Err("Stopped".into());
+                }
                 interrupted = true;
                 if !protocol.interrupt(&mut stdin)? {
                     return Err("Stopped".into());
@@ -1696,11 +1782,11 @@ fn run_operation(
                         Ok(value) => value,
                         // Some CLIs print startup banners before their NDJSON stream.
                         Err(_)
-                            if !line
+                            if line
                                 .iter()
                                 .copied()
                                 .find(|b| !b.is_ascii_whitespace())
-                                .is_some_and(|b| b == b'{') =>
+                                .is_none_or(|b| b != b'{') =>
                         {
                             continue;
                         }
@@ -1755,6 +1841,13 @@ fn run_operation(
                         Err(_) if interrupted => return Err("Stopped".into()),
                         Err(error) => return Err(error),
                     };
+                    // Own a new conversation before its id is published.
+                    if let (Some(lease), Some(id)) = (lease, protocol.acp_session_id()) {
+                        if claimed.as_deref() != Some(id) {
+                            lease.claim(id, resumed)?;
+                            claimed = Some(id.to_owned());
+                        }
+                    }
                     for event in events {
                         if controls.is_none() || interrupted {
                             if let Event::Approval(approval) = &event {
@@ -1845,6 +1938,23 @@ fn run_operation(
             }
         }
     })();
+    if wire.lease.is_some() {
+        if !cancel.load(Ordering::Relaxed) && !pending.is_empty() {
+            let _ = emit(std::mem::take(&mut pending));
+        }
+        // Checked once, so a Stop either retires the process or came too late.
+        // The lease keeps the next turn out until a retired process is gone,
+        // so a stopped turn can finish now.
+        if cancel.load(Ordering::Relaxed) {
+            parked::retire_cancelled(wire, protocol);
+            if !pending.is_empty() {
+                let _ = emit(pending);
+            }
+        } else if eligible && result.is_ok() {
+            parked::put(wire, protocol);
+        }
+        return result;
+    }
     // Cancellation can arrive while publishing an event batch. Its callback
     // then returns Stopped before the next receive-loop iteration can interrupt.
     if cancel.load(Ordering::Relaxed) && protocol.interrupt_id.is_none() {
@@ -1978,6 +2088,75 @@ mod tests {
         assert!(events.contains(&Event::Context {
             used: Some(2050),
             window: Some(200000)
+        }));
+    }
+    #[test]
+    fn a_multi_request_result_total_is_not_read_as_a_context_level() {
+        let mut claude = protocol(Kind::Claude);
+        // Three requests summed: 227251 + 227683 + 228180. Reading that as the
+        // level would clamp the meter at 100% and leave it there after a
+        // compaction.
+        let events = claude.frame(json!({"type":"result","num_turns":3,"usage":{"input_tokens":683114},"modelUsage":{"model":{"contextWindow":1000000}}}),&mut Vec::new()).unwrap();
+        assert!(!events.contains(&Event::Context {
+            used: Some(683114),
+            window: Some(1000000)
+        }));
+        assert!(events.contains(&Event::Context {
+            used: None,
+            window: Some(1000000)
+        }));
+        // A single request is the level itself.
+        let mut one = protocol(Kind::Claude);
+        let events = one.frame(json!({"type":"result","num_turns":1,"usage":{"input_tokens":12000,"output_tokens":400}}),&mut Vec::new()).unwrap();
+        assert!(events.contains(&Event::Context {
+            used: Some(12400),
+            window: None
+        }));
+    }
+    #[test]
+    fn a_compact_boundary_reports_the_rebuilt_transcript_size() {
+        let mut claude = protocol(Kind::Claude);
+        let events = claude.frame(json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":149697,"post_tokens":6316}}),&mut Vec::new()).unwrap();
+        assert!(events.contains(&Event::Context {
+            used: Some(6316),
+            window: None
+        }));
+    }
+    #[test]
+    fn a_compact_turns_usage_does_not_undo_the_boundary_reading() {
+        // Native /claude:compact and /compact with arguments run as ordinary turns.
+        for compact in [false, true] {
+            for usage in [
+                json!({"input_tokens":140000}),
+                json!({"input_tokens":140000,"iterations":[{"input_tokens":140000}]}),
+            ] {
+                let mut claude = protocol(Kind::Claude);
+                claude.compact = compact;
+                let mut events = claude.frame(json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":149697,"post_tokens":6316}}),&mut Vec::new()).unwrap();
+                events.extend(claude.frame(json!({"type":"result","subtype":"success","num_turns":1,"usage":usage,"modelUsage":{"model":{"contextWindow":1000000}}}),&mut Vec::new()).unwrap());
+                let mut context = crate::context::Usage::default();
+                for event in events {
+                    if let Event::Context { used, window } = event {
+                        context.merge(used, window);
+                    }
+                }
+                assert_eq!(context.used, 6316);
+                assert_eq!(context.window, Some(1000000));
+            }
+        }
+    }
+    #[test]
+    fn claude_reports_new_request_usage_after_an_automatic_compaction() {
+        let mut claude = protocol(Kind::Claude);
+        claude.frame(json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","post_tokens":6316}}), &mut Vec::new()).unwrap();
+        assert!(claude.frame(json!({"type":"assistant","message":{"content":[],"usage":{"input_tokens":9000,"output_tokens":100}}}), &mut Vec::new()).unwrap().contains(&Event::Context {
+            used: Some(9100),
+            window: None,
+        }));
+        let events = claude.frame(json!({"type":"result","num_turns":2,"usage":{"input_tokens":149000,"iterations":[{"input_tokens":9000,"output_tokens":200}]},"modelUsage":{"model":{"contextWindow":1000000}}}), &mut Vec::new()).unwrap();
+        assert!(events.contains(&Event::Context {
+            used: Some(9200),
+            window: Some(1000000),
         }));
     }
     #[test]

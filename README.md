@@ -9,7 +9,7 @@
 </p>
 
 > [!NOTE]
-> **Try the new [Monocode Native preview](https://github.com/hardbeat920/monocode/releases)**, our experimental Rust + GPUI app for macOS, Linux and Windows. Read the [preview details](#monocode-native-preview) before installing.
+> **Download [Monocode Native (this fork)](https://github.com/bubb4rd/monocode/releases/latest)** — our Rust + GPUI build from `bubb4rd/monocode`. Read the [preview details](#monocode-native-preview) before installing.
 
 Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Hermes Agent, and Devin. If they’re installed and logged in, MonoCode can run them. Tabs are sessions. The composer is the input. MonoCode does not sell tokens.
 
@@ -17,14 +17,35 @@ Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCod
 
 Install and sign in to at least one supported agent first. See [provider setup](docs/providers.md) for instructions.
 
-| Platform | Native | Tauri |
+| Platform | Monocode Native (this fork) | Build from source |
 | --- | --- | --- |
-| macOS, Apple Silicon | [MonocodeNative_aarch64.dmg](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_aarch64.dmg) | [MonoCode.dmg](https://dl.usemono.dev/MonoCode.dmg) |
-| macOS, Intel | [MonocodeNative_x64.dmg](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_x64.dmg) | [MonoCode_x64.dmg](https://dl.usemono.dev/MonoCode_x64.dmg) |
-| Linux, x86_64 | [.deb, .rpm, or AppImage](https://github.com/hardbeat920/monocode/releases/tag/native-v0.16.0-preview.14) | [.deb, .rpm, or AppImage](https://github.com/hardbeat920/monocode/releases/latest) |
-| Windows, x86_64 | [Installer](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_x64-setup.exe) | [Installer](https://github.com/hardbeat920/monocode/releases/latest) |
+| macOS, Apple Silicon | `brew install --cask bubb4rd/tap/monocode-native` or [Latest DMG](https://github.com/bubb4rd/monocode/releases/latest) | `npm run native:install` |
+| macOS, Intel | [Build from source](#monocode-native-preview) | `npm run native:install` |
+| Linux, x86_64 | [Build from source](#monocode-native-preview) | See [Linux setup](docs/install.md) |
+| Windows, x86_64 | [Latest NSIS installer](https://github.com/bubb4rd/monocode/releases/latest) *(unsigned; Minisign auto-updates)* | `npm run native:install` |
 
-On macOS, open the DMG and drag MonoCode to Applications. On Windows, run the installer. See [Linux setup](docs/install.md) for dependencies and package instructions.
+**macOS (recommended — Homebrew):**
+
+```sh
+brew install --cask bubb4rd/tap/monocode-native
+```
+
+Or download the latest DMG from [GitHub Releases](https://github.com/bubb4rd/monocode/releases/latest) and drag **Monocode Native** to Applications (Developer ID signed and Apple-notarized).
+
+**Windows (x64 — unsigned NSIS installer for trusted users):**
+
+Download `MonocodeNative_*_x64-setup.exe` from [GitHub Releases](https://github.com/bubb4rd/monocode/releases/latest) (Windows SmartScreen will prompt once on initial download: **More info → Run anyway**). Installs per-user under `%LOCALAPPDATA%\Programs\Monocode Native`, adds `monocode` to User `PATH`, and verifies subsequent in-app updates with Minisign.
+
+Packaged macOS and Windows releases check for signed updates automatically in **Settings → General → About** (or via the `monocode` CLI):
+
+```sh
+monocode .                  # open current directory in Monocode Native
+monocode version            # print version, install path, and update channel
+monocode check-update       # check for a newer release
+monocode update --relaunch  # download, verify, install, and relaunch
+```
+
+> Looking for the upstream project instead of this fork? Upstream releases live at [hardbeat920/monocode](https://github.com/hardbeat920/monocode/releases).
 
 ## Get started
 
@@ -64,8 +85,8 @@ Small, focused contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md
 The Rust + GPUI app is an experimental preview. React/Tauri remains the
 production app.
 
-Download a packaged preview for macOS, Linux or Windows from the
-[releases page](https://github.com/hardbeat920/monocode/releases). See
+Download a packaged build from this fork's
+[releases page](https://github.com/bubb4rd/monocode/releases). See
 [known limitations](docs/native/parity.md) before testing.
 
 You can install it alongside MonoCode, but **the preview uses your existing
@@ -73,9 +94,10 @@ MonoCode database and saves changes there**. Back up your data with the app
 closed before testing, and avoid editing the same conversations in both apps
 at once.
 
-To try GPUI from this checkout with Node.js 22+, Rust and Xcode on macOS:
+To build or update GPUI from this checkout with Node.js 22+ and Rust (plus Xcode on macOS):
 
 ```sh
+npm run native:install # pull main, build, install (macOS /Applications or Windows %LOCALAPPDATA%\Programs), and relaunch
 npm run native:dev     # launch with a separate development database
 npm run native:build   # create an optimized app using installed MonoCode data
 ```

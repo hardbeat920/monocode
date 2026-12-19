@@ -13,6 +13,7 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { ChildBackend } from "../src/integrations/harness/core/child";
 import { devinAskEditsConfig } from "../src/integrations/harness/providers/devin/devinProtocol";
+import { isLegacyAntigravityPar } from "../src/integrations/harness/providers/antigravity/antigravityProtocol";
 import {
   isRemoteProvider,
   type RemoteProvider,
@@ -139,10 +140,17 @@ export class HostChildBackend implements ChildBackend {
       const provider = command.slice("harness_resolve_".length);
       if (!isRemoteProvider(provider))
         throw new Error(`Unsupported provider: ${provider}`);
+      const path = await this.resolve(provider);
       return {
-        path: await this.resolve(provider),
+        path,
         ...(provider === "antigravity"
-          ? { args: process.platform === "linux" ? ["--uid="] : [] }
+          ? {
+              args: isLegacyAntigravityPar(path)
+                ? process.platform === "linux"
+                  ? ["--uid="]
+                  : []
+                : ["acp"],
+            }
           : {}),
       } as T;
     }

@@ -141,7 +141,13 @@ pub(crate) fn retire_pid(pid: u32, after: impl FnOnce()) {
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+/// The app is quitting and must not start another provider.
+pub(crate) fn shutting_down() -> bool {
+    SHUTTING_DOWN.load(Ordering::SeqCst)
+}
 /// A provider child that belongs to a session, for the running-work list.
 #[derive(Clone, Debug)]
 pub struct Agent {
@@ -222,6 +228,9 @@ impl Drop for Registration {
 /// Leaders get SIGTERM first so a CLI that is saving a rotated OAuth token
 /// (Claude Code) can finish; only what is still running after that is killed.
 pub fn shutdown_all() {
+    // Set before the first snapshot, so a turn still waiting to start its
+    // provider either sees this or is already registered below.
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
     let registered = || -> Vec<u32> {
         active()
             .lock()

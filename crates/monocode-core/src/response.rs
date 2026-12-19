@@ -150,6 +150,65 @@ pub fn read_call(session: i64, project: Option<&str>) -> Option<serde_json::Valu
         || serde_json::json!({"sessionId":session,"project":project,"limit":1,"maxChars":6000}),
     )
 }
+/// The rows after the latest prompt, whether the user or MonoCode sent it.
+pub fn latest_turn(rows: &[Row]) -> &[Row] {
+    &rows[rows.iter().rposition(Row::is_prompt).map_or(0, |i| i + 1)..]
+}
+/// The non-blank assistant messages in `rows` from last to first, each with
+/// the index after it. Continuation rows join their message.
+fn messages_from_last(rows: &[Row]) -> impl Iterator<Item = (usize, String)> + '_ {
+    let mut messages: Vec<(usize, usize)> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if row.role != "assistant" {
+            continue;
+        }
+        match messages.last_mut() {
+            Some(last) if last.1 == i && !row.first => last.1 = i + 1,
+            _ => messages.push((i, i + 1)),
+        }
+    }
+    messages.into_iter().rev().filter_map(|(from, to)| {
+        let text = normalized(
+            &rows[from..to]
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>(),
+        );
+        (!text.is_empty()).then_some((to, text))
+    })
+}
+/// The latest turn's reply within `count` chars, or empty if it wrote none.
+///
+/// Rows don't say which message is the answer. Monos open with a line before
+/// using tools and save memory after answering, so it can be first, last or in
+/// between. Every message is kept, in order, when they fit. Otherwise the
+/// longest is taken as the answer (the later one on a tie), and the messages
+/// before it are dropped, shortest first, until the rest fits. Any remaining
+/// excess is cut from the end.
+pub fn turn_reply(rows: &[Row], count: usize) -> String {
+    const GAP: &str = "\n\n";
+    let mut messages: Vec<(usize, String)> = messages_from_last(latest_turn(rows))
+        .map(|(_, text)| (text.chars().count(), text))
+        .collect();
+    messages.reverse();
+    let mut total = messages
+        .iter()
+        .map(|(len, _)| len + GAP.len())
+        .sum::<usize>();
+    let mut answer = (0..messages.len())
+        .max_by_key(|&i| messages[i].0)
+        .unwrap_or(0);
+    // `total` counts a gap after the last message too.
+    while total > count + GAP.len() {
+        let Some(shortest) = (0..answer).min_by_key(|&i| messages[i].0) else {
+            break;
+        };
+        total -= messages.remove(shortest).0 + GAP.len();
+        answer -= 1;
+    }
+    let texts: Vec<String> = messages.into_iter().map(|(_, text)| text).collect();
+    texts.join(GAP).chars().take(count).collect()
+}
 /// A delegated session's completion report: the last non-blank assistant
 /// message of its latest turn. Interim progress messages and earlier turns'
 /// reports, which the Mono has already received, are left out. Over budget,
@@ -162,27 +221,8 @@ pub fn completion_report(
     read: Option<&serde_json::Value>,
     count: usize,
 ) -> String {
-    let turn = &rows[rows.iter().rposition(Row::is_prompt).map_or(0, |i| i + 1)..];
-    // Assistant messages as (start, end) row ranges; continuation rows join theirs.
-    let mut messages: Vec<(usize, usize)> = Vec::new();
-    for (i, row) in turn.iter().enumerate() {
-        if row.role != "assistant" {
-            continue;
-        }
-        match messages.last_mut() {
-            Some(last) if last.1 == i && !row.first => last.1 = i + 1,
-            _ => messages.push((i, i + 1)),
-        }
-    }
-    let answer = messages.iter().rev().find_map(|&(from, to)| {
-        let text = normalized(
-            &turn[from..to]
-                .iter()
-                .map(|r| r.text.as_str())
-                .collect::<String>(),
-        );
-        (!text.is_empty()).then_some((to, text))
-    });
+    let turn = latest_turn(rows);
+    let answer = messages_from_last(turn).next();
     let after = &turn[answer.as_ref().map_or(0, |(to, _)| *to)..];
     let error = after
         .iter()
@@ -472,6 +512,129 @@ mod tests {
     }
     fn report(rows: &[Row]) -> String {
         completion_report(rows, TurnEnd::Unknown, None, 12000)
+    }
+
+    fn app_tool(action: &str) -> String {
+        let mut call = ToolCall::new("app", "mcp__monocode_app__app");
+        call.input = serde_json::json!({"action": action}).to_string();
+        call.state = ToolState::Completed;
+        serde_json::to_string(&call).unwrap()
+    }
+
+    #[test]
+    fn turn_reply_keeps_a_long_answer_after_an_opening_note_and_tool() {
+        let done = tool(ToolState::Completed);
+        let answer = format!(
+            "First paragraph.\n\n{}\n\nLast paragraph.",
+            "A finding with detail.\n".repeat(60).trim_end()
+        );
+        let mut steps = vec![
+            ("user", "Private question"),
+            ("assistant", "Private answer."),
+            ("mono-system", "[Mono request from Lead · Question]"),
+            ("assistant", "Let me check."),
+            ("tool", done.as_str()),
+            ("assistant", answer.as_str()),
+        ];
+        let transcript = rows(&steps);
+        assert!(
+            transcript.iter().any(|r| r.role == "assistant" && !r.first),
+            "the answer must span continuation rows"
+        );
+        let whole = format!("Let me check.\n\n{answer}");
+        assert_eq!(turn_reply(&transcript, 6_000), whole);
+
+        // A prompt long enough to span rows is still one prompt.
+        let prompt = "Request line\n".repeat(60);
+        steps[2].1 = &prompt;
+        assert_eq!(turn_reply(&rows(&steps), 6_000), whole);
+
+        // The note goes as soon as it would cost the answer a character.
+        let fits = whole.chars().count();
+        assert_eq!(turn_reply(&transcript, fits), whole);
+        assert_eq!(turn_reply(&transcript, fits - 1), answer);
+
+        // A silent turn has no reply, whichever role its prompt has.
+        for role in ["user", "mono-system"] {
+            let mut silent = steps.clone();
+            silent.extend([(role, "Next"), ("assistant", ""), ("tool", done.as_str())]);
+            assert_eq!(turn_reply(&rows(&silent), 6_000), "", "{role}");
+        }
+        assert_eq!(turn_reply(&[], 6_000), "");
+    }
+
+    #[test]
+    fn turn_reply_keeps_the_answer_before_a_trailing_tool_and_closing_line() {
+        let done = tool(ToolState::Completed);
+        let saved = app_tool("memory.add");
+        let long = "é".repeat(5_900);
+        // The short answer is shorter than its closing line, so length alone
+        // can't identify it.
+        for answer in [long.as_str(), "Yes, it's safe."] {
+            for closing in ["Saved.", "Saved that to memory for next time.", "", " \r\n"] {
+                let transcript = rows(&[
+                    ("mono-system", "Question"),
+                    ("assistant", answer),
+                    ("reasoning", "Worth remembering."),
+                    ("tool", saved.as_str()),
+                    ("assistant", closing),
+                ]);
+                let expected = [answer, closing.trim()].join("\n\n");
+                assert_eq!(turn_reply(&transcript, 6_000), expected.trim_end());
+            }
+        }
+
+        // Opening note, answer, then closing line, too long to keep all three.
+        let notes = "Looking into it. ".repeat(10);
+        let transcript = rows(&[
+            ("mono-system", "Question"),
+            ("assistant", notes.as_str()),
+            ("tool", done.as_str()),
+            ("assistant", long.as_str()),
+            ("tool", saved.as_str()),
+            ("assistant", "Saved."),
+        ]);
+        assert_eq!(turn_reply(&transcript, 6_000), format!("{long}\n\nSaved."));
+    }
+
+    #[test]
+    fn turn_reply_over_budget_drops_notes_before_findings_and_never_the_answer() {
+        let done = tool(ToolState::Completed);
+        let finding = "f".repeat(2_000);
+        let answer = "a".repeat(3_900);
+        let note = "n".repeat(100);
+        let steps = [
+            ("mono-system", "Question"),
+            ("assistant", finding.as_str()),
+            ("tool", done.as_str()),
+            ("assistant", note.as_str()),
+            ("tool", done.as_str()),
+            ("assistant", answer.as_str()),
+        ];
+        // The note goes, though the finding is older.
+        assert_eq!(
+            turn_reply(&rows(&steps), 6_000),
+            format!("{finding}\n\n{answer}")
+        );
+        assert_eq!(turn_reply(&rows(&steps), 5_000), answer);
+        // An answer over budget on its own keeps its start.
+        assert_eq!(turn_reply(&rows(&steps), 3_000), answer[..3_000]);
+    }
+
+    #[test]
+    fn latest_turn_starts_after_either_kind_of_prompt() {
+        for role in ["user", "mono-system"] {
+            let long = "Prompt line\n".repeat(60);
+            let transcript = rows(&[
+                ("user", "Private question"),
+                ("assistant", "Private answer."),
+                (role, long.as_str()),
+                ("assistant", "Reply."),
+            ]);
+            assert_eq!(prose(latest_turn(&transcript)), "Reply.", "{role}");
+        }
+        let unprompted = rows(&[("assistant", "Reply.")]);
+        assert_eq!(latest_turn(&unprompted), unprompted);
     }
 
     #[test]

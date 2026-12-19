@@ -1,5 +1,8 @@
 //! Project appearance and the image treatments from React's background worker.
-use image::{imageops, ImageReader, RgbaImage};
+use image::{
+    imageops, metadata::Orientation, DynamicImage, ImageDecoder, ImageReader, ImageResult,
+    RgbaImage,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -165,6 +168,12 @@ pub struct Background {
     pub scope: Scope,
     pub empty_opacity: f32,
     pub session_opacity: f32,
+    /// Horizontal focal point in 0..=1 (0.5 = centered).
+    pub position_x: f32,
+    /// Vertical focal point in 0..=1 (0.5 = centered).
+    pub position_y: f32,
+    /// Cover zoom multiplier in 1.0..=3.0 (1.0 = exact cover).
+    pub zoom: f32,
 }
 impl Default for Background {
     fn default() -> Self {
@@ -174,10 +183,16 @@ impl Default for Background {
             scope: Scope::All,
             empty_opacity: 0.24,
             session_opacity: 0.24,
+            position_x: 0.5,
+            position_y: 0.5,
+            zoom: 1.,
         }
     }
 }
 impl Background {
+    pub const MIN_ZOOM: f32 = 1.;
+    pub const MAX_ZOOM: f32 = 3.;
+
     pub fn normalize(&mut self) {
         for value in [&mut self.empty_opacity, &mut self.session_opacity] {
             *value = if value.is_finite() {
@@ -186,6 +201,28 @@ impl Background {
                 0.24
             };
         }
+        for position in [&mut self.position_x, &mut self.position_y] {
+            *position = if position.is_finite() {
+                position.clamp(0., 1.)
+            } else {
+                0.5
+            };
+        }
+        self.zoom = if self.zoom.is_finite() {
+            self.zoom.clamp(Self::MIN_ZOOM, Self::MAX_ZOOM)
+        } else {
+            Self::MIN_ZOOM
+        };
+    }
+    pub fn is_default_framing(&self) -> bool {
+        (self.position_x - 0.5).abs() < 0.001
+            && (self.position_y - 0.5).abs() < 0.001
+            && (self.zoom - Self::MIN_ZOOM).abs() < 0.001
+    }
+    pub fn reset_framing(&mut self) {
+        self.position_x = 0.5;
+        self.position_y = 0.5;
+        self.zoom = Self::MIN_ZOOM;
     }
     pub fn opacity(&self, empty: bool) -> f32 {
         if !empty && self.scope == Scope::Empty {
@@ -212,9 +249,8 @@ pub fn read_image(path: &Path) -> Result<RgbaImage, String> {
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
     limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader
-        .decode()
+    reader.limits(limits.clone());
+    let image = decode_upright(reader, limits)
         .map_err(|_| "Choose a PNG, JPEG, GIF, WebP, or BMP image.".to_owned())?;
     Ok(if image.width() > 2048 || image.height() > 2048 {
         image.thumbnail(2048, 2048)
@@ -222,6 +258,22 @@ pub fn read_image(path: &Path) -> Result<RgbaImage, String> {
         image
     }
     .into_rgba8())
+}
+
+/// `ImageReader::decode`, turned as its EXIF orientation says: phones save
+/// portrait photos sideways. Saved copies are PNGs without that tag.
+fn decode_upright(
+    reader: ImageReader<Cursor<Vec<u8>>>,
+    mut limits: image::Limits,
+) -> ImageResult<DynamicImage> {
+    let mut decoder = reader.into_decoder()?;
+    // `into_decoder` leaves out `decode`'s check on the output buffer.
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 /// Own a validated copy, so moving or deleting the original does not break it.
@@ -233,7 +285,10 @@ pub fn import_image(
 ) -> Result<String, String> {
     let image = read_image(source)?;
     let image = if logo && (image.width() > 256 || image.height() > 256) {
-        imageops::thumbnail(&image, 256, 256)
+        // `imageops::thumbnail` would stretch it to a square.
+        DynamicImage::ImageRgba8(image)
+            .thumbnail(256, 256)
+            .into_rgba8()
     } else {
         image
     };
@@ -421,6 +476,7 @@ fn effect_pixels(
             } * scale,
         )
     });
+    const DITHER_STEPS: f32 = 2.;
     const BAYER: [[f32; 4]; 4] = [
         [0., 8., 2., 10.],
         [12., 4., 14., 6.],
@@ -450,15 +506,18 @@ fn effect_pixels(
             Effect::Dither => {
                 let p = sample(x / 2 * 2 + 1, y / 2 * 2 + 1);
                 let peak = p[0].max(p[1]).max(p[2]) as f32;
-                let gain = if peak / 255.
-                    > (BAYER[(y / 2 % 4) as usize][(x / 2 % 4) as usize] + 0.5) / 16.
-                {
-                    255. / peak.max(1.)
+                if peak > 0. {
+                    let thresh = (BAYER[(y / 2 % 4) as usize][(x / 2 % 4) as usize] + 0.5) / 16.;
+                    let q_peak = ((peak / 255. * DITHER_STEPS + thresh).floor() / DITHER_STEPS)
+                        .clamp(0., 1.);
+                    let gain = q_peak * 255. / peak;
+                    for c in 0..3 {
+                        pixel[c] = (p[c] as f32 * gain).round().min(255.) as u8;
+                    }
                 } else {
-                    0.08
-                };
-                for c in 0..3 {
-                    pixel[c] = (p[c] as f32 * gain).round() as u8;
+                    pixel[0] = 0;
+                    pixel[1] = 0;
+                    pixel[2] = 0;
                 }
                 pixel[3] = p[3];
             }
@@ -528,18 +587,30 @@ pub fn png_bytes(image: RgbaImage) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     #[test]
-    fn dither_matches_the_react_workers_palette_and_two_pixel_bayer_cells() {
+    fn dither_uses_retro_bayer_2x2_hue_preserving_levels() {
         let source = RgbaImage::from_pixel(9, 9, image::Rgba([130, 180, 210, 127]));
         let result = background_texture(source.clone(), Effect::Dither);
         let bayer = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+        let mut saw_low = false;
+        let mut saw_high = false;
         for (x, y, pixel) in result.enumerate_pixels() {
-            let expected = if bayer[(y / 2 % 4) as usize][(x / 2 % 4) as usize] <= 12 {
+            let thresh = (bayer[(y / 2 % 4) as usize][(x / 2 % 4) as usize] as f32 + 0.5) / 16.;
+            let high = (210. / 255. * 2. + thresh).floor() >= 2.;
+            let expected = if high {
+                saw_high = true;
                 [158, 219, 255, 127]
             } else {
-                [10, 14, 17, 127]
+                saw_low = true;
+                [79, 109, 128, 127]
             };
-            assert_eq!(pixel.0, expected, "React worker sample at {x},{y}");
+            assert_eq!(pixel.0, expected, "Retro Bayer sample at {x},{y}");
         }
+        assert!(
+            saw_low && saw_high,
+            "midtone should dither across adjacent steps"
+        );
+        let white = RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255]));
+        assert_eq!(background_texture(white.clone(), Effect::Dither), white);
         assert_eq!(background_texture(source.clone(), Effect::None), source);
         assert_eq!(
             background_texture(source.clone(), Effect::GradientBlur),
@@ -644,5 +715,73 @@ mod tests {
         let bad = directory.path().join("bad.png");
         std::fs::write(&bad, b"not an image").unwrap();
         assert!(import_image(&bad, &directory.path().join("assets"), "/project", false).is_err());
+    }
+    #[test]
+    fn imported_logos_shrink_without_stretching() {
+        let directory = tempfile::tempdir().unwrap();
+        let assets = directory.path().join("assets");
+        for (size, expected) in [
+            ((1024, 512), (256, 128)),
+            ((300, 600), (128, 256)),
+            ((120, 60), (120, 60)),
+        ] {
+            let source = directory.path().join("photo.png");
+            RgbaImage::from_pixel(size.0, size.1, image::Rgba([100, 180, 90, 255]))
+                .save(&source)
+                .unwrap();
+            let logo = import_image(&source, &assets, "mono", true).unwrap();
+            assert_eq!(read_image(Path::new(&logo)).unwrap().dimensions(), expected);
+        }
+    }
+    #[test]
+    fn photos_are_imported_upright() {
+        use image::{codecs::jpeg::JpegEncoder, ImageEncoder};
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("phone.jpg");
+        // A little-endian TIFF header and one entry: orientation 6, which
+        // displays the stored pixels turned a quarter clockwise.
+        let exif = [
+            0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        let stored = image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [250, 0, 0] } else { [0, 0, 250] })
+        });
+        let mut encoder = JpegEncoder::new(std::fs::File::create(&source).unwrap());
+        encoder.set_exif_metadata(exif.to_vec()).unwrap();
+        encoder.encode_image(&stored).unwrap();
+        let logo = import_image(&source, &directory.path().join("assets"), "mono", true).unwrap();
+        let upright = read_image(Path::new(&logo)).unwrap();
+        assert_eq!(upright.dimensions(), (32, 64));
+        assert!(
+            upright.get_pixel(16, 8)[0] > 200,
+            "the stored left is on top"
+        );
+        assert!(upright.get_pixel(16, 56)[2] > 200);
+    }
+    #[test]
+    fn background_framing_normalizes_and_defaults_for_legacy_json() {
+        let legacy: Background =
+            serde_json::from_str(r#"{"path":"a.png","effect":"dither","scope":"all"}"#).unwrap();
+        assert_eq!(legacy.position_x, 0.5);
+        assert_eq!(legacy.position_y, 0.5);
+        assert_eq!(legacy.zoom, 1.);
+        assert!(legacy.is_default_framing());
+
+        let mut custom = Background {
+            path: "a.png".into(),
+            position_x: -0.4,
+            position_y: f32::NAN,
+            zoom: 9.,
+            ..Default::default()
+        };
+        custom.normalize();
+        assert_eq!(custom.position_x, 0.);
+        assert_eq!(custom.position_y, 0.5);
+        assert_eq!(custom.zoom, Background::MAX_ZOOM);
+        assert!(!custom.is_default_framing());
+
+        custom.reset_framing();
+        assert!(custom.is_default_framing());
     }
 }

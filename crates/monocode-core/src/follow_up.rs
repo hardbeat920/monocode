@@ -1,5 +1,6 @@
 //! Durable composer messages. Delivery receipts live beside the transcript so a
 //! crash between provider acceptance and the UI update cannot resend a message.
+use crate::composer::{Delivery, EmbedBudget, PathReason, Planner};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -77,7 +78,8 @@ pub struct State {
 impl State {
     /// Snapshot picked files just once, as React persists queued attachment
     /// bytes. A later rename, edit or deletion of the original must not change
-    /// the message the user already saved.
+    /// the message the user already saved. Folders and files over the limits
+    /// are only referenced by path, so they stay where they are.
     pub fn retain_attachments(
         &mut self,
         session: i64,
@@ -94,10 +96,31 @@ impl State {
                 .join("composer-messages")
                 .join(session.to_string())
                 .join(format!("{:016x}", hash.finish()));
+            let mut planner = Planner::new(0);
+            let mut files = EmbedBudget::default();
             for (index, source) in message.attachments.iter_mut().enumerate() {
-                let name = source.file_name().ok_or("An attachment has no file name")?;
                 let parent = root.join(index.to_string());
-                let target = parent.join(name);
+                let target = source.file_name().map(|name| parent.join(name));
+                // A copy kept earlier stands in for a changed or deleted original.
+                let kept = target.as_ref().filter(|target| target.exists());
+                let current = kept.unwrap_or(source);
+                // Sending reports a missing file. Failing here would stop every
+                // later change to the queue from being saved.
+                let Ok(delivery) = planner.plan(current) else {
+                    continue;
+                };
+                let keep = match delivery {
+                    // Whatever is embedded must not change before it is sent.
+                    Delivery::Image(_) | Delivery::Text(_) => true,
+                    Delivery::Path(PathReason::File) => current
+                        .metadata()
+                        .is_ok_and(|meta| files.take(meta.len()).is_ok()),
+                    Delivery::Path(_) => false,
+                };
+                if kept.is_none() && !keep {
+                    continue;
+                }
+                let target = target.ok_or("An attachment has no file name")?;
                 if *source == target {
                     continue;
                 }
@@ -274,5 +297,60 @@ mod tests {
             std::fs::read_to_string(&retained).unwrap(),
             "original content"
         );
+    }
+
+    #[test]
+    fn folders_and_oversized_files_stay_in_place_while_embedded_files_are_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let limit = crate::composer::MAX_EMBED_BYTES;
+        let sized = |name: &str, size| {
+            let path = temp.path().join(name);
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+            path
+        };
+        let folder = temp.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        let attachments = vec![
+            folder,
+            sized("huge.mov", limit + 1),
+            sized("notes.bin", 8),
+            sized("huge.png", limit + 1),
+            sized("small.png", 8),
+        ];
+        let mut state = State {
+            messages: vec![Message {
+                id: "message".into(),
+                attachments: attachments.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let data = temp.path().join("data");
+        state.retain_attachments(1, Some(&data)).unwrap();
+        let kept = state.messages[0].attachments.clone();
+        for (index, copied) in [false, false, true, false, true].into_iter().enumerate() {
+            assert_eq!(kept[index].starts_with(&data), copied, "{index}");
+            assert_eq!(kept[index] == attachments[index], !copied, "{index}");
+        }
+        // Inlined text is kept however many files there are.
+        state.messages[0].id = "notes".into();
+        state.messages[0].attachments = (0..25)
+            .map(|index| {
+                let path = temp.path().join(format!("{index}.txt"));
+                std::fs::write(&path, "note").unwrap();
+                path
+            })
+            .collect();
+        state.retain_attachments(1, Some(&data)).unwrap();
+        assert!(state.messages[0]
+            .attachments
+            .iter()
+            .all(|path| path.starts_with(&data)));
+        state.messages[0].id = "message".into();
+        state.messages[0].attachments = kept.clone();
+        // A referenced file deleted later must not block saving the queue.
+        std::fs::remove_file(&attachments[1]).unwrap();
+        state.retain_attachments(1, Some(&data)).unwrap();
+        assert_eq!(state.messages[0].attachments, kept);
     }
 }

@@ -19,9 +19,14 @@ VIAddVersionKey "FileVersion" "@VERSION@"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 Var UpdatePID
+Var NoRelaunch
 Var HadPrevious
 Function .onInit
   ${GetParameters} $R0
+  ${GetOptions} $R0 "/NORELAUNCH" $R1
+  IfErrors +2 0
+  StrCpy $NoRelaunch "1"
+  ClearErrors
   ${GetOptions} $R0 "/UPDATEPID=" $UpdatePID
   StrCmp $UpdatePID "" ready
   System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $UpdatePID) p .r1'
@@ -50,6 +55,7 @@ Section "Monocode Native"
   IfErrors rollback_binary
   File "@STAGE@\native-install.json"
   File /r "@STAGE@\licenses"
+  File /r "@STAGE@\bin"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Monocode Native" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MonocodeNative" "DisplayName" "Monocode Native"
@@ -57,7 +63,8 @@ Section "Monocode Native"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MonocodeNative" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   CreateShortcut "$SMPROGRAMS\Monocode Native.lnk" "$INSTDIR\monocode-gpui.exe"
   CreateShortcut "$DESKTOP\Monocode Native.lnk" "$INSTDIR\monocode-gpui.exe"
-  Delete "$INSTDIR\monocode-gpui.previous.exe"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bin\manage-path.ps1" -Action Add -Entry "$INSTDIR\bin"'
+  Delete /REBOOTOK "$INSTDIR\monocode-gpui.previous.exe"
   Goto install_done
   rollback_binary:
   StrCmp $HadPrevious 1 0 install_failed
@@ -70,21 +77,28 @@ Section "Monocode Native"
 SectionEnd
 Function .onInstFailed
   StrCmp $UpdatePID "" failed_done
+  StrCmp $NoRelaunch "1" failed_done
   IfFileExists "$INSTDIR\monocode-gpui.exe" 0 failed_done
   Exec '"$INSTDIR\monocode-gpui.exe"'
   failed_done:
 FunctionEnd
 Function .onInstSuccess
   StrCmp $UpdatePID "" done
+  StrCmp $NoRelaunch "1" done
   Exec '"$INSTDIR\monocode-gpui.exe"'
   done:
 FunctionEnd
 Section "Uninstall"
+  IfFileExists "$INSTDIR\bin\manage-path.ps1" 0 skip_path_remove
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bin\manage-path.ps1" -Action Remove -Entry "$INSTDIR\bin"'
+  skip_path_remove:
   Delete "$SMPROGRAMS\Monocode Native.lnk"
   Delete "$DESKTOP\Monocode Native.lnk"
   Delete "$INSTDIR\monocode-gpui.exe"
+  Delete "$INSTDIR\monocode-gpui.previous.exe"
   Delete "$INSTDIR\native-install.json"
   Delete "$INSTDIR\Uninstall.exe"
+  RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\licenses"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Monocode Native"

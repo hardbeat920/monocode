@@ -11,12 +11,7 @@ export type Source = {
 // src/features/settings/model/newThreadBackgroundEffects.worker.ts, so both
 // draw the same artwork alike.
 
-function coverIndex(source: Source, x: number, y: number) {
-  const sourceX = Math.max(0, Math.min(source.width - 1, Math.floor(x)));
-  const sourceY = Math.max(0, Math.min(source.height - 1, Math.floor(y)));
-  return sourceY * source.width + sourceX;
-}
-
+const DITHER_STEPS = 2;
 const BAYER = [
   [0, 8, 2, 10],
   [12, 4, 14, 6],
@@ -24,28 +19,39 @@ const BAYER = [
   [15, 7, 13, 5],
 ];
 
-/** The image rebuilt with a dithered colour palette, in 2×2 blocks, as RGBA. */
+/** The image rebuilt with a 2×2 hue-preserving 4×4 Bayer dither, as RGBA. */
 export function ditherPixels(source: Source) {
-  const output = new Uint8Array(source.pixels.length);
+  const { width, height, pixels } = source;
+  const output = new Uint8Array(pixels.length);
   const color = new Uint8Array(4);
-  for (let y = 0; y < source.height; y += 2) {
-    for (let x = 0; x < source.width; x += 2) {
-      const base =
-        coverIndex(source, Math.min(x + 1, source.width - 1), Math.min(y + 1, source.height - 1)) *
-        4;
-      const r = source.pixels[base];
-      const g = source.pixels[base + 1];
-      const b = source.pixels[base + 2];
+  for (let y = 0; y < height; y += 2) {
+    for (let x = 0; x < width; x += 2) {
+      const sx = Math.min(x + 1, width - 1);
+      const sy = Math.min(y + 1, height - 1);
+      const base = (sy * width + sx) * 4;
+      const r = pixels[base];
+      const g = pixels[base + 1];
+      const b = pixels[base + 2];
       const peak = Math.max(r, g, b);
-      const threshold = BAYER[Math.floor(y / 2) % 4][Math.floor(x / 2) % 4];
-      const gain = peak / 255 > (threshold + 0.5) / 16 ? 255 / Math.max(peak, 1) : 0.08;
-      color[0] = Math.min(255, Math.round(r * gain));
-      color[1] = Math.min(255, Math.round(g * gain));
-      color[2] = Math.min(255, Math.round(b * gain));
-      color[3] = source.pixels[base + 3];
-      for (let dy = 0; dy < Math.min(2, source.height - y); dy += 1) {
-        for (let dx = 0; dx < Math.min(2, source.width - x); dx += 1) {
-          output.set(color, ((y + dy) * source.width + x + dx) * 4);
+      if (peak > 0) {
+        const thresh = (BAYER[Math.floor(y / 2) % 4][Math.floor(x / 2) % 4] + 0.5) / 16;
+        const qPeak = Math.min(
+          1,
+          Math.floor((peak / 255) * DITHER_STEPS + thresh) / DITHER_STEPS,
+        );
+        const gain = (qPeak * 255) / peak;
+        color[0] = Math.min(255, Math.round(r * gain));
+        color[1] = Math.min(255, Math.round(g * gain));
+        color[2] = Math.min(255, Math.round(b * gain));
+      } else {
+        color[0] = 0;
+        color[1] = 0;
+        color[2] = 0;
+      }
+      color[3] = pixels[base + 3];
+      for (let dy = 0; dy < Math.min(2, height - y); dy += 1) {
+        for (let dx = 0; dx < Math.min(2, width - x); dx += 1) {
+          output.set(color, ((y + dy) * width + x + dx) * 4);
         }
       }
     }

@@ -1180,7 +1180,7 @@ impl Monos {
             })
             .into_any_element()
     }
-    fn save_habit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_habit(&mut self, cx: &mut Context<Self>) {
         if self.habit_ui.saving || self.route != Some(Route::NewHabit) {
             return;
         }
@@ -1517,16 +1517,28 @@ impl Monos {
             return;
         };
         self.ensure_chat(id, cx);
-        let mut inherited = self
-            .chats
-            .get(id)
-            .map(|v| v.read(cx).settings.clone())
-            .unwrap_or_default();
         let provider = self
             .chats
             .get(id)
             .map(|v| v.read(cx).summary.provider.clone())
             .unwrap_or_else(|| "codex".into());
+        let mut inherited = self
+            .chats
+            .get(id)
+            .map(|v| v.read(cx).mono_launch_settings())
+            .unwrap_or_else(|| {
+                let account = crate::accounts::get(cx)
+                    .map(|center| {
+                        center
+                            .read(cx)
+                            .selected_for_mono(Kind::from_id(&provider), id)
+                    })
+                    .unwrap_or_default();
+                Settings {
+                    account,
+                    ..Default::default()
+                }
+            });
         let store = self.store.clone();
         let target = id.to_string();
         let work = cx.background_executor().spawn(async move {
@@ -1614,6 +1626,7 @@ impl Monos {
                             internal: true,
                             error: None,
                             attachments: Vec::new(),
+                            ..Default::default()
                         };
                         view.update(cx, |v, cx| v.mono_dispatch(&message, cx));
                     }
@@ -1647,6 +1660,7 @@ impl Monos {
                 internal: true,
                 error: None,
                 attachments: Vec::new(),
+                ..Default::default()
             };
             view.update(cx, |v, cx| v.mono_dispatch(&message, cx));
             return;

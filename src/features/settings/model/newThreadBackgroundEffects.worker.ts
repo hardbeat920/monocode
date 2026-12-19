@@ -62,51 +62,49 @@ function sampleCover(source: Source, x: number, y: number) {
   return source.luma[coverIndex(source, x, y)];
 }
 
-function ditherColor(
-  r: number,
-  g: number,
-  b: number,
-  a: number,
-  threshold: number,
-) {
-  const peak = Math.max(r, g, b);
-  const bright = peak / 255 > (threshold + 0.5) / 16;
-  const gain = bright ? 255 / Math.max(peak, 1) : 0.08;
-  return [
-    Math.round(r * gain),
-    Math.round(g * gain),
-    Math.round(b * gain),
-    a,
-  ] as const;
-}
+const DITHER_STEPS = 2;
+const BAYER = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
 
 function nonePixels(source: Source) {
   return new Uint8ClampedArray(source.pixels);
 }
 
 function ditherPixels(source: Source) {
-  const bayer = [
-    [0, 8, 2, 10],
-    [12, 4, 14, 6],
-    [3, 11, 1, 9],
-    [15, 7, 13, 5],
-  ];
-  const output = new Uint8ClampedArray(source.pixels.length);
-  for (let y = 0; y < source.height; y += 2) {
-    for (let x = 0; x < source.width; x += 2) {
-      const sx = Math.min(x + 1, source.width - 1);
-      const sy = Math.min(y + 1, source.height - 1);
+  const { width, height, pixels } = source;
+  const output = new Uint8ClampedArray(pixels.length);
+  for (let y = 0; y < height; y += 2) {
+    for (let x = 0; x < width; x += 2) {
+      const sx = Math.min(x + 1, width - 1);
+      const sy = Math.min(y + 1, height - 1);
       const base = coverIndex(source, sx, sy) * 4;
-      const color = ditherColor(
-        source.pixels[base],
-        source.pixels[base + 1],
-        source.pixels[base + 2],
-        source.pixels[base + 3],
-        bayer[Math.floor(y / 2) % 4][Math.floor(x / 2) % 4],
-      );
-      for (let dy = 0; dy < Math.min(2, source.height - y); dy += 1) {
-        for (let dx = 0; dx < Math.min(2, source.width - x); dx += 1) {
-          output.set(color, ((y + dy) * source.width + x + dx) * 4);
+      const r = pixels[base];
+      const g = pixels[base + 1];
+      const b = pixels[base + 2];
+      const a = pixels[base + 3];
+      const peak = Math.max(r, g, b);
+      let dr = 0;
+      let dg = 0;
+      let db = 0;
+      if (peak > 0) {
+        const thresh = (BAYER[Math.floor(y / 2) % 4][Math.floor(x / 2) % 4] + 0.5) / 16;
+        const qPeak = Math.min(
+          1,
+          Math.floor((peak / 255) * DITHER_STEPS + thresh) / DITHER_STEPS,
+        );
+        const gain = (qPeak * 255) / peak;
+        dr = Math.round(r * gain);
+        dg = Math.round(g * gain);
+        db = Math.round(b * gain);
+      }
+      const color = [dr, dg, db, a] as const;
+      for (let dy = 0; dy < Math.min(2, height - y); dy += 1) {
+        for (let dx = 0; dx < Math.min(2, width - x); dx += 1) {
+          output.set(color, ((y + dy) * width + x + dx) * 4);
         }
       }
     }

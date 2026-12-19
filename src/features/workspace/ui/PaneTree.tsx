@@ -33,6 +33,7 @@ import {
   type LayoutRect,
   type LayoutSash,
   type PaneEdge,
+  type PullRequestTabSource,
 } from "../model/layout";
 import {
   sameProjectPath,
@@ -52,6 +53,8 @@ import {
   type WorkspaceMode,
   type ComposerTurnOptions,
 } from "../../sessions/model/session";
+import type { SessionSummary } from "../../sessions/data/sessionStore";
+import type { PullRequestRepairHandler } from "../../inbox/ui/PullRequestPane";
 import { FilePane } from "../../files/ui/FilePane";
 import { SessionPane } from "../../sessions/ui/SessionPane";
 import type { TranscriptPool } from "../../sessions/ui/TranscriptPool";
@@ -62,6 +65,7 @@ type Shared = {
   workspaceSwitchingSessionId?: string;
   visible: boolean;
   sessions: Session[];
+  repairSessions?: readonly SessionSummary[];
   editorPanes: EditorPane[];
   dirtyFileIds: Set<string>;
   fileErrorCounts: Map<string, number>;
@@ -191,6 +195,12 @@ type Shared = {
   ) => void;
   onNewTerminal: (sessionId: string) => void;
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void;
+  onUpdatePullRequestTab?: (
+    fileId: string,
+    patch: Partial<PullRequestTabSource>,
+  ) => void;
+  onRepairChecks?: PullRequestRepairHandler;
+  onOpenSession?: (sessionId: string) => void | Promise<void>;
   transcriptPool?: TranscriptPool;
 };
 
@@ -208,6 +218,7 @@ function PaneTreeComponent({
   visible,
   layout,
   sessions,
+  repairSessions,
   editorPanes,
   dirtyFileIds,
   fileErrorCounts,
@@ -278,6 +289,9 @@ function PaneTreeComponent({
   onDetachPane,
   onNewTerminal,
   onTerminalMetaChange,
+  onUpdatePullRequestTab,
+  onRepairChecks,
+  onOpenSession,
   transcriptPool,
 }: Props) {
   const treeRef = useRef<HTMLDivElement>(null);
@@ -756,6 +770,7 @@ function PaneTreeComponent({
                   dirtyFileIds={dirtyFileIds}
                   fileErrorCounts={fileErrorCounts}
                   sessions={sessions}
+                  repairSessions={repairSessions}
                   onFocus={onFocus}
                   onSelectFile={onSelectFile}
                   onCloseFile={onCloseFile}
@@ -770,6 +785,9 @@ function PaneTreeComponent({
                   editorNavigation={editorNavigation}
                   onPaneDragStart={onPaneDragStart}
                   onTerminalMetaChange={onTerminalMetaChange}
+                  onUpdatePullRequestTab={onUpdatePullRequestTab}
+                  onRepairChecks={onRepairChecks}
+                  onOpenSession={onOpenSession}
                 />
               ) : session ? (
                 <SessionPane

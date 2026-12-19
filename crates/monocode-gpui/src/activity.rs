@@ -9,9 +9,15 @@ use std::collections::HashSet;
 /// Shade a fixed glyph layout. Animated StyledText highlights change font-run
 /// boundaries (and kerning/ligatures) as neighboring colors become equal.
 pub(crate) fn shimmer(text: String, elapsed: f32) -> AnyElement {
+    shimmer_tinted(text, elapsed, None)
+}
+
+/// Like [`shimmer`], tinted with `color` and swept more calmly when waiting.
+pub(crate) fn shimmer_tinted(text: String, elapsed: f32, color: Option<gpui::Hsla>) -> AnyElement {
     Shimmer {
         text: StyledText::new(text),
         elapsed,
+        color,
     }
     .into_any_element()
 }
@@ -19,6 +25,7 @@ pub(crate) fn shimmer(text: String, elapsed: f32) -> AnyElement {
 struct Shimmer {
     text: StyledText,
     elapsed: f32,
+    color: Option<gpui::Hsla>,
 }
 impl IntoElement for Shimmer {
     type Element = Self;
@@ -72,13 +79,14 @@ impl Element for Shimmer {
         // Both callers use a single truncated line; retain StyledText's layout
         // so overflow, font fallback and the plain-text geometry stay identical.
         let lines = layout.line_layouts();
+        let period = if self.color.is_some() { 2.4 } else { 1.6 };
         window.paint_layer(bounds, |window| {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 for wrapped in &lines {
                     let line = &wrapped.unwrapped_layout;
                     let baseline = (line_height - line.ascent - line.descent) / 2. + line.ascent;
                     let width = f32::from(line.width).max(1.);
-                    let center = -0.25 + (self.elapsed / 1.6).fract() * 1.5;
+                    let center = -0.25 + (self.elapsed / period).fract() * 1.5;
                     for run in &line.runs {
                         for glyph in &run.glyphs {
                             let x = f32::from(glyph.position.x + line.font_size * 0.25) / width;
@@ -93,12 +101,16 @@ impl Element for Shimmer {
                                     line.font_size,
                                 );
                             } else {
+                                let color = match self.color {
+                                    Some(tint) => tint.opacity(0.55 + 0.45 * sweep),
+                                    None => crate::theme::content(0.4 + 0.6 * sweep),
+                                };
                                 let _ = window.paint_glyph(
                                     origin,
                                     run.font_id,
                                     glyph.id,
                                     line.font_size,
-                                    crate::theme::content(0.4 + 0.6 * sweep),
+                                    color,
                                 );
                             }
                         }
@@ -387,6 +399,7 @@ mod shimmer_tests {
                             let shimmer = Shimmer {
                                 text: StyledText::new(text),
                                 elapsed,
+                                color: None,
                             };
                             let layout = shimmer.text.layout().clone();
                             let mut shimmer = shimmer.into_any_element();

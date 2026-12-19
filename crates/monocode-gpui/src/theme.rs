@@ -658,6 +658,84 @@ pub(crate) fn diff_background(add: bool, gutter: bool) -> Hsla {
     color
 }
 
+const MIN_INDICATOR_CONTRAST: f32 = 3.5;
+
+fn srgb_luminance(c: gpui::Rgba) -> f32 {
+    let lin = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+pub(crate) fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
+    let (la, lb) = (srgb_luminance(a.to_rgb()), srgb_luminance(b.to_rgb()));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Ensures a Mono's status dot stays legible on `surface` (e.g. a black Mono
+/// on a dark pill, or a white Mono on a light pill) by nudging lightness only
+/// as far as needed while preserving hue and saturation.
+pub(crate) fn visible_indicator_color(color: u32, surface: Hsla) -> Hsla {
+    let base: Hsla = rgb(color).into();
+    if contrast_ratio(base, surface) >= MIN_INDICATOR_CONTRAST {
+        return base;
+    }
+    let lift = srgb_luminance(surface.to_rgb()) < 0.5;
+    let (mut lo, mut hi) = if lift { (base.l, 1.) } else { (0., base.l) };
+    for _ in 0..14 {
+        let mid = 0.5 * (lo + hi);
+        let mut candidate = base;
+        candidate.l = mid;
+        let ok = contrast_ratio(candidate, surface) >= MIN_INDICATOR_CONTRAST;
+        if lift {
+            if ok {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        } else if ok {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let mut adjusted = base;
+    adjusted.l = if lift { hi } else { lo };
+    adjusted
+}
+
+/// `surface`, lightened just enough that a dark `color` shows on it unchanged.
+/// `None` if `color` already shows, is not the darker of the two, or would need
+/// a surface too light for `ink` text.
+pub(crate) fn lifted_surface_for(color: u32, surface: Hsla, ink: Hsla) -> Option<Hsla> {
+    // WCAG's minimums for graphics and for small text.
+    const MIN_ICON: f32 = 3.;
+    const MIN_TEXT: f32 = 4.5;
+    let icon: Hsla = rgb(color).into();
+    if contrast_ratio(icon, surface) >= MIN_INDICATOR_CONTRAST
+        || srgb_luminance(icon.to_rgb()) >= srgb_luminance(surface.to_rgb())
+    {
+        return None;
+    }
+    let mut lifted = surface;
+    let (mut lo, mut hi) = (surface.l, 1.);
+    for _ in 0..14 {
+        lifted.l = 0.5 * (lo + hi);
+        if contrast_ratio(icon, lifted) >= MIN_ICON {
+            hi = lifted.l;
+        } else {
+            lo = lifted.l;
+        }
+    }
+    lifted.l = hi;
+    (contrast_ratio(ink, lifted) >= MIN_TEXT).then_some(lifted)
+}
+
 #[cfg(test)]
 mod composer_tests {
     use super::*;
@@ -713,5 +791,52 @@ mod composer_tests {
         assert!(configure_project(&preferences, None, false, false));
         assert!(!tweening());
         assert_eq!(accent_color(), app_accent);
+    }
+
+    #[test]
+    fn visible_indicator_color_lifts_black_on_dark_and_darkens_white_on_light() {
+        let dark_pill: Hsla = rgb(0x262626).into();
+        let light_pill: Hsla = rgb(0xffffff).into();
+
+        // Standard Mono presets already contrast on dark surfaces and stay untouched.
+        for color in monocode_core::mono::COLORS_MONO {
+            assert_eq!(visible_indicator_color(color, dark_pill), rgb(color).into());
+        }
+
+        // Pure black on dark pill is lifted to readable contrast.
+        let lifted_black = visible_indicator_color(0x000000, dark_pill);
+        assert!(contrast_ratio(lifted_black, dark_pill) >= MIN_INDICATOR_CONTRAST);
+        assert!(lifted_black.l > 0.4);
+
+        // Dark saturated color keeps its hue when lifted.
+        let deep_purple: Hsla = rgb(0x1a0b2e).into();
+        let lifted_purple = visible_indicator_color(0x1a0b2e, dark_pill);
+        assert!(contrast_ratio(lifted_purple, dark_pill) >= MIN_INDICATOR_CONTRAST);
+        assert!((lifted_purple.h - deep_purple.h).abs() < 1e-4);
+
+        // A surface can lift instead, so that black stays black under legible text.
+        let ink: Hsla = rgb(TEXT).into();
+        for color in [0x000000, 0x1a0b2e] {
+            let lifted = lifted_surface_for(color, dark_pill, ink).unwrap();
+            assert!(lifted.l > dark_pill.l);
+            assert!(contrast_ratio(rgb(color).into(), lifted) >= 3.);
+            assert!(contrast_ratio(ink, lifted) >= 4.5);
+        }
+        // Colors that already show, or are too light to be helped, leave it alone.
+        for color in monocode_core::mono::COLORS_MONO
+            .into_iter()
+            .chain([0x444444])
+        {
+            assert_eq!(lifted_surface_for(color, dark_pill, ink), None);
+        }
+        assert_eq!(
+            lifted_surface_for(0xffffff, light_pill, rgb(0x000000).into()),
+            None
+        );
+
+        // Pure white on light pill is darkened to readable contrast.
+        let darkened_white = visible_indicator_color(0xffffff, light_pill);
+        assert!(contrast_ratio(darkened_white, light_pill) >= MIN_INDICATOR_CONTRAST);
+        assert!(darkened_white.l < 0.6);
     }
 }

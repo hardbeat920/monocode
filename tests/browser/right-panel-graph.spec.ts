@@ -4,7 +4,7 @@ test.use({ viewport: { width: 1400, height: 900 } });
 
 test("gives History a persistent tab and working toolbar while classic keeps its graph", async ({
   page,
-}, testInfo) => {
+}) => {
   test.setTimeout(60_000);
   await page.addInitScript(() => {
     localStorage.setItem("monocode.insetLayout", "1");
@@ -74,7 +74,7 @@ test("gives History a persistent tab and working toolbar while classic keeps its
       },
     });
   });
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   const panel = page.locator('[aria-label="Project tools"]');
   await expect(panel).toBeVisible();
   const graphTab = panel.getByRole("tab", { name: "History", exact: true });
@@ -101,15 +101,9 @@ test("gives History a persistent tab and working toolbar while classic keeps its
   };
   const changesHeader = await checkHeader("Changes");
   const headerTop = (await changesHeader.boundingBox())!.y;
-  await changesHeader.screenshot({
-    path: testInfo.outputPath("changes-header.png"),
-  });
   await explorer.click();
   const explorerHeader = await checkHeader("Explorer");
   expect((await explorerHeader.boundingBox())!.y).toBe(headerTop);
-  await explorerHeader.screenshot({
-    path: testInfo.outputPath("explorer-header.png"),
-  });
   await expect(
     panel.getByRole("button", { name: /^(Expand|Collapse) graph$/ }),
   ).toHaveCount(0);
@@ -209,7 +203,6 @@ test("gives History a persistent tab and working toolbar while classic keeps its
   await expect(graphTab).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("tab").first()).toHaveText("History");
   await expect(graph.locator(".git-history-item")).toHaveCount(80);
-  await graph.screenshot({ path: testInfo.outputPath("history-tab.png") });
 
   const resize = async (width: number) => {
     const sash = await page
@@ -245,16 +238,12 @@ test("gives History a persistent tab and working toolbar while classic keeps its
   await checkHeader("Explorer");
   await graphTab.click();
   await checkHeader("History");
-  await graph.screenshot({ path: testInfo.outputPath("history-narrow.png") });
   await toolbar
     .getByRole("button", { name: "Search history", exact: true })
     .click();
   await expect(search).toBeFocused();
   await search.fill("feature/");
   await checkHeader("History");
-  await graph.screenshot({
-    path: testInfo.outputPath("history-search-narrow.png"),
-  });
   await toolbar.getByRole("button", { name: "Close history search" }).click();
   await resize(640);
   await page.evaluate(async () => {
@@ -262,17 +251,11 @@ test("gives History a persistent tab and working toolbar while classic keeps its
     const appearance = await import(path);
     appearance.applyThemePreference("light");
   });
-  await graph.screenshot({
-    path: testInfo.outputPath("history-wide-light.png"),
-  });
   await toolbar
     .getByRole("button", { name: "Search history", exact: true })
     .click();
   await search.fill("feature/");
   await checkHeader("History");
-  await graph.screenshot({
-    path: testInfo.outputPath("history-search-light.png"),
-  });
   await toolbar.getByRole("button", { name: "Close history search" }).click();
 
   await changes.click();

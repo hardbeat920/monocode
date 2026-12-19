@@ -21,10 +21,32 @@ enum Target {
         location: Option<(usize, usize)>,
         base: Option<String>,
     },
+    WorkItem {
+        repo: Option<String>,
+        kind: Option<String>,
+        number: i64,
+        url: Option<String>,
+    },
     Web(String),
 }
 impl Target {
     fn resolve(url: &str, base: Option<&str>) -> Option<Self> {
+        if let Some((repo, number)) = monocode_core::user_links::parse_monocode_pr_uri(url) {
+            return Some(Self::WorkItem {
+                repo,
+                kind: None,
+                number: number as i64,
+                url: None,
+            });
+        }
+        if let Some(work) = monocode_core::user_links::parse_github_url(url) {
+            return Some(Self::WorkItem {
+                repo: Some(work.repo),
+                kind: Some(work.kind.into()),
+                number: work.number as i64,
+                url: Some(url.into()),
+            });
+        }
         let lower = url.to_ascii_lowercase();
         if lower.starts_with("https://")
             || lower.starts_with("http://")
@@ -50,6 +72,20 @@ impl Target {
     }
     fn items(&self) -> Vec<MenuItem> {
         match self {
+            Self::WorkItem {
+                repo, number, url, ..
+            } => {
+                let mut items = vec![
+                    MenuAction::new("open-work-item", "Open in MonoCode").into(),
+                    MenuAction::new("open-work-item-github", "Open on GitHub").into(),
+                    MenuItem::Separator,
+                    MenuAction::new("copy-work-item-ref", format!("Copy #{number}")).into(),
+                ];
+                if url.is_some() || repo.is_some() {
+                    items.push(MenuAction::new("copy-work-item-link", "Copy Link Address").into());
+                }
+                items
+            }
             Self::Web(_) => vec![
                 MenuAction::new("open-web", "Open Link").into(),
                 MenuAction::new("copy-link", "Copy Link Address").into(),
@@ -95,10 +131,10 @@ impl TranscriptView {
         if let Some(focus) = &self.selection_focus {
             window.focus(focus, cx);
         }
-        let label = if matches!(&target, Target::File { .. }) {
-            "File link actions"
-        } else {
-            "Link actions"
+        let label = match &target {
+            Target::File { .. } => "File link actions",
+            Target::WorkItem { .. } => "Pull request link actions",
+            Target::Web(_) => "Link actions",
         };
         let menu = cx.new(|cx| Menu::new(label, target.items(), window, cx));
         let events = cx.subscribe_in(
@@ -128,6 +164,54 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         match (action, target) {
+            (
+                "open-work-item" | "open-work-item-github",
+                Target::WorkItem {
+                    repo,
+                    kind,
+                    number,
+                    url,
+                },
+            ) => {
+                window.dispatch_action(
+                    Box::new(crate::inbox::OpenWorkItem {
+                        repo: repo.clone(),
+                        kind: kind.clone(),
+                        number: *number,
+                        url: url.clone(),
+                        external: action == "open-work-item-github",
+                    }),
+                    cx,
+                );
+            }
+            ("copy-work-item-ref", Target::WorkItem { repo, number, .. }) => {
+                let text = repo
+                    .as_deref()
+                    .map_or_else(|| format!("#{number}"), |repo| format!("{repo}#{number}"));
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            (
+                "copy-work-item-link",
+                Target::WorkItem {
+                    repo,
+                    kind,
+                    number,
+                    url,
+                },
+            ) => {
+                let link = url.clone().or_else(|| {
+                    let repo = repo.as_deref()?;
+                    let segment = if kind.as_deref() == Some("issue") {
+                        "issues"
+                    } else {
+                        "pull"
+                    };
+                    Some(format!("https://github.com/{repo}/{segment}/{number}"))
+                });
+                if let Some(link) = link {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                }
+            }
             ("open-web", Target::Web(url)) => cx.open_url(url),
             ("copy-link", Target::Web(url)) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))

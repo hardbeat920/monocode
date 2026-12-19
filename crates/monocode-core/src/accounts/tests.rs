@@ -265,3 +265,86 @@ fn claude_entrypoint_label_is_opt_in_for_every_profile() {
         assert_eq!(label(false, &profile), Some("sdk-cli".into()));
     }
 }
+
+#[test]
+fn provider_default_account_scopes_global_projects_and_monos_with_fallback_on_remove() {
+    let mut book = Book::default();
+    let work = book.add(Kind::Claude, "Work").unwrap();
+    let backup = book.add(Kind::Claude, "Backup").unwrap();
+    assert_eq!(book.default_account(Kind::Claude), DEFAULT);
+    assert_eq!(book.selected(Kind::Claude, "/proj-a"), DEFAULT);
+    assert_eq!(book.selected_for_mono(Kind::Claude, "mono-1"), DEFAULT);
+
+    // Pin a project explicitly before changing the global default.
+    book.select(Kind::Claude, "/proj-a", DEFAULT).unwrap();
+    book.set_default(Kind::Claude, &work.id).unwrap();
+    assert_eq!(book.default_account(Kind::Claude), work.id);
+    // Explicit project override stays pinned; unpinned projects and monos inherit global.
+    assert_eq!(book.selected(Kind::Claude, "/proj-a"), DEFAULT);
+    assert_eq!(
+        book.project_override(Kind::Claude, "/proj-a"),
+        Some(DEFAULT)
+    );
+    assert_eq!(book.selected(Kind::Claude, "/proj-b"), work.id);
+    assert_eq!(book.project_override(Kind::Claude, "/proj-b"), None);
+    assert_eq!(book.selected_for_mono(Kind::Claude, "mono-1"), work.id);
+    assert_eq!(book.mono_override(Kind::Claude, "mono-1"), None);
+
+    // Clearing the project override reverts it to inheriting global.
+    book.clear_scope(Kind::Claude, &Scope::Project("/proj-a".into()));
+    assert_eq!(book.selected(Kind::Claude, "/proj-a"), work.id);
+    assert_eq!(book.project_override(Kind::Claude, "/proj-a"), None);
+
+    // Scoped overrides for a project and a mono work independently.
+    book.set_for_scope(Kind::Claude, &Scope::Project("/proj-a".into()), &backup.id)
+        .unwrap();
+    book.set_for_scope(Kind::Claude, &Scope::Mono("mono-1".into()), &backup.id)
+        .unwrap();
+    assert_eq!(
+        book.selected_for(Kind::Claude, &Scope::Project("/proj-a".into())),
+        backup.id
+    );
+    assert_eq!(
+        book.selected_for(Kind::Claude, &Scope::Mono("mono-1".into())),
+        backup.id
+    );
+    assert_eq!(
+        book.selected_for(Kind::Claude, &Scope::Mono("mono-2".into())),
+        work.id
+    );
+
+    // Persistence round-trip through Store.
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    store.save_provider_accounts(&book).unwrap();
+    let mut saved = store.provider_accounts().unwrap();
+    assert_eq!(saved.default_account(Kind::Claude), work.id);
+    assert_eq!(saved.selected(Kind::Claude, "/proj-a"), backup.id);
+    assert_eq!(saved.selected(Kind::Claude, "/proj-b"), work.id);
+    assert_eq!(saved.selected_for_mono(Kind::Claude, "mono-1"), backup.id);
+    assert_eq!(saved.selected_for_mono(Kind::Claude, "mono-2"), work.id);
+
+    // Removing the global default falls back to the built-in CLI profile; explicit overrides stay.
+    saved.remove(Kind::Claude, &work.id).unwrap();
+    assert_eq!(saved.default_account(Kind::Claude), DEFAULT);
+    assert_eq!(saved.selected(Kind::Claude, "/proj-b"), DEFAULT);
+    assert_eq!(saved.selected_for_mono(Kind::Claude, "mono-2"), DEFAULT);
+    assert_eq!(saved.selected(Kind::Claude, "/proj-a"), backup.id);
+    assert_eq!(saved.selected_for_mono(Kind::Claude, "mono-1"), backup.id);
+
+    // Removing an account referenced by project/mono overrides cleans them up too.
+    saved.remove(Kind::Claude, &backup.id).unwrap();
+    assert_eq!(saved.selected(Kind::Claude, "/proj-a"), DEFAULT);
+    assert_eq!(saved.selected_for_mono(Kind::Claude, "mono-1"), DEFAULT);
+    assert!(saved.selections.is_empty());
+    assert!(saved.mono_selections.is_empty());
+
+    // Switching back to the built-in default clears the global entry cleanly.
+    let fresh = saved.add(Kind::Claude, "Fresh").unwrap();
+    saved.set_default(Kind::Claude, &fresh.id).unwrap();
+    assert_eq!(saved.default_account(Kind::Claude), fresh.id);
+    saved.set_default(Kind::Claude, DEFAULT).unwrap();
+    assert_eq!(saved.default_account(Kind::Claude), DEFAULT);
+    assert!(saved.defaults.is_empty());
+    assert!(saved.set_default(Kind::Claude, "missing").is_err());
+    assert!(saved.select_mono(Kind::Claude, "   ", DEFAULT).is_err());
+}

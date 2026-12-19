@@ -45,7 +45,38 @@ pub(crate) fn init() {
     };
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
+        record_panics();
     }
+}
+
+/// A panic in an AppKit event handler cannot unwind into Objective-C, so the
+/// process aborts and the crash report names only the event route. The panic
+/// message goes to stderr, which a launched app does not keep: write it,
+/// with where it happened and the stack, to `gpui.log` first.
+fn record_panics() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!(
+            "{}",
+            panic_report(info, &std::backtrace::Backtrace::force_capture())
+        );
+        previous(info);
+    }));
+}
+
+fn panic_report(info: &std::panic::PanicHookInfo, backtrace: &impl std::fmt::Display) -> String {
+    let message = info
+        .payload()
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| info.payload().downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-text panic payload".into());
+    let location = info
+        .location()
+        .map_or_else(|| "unknown location".into(), ToString::to_string);
+    let thread = std::thread::current();
+    let thread = thread.name().unwrap_or("unnamed");
+    format!("panic on thread {thread} at {location}: {message}\n{backtrace}")
 }
 
 fn open(path: &PathBuf) -> Option<File> {

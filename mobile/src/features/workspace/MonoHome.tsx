@@ -115,7 +115,11 @@ export function MonoHome() {
   const monos = useMemo(
     () =>
       [...roster]
-        .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0))
+        .sort(
+          (a, b) =>
+            Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+            (b.lastActiveAt || 0) - (a.lastActiveAt || 0),
+        )
         .filter(
           (mono) =>
             !gone.has(mono.id) && (!needle || mono.name.toLowerCase().includes(needle)),
@@ -156,6 +160,9 @@ export function MonoHome() {
   const handlers: RowActions = {
     toggleRead: (mono) =>
       unread.has(mono.id) ? markMonoSeen(desktop, mono) : markMonoUnread(desktop, mono),
+    togglePin: tools
+      ? (mono) => void act(() => command("mono.update", { monoId: mono.id, pinned: !mono.pinned }))
+      : undefined,
     details: tools
       ? (mono) => router.push({ pathname: "/mono-profile/[monoId]", params: { monoId: mono.id } })
       : undefined,
@@ -205,6 +212,7 @@ export function MonoHome() {
   // latest handlers.
   const [actions] = useState<RowActions>(() => ({
     toggleRead: (mono) => latest.current?.toggleRead(mono),
+    togglePin: (mono) => latest.current?.togglePin?.(mono),
     details: (mono) => latest.current?.details?.(mono),
     reset: (mono) => latest.current?.reset?.(mono),
     hide: (mono) => latest.current?.hide?.(mono),
@@ -348,6 +356,7 @@ function openMono(id: string) {
 
 type RowActions = {
   toggleRead: (mono: Mono) => void;
+  togglePin?: (mono: Mono) => void;
   details?: (mono: Mono) => void;
   reset?: (mono: Mono) => void;
   hide?: (mono: Mono) => void;
@@ -437,6 +446,14 @@ const MonoRow = memo(function MonoRow({
         >
           {unread ? "Mark as Read" : "Mark as Unread"}
         </Link.MenuAction>
+        {tools ? (
+          <Link.MenuAction
+            icon={mono.pinned ? "pin.slash" : "pin"}
+            onPress={() => actions.togglePin?.(mono)}
+          >
+            {mono.pinned ? "Unpin" : "Pin"}
+          </Link.MenuAction>
+        ) : null}
         {tools ? (
           <Link.MenuAction icon="info.circle" onPress={() => actions.details?.(mono)}>
             View Details

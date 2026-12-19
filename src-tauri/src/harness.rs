@@ -144,11 +144,21 @@ pub struct AntigravityBinary {
     pub args: Vec<String>,
 }
 
-fn antigravity_args() -> Vec<String> {
-    if cfg!(target_os = "linux") {
-        vec!["--uid=".into()]
+pub(crate) fn is_legacy_antigravity_par(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("agy_acp_server.par"))
+}
+
+fn antigravity_args_for(path: &Path) -> Vec<String> {
+    if is_legacy_antigravity_par(path) {
+        if cfg!(target_os = "linux") {
+            vec!["--uid=".into()]
+        } else {
+            Vec::new()
+        }
     } else {
-        Vec::new()
+        vec!["acp".into()]
     }
 }
 
@@ -401,9 +411,12 @@ pub fn harness_resolve_configured(
     provider: String,
     binary_path: String,
 ) -> Result<ConfiguredBinary, String> {
-    resolve_harness_binary_override(&provider, &binary_path).map(|path| ConfiguredBinary {
-        path: path.to_string_lossy().into_owned(),
-        args: (provider == "antigravity").then(antigravity_args),
+    resolve_harness_binary_override(&provider, &binary_path).map(|path| {
+        let args = (provider == "antigravity").then(|| antigravity_args_for(&path));
+        ConfiguredBinary {
+            path: path.to_string_lossy().into_owned(),
+            args,
+        }
     })
 }
 
@@ -877,16 +890,19 @@ pub fn harness_resolve_devin() -> Result<CursorBinary, String> {
         })
 }
 
-/// Antigravity's ACP server is separate from the interactive agy CLI.
+/// Antigravity runs via `agy acp` (or the legacy standalone `agy_acp_server.par`).
 #[tauri::command(async)]
 pub fn harness_resolve_antigravity() -> Result<AntigravityBinary, String> {
     resolve_antigravity()
-        .map(|path| AntigravityBinary {
-            path: path.to_string_lossy().into_owned(),
-            args: antigravity_args(),
+        .map(|path| {
+            let args = antigravity_args_for(&path);
+            AntigravityBinary {
+                path: path.to_string_lossy().into_owned(),
+                args,
+            }
         })
         .ok_or_else(|| {
-            "Antigravity ACP server (agy_acp_server.par) not found. Install Antigravity and run `agy` once in Terminal.".into()
+            "Antigravity CLI (`agy`) not found. Install Antigravity (`curl -fsSL https://antigravity.google/cli/install.sh | bash`) and run `agy` once in Terminal.".into()
         })
 }
 
@@ -1811,12 +1827,23 @@ fn is_legacy_orphaned_cursor_acp(args: &str) -> bool {
     args.split_whitespace().any(|part| part == "acp")
 }
 
+#[cfg(any(unix, test))]
+fn is_antigravity_acp_argv(args: &str) -> bool {
+    let has_agy = args.split_whitespace().any(|part| {
+        Path::new(part)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "agy")
+    });
+    has_agy && args.split_whitespace().any(|part| part == "acp")
+}
+
 /// Argv of an agent CLI we spawned — not a shell, tmux, or `npm start`.
 /// Used to decide whose environment is worth opening; the marker still
 /// decides what actually dies.
 #[cfg(any(unix, test))]
 fn looks_like_harness_argv(args: &str) -> bool {
-    if is_legacy_orphaned_cursor_acp(args) {
+    if is_legacy_orphaned_cursor_acp(args) || is_antigravity_acp_argv(args) {
         return true;
     }
     args.split_whitespace().any(is_harness_argv_token)
@@ -2112,8 +2139,11 @@ fn configured_binary_fingerprint(path: &Path) -> Option<String> {
 }
 
 fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<PathBuf, String> {
-    if provider == "antigravity" && cfg!(windows) {
-        return Err("Antigravity ACP server overrides are not supported on Windows.".into());
+    if provider == "antigravity"
+        && cfg!(windows)
+        && is_legacy_antigravity_par(Path::new(binary_path.trim()))
+    {
+        return Err("Antigravity .par ACP server overrides are not supported on Windows.".into());
     }
     let names: &[&str] = match provider {
         "claude" => &["claude"],
@@ -2125,7 +2155,7 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
         "omp" => &["omp"],
         "fx" => &["fx"],
         "hermes" => &["hermes"],
-        "antigravity" => &["agy_acp_server.par"],
+        "antigravity" => &["agy", "agy_acp_server.par"],
         "devin" => &["devin"],
         _ => {
             return Err(format!(
@@ -2189,7 +2219,7 @@ fn is_supported_harness_version(version: &str) -> bool {
 }
 
 fn validate_harness_binary_version(provider: &str, path: &Path) -> Result<(), String> {
-    if provider == "antigravity" {
+    if provider == "antigravity" && is_legacy_antigravity_par(path) {
         return Ok(());
     }
     let version = exec_capture(&path.to_string_lossy(), &["--version".to_string()], None)?;
@@ -2252,6 +2282,7 @@ fn validate_configured_harness_binary_identity(
         "omp" => is_omp_agent(path),
         "fx" => is_fx_agent(path),
         "grok" => is_grok_agent(path),
+        "antigravity" => is_antigravity_acp_binary(path),
         _ => true,
     };
     if identity_valid {
@@ -2519,23 +2550,88 @@ fn resolve_devin() -> Option<PathBuf> {
     first_binary(candidates)
 }
 
-fn resolve_antigravity() -> Option<PathBuf> {
-    // The .par wrapper is a POSIX self-extracting archive — Antigravity ships
-    // no Windows ACP binary, so report the provider unavailable there instead
-    // of probing paths that can never be executable.
+pub(crate) fn resolve_antigravity() -> Option<PathBuf> {
+    let mut agy_candidates = Vec::new();
+    if let Some(from_shell) = which_via_login_shell("agy") {
+        agy_candidates.push(from_shell);
+    }
+    if let Some(home) = dirs_home().map(PathBuf::from) {
+        agy_candidates.push(home.join(".local/bin/agy"));
+        agy_candidates.push(home.join(".bun/bin/agy"));
+        agy_candidates.push(home.join(".npm-global/bin/agy"));
+        agy_candidates.push(home.join(".cargo/bin/agy"));
+        agy_candidates.push(home.join("n/bin/agy"));
+    }
+    agy_candidates.push(PathBuf::from("/opt/homebrew/bin/agy"));
+    agy_candidates.push(PathBuf::from("/usr/local/bin/agy"));
+    agy_candidates.push(PathBuf::from("/usr/bin/agy"));
+    if let Some(agy) = agy_candidates
+        .into_iter()
+        .filter_map(existing_binary)
+        .find(|path| is_antigravity_acp_binary(path))
+    {
+        return Some(agy);
+    }
+    // The legacy .par wrapper is a POSIX self-extracting archive.
     if cfg!(windows) {
         return None;
     }
-    let mut candidates = Vec::new();
+    let mut legacy = Vec::new();
     if let Some(home) = dirs_home().map(PathBuf::from) {
         // Prefer the wrapper: it sets the server's required resource directory.
-        candidates.push(home.join(".local/bin/agy_acp_server.par"));
-        candidates.push(home.join(".local/share/agy-acp/agy_acp_server.par"));
+        legacy.push(home.join(".local/bin/agy_acp_server.par"));
+        legacy.push(home.join(".local/share/agy-acp/agy_acp_server.par"));
     }
     if let Some(from_shell) = which_via_login_shell("agy_acp_server.par") {
-        candidates.push(from_shell);
+        legacy.push(from_shell);
     }
-    first_binary(candidates)
+    first_binary(legacy)
+}
+
+fn is_antigravity_acp_binary(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    if is_legacy_antigravity_par(path) {
+        return !cfg!(windows);
+    }
+    if !binary_name_eq(path, "agy") {
+        return false;
+    }
+    help_mentions_antigravity_acp(path)
+}
+
+fn help_mentions_antigravity_acp(path: &Path) -> bool {
+    let mut cmd = Command::new(path);
+    cmd.arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_gui_env(&mut cmd);
+    isolate_child(&mut cmd);
+    let Ok(child) = spawn_managed(&mut cmd) else {
+        return false;
+    };
+    let pid = child.id();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(Duration::from_secs(3)) {
+        Ok(Ok(output)) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .to_ascii_lowercase();
+            text.contains("acp") && (text.contains("agent client protocol") || text.contains("agy"))
+        }
+        _ => {
+            terminate(pid);
+            false
+        }
+    }
 }
 
 fn is_pi_coding_agent(path: &Path) -> bool {
@@ -3686,6 +3782,29 @@ mod tests {
         .is_err());
         assert!(resolve_harness_binary_override("codex", "codex").is_err());
         assert!(resolve_harness_binary_override("codex", &decoy.to_string_lossy()).is_err());
+        let antigravity_agy = dir.join("agy");
+        std::fs::write(
+            &antigravity_agy,
+            b"#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo 'Usage of agy:\n  acp  Start the Agent Client Protocol (ACP) stdio server' >&2; else echo '1.5.20'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&antigravity_agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            resolve_harness_binary_override("antigravity", &antigravity_agy.to_string_lossy()),
+            Ok(antigravity_agy.clone())
+        );
+        let old_agy_dir = dir.join("old");
+        std::fs::create_dir_all(&old_agy_dir).unwrap();
+        let old_agy = old_agy_dir.join("agy");
+        std::fs::write(
+            &old_agy,
+            b"#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then echo 'Usage of agy:\n  --print' >&2; else echo '1.0.0'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&old_agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            resolve_harness_binary_override("antigravity", &old_agy.to_string_lossy()).is_err()
+        );
         assert!(
             resolve_harness_binary_override("antigravity", &antigravity.to_string_lossy()).is_err()
         );
@@ -3984,16 +4103,22 @@ mod tests {
         assert!(looks_like_harness_argv(
             "/home/user/.local/share/agy-acp/agy_acp_server.par"
         ));
+        assert!(looks_like_harness_argv("/home/user/.local/bin/agy acp"));
         assert!(!looks_like_harness_argv("agy --help"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn antigravity_launch_args_match_the_platform_registry() {
+        assert_eq!(
+            antigravity_args_for(Path::new("/home/user/.local/bin/agy")),
+            vec!["acp"]
+        );
+        let par = Path::new("/home/user/.local/bin/agy_acp_server.par");
         if cfg!(target_os = "linux") {
-            assert_eq!(antigravity_args(), vec!["--uid="]);
+            assert_eq!(antigravity_args_for(par), vec!["--uid="]);
         } else {
-            assert!(antigravity_args().is_empty());
+            assert!(antigravity_args_for(par).is_empty());
         }
     }
 

@@ -122,7 +122,14 @@ impl Conversation {
                     self.settings.account.clone(),
                     self.account_model(),
                 );
-                center.update(cx, |center, cx| center.refresh(key, true, cx));
+                center.update(cx, |center, cx| {
+                    center.refresh(key, true, cx);
+                    if monocode_core::accounts::supports_profiles(kind)
+                        && center.book.list(kind).len() > 1
+                    {
+                        center.load_provider(kind, false, cx);
+                    }
+                });
             }
             self.tick_usage(cx);
         }
@@ -561,6 +568,176 @@ impl Conversation {
                 .into_any_element()
         })
     }
+    pub(super) fn select_workspace_account(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.is_remote()
+            || self.busy
+            || self.stopping
+            || self.account_switching
+            || self.editing_last_turn.pending()
+        {
+            return;
+        }
+        let Some(center) = crate::accounts::get(cx) else {
+            return;
+        };
+        let kind = Kind::from_id(&self.summary.provider);
+        if !monocode_core::accounts::supports_profiles(kind)
+            || !center.read(cx).book.exists(kind, id)
+        {
+            return;
+        }
+        let profile = center.read(cx).profile(id);
+        let cwd = self.summary.cwd.clone();
+        if self.settings.account.id != profile.id {
+            if !self.summary.has_messages && self.account_recovery_limit(cx).is_none() {
+                self.set_blank_account(profile, cx);
+            } else {
+                self.switch_account(profile, cx);
+            }
+        }
+        if !cwd.is_empty() {
+            center.update(cx, |center, cx| {
+                center.set_for_scope(
+                    kind,
+                    monocode_core::accounts::Scope::Project(cwd),
+                    id.to_owned(),
+                    cx,
+                );
+            });
+        }
+    }
+    pub(super) fn select_usage_account(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.is_remote()
+            || self.busy
+            || self.stopping
+            || self.account_switching
+            || self.editing_last_turn.pending()
+        {
+            return;
+        }
+        let Some(center) = crate::accounts::get(cx) else {
+            return;
+        };
+        let kind = Kind::from_id(&self.summary.provider);
+        if !center.read(cx).book.exists(kind, id) {
+            return;
+        }
+        let profile = center.read(cx).profile(id);
+        if self.settings.account.id == profile.id {
+            return;
+        }
+        if !self.summary.has_messages && self.account_recovery_limit(cx).is_none() {
+            self.set_blank_account(profile, cx);
+        } else {
+            self.switch_account(profile, cx);
+        }
+    }
+    pub(super) fn refresh_open_account_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.menu.as_ref() else {
+            return;
+        };
+        let (prefix, save_project_default) = match open.kind {
+            ComposerMenu::Account => ("usage-account", false),
+            ComposerMenu::WorkspaceAccount => ("workspace-account", true),
+            _ => return,
+        };
+        let items = self.account_menu_items(prefix, save_project_default, cx);
+        let menu = open.menu.clone();
+        menu.update(cx, |menu, cx| menu.set_items(items, cx));
+    }
+    pub(super) fn account_menu_items(
+        &self,
+        prefix: &str,
+        save_project_default: bool,
+        cx: &App,
+    ) -> Vec<MenuItem> {
+        let provider = Kind::from_id(&self.summary.provider);
+        let mut items = Vec::new();
+        if save_project_default {
+            items.push(MenuItem::Header(
+                format!("{} account", provider.label()).into(),
+            ));
+        }
+        if let Some(center) = crate::accounts::get(cx) {
+            let center = center.read(cx);
+            for account in center.book.list(provider) {
+                let mut action = MenuAction::new(format!("{prefix}:{}", account.id), account.label)
+                    .checked(account.id == self.settings.account.id);
+                if let Some((_, status)) = center.compact_status(provider, &account.id) {
+                    action = action.value(status);
+                }
+                items.push(action.into());
+            }
+        }
+        if save_project_default {
+            items.push(MenuItem::Note(
+                "Also saves as this project’s default.".into(),
+            ));
+        }
+        items
+    }
+    pub(super) fn workspace_account_trigger(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_remote() {
+            return None;
+        }
+        let kind = Kind::from_id(&self.summary.provider);
+        if !monocode_core::accounts::supports_profiles(kind) {
+            return None;
+        }
+        let center = crate::accounts::get(cx)?;
+        let (label, dot) = {
+            let center = center.read(cx);
+            let accounts = center.book.list(kind);
+            let current = accounts.iter().find(|a| a.id == self.settings.account.id);
+            if accounts.len() <= 1 && current.is_some() {
+                return None;
+            }
+            let label: SharedString = if self.account_switching {
+                "Switching…".into()
+            } else {
+                current
+                    .map(|a| a.label.clone().into())
+                    .unwrap_or_else(|| "Removed account".into())
+            };
+            let dot = if self.account_switching {
+                None
+            } else if current.is_none() {
+                Some(gpui::rgb(0xf87171))
+            } else {
+                match center
+                    .compact_status(kind, &self.settings.account.id)
+                    .map(|(tone, _)| tone)
+                {
+                    Some(crate::accounts::Tone::Low) => Some(gpui::rgb(0xfbbf24)),
+                    Some(crate::accounts::Tone::Exhausted) => Some(gpui::rgb(0xf87171)),
+                    _ => None,
+                }
+            };
+            (label, dot)
+        };
+        let enabled = !self.busy
+            && !self.stopping
+            && !self.account_switching
+            && !self.editing_last_turn.pending();
+        Some(
+            bar_trigger("composer-account", "account-user", label.clone())
+                .debug_selector(|| "composer-account".into())
+                .aria_label(format!("Account {label}"))
+                .aria_expanded(self.menu_is(ComposerMenu::WorkspaceAccount))
+                .max_w(px(180.))
+                .child(self.workspace_account_anchor.probe())
+                .when_some(dot, |d, color| {
+                    d.child(div().size(px(5.)).flex_shrink_0().rounded_full().bg(color))
+                })
+                .when(!enabled, |d| d.opacity(0.4))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if enabled {
+                        this.toggle_menu(ComposerMenu::WorkspaceAccount, window, cx);
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
 }
 
 fn usage_button(
@@ -870,5 +1047,297 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(resumed.get(), 1);
+    }
+
+    #[gpui::test]
+    fn workspace_account_picker_shows_for_multiple_accounts_and_saves_project_default(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let store = Arc::new(std::sync::Mutex::new(
+            monocode_core::store::Store::open(Path::new(":memory:")).unwrap(),
+        ));
+        let summary = locked(&store)
+            .unwrap()
+            .create("claude", "/fixture")
+            .unwrap();
+        let saved = store.clone();
+        let window = cx.update(|cx| {
+            crate::accounts::install(store.clone(), cx);
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|cx| {
+                    let mut view = Conversation::new(summary, store, cx);
+                    view.loaded = true;
+                    view
+                })
+            })
+            .unwrap()
+        });
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.refresh().unwrap();
+        // Hidden when the provider only has its default account.
+        assert!(visual.debug_bounds("composer-account").is_none());
+
+        let work = visual.update(|_, cx| {
+            let center = crate::accounts::get(cx).unwrap();
+            center.update(cx, |center, cx| {
+                let account = center.book.add(Kind::Claude, "Work").unwrap();
+                cx.notify();
+                account
+            })
+        });
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        let trigger = visual
+            .debug_bounds("composer-account")
+            .expect("composer-account should show with multiple accounts");
+        visual.simulate_click(trigger.center(), Default::default());
+        visual.refresh().unwrap();
+        assert!(
+            window
+                .update(visual, |v, _, _| v.menu_is(ComposerMenu::WorkspaceAccount))
+                .unwrap()
+        );
+
+        // Picking an account on a blank session updates it in place without a
+        // handoff and saves it as the project's default.
+        window
+            .update(visual, |v, _, cx| {
+                v.menu_choice(&format!("workspace-account:{}", work.id), cx);
+                assert_eq!(v.settings.account.id, work.id);
+                assert!(v.settings.handoff.is_none());
+                assert!(v.settings.pending_provider_switch.is_none());
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            let center = crate::accounts::get(cx).unwrap();
+            assert_eq!(
+                center
+                    .read(cx)
+                    .book
+                    .project_override(Kind::Claude, "/fixture"),
+                Some(work.id.as_str())
+            );
+        });
+        assert_eq!(
+            locked(&saved)
+                .unwrap()
+                .provider_accounts()
+                .unwrap()
+                .project_override(Kind::Claude, "/fixture"),
+            Some(work.id.as_str())
+        );
+
+        // Picking an account on a started session switches in place and updates
+        // the project default.
+        window
+            .update(visual, |v, _, cx| {
+                v.summary.has_messages = true;
+                v.menu_choice("workspace-account:default", cx);
+            })
+            .unwrap();
+        visual.run_until_parked();
+        window
+            .update(visual, |v, _, _| {
+                assert_eq!(v.settings.account.id, monocode_core::accounts::DEFAULT);
+            })
+            .unwrap();
+        visual.update(|_, cx| {
+            let center = crate::accounts::get(cx).unwrap();
+            assert_eq!(
+                center
+                    .read(cx)
+                    .book
+                    .project_override(Kind::Claude, "/fixture"),
+                Some(monocode_core::accounts::DEFAULT)
+            );
+        });
+
+        // Disabled while busy.
+        window
+            .update(visual, |v, window, cx| {
+                v.close_menu(window, cx);
+                v.busy = true;
+                cx.notify();
+            })
+            .unwrap();
+        visual.refresh().unwrap();
+        let trigger = visual.debug_bounds("composer-account").unwrap();
+        visual.simulate_click(trigger.center(), Default::default());
+        visual.refresh().unwrap();
+        assert!(
+            !window
+                .update(visual, |v, _, _| v.menu_is(ComposerMenu::WorkspaceAccount))
+                .unwrap()
+        );
+
+        // Hidden for providers without multi-account profiles.
+        window
+            .update(visual, |v, _, cx| {
+                v.busy = false;
+                v.summary.provider = Kind::OpenCode.id().into();
+                cx.notify();
+            })
+            .unwrap();
+        visual.refresh().unwrap();
+        assert!(visual.debug_bounds("composer-account").is_none());
+    }
+
+    #[gpui::test]
+    fn workspace_account_menu_refreshes_compact_statuses_and_surfaces_removed_account(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let store = Arc::new(std::sync::Mutex::new(
+            monocode_core::store::Store::open(Path::new(":memory:")).unwrap(),
+        ));
+        let summary = locked(&store)
+            .unwrap()
+            .create("claude", "/fixture")
+            .unwrap();
+        let window = cx.update(|cx| {
+            crate::accounts::install(store.clone(), cx);
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|cx| {
+                    let mut view = Conversation::new(summary, store, cx);
+                    view.loaded = true;
+                    view
+                })
+            })
+            .unwrap()
+        });
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        let work = visual.update(|_, cx| {
+            let center = crate::accounts::get(cx).unwrap();
+            center.update(cx, |center, cx| {
+                let account = center.book.add(Kind::Claude, "Work").unwrap();
+                let default_key = crate::accounts::Key::new(
+                    Kind::Claude,
+                    center.profile(monocode_core::accounts::DEFAULT),
+                    None,
+                );
+                center.usage.insert(
+                    default_key,
+                    crate::accounts::Cached {
+                        fetching: true,
+                        ..Default::default()
+                    },
+                );
+                let work_key =
+                    crate::accounts::Key::new(Kind::Claude, center.profile(&account.id), None);
+                center.usage.insert(
+                    work_key,
+                    crate::accounts::Cached {
+                        snapshot: Some(monocode_core::usage::Snapshot {
+                            windows: vec![monocode_core::usage::Window {
+                                used_percent: 85.,
+                                minutes: 300,
+                                resets_at: None,
+                            }],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                );
+                cx.notify();
+                account
+            })
+        });
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        // Open the workspace account menu and verify header, note, values, and active selection.
+        let trigger = visual
+            .debug_bounds("composer-account")
+            .expect("composer-account should render with multiple accounts");
+        visual.simulate_click(trigger.center(), Default::default());
+        visual.refresh().unwrap();
+        window
+            .update(visual, |v, _, cx| {
+                let open = v.menu.as_ref().expect("workspace account menu should be open");
+                assert!(v.menu_is(ComposerMenu::WorkspaceAccount));
+                let menu = open.menu.read(cx);
+                assert_eq!(menu.active_id(), Some("workspace-account:default"));
+                let items = menu.items();
+                assert!(matches!(items.first(), Some(MenuItem::Header(h)) if h.as_ref() == "Claude Code account"));
+                assert!(matches!(items.last(), Some(MenuItem::Note(_))));
+                let values: Vec<_> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        MenuItem::Action(a) => Some((a.id.to_string(), a.value.as_deref().map(str::to_owned), a.checked)),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    values,
+                    vec![
+                        ("workspace-account:default".into(), Some("Checking…".into()), true),
+                        (format!("workspace-account:{}", work.id), Some("15% left".into()), false),
+                    ]
+                );
+            })
+            .unwrap();
+
+        // Live usage update refreshes the open menu in place while preserving selection.
+        visual.update(|_, cx| {
+            let center = crate::accounts::get(cx).unwrap();
+            center.update(cx, |center, cx| {
+                let default_key = crate::accounts::Key::new(
+                    Kind::Claude,
+                    center.profile(monocode_core::accounts::DEFAULT),
+                    None,
+                );
+                center.usage.insert(
+                    default_key,
+                    crate::accounts::Cached {
+                        snapshot: Some(monocode_core::usage::Snapshot {
+                            windows: vec![monocode_core::usage::Window {
+                                used_percent: 30.,
+                                minutes: 300,
+                                resets_at: None,
+                            }],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                );
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+        window
+            .update(visual, |v, _, cx| {
+                let menu = v.menu.as_ref().unwrap().menu.read(cx);
+                assert_eq!(menu.active_id(), Some("workspace-account:default"));
+                let default_value = menu.items().iter().find_map(|item| match item {
+                    MenuItem::Action(a) if a.id.as_ref() == "workspace-account:default" => {
+                        a.value.as_deref().map(str::to_owned)
+                    }
+                    _ => None,
+                });
+                assert_eq!(default_value.as_deref(), Some("Ready"));
+            })
+            .unwrap();
+
+        // If the session's active account is removed leaving only Default, the
+        // trigger stays visible so the user can switch off the removed account.
+        window
+            .update(visual, |v, window, cx| {
+                v.close_menu(window, cx);
+                v.settings.account =
+                    monocode_core::accounts::Profile::new(&work.id, Path::new("/fixture"));
+                cx.notify();
+            })
+            .unwrap();
+        visual.update(|_, cx| {
+            let center = crate::accounts::get(cx).unwrap();
+            center.update(cx, |center, cx| {
+                center.book.remove(Kind::Claude, &work.id).unwrap();
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+        assert!(visual.debug_bounds("composer-account").is_some());
     }
 }

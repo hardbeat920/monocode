@@ -43,6 +43,8 @@ pub fn native_prompt(kind: Kind, text: &str) -> String {
 
 /// OMP and Devin own slash arguments, including @file-like text. Expanding a
 /// local skill or mention ahead of them would turn a command into normal text.
+/// Attachments that overflow follow the arguments, on the same line, so the
+/// command's name still ends where its provider expects.
 pub fn prepare_prompt(
     kind: Kind,
     text: &str,
@@ -51,8 +53,12 @@ pub fn prepare_prompt(
 ) -> Result<String, String> {
     let text = native_prompt(kind, text);
     if matches!(kind, Kind::Omp | Kind::Devin) && text.trim_start().starts_with('/') {
-        crate::composer::validate_attachments(attachments)?;
-        return Ok(text);
+        let references = crate::composer::overflow_references(cwd, attachments)?;
+        return Ok(if references.is_empty() {
+            text
+        } else {
+            format!("{} {references}", text.trim_end())
+        });
     }
     crate::composer::prepare_prompt(&text, cwd, attachments)
 }
@@ -263,6 +269,28 @@ mod tests {
             .unwrap(),
             "/custom @missing-file"
         );
+    }
+    #[test]
+    fn raw_provider_commands_carry_overflow_after_their_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path().to_str().unwrap();
+        let image = temp.path().join("small.png");
+        std::fs::write(&image, b"png").unwrap();
+        let huge = temp.path().join("huge.png");
+        std::fs::File::create(&huge)
+            .unwrap()
+            .set_len(crate::composer::MAX_EMBED_BYTES + 1)
+            .unwrap();
+        let send = |text: &str, files: &[PathBuf]| prepare_prompt(Kind::Omp, text, cwd, files);
+        assert_eq!(
+            send("/custom arg", std::slice::from_ref(&image)).unwrap(),
+            "/custom arg"
+        );
+        assert_eq!(
+            send("/custom\n", &[image, huge, temp.path().into()]).unwrap(),
+            "/custom Attached image (not embedded: larger than 20 MB; inspect it from disk): huge.png; Attached folder (list or read its files from disk): ."
+        );
+        assert!(send("/custom", &[temp.path().join("missing")]).is_err());
     }
     #[test]
     fn pi_command_probe_never_starts_or_resumes_a_user_prompt() {

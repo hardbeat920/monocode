@@ -1,6 +1,7 @@
 //! A paired phone controls the workspace through the app that owns it. The
 //! host pairs devices, serves the link and checks every request; the app
 //! answers them from its own state. No arbitrary app commands are exposed.
+use super::awake::Awake;
 use super::catalog::{recent_sessions, session_page};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use monocode_mobile_link::{now, Address, Gate, Identity, WatchSink, PORT, VERSION};
@@ -85,6 +86,8 @@ struct Config {
     remote_address: String,
     #[serde(default)]
     devices: Vec<Device>,
+    #[serde(default)]
+    keep_awake: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -93,6 +96,7 @@ impl Default for Config {
             open_router: true,
             remote_address: String::new(),
             devices: Vec::new(),
+            keep_awake: false,
         }
     }
 }
@@ -109,8 +113,94 @@ pub struct Status {
     pub open_router: bool,
     pub remote_address: String,
     pub router_status: String,
+    /// The router reported a non-public address: carrier-grade or double NAT,
+    /// where port mapping cannot work.
+    pub behind_nat: bool,
+    /// Tailscale on this desktop, checked while mobile access is on.
+    pub tailscale: super::Tailscale,
+    /// The router's public mapping, while one is open.
+    pub router_address: Option<Address>,
+    pub keep_awake: bool,
+    /// Whether this platform can hold the desktop awake.
+    pub keep_awake_supported: bool,
+    /// The most recent request from a paired phone since the app started.
+    pub last_connection: Option<LastConnection>,
     /// Why the service could not start, when it could not.
     pub error: Option<String>,
+}
+
+/// Which phone last reached the desktop, over what kind of network, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastConnection {
+    pub device: String,
+    pub route: super::Route,
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+}
+
+/// How a phone reaches this desktop when it isn't on the same network, best first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Away {
+    /// Through the tailnet, as this MagicDNS name or address.
+    Tailscale(String),
+    /// Through an address the user entered.
+    Remote(String),
+    /// Through the port the router opened.
+    Router(String),
+    /// Same network only.
+    LocalOnly,
+}
+
+impl Status {
+    /// Each advertised address with how it reaches this desktop, in the
+    /// order phones receive them.
+    pub fn routes(&self) -> Vec<(super::Route, String)> {
+        use super::Route;
+        let remote = Address::parse(&self.remote_address).ok();
+        let mesh_name = self.tailscale.mesh().and_then(|mesh| mesh.name.as_deref());
+        self.addresses
+            .iter()
+            .map(|address| {
+                let route = if remote.as_ref() == Some(address) {
+                    Route::Custom
+                } else if self.router_address.as_ref() == Some(address) {
+                    Route::Router
+                } else if mesh_name == Some(address.host.as_str()) {
+                    Route::Tailscale
+                } else if let Ok(ip) = address.host.parse() {
+                    Route::of_ip(ip)
+                } else {
+                    Route::Custom
+                };
+                let shown = if address.port == PORT {
+                    address.host.clone()
+                } else {
+                    format!("{}:{}", address.host, address.port)
+                };
+                (route, shown)
+            })
+            .collect()
+    }
+
+    /// The route a phone away from home will use, for Settings and pairing.
+    pub fn away(&self) -> Away {
+        if let Some(mesh) = self.tailscale.mesh() {
+            let shown = mesh
+                .name
+                .clone()
+                .or_else(|| mesh.ips.first().map(ToString::to_string));
+            if let Some(shown) = shown {
+                return Away::Tailscale(shown);
+            }
+        }
+        if !self.remote_address.is_empty() {
+            return Away::Remote(self.remote_address.clone());
+        }
+        if let Some(address) = &self.router_address {
+            return Away::Router(format!("{}:{}", address.host, address.port));
+        }
+        Away::LocalOnly
+    }
 }
 
 /// A pairing code: `url` goes in the QR code and expires at `expires` (seconds).
@@ -185,6 +275,11 @@ struct Inner {
     router_address: Option<Address>,
     router_status: String,
     router_started: bool,
+    behind_nat: bool,
+    tailscale: super::Tailscale,
+    tailscale_checked: Option<std::time::Instant>,
+    tailscale_checking: bool,
+    awake: Awake,
     error: Option<String>,
 }
 
@@ -264,6 +359,11 @@ impl MobileHost {
                 router_address: None,
                 router_status: "Off".into(),
                 router_started: false,
+                behind_nat: false,
+                tailscale: super::Tailscale::Unknown,
+                tailscale_checked: None,
+                tailscale_checking: false,
+                awake: Awake::default(),
                 error: None,
             })),
             gate,
@@ -293,6 +393,7 @@ impl MobileHost {
     }
 
     pub fn status(&self) -> Status {
+        self.refresh_tailscale();
         let Ok(inner) = self.inner.lock() else {
             return Status::default();
         };
@@ -306,6 +407,24 @@ impl MobileHost {
             open_router: inner.config.open_router,
             remote_address: inner.config.remote_address.clone(),
             router_status: inner.router_status.clone(),
+            behind_nat: inner.behind_nat,
+            tailscale: inner.tailscale.clone(),
+            router_address: inner.router_address.clone(),
+            keep_awake: inner.config.keep_awake,
+            keep_awake_supported: Awake::supported(),
+            last_connection: inner
+                .config
+                .devices
+                .iter()
+                .filter_map(|device| {
+                    let seen = self.gate.last_seen(&device.fingerprint)?;
+                    Some(LastConnection {
+                        device: device.name.clone(),
+                        route: super::Route::of_ip(seen.from),
+                        at: seen.at,
+                    })
+                })
+                .max_by_key(|connection| connection.at),
             error: inner.error.clone(),
         }
     }
@@ -331,11 +450,12 @@ impl MobileHost {
                 enabled,
                 open_router,
                 remote_address: remote_address.into(),
-                devices: inner.config.devices.clone(),
+                ..inner.config.clone()
             };
             self.save(&config)?;
             inner.config = config;
             inner.error = None;
+            inner.hold_awake();
             if !enabled {
                 if let Some(endpoint) = inner.endpoint.take() {
                     endpoint.close(1_u32.into(), b"Mobile access disabled");
@@ -354,6 +474,19 @@ impl MobileHost {
             }
         }
         super::router::restart(self);
+        Ok(())
+    }
+
+    /// Holds the desktop awake while mobile access is on, so phones can reach it.
+    pub fn set_keep_awake(&self, on: bool) -> Result<(), String> {
+        let mut inner = self.inner.lock().map_err(unavailable)?;
+        let config = Config {
+            keep_awake: on,
+            ..inner.config.clone()
+        };
+        self.save(&config)?;
+        inner.config = config;
+        inner.hold_awake();
         Ok(())
     }
 
@@ -480,6 +613,7 @@ impl MobileHost {
                 endpoint.close(0_u32.into(), b"Desktop closed");
             }
             inner.watches.clear();
+            inner.awake.set(false);
         }
     }
 
@@ -524,6 +658,7 @@ impl MobileHost {
             })?
         };
         inner.endpoint = Some(endpoint.clone());
+        inner.hold_awake();
         drop(inner);
         let service = self.clone();
         let watching = self.clone();
@@ -831,6 +966,52 @@ impl MobileHost {
             inner.router_status = status;
         }
     }
+    pub(super) fn set_behind_nat(&self, behind: bool) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.behind_nat = behind;
+        }
+    }
+    /// Whether to look for a tailnet: only while phones may connect.
+    pub(super) fn mesh_wanted(&self) -> bool {
+        self.inner.lock().is_ok_and(|inner| inner.config.enabled)
+    }
+    pub(super) fn set_tailscale(&self, tailscale: super::Tailscale) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.tailscale = tailscale;
+            inner.tailscale_checked = Some(std::time::Instant::now());
+            inner.tailscale_checking = false;
+        }
+    }
+    /// Settings reads status every second while open; keep Tailscale's state
+    /// fresh then too, whether or not mobile access is on, without blocking.
+    fn refresh_tailscale(&self) {
+        const STALE: Duration = Duration::from_secs(15);
+        if cfg!(test) {
+            return;
+        }
+        let due = self.inner.lock().is_ok_and(|mut inner| {
+            let due = !inner.tailscale_checking
+                && inner
+                    .tailscale_checked
+                    .is_none_or(|at| at.elapsed() >= STALE);
+            inner.tailscale_checking |= due;
+            due
+        });
+        if !due {
+            return;
+        }
+        let host = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("monocode-tailscale".into())
+            .spawn(move || {
+                host.set_tailscale(super::network::tailscale(&super::network::locals()));
+            });
+        if spawned.is_err() {
+            if let Ok(mut inner) = self.inner.lock() {
+                inner.tailscale_checking = false;
+            }
+        }
+    }
     pub(super) fn router_claim(&self) -> bool {
         self.inner
             .lock()
@@ -845,34 +1026,21 @@ fn keyring_account(path: &Path) -> String {
     format!("desktop:{}", path.display())
 }
 
+impl Inner {
+    /// Awake only while the user asked for it and phones can connect.
+    fn hold_awake(&mut self) {
+        let on = self.config.keep_awake && self.config.enabled && self.endpoint.is_some();
+        self.awake.set(on);
+    }
+}
+
 fn addresses(inner: &Inner) -> Vec<Address> {
-    let mut result: Vec<Address> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|interface| {
-            let ip = interface.ip();
-            if ip.is_loopback()
-                || ip.is_unspecified()
-                || matches!(ip, std::net::IpAddr::V6(v) if v.is_unicast_link_local())
-            {
-                None
-            } else {
-                Some(Address {
-                    host: ip.to_string(),
-                    port: PORT,
-                })
-            }
-        })
-        .collect();
-    if let Some(address) = &inner.router_address {
-        result.insert(0, address.clone());
-    }
-    if let Ok(address) = Address::parse(&inner.config.remote_address) {
-        result.insert(0, address);
-    }
-    result.dedup();
-    result.truncate(16);
-    result
+    super::network::ranked(
+        Address::parse(&inner.config.remote_address).ok(),
+        inner.router_address.clone(),
+        inner.tailscale.mesh(),
+        &super::network::locals(),
+    )
 }
 
 fn name() -> String {
@@ -988,6 +1156,20 @@ mod tests {
         host.enroll(&mut host.inner.lock().unwrap(), &key, &params)
             .unwrap();
         (host, events, phone.fingerprint().unwrap())
+    }
+
+    #[test]
+    fn the_latest_phone_request_shows_which_network_it_came_in_on() {
+        let (host, _events, peer) = paired();
+        assert_eq!(host.status().last_connection, None);
+        host.gate
+            .seen(&peer, "[::ffff:100.90.1.2]:50000".parse().unwrap());
+        let last = host.status().last_connection.unwrap();
+        assert_eq!(last.route, super::super::Route::Tailscale);
+        assert!(last.at + 5 >= now());
+        // A revoked phone is forgotten, not reported.
+        host.gate.remove(&peer);
+        assert_eq!(host.status().last_connection, None);
     }
 
     #[tokio::test]

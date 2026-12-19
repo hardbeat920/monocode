@@ -769,6 +769,16 @@ pub fn mono_chat_accept(app: AppHandle, window: WebviewWindow, id: u32) -> Resul
         .accept(id, window.label()))
 }
 
+/// Whether an action ends in the workspace window, hiding the panel. A pull
+/// request or issue opened in the browser leaves the panel where it is.
+fn reveals_workspace(action: &Value) -> bool {
+    match action.get("kind").and_then(Value::as_str) {
+        Some("reveal" | "openFile" | "openArtifact") => true,
+        Some("openWorkItem") => action["request"]["external"] != Value::Bool(true),
+        _ => false,
+    }
+}
+
 #[tauri::command]
 pub fn mono_chat_reply(
     app: AppHandle,
@@ -792,11 +802,7 @@ pub fn mono_chat_reply(
         if opening {
             inner.view(&request.mono_id).error = result.as_ref().err().cloned();
         }
-        let reveal = result.is_ok()
-            && matches!(
-                request.action.get("kind").and_then(Value::as_str),
-                Some("reveal" | "openFile" | "openArtifact")
-            );
+        let reveal = result.is_ok() && reveals_workspace(&request.action);
         inner.finish(id, window.label(), result);
         (request.mono_id, reveal)
     };
@@ -837,6 +843,7 @@ pub async fn mono_chat_action(
             | "reveal"
             | "openFile"
             | "openArtifact"
+            | "openWorkItem"
             | "resume"
     ) {
         return Err("Unknown chat action.".into());
@@ -920,6 +927,21 @@ pub fn window_closed(app: &AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_in_app_work_items_hand_over_to_the_workspace() {
+        let item = |external: Value| {
+            serde_json::json!({
+                "kind": "openWorkItem",
+                "request": { "number": 6, "external": external },
+            })
+        };
+        assert!(reveals_workspace(&item(Value::Null)));
+        assert!(reveals_workspace(&item(Value::Bool(false))));
+        assert!(!reveals_workspace(&item(Value::Bool(true))));
+        assert!(reveals_workspace(&serde_json::json!({ "kind": "reveal" })));
+        assert!(!reveals_workspace(&serde_json::json!({ "kind": "stop" })));
+    }
 
     #[test]
     fn menu_bar_mark_is_sixteen_points_inside_the_standard_eighteen_point_image() {

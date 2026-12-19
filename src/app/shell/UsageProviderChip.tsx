@@ -9,9 +9,11 @@ import {
   formatUsagePercent,
   formatWindowLabel,
   rateLimitWindowTooltip,
+  selectRateLimitGroup,
   type ProviderRateLimits,
   type RateLimitResetCredit,
   type RateLimitWindow,
+  type RateLimitWindowGroup,
 } from "../../features/providers/model/rateLimits";
 import type { CodexRateLimitResetOutcome } from "../../features/providers/model/rateLimitsFetch";
 import { mascotPath, projectMascot } from "../../features/projects/model/projectMascots";
@@ -57,7 +59,8 @@ import { ProviderAccountSubtitle } from "../../features/providers/ui/ProviderAcc
 import { useShowRemainingUsage } from "../../features/settings/model/displayPrefs";
 
 type UsageWindowEntry = {
-  key: "session" | "weekly" | "monthly";
+  key: string;
+  kind: "session" | "weekly" | "monthly" | "other";
   window: RateLimitWindow;
 };
 
@@ -91,6 +94,7 @@ export function UsageProviderChip({
   limits,
   now,
   project,
+  model,
   accounts = [],
   accountId,
   onSelectAccount,
@@ -105,6 +109,7 @@ export function UsageProviderChip({
   now: number;
   presentation?: { harness: HarnessId; label: string; sourceLabel?: string };
   project?: string;
+  model?: string;
   accounts?: ProviderAccount[];
   accountId?: string;
   onSelectAccount?: (accountId: string) => void;
@@ -127,28 +132,41 @@ export function UsageProviderChip({
   const [reconnectState, setReconnectState] =
     useState<ProviderSignInState>("idle");
   const [reconnectError, setReconnectError] = useState<string | null>(null);
+  const groups = limits.groups ?? [];
+  const activeGroup = selectRateLimitGroup(groups, model, now);
   const loading =
     limits.status === "idle" ||
     (limits.status === "fetching" &&
       !limits.session &&
       !limits.weekly &&
-      !limits.monthly);
+      !limits.monthly &&
+      groups.length === 0);
   const disconnected = limits.status === "unavailable";
-  const windows = usageWindows(limits);
+  const windows = activeGroup
+    ? groupWindowEntries(activeGroup)
+    : usageWindows(limits);
   const loginView = Boolean(
     onReconnect &&
     windows.length === 0 &&
     (needsProviderLogin(limits) || reconnectState !== "idle"),
   );
+  const effectiveUsed = (window: RateLimitWindow) =>
+    window.resetsAt != null && window.resetsAt <= now
+      ? 0
+      : clampUsedPercent(window.usedPercent);
   const tightest = windows.reduce<RateLimitWindow | null>((best, entry) => {
-    if (!best || entry.window.usedPercent > best.usedPercent) {
+    if (!best || effectiveUsed(entry.window) > effectiveUsed(best)) {
       return entry.window;
     }
     return best;
   }, null);
-  const tooltip = windows
+  const baseTooltip = windows
     .map((entry) => rateLimitWindowTooltip(entry.window, now, showRemaining))
     .join(" · ");
+  const tooltip =
+    activeGroup && baseTooltip
+      ? `${activeGroup.name} · ${baseTooltip}`
+      : baseTooltip;
   const providerLabel = presentation?.label ?? HARNESS_TITLE[limits.provider];
   const iconHarness = presentation?.harness ?? limits.provider;
   const activeAccount = accounts.find((account) => account.id === accountId);
@@ -278,8 +296,12 @@ export function UsageProviderChip({
               <span className="max-w-24 truncate text-content/45">
                 {activeAccount.label}
               </span>
+            ) : groups.length > 1 && activeGroup ? (
+              <span className="max-w-28 truncate text-content/45">
+                {activeGroup.name}
+              </span>
             ) : null}
-            {tightest ? <MiniBar usedPct={tightest.usedPercent} /> : null}
+            {tightest ? <MiniBar usedPct={effectiveUsed(tightest)} /> : null}
             <span className="flex min-w-0 items-center gap-1 tabular-nums">
               {windows.map((entry, index) => (
                 <span
@@ -292,8 +314,8 @@ export function UsageProviderChip({
                   <span>
                     {formatUsagePercent(
                       showRemaining
-                        ? 100 - clampUsedPercent(entry.window.usedPercent)
-                        : entry.window.usedPercent,
+                        ? 100 - effectiveUsed(entry.window)
+                        : effectiveUsed(entry.window),
                     )}{" "}
                     {formatRateLimitWindowChipLabel(entry.window, now)}
                   </span>
@@ -426,12 +448,43 @@ export function UsageProviderChip({
                 </p>
               ) : null}
 
-              {windows.length > 0 ? (
+              {groups.length > 0 ? (
+                <div className="flex flex-col gap-2.5">
+                  {orderGroups(groups, activeGroup).map((group) => {
+                    const isActive =
+                      groups.length > 1 &&
+                      Boolean(model?.trim()) &&
+                      group.name === activeGroup?.name;
+                    return (
+                      <div key={group.name} className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-[10px] font-medium text-content/50">
+                            {group.name}
+                          </span>
+                          {isActive ? (
+                            <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[9px] font-medium text-accent">
+                              Active
+                            </span>
+                          ) : null}
+                        </div>
+                        {groupWindowEntries(group).map((entry) => (
+                          <UsageWindowCard
+                            key={entry.key}
+                            kind={entry.kind}
+                            window={entry.window}
+                            now={now}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : windows.length > 0 ? (
                 <div className="flex flex-col gap-1.5">
                   {windows.map((entry) => (
                     <UsageWindowCard
                       key={entry.key}
-                      kind={entry.key}
+                      kind={entry.kind}
                       window={entry.window}
                       now={now}
                     />
@@ -784,15 +837,41 @@ function AddProviderAccount({
 }
 
 function usageWindows(limits: ProviderRateLimits): UsageWindowEntry[] {
-  return [
+  const entries: (UsageWindowEntry | null)[] = [
     limits.session
-      ? ({ key: "session", window: limits.session } as const)
+      ? { key: "session", kind: "session", window: limits.session }
       : null,
-    limits.weekly ? ({ key: "weekly", window: limits.weekly } as const) : null,
+    limits.weekly
+      ? { key: "weekly", kind: "weekly", window: limits.weekly }
+      : null,
     limits.monthly
-      ? ({ key: "monthly", window: limits.monthly } as const)
+      ? { key: "monthly", kind: "monthly", window: limits.monthly }
       : null,
-  ].filter((entry): entry is UsageWindowEntry => entry != null);
+  ];
+  return entries.filter((entry): entry is UsageWindowEntry => entry != null);
+}
+
+function windowKindForMinutes(minutes: number): UsageWindowEntry["kind"] {
+  if (minutes === 300 || minutes === DAILY_WINDOW_MINUTES) return "session";
+  if (minutes === 10_080) return "weekly";
+  if (minutes === 43_200) return "monthly";
+  return "other";
+}
+
+function groupWindowEntries(group: RateLimitWindowGroup): UsageWindowEntry[] {
+  return group.windows.map((window, index) => ({
+    key: `${group.name}:${window.windowMinutes}:${index}`,
+    kind: windowKindForMinutes(window.windowMinutes),
+    window,
+  }));
+}
+
+function orderGroups(
+  groups: readonly RateLimitWindowGroup[],
+  active: RateLimitWindowGroup | null,
+): RateLimitWindowGroup[] {
+  if (!active) return [...groups];
+  return [active, ...groups.filter((group) => group.name !== active.name)];
 }
 
 function UsageWindowCard({
@@ -800,12 +879,15 @@ function UsageWindowCard({
   window,
   now,
 }: {
-  kind: UsageWindowEntry["key"];
+  kind: UsageWindowEntry["kind"];
   window: RateLimitWindow;
   now: number;
 }) {
   const showRemaining = useShowRemainingUsage();
-  const pct = clampUsedPercent(window.usedPercent);
+  const pct =
+    window.resetsAt != null && window.resetsAt <= now
+      ? 0
+      : clampUsedPercent(window.usedPercent);
   const remaining = 100 - pct;
   const shown = showRemaining ? remaining : pct;
   const title =

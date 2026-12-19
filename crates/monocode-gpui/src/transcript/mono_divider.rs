@@ -5,7 +5,12 @@ use crate::visuals::dither::{CELL, Grid, inked};
 pub(super) fn insert(rows: &mut Vec<UiRow>, messages: &[Message], from: usize) {
     let tail = rows.split_off(from);
     for row in tail {
-        let prose = |row: &UiRow| matches!(&row.body, Body::Markdown(md) if !matches!(md.part, Part::Visual { .. }));
+        let prose = |row: &UiRow| {
+            matches!(
+                &row.body,
+                Body::Markdown(md) if !matches!(md.part, Part::Visual { .. } | Part::Media { .. })
+            )
+        };
         if row.key.1 == 16
             && prose(&row)
             && let Some(previous) = rows.last().filter(|previous| prose(previous))

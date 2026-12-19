@@ -551,7 +551,10 @@ export function inspectHarnessBinary(
   binaryPath?: string | null,
 ): Promise<HarnessBinaryInspection> {
   return resolveHarnessBinary(provider, binaryPath).then(async (resolved) => {
-    if (provider === "antigravity") {
+    if (
+      provider === "antigravity" &&
+      /(?:^|[/\\])agy_acp_server\.par$/i.test(resolved.path)
+    ) {
       return { path: resolved.path, version: "ACP server" };
     }
     try {

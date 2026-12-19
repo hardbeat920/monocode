@@ -53,6 +53,14 @@ impl Measurements {
         self.viewport_changed();
         self.prompt_widths.clear();
     }
+    pub(super) fn forget_media_rows(&mut self) {
+        self.retained.retain(|_, entry| {
+            !matches!(
+                &entry.row.body,
+                Body::Markdown(md) if matches!(md.part, markdown::Part::Media { .. })
+            )
+        });
+    }
 }
 
 pub(super) fn prompt_fingerprint(rows: &[UiRow], attachments: &[attachments::Attachment]) -> u64 {

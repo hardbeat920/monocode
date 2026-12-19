@@ -9,6 +9,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
+#[cfg(all(test, unix))]
+mod antigravity_tests;
 pub(crate) mod contributions;
 #[cfg(all(test, unix))]
 mod follow_up_tests;
@@ -27,6 +29,18 @@ struct TurnInput {
     prompt: String,
     settings: Settings,
 }
+/// The model a turn runs on, by catalog id. `effort` is set only when the
+/// provider reports it apart from the id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RunningModel {
+    pub(crate) id: String,
+    pub(crate) effort: Option<String>,
+}
+impl From<String> for RunningModel {
+    fn from(id: String) -> Self {
+        Self { id, effort: None }
+    }
+}
 pub(crate) struct Update {
     pub(crate) worktree_cwd: Option<String>,
     pub(crate) commands: Option<Vec<provider::NativeCommand>>,
@@ -38,7 +52,7 @@ pub(crate) struct Update {
     pub(crate) start: usize,
     pub(crate) rows: Vec<Row>,
     pub(crate) provider_id: Option<String>,
-    pub(crate) model: Option<String>,
+    pub(crate) model: Option<RunningModel>,
     pub(crate) config_model: Option<String>,
     pub(crate) config_settings: Option<std::collections::HashMap<String, String>>,
     /// A title the host changed since the last update; never written back.
@@ -763,7 +777,10 @@ fn run_turn_using(
                                 changed_id = Some(id);
                             }
                         }
-                        Event::Model(id) => model = Some(id),
+                        Event::Model(id) => model = Some(RunningModel::from(id)),
+                        Event::ModelConfigured { model: id, effort } => {
+                            model = Some(RunningModel { id, effort })
+                        }
                         Event::ConfigChanged {
                             model: changed_model,
                             model_settings,
@@ -791,7 +808,7 @@ fn run_turn_using(
                             }
                             store.save_agent_settings(summary.id, &settings)?;
                             if changed_model.is_some() {
-                                model = changed_model.clone();
+                                model = changed_model.clone().map(RunningModel::from);
                                 config_model = changed_model;
                             }
                             config_settings

@@ -94,7 +94,11 @@ export function WorkspaceDrawer() {
   const monos = useMemo(
     () =>
       [...roster]
-        .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0))
+        .sort(
+          (a, b) =>
+            Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+            (b.lastActiveAt || 0) - (a.lastActiveAt || 0),
+        )
         .filter(
           (mono) =>
             (!needle || mono.name.toLowerCase().includes(needle)) &&

@@ -44,6 +44,14 @@ export type CommitTabSource = {
   subject: string;
 };
 
+export type PullRequestTabSource = {
+  repo?: string;
+  kind?: "pr" | "issue";
+  number: number;
+  title?: string;
+  url?: string;
+};
+
 /** One orchestration worker, opened for inspection beside its lead. */
 export type AgentTabSource = {
   sessionId: string;
@@ -72,6 +80,8 @@ export type FilePaneTab = {
   sessionChanges?: SessionChangesSource;
   /** Historical commit review (unified diff, read-only). */
   commit?: CommitTabSource;
+  /** GitHub pull request or issue opened in a right-hand tab. */
+  pullRequest?: PullRequestTabSource;
   /** Read-only transcript of an orchestration worker. Live only — not persisted. */
   agent?: AgentTabSource;
   terminal?: boolean;
@@ -199,6 +209,26 @@ export function newCommitTab(
   };
 }
 
+export function newPullRequestTab(
+  cwd: string,
+  pullRequest: PullRequestTabSource,
+  projectCwd?: string,
+): FilePaneTab {
+  const repo = pullRequest.repo?.trim() || undefined;
+  return {
+    id: crypto.randomUUID(),
+    path: repo
+      ? `pr:${repo.toLowerCase()}#${pullRequest.number}`
+      : `pr:#${pullRequest.number}`,
+    cwd,
+    ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
+    pullRequest: {
+      ...pullRequest,
+      ...(repo ? { repo } : {}),
+    },
+  };
+}
+
 export function newPlanTab(
   sessionId: string,
   blockId: string,
@@ -275,11 +305,10 @@ export function openWorkspaceFile(
   insert: (tabs: WorkspaceTab[], tab: WorkspaceTab) => WorkspaceTab[],
   pin = false,
 ): { tabs: WorkspaceTab[]; tabId: string; paneId?: string } {
-  const key = editorTabKey(file);
   const project = pathKey(file.projectCwd ?? file.cwd);
   const existing = tabs
     .flatMap((tab) => tab.editorPanes.map((pane) => ({ tab, pane })))
-    .find(({ pane }) => pane.files.some((open) => editorTabKey(open) === key));
+    .find(({ pane }) => pane.files.some((open) => sameEditorTab(open, file)));
   const hit =
     existing?.tab ??
     (pin
@@ -420,6 +449,12 @@ export function isCommitTab(
   return !!file.commit;
 }
 
+export function isPullRequestTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { pullRequest: PullRequestTabSource } {
+  return !!file.pullRequest;
+}
+
 export function isTerminalTab(file: FilePaneTab): boolean {
   return !!file.terminal;
 }
@@ -435,6 +470,7 @@ export function isVirtualDocumentTab(file: FilePaneTab): boolean {
     isPlanTab(file) ||
     isReleaseNotesTab(file) ||
     isCommitTab(file) ||
+    isPullRequestTab(file) ||
     isAgentTab(file)
   );
 }
@@ -517,10 +553,27 @@ export function editorTabKey(file: FilePaneTab): string {
   if (file.plan) return `plan:${file.plan.blockId}`;
   if (file.releaseNotes) return `release-notes:${file.releaseNotes.version}`;
   if (file.commit) return `commit:${file.cwd}:${file.commit.sha}`;
+  if (file.pullRequest) {
+    const repo = file.pullRequest.repo?.trim().toLowerCase();
+    return repo
+      ? `pr:${repo}:${file.pullRequest.number}`
+      : `pr-cwd:${pathKey(file.cwd)}:${file.pullRequest.number}`;
+  }
   if (file.sessionChanges)
     return `session-changes:${file.cwd}:${file.sessionChanges.sessionId}`;
   if (file.changes) return `changes:${file.cwd}`;
   return file.review ? `review:${file.path}` : `file:${file.path}`;
+}
+
+export function sameEditorTab(a: FilePaneTab, b: FilePaneTab): boolean {
+  if (a.pullRequest && b.pullRequest) {
+    if (a.pullRequest.number !== b.pullRequest.number) return false;
+    const repoA = a.pullRequest.repo?.trim().toLowerCase() ?? "";
+    const repoB = b.pullRequest.repo?.trim().toLowerCase() ?? "";
+    if (repoA && repoB) return repoA === repoB;
+    return pathKey(a.cwd) === pathKey(b.cwd);
+  }
+  return editorTabKey(a) === editorTabKey(b);
 }
 
 export function newEditorPane(file: FilePaneTab): EditorPane {
@@ -545,7 +598,8 @@ export function isPreviewableTab(file: FilePaneTab): boolean {
     !file.agent &&
     !file.plan &&
     !file.releaseNotes &&
-    !file.changes
+    !file.changes &&
+    !file.pullRequest
   );
 }
 
@@ -581,12 +635,11 @@ export function openEditorTab(
   if (file.terminal) return openTerminalTab(tab, file);
   tab = isolateTerminalPanes(tab);
 
-  const key = editorTabKey(file);
   const existingPane = tab.editorPanes.find((pane) =>
-    pane.files.some((entry) => editorTabKey(entry) === key),
+    pane.files.some((entry) => sameEditorTab(entry, file)),
   );
-  const existingFile = existingPane?.files.find(
-    (entry) => editorTabKey(entry) === key,
+  const existingFile = existingPane?.files.find((entry) =>
+    sameEditorTab(entry, file),
   );
   if (existingPane && existingFile) {
     return {
@@ -775,6 +828,67 @@ export function openCommitTab(
   pin = false,
 ): WorkspaceTab {
   return openEditorTab(tab, newCommitTab(cwd, commit, projectCwd), { pin });
+}
+
+/** Focus a GitHub pull request or issue tab beside chat, creating it if needed. */
+export function openPullRequestTab(
+  tab: WorkspaceTab,
+  cwd: string,
+  pullRequest: PullRequestTabSource,
+  projectCwd?: string,
+): WorkspaceTab {
+  return openEditorTab(tab, newPullRequestTab(cwd, pullRequest, projectCwd), {
+    pin: true,
+  });
+}
+
+/** A pull request file with its resolved metadata, or itself if unchanged. */
+export function patchPullRequestFile(
+  file: FilePaneTab,
+  patch: Partial<PullRequestTabSource>,
+): FilePaneTab {
+  if (!file.pullRequest) return file;
+  const nextPr: PullRequestTabSource = {
+    ...file.pullRequest,
+    ...(patch.repo?.trim() ? { repo: patch.repo.trim() } : {}),
+    ...(patch.kind ? { kind: patch.kind } : {}),
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.url !== undefined ? { url: patch.url } : {}),
+  };
+  if (
+    nextPr.repo === file.pullRequest.repo &&
+    nextPr.kind === file.pullRequest.kind &&
+    nextPr.title === file.pullRequest.title &&
+    nextPr.url === file.pullRequest.url
+  ) {
+    return file;
+  }
+  return {
+    ...file,
+    path: nextPr.repo
+      ? `pr:${nextPr.repo.toLowerCase()}#${nextPr.number}`
+      : file.path,
+    pullRequest: nextPr,
+  };
+}
+
+/** Update a pull request tab's resolved metadata (title, kind, repo, url). */
+export function updatePullRequestTab(
+  tab: WorkspaceTab,
+  fileId: string,
+  patch: Partial<PullRequestTabSource>,
+): WorkspaceTab {
+  let changed = false;
+  const editorPanes = tab.editorPanes.map((pane) => {
+    const files = pane.files.map((file) => {
+      if (file.id !== fileId) return file;
+      const next = patchPullRequestFile(file, patch);
+      changed ||= next !== file;
+      return next;
+    });
+    return files === pane.files ? pane : { ...pane, files };
+  });
+  return changed ? { ...tab, editorPanes } : tab;
 }
 
 function dropPerFileReviewTabs(

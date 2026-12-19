@@ -19,7 +19,13 @@ pub(super) fn matches(kind: Kind, path: &Path) -> bool {
             });
         }
     }
-    if !matches!(kind, Kind::Pi | Kind::Omp | Kind::Fx | Kind::Grok) {
+    if kind == Kind::Antigravity && is_legacy_antigravity_par(path) {
+        return true;
+    }
+    if !matches!(
+        kind,
+        Kind::Pi | Kind::Omp | Kind::Fx | Kind::Grok | Kind::Antigravity
+    ) {
         return true;
     }
     static CACHE: OnceLock<Mutex<IdentityCache>> = OnceLock::new();
@@ -34,7 +40,7 @@ pub(super) fn matches(kind: Kind, path: &Path) -> bool {
         .arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     crate::scm::shell::apply_gui_env(&mut command);
     process::isolate(&mut command);
     let Ok(mut child) = command.spawn() else {
@@ -42,16 +48,32 @@ pub(super) fn matches(kind: Kind, path: &Path) -> bool {
     };
     let _registration = process::register(child.id());
     let stdout = child.stdout.take().unwrap();
-    let (tx, rx) = mpsc::sync_channel(1);
-    let reader = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.take(64 * 1024).read_to_string(&mut text);
-        let _ = tx.send(text);
-    });
-    let text = rx.recv_timeout(Duration::from_secs(3)).unwrap_or_default();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::sync_channel(2);
+    let read_pipe = |mut pipe: Box<dyn Read + Send>, tx: mpsc::SyncSender<String>| {
+        thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.by_ref().take(64 * 1024).read_to_string(&mut text);
+            let _ = tx.send(text);
+        })
+    };
+    let stdout_reader = read_pipe(Box::new(stdout), tx.clone());
+    let stderr_reader = read_pipe(Box::new(stderr), tx);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut text = String::new();
+    for _ in 0..2 {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match rx.recv_timeout(remaining) {
+            Ok(chunk) => text.push_str(&chunk),
+            Err(_) => break,
+        }
+    }
     process::terminate(&mut child);
     drop(rx);
-    let _ = reader.join();
+    let _ = stdout_reader.join();
+    let _ = stderr_reader.join();
     let valid = help_matches(kind, &text.to_lowercase());
     if valid {
         cache.lock().unwrap().insert(key, modified);
@@ -65,6 +87,9 @@ fn help_matches(kind: Kind, text: &str) -> bool {
             text.contains("acp") && (text.contains("fx.sh") || text.contains("coding agent"))
         }
         Kind::Grok => text.contains("agent") && (text.contains("x.ai") || text.contains("grok")),
+        Kind::Antigravity => {
+            text.contains("acp") && (text.contains("agent client protocol") || text.contains("agy"))
+        }
         _ => true,
     }
 }
@@ -87,5 +112,13 @@ mod tests {
         ));
         assert!(help_matches(Kind::Pi, "pi --mode rpc"));
         assert!(help_matches(Kind::Grok, "grok build: x.ai agent stdio"));
+        assert!(!help_matches(
+            Kind::Antigravity,
+            "usage of agy:\n  --print  run a prompt"
+        ));
+        assert!(help_matches(
+            Kind::Antigravity,
+            "usage of agy:\n  acp  start the agent client protocol (acp) stdio server"
+        ));
     }
 }

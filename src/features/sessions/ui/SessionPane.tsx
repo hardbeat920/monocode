@@ -120,6 +120,7 @@ import {
   loadNewThreadBackgroundEffect,
   subscribeChatBackgroundPath,
 } from "../../settings/model/appearance";
+import { backgroundFramingCssVars } from "../../settings/model/backgroundFraming";
 import type { SessionFolderTarget } from "../model/sessionFolders";
 import { markLinkedSessionUpdateSeen } from "../../inbox/model/linkedSessionSeen";
 import { RemoteSession } from "../../connections/ui/RemoteSession";
@@ -443,6 +444,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
         "--chat-background-session-opacity": String(
           projectBackground.sessionOpacity,
         ),
+        ...backgroundFramingCssVars(projectBackground),
       } as CSSProperties)
     : undefined;
   const approve = useCallback(
@@ -810,6 +812,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
       }relative isolate flex h-full min-h-0 min-w-0 flex-1 flex-col`}
       onMouseDown={() => onFocus(session.id)}
     >
+      {agent && !projectBackground ? null : (
+        <div aria-hidden className="chat-pane-background-layer" />
+      )}
       {projectBackground?.effect === "gradient-blur" ||
       (!agent &&
         !projectBackground &&
@@ -1299,7 +1304,8 @@ function monoUsageProviders(harness: HarnessId): RateLimitProvider[] {
   return harness === "claude" ||
     harness === "codex" ||
     harness === "opencode" ||
-    harness === "devin"
+    harness === "devin" ||
+    harness === "antigravity"
     ? [harness]
     : [];
 }

@@ -254,12 +254,16 @@ export function TabGroupMenu({
                   }
                 })();
               }}
-              className="grid size-9 shrink-0 place-items-center rounded-lg border border-content/10 bg-content/5 hover:bg-content/10"
+              className={
+                logoPath
+                  ? "grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg hover:opacity-85"
+                  : "grid size-9 shrink-0 place-items-center rounded-lg border border-content/10 bg-content/5 hover:bg-content/10"
+              }
             >
               <ProjectLogoIcon
                 path={logoPath}
-                className="size-5"
-                imageClassName="size-5"
+                className={logoPath ? "size-9 rounded-lg" : "size-5"}
+                imageClassName="size-9 rounded-lg object-contain"
                 fallback={ImagePlus}
                 fallbackStrokeWidth={1.75}
               />

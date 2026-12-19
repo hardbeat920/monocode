@@ -149,6 +149,7 @@ fn mono_mascot_is_beside_name_and_sidebar_switch_stays_visible(cx: &mut TestAppC
                 name: "Big Boss".into(),
                 mascot: "ghost".into(),
                 color: 0xee99bb,
+                logo: None,
                 projects: vec!["monocode".into(), "mono-web".into()],
                 show: false,
                 folders: false,
@@ -193,4 +194,133 @@ fn mono_mascot_is_beside_name_and_sidebar_switch_stays_visible(cx: &mut TestAppC
         .unwrap();
     assert_eq!(switch.size, size(px(36.), px(20.)));
     assert!(switch.right() <= px(700.));
+}
+
+#[gpui::test]
+fn providers_page_hides_uninstalled_and_lets_users_add_and_remove_elements(
+    cx: &mut TestAppContext,
+) {
+    use monocode_core::provider::Kind;
+    use std::{
+        path::{Path, PathBuf},
+        sync::{Arc, Mutex},
+    };
+
+    let store = Arc::new(Mutex::new(
+        monocode_core::store::Store::open(Path::new(":memory:")).unwrap(),
+    ));
+    cx.update(|cx| crate::accounts::install(store, cx));
+    let window = window(Section::Providers, cx);
+    window
+        .update(cx, |view, _, cx| {
+            view.discovery.binaries = Kind::ALL
+                .into_iter()
+                .map(|kind| {
+                    let installed = matches!(kind, Kind::Claude | Kind::Codex | Kind::Antigravity)
+                        .then(|| PathBuf::from(format!("/usr/local/bin/{}", kind.binary_name())));
+                    (kind, installed)
+                })
+                .collect();
+            cx.notify();
+        })
+        .unwrap();
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_resize(size(px(1200.), px(1600.)));
+    visual.run_until_parked();
+
+    // Installed providers appear; uninstalled ones (Devin, Grok, Cursor, etc.) are omitted.
+    assert!(
+        visual
+            .debug_bounds("settings-account-provider-claude")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-account-provider-codex")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-account-provider-devin")
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-cli-provider-claude")
+            .is_some()
+    );
+    assert!(visual.debug_bounds("settings-cli-provider-codex").is_some());
+    assert!(
+        visual
+            .debug_bounds("settings-cli-provider-antigravity")
+            .is_some()
+    );
+    assert!(visual.debug_bounds("settings-cli-provider-grok").is_none());
+    assert!(visual.debug_bounds("settings-cli-provider-devin").is_none());
+
+    // Removing Codex from Agent CLIs cleans it out of both Agent CLIs and Accounts and hides it from the picker.
+    let remove_codex_cli = visual
+        .debug_bounds("settings-remove-cli-provider-codex")
+        .unwrap();
+    visual.simulate_click(remove_codex_cli.center(), Default::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("settings-cli-provider-codex").is_none());
+    assert!(
+        visual
+            .debug_bounds("settings-account-provider-codex")
+            .is_none()
+    );
+    window
+        .update(visual, |view, _, _| {
+            assert!(view.prefs.removed_providers.iter().any(|id| id == "codex"));
+            assert!(view.prefs.hidden_providers.iter().any(|id| id == "codex"));
+        })
+        .unwrap();
+
+    // Adding Grok Build via Agent CLIs "+ Add provider" brings it into the list.
+    let add_cli_button = visual.debug_bounds("settings-add-cli-provider").unwrap();
+    visual.simulate_click(add_cli_button.center(), Default::default());
+    visual.run_until_parked();
+    let add_grok = visual
+        .debug_bounds("settings-add-cli-provider-grok")
+        .unwrap();
+    visual.simulate_click(add_grok.center(), Default::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("settings-cli-provider-grok").is_some());
+
+    // Removing Claude from Accounts hides it from Accounts without removing its Agent CLI row.
+    let remove_claude_account = visual
+        .debug_bounds("settings-remove-account-provider-claude")
+        .unwrap();
+    visual.simulate_click(remove_claude_account.center(), Default::default());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("settings-account-provider-claude")
+            .is_none()
+    );
+    assert!(visual.debug_bounds("settings-accounts-empty").is_some());
+    assert!(
+        visual
+            .debug_bounds("settings-cli-provider-claude")
+            .is_some()
+    );
+
+    // Adding Devin via Accounts "+ Add provider" restores an uninstalled account provider on demand.
+    let add_account_button = visual
+        .debug_bounds("settings-add-account-provider")
+        .unwrap();
+    visual.simulate_click(add_account_button.center(), Default::default());
+    visual.run_until_parked();
+    let add_devin = visual
+        .debug_bounds("settings-add-account-provider-devin")
+        .unwrap();
+    visual.simulate_click(add_devin.center(), Default::default());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("settings-account-provider-devin")
+            .is_some()
+    );
+    assert!(visual.debug_bounds("settings-accounts-empty").is_none());
 }

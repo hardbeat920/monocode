@@ -13,6 +13,8 @@ pub(super) struct ChatState {
     pub(super) emoji: bool,
     pub(super) delivered: std::collections::HashSet<String>,
     pub(super) sending: Option<String>,
+    /// How many rows the chat had when its current or last turn was sent.
+    sent_from: usize,
     pub(super) failed: Vec<(String, String)>,
     pub(super) external: Option<(String, bool)>,
     /// ModelPicker with `hideSettings`: the model list opens on its own.
@@ -155,8 +157,10 @@ impl Conversation {
         self.input
             .update(cx, |input, cx| input.mono_composer(&mono.label(), cx));
         let name = mono.label();
-        self.transcript
-            .update(cx, |t, _| t.mono_mode(&mono.mascot, mono.color, &name));
+        self.transcript.update(cx, |t, _| {
+            t.mono_mode(&mono.mascot, mono.color, &name);
+            t.mono_photo(mono.logo.clone());
+        });
         self.settings.environment = environment;
         self.mono_ui.pending = mono.outbox.clone();
         self.mono_ui
@@ -184,6 +188,7 @@ impl Conversation {
                 error: m.error.clone(),
                 sent_at: m.sent_at,
                 attachments: m.attachments.iter().map(PathBuf::from).collect(),
+                source_card_id: m.source_card_id.clone(),
             })
             .collect();
         self.transcript
@@ -253,11 +258,24 @@ impl Conversation {
         self.settings.mono_sent_at = message.sent_at;
         self.settings.internal_message = message.internal;
         self.settings.attachments = message.attachments.iter().map(PathBuf::from).collect();
+        self.mono_ui.sent_from = self.mono_rows(cx).len();
         self.launch_prompt(message.text.clone(), cx);
         true
     }
     pub(crate) fn mono_rows<'a>(&self, cx: &'a App) -> &'a [monocode_core::transcript::Row] {
         self.transcript.read(cx).source_rows()
+    }
+    /// The rows added since the current or last turn was sent. A Mono's prompt
+    /// is only added once the runtime saves it, so a turn that fails before
+    /// then has none, and the latest prompt in the chat is an earlier turn's.
+    pub(crate) fn mono_sent_rows<'a>(&self, cx: &'a App) -> &'a [monocode_core::transcript::Row] {
+        self.mono_rows(cx)
+            .get(self.mono_ui.sent_from..)
+            .unwrap_or_default()
+    }
+    /// `external_outcome`, limited to the rows of the turn just sent.
+    pub(crate) fn mono_outcome(&self, cx: &App) -> (bool, String) {
+        self.outcome_of(self.mono_sent_rows(cx))
     }
     pub(crate) fn mono_patch_card(
         &mut self,
@@ -292,14 +310,23 @@ impl Conversation {
         cx.notify();
         Ok(())
     }
-    pub(crate) fn mono_status(&self) -> &str {
+    pub(crate) fn mono_status(&self, cx: &App) -> &'static str {
         if self.needs_approval() || self.settings.usage_limit.is_some() {
             "needs-you"
         } else if self.responding() {
-            "working"
+            if self.transcript.read(cx).is_waiting() {
+                "waiting"
+            } else {
+                "working"
+            }
         } else {
             "idle"
         }
+    }
+    pub(crate) fn mono_launch_settings(&self) -> Settings {
+        let mut settings = self.settings.clone();
+        settings.model = self.model.clone();
+        settings
     }
     pub(crate) fn mono_model(&self) -> Option<String> {
         self.model.clone()
@@ -543,6 +570,17 @@ impl Conversation {
         if self.summary.provider != provider.id() {
             self.summary.provider = provider.id().into();
             self.summary.provider_id = None;
+            self.settings.account = crate::accounts::get(cx)
+                .map(|center| {
+                    let center = center.read(cx);
+                    if let Some(mono) = &self.settings.mono {
+                        center.selected_for_mono(provider, &mono.mono.id)
+                    } else {
+                        center.selected(provider, &self.summary.cwd)
+                    }
+                })
+                .unwrap_or_default();
+            self.settings.usage_limit = None;
             self.catalog.clear();
         }
         self.model = model;
@@ -635,12 +673,12 @@ impl Conversation {
             }
         }
         let mono = self.settings.mono.as_ref().unwrap().mono.clone();
-        let status = self.mono_status();
+        let status = self.mono_status(cx);
         let name = mono.label();
         // MonoHeader's greeting: it shows only before the first message.
         let body = if !self.summary.has_messages {
             let greeting = div().flex().flex_col().items_center().justify_center().px_6().py_12()
-                .child(crate::monos::avatar::avatar(&mono.mascot, mono.color, status, 56., false))
+                .child(crate::monos::avatar::mono_avatar(&mono, status, 56., false))
                 .child(div().mt(px(-8.)).h(px(32.)).px(px(14.)).flex().items_center().rounded_full().border_1().border_color(content(0.14)).bg(content(0.06)).text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).child(name))
                 .child(div().mt_3().max_w(px(384.)).text_center().text_size(px(13.)).line_height(px(21.)).text_color(content(0.5)).child(if mono.projects.is_empty(){"Add the projects I should work on in my settings, or just ask me something.".into()}else{format!("I can see every session, note and folder in {}. Ask what’s going on, or hand me work.",mono.projects.iter().map(|p|std::path::Path::new(p).file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "))}));
             div()
@@ -1295,7 +1333,9 @@ impl Conversation {
                             .text_color(content(0.55))
                             .group_hover("mono-attach", |s| s.text_color(content(1.))),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_attachments(cx))),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.choose_attachments(window, cx)),
+                    ),
             )
             .child(
                 tool("mono-emoji", "Add emoji")

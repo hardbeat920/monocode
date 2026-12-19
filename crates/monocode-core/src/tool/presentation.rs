@@ -191,12 +191,12 @@ pub(super) fn present(call: &ToolCall, fallback_cwd: Option<&str>) -> ToolPresen
     let name = call.name.to_lowercase();
     let execute = matches!(
         name.as_str(),
-        "bash" | "commandexecution" | "shell" | "execute" | "exec_command"
+        "bash" | "commandexecution" | "shell" | "execute" | "exec_command" | "run_command"
     ) || matches!(kind.as_str(), "execute" | "shell" | "bash");
     let raw_command = records
         .iter()
         .find_map(|v| {
-            ["command", "cmd", "script"]
+            ["command", "cmd", "script", "CommandLine", "command_line"]
                 .iter()
                 .find_map(|key| command_value(&v[*key]))
         })
@@ -1071,6 +1071,22 @@ mod tests {
         let shown = call("Bash", json!({"command":"cd src && cat a.rs"})).presentation();
         assert_eq!(shown.action, "Read");
         assert!(shown.steps.is_empty());
+    }
+    #[test]
+    fn run_command_with_pascal_case_command_line_parses_command_and_steps() {
+        let shown = call(
+            "run_command",
+            json!({"CommandLine":"sleep 30 && gh pr checks 42 --watch", "Cwd":"/repo"}),
+        )
+        .presentation();
+        assert_eq!(shown.action, "Run");
+        assert_eq!(
+            shown.command.as_deref(),
+            Some("sleep 30 && gh pr checks 42 --watch")
+        );
+        assert_eq!(shown.steps.len(), 2);
+        assert_eq!(shown.steps[0].command, "sleep 30");
+        assert_eq!(shown.steps[1].command, "gh pr checks 42 --watch");
     }
 }
 

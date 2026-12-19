@@ -251,6 +251,7 @@ type ProjectPickerPopoverProps = Pick<
   projects: readonly RecentProject[];
   currentProject?: string;
   onDismiss: () => void;
+  onSelectAllProjects?: () => void;
   label?: string;
   emptyMessage?: string;
   /** A flyout off another menu opens beside it, and that menu owns outside
@@ -265,6 +266,7 @@ export function ProjectPickerPopover({
   currentProject,
   onDismiss,
   onSelectProject,
+  onSelectAllProjects,
   onOpenProject,
   onProjectContextMenu,
   projectMenuActive = false,
@@ -411,6 +413,24 @@ export function ProjectPickerPopover({
           className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/35"
         />
       </label>
+      {onSelectAllProjects && projects.length > 0 && !normalizedQuery ? (
+        <div className="shrink-0 border-b border-stroke p-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onDismiss();
+              onSelectAllProjects();
+            }}
+            className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-content/85 hover:bg-content/8 hover:text-content"
+          >
+            <Plus className="size-4 shrink-0" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1 truncate">Add all projects</span>
+            <span className="shrink-0 text-[11px] font-normal text-content/40">
+              {projects.length}
+            </span>
+          </button>
+        </div>
+      ) : null}
       <div
         ref={listRef}
         className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5"

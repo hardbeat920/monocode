@@ -20,7 +20,6 @@ const KEEP_RECENT: Duration = Duration::from_secs(2);
 
 struct Caches {
     thumbnails: Entity<BoundedImages>,
-    previews: Entity<BoundedImages>,
     images: Entity<BoundedImages>,
 }
 thread_local! { static CACHES: RefCell<Option<Caches>> = const { RefCell::new(None) }; }
@@ -29,8 +28,6 @@ pub(crate) fn init(cx: &mut App) {
     let caches = Caches {
         // Project logos and other icon-sized artwork, drawn at 24pt or less.
         thumbnails: BoundedImages::new(128, 8 << 20, cx),
-        // Settings previews a few hundred points across.
-        previews: BoundedImages::new(1024, 24 << 20, cx),
         // Note and inbox images. Wider than any pane, so layouts keep their size.
         images: BoundedImages::new(2560, 96 << 20, cx),
     };
@@ -48,10 +45,6 @@ fn with_cache(source: impl Into<ImageSource>, pick: fn(&Caches) -> &Entity<Bound
 /// `img` for icon-sized artwork; the decode is shrunk to 128px.
 pub(crate) fn thumbnail(source: impl Into<ImageSource>) -> Img {
     with_cache(source, |c| &c.thumbnails)
-}
-/// `img` for previews a few hundred points across; the decode is shrunk to 1024px.
-pub(crate) fn preview(source: impl Into<ImageSource>) -> Img {
-    with_cache(source, |c| &c.previews)
 }
 /// `img` for content images, kept within the shared budget.
 pub(crate) fn image(source: impl Into<ImageSource>) -> Img {
@@ -101,11 +94,71 @@ impl BoundedImages {
         })
     }
 
+    /// Return an already-cached image and refresh its LRU timestamp.
+    pub(crate) fn get(&mut self, key: u64) -> Option<Loaded> {
+        match self.entries.get_mut(&key) {
+            Some(Entry::Ready { result, used, .. }) => {
+                *used = Instant::now();
+                Some(result.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Insert an already-decoded image (such as a display-matched inline media
+    /// sprite, SVG raster, video poster, or HTML Retina snapshot) into the
+    /// shared global budget.
+    pub(crate) fn insert_ready(
+        &mut self,
+        key: u64,
+        image: Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(Entry::Ready {
+            result: Ok(old),
+            bytes,
+            ..
+        }) = self.entries.remove(&key)
+        {
+            self.bytes = self.bytes.saturating_sub(bytes);
+            if !Arc::ptr_eq(&old, &image) {
+                cx.drop_image(old, None);
+            }
+        }
+        let bytes = decoded_bytes(&image);
+        self.bytes += bytes;
+        self.entries.insert(
+            key,
+            Entry::Ready {
+                result: Ok(image),
+                bytes,
+                used: Instant::now(),
+            },
+        );
+        self.schedule_trim_if_needed(cx);
+    }
+
     /// The image for `key` if it is ready; otherwise starts `load` once and
     /// notifies `view` when it finishes.
     pub(crate) fn request<F>(
         &mut self,
         key: u64,
+        view: EntityId,
+        load: impl FnOnce(&mut App) -> F,
+        cx: &mut App,
+    ) -> Option<Loaded>
+    where
+        F: Future<Output = Loaded> + Send + 'static,
+    {
+        self.request_with_max_side(key, self.max_side, view, load, cx)
+    }
+
+    /// Same as [`Self::request`], with a caller-specified max side cap (for
+    /// example, display-matched Retina inline images).
+    pub(crate) fn request_with_max_side<F>(
+        &mut self,
+        key: u64,
+        max_side: u32,
         view: EntityId,
         load: impl FnOnce(&mut App) -> F,
         cx: &mut App,
@@ -124,7 +177,7 @@ impl BoundedImages {
             }
             None => {}
         }
-        let max_side = self.max_side;
+        let max_side = max_side.min(self.max_side);
         let load = load(cx);
         let work = cx
             .background_executor()
@@ -162,6 +215,10 @@ impl BoundedImages {
         for view in views {
             app.notify(view);
         }
+        self.schedule_trim_if_needed(cx);
+    }
+
+    fn schedule_trim_if_needed(&mut self, cx: &mut Context<Self>) {
         if self.bytes > self.budget && !self.trimming {
             self.trimming = true;
             // Evict after this frame, never while a window is mid-draw.
@@ -236,10 +293,56 @@ fn decoded_bytes(image: &RenderImage) -> usize {
         .sum()
 }
 
-/// Shrink a still image whose longer side exceeds `max_side`. Animations keep
-/// their frames as decoded.
+/// Shrink an image whose longer side exceeds `max_side`. Multi-frame
+/// animations are also downscaled per-frame and capped to 16 MiB / 120 frames
+/// so a large 1080p GIF cannot exhaust GPU memory.
 fn fit(image: Arc<RenderImage>, max_side: u32) -> Arc<RenderImage> {
-    if image.frame_count() != 1 {
+    let frame_count = image.frame_count();
+    if frame_count == 0 {
+        return image;
+    }
+    if frame_count > 1 {
+        let anim_side = max_side.min(monocode_core::inline_media::MAX_ANIMATED_SIDE);
+        let max_frames = monocode_core::inline_media::MAX_ANIMATED_FRAMES;
+        let max_bytes = monocode_core::inline_media::MAX_ANIMATED_BYTES;
+        let first_size = image.size(0);
+        let longest = (first_size.width.0 as u32).max(first_size.height.0 as u32);
+        if longest <= anim_side && frame_count <= max_frames && decoded_bytes(&image) <= max_bytes {
+            return image;
+        }
+        let mut frames = Vec::with_capacity(frame_count.min(max_frames));
+        let mut total_bytes = 0usize;
+        for ix in 0..frame_count.min(max_frames) {
+            let size = image.size(ix);
+            let (width, height) = (size.width.0.max(1) as u32, size.height.0.max(1) as u32);
+            let Some(bytes) = image.as_bytes(ix) else {
+                break;
+            };
+            let Some(pixels) =
+                image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, bytes)
+            else {
+                break;
+            };
+            let resized = if width.max(height) > anim_side {
+                let scale = anim_side as f64 / width.max(height) as f64;
+                let tw = ((width as f64 * scale).round() as u32).max(1);
+                let th = ((height as f64 * scale).round() as u32).max(1);
+                image::imageops::resize(&pixels, tw, th, image::imageops::FilterType::Triangle)
+            } else {
+                image::RgbaImage::from_raw(width, height, bytes.to_vec()).unwrap()
+            };
+            let frame_bytes = resized.as_raw().len();
+            if !frames.is_empty() && total_bytes.saturating_add(frame_bytes) > max_bytes {
+                frames.truncate(1);
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(frame_bytes);
+            let delay = image.delay(ix);
+            frames.push(image::Frame::from_parts(resized, 0, 0, delay));
+        }
+        if !frames.is_empty() {
+            return Arc::new(RenderImage::new(frames));
+        }
         return image;
     }
     let size = image.size(0);
@@ -318,6 +421,53 @@ mod tests {
             assert_eq!(cache.bytes, 2 * image);
             assert!(!cache.entries.contains_key(&0));
             assert!(cache.entries.contains_key(&1) && cache.entries.contains_key(&2));
+        });
+    }
+
+    #[test]
+    fn fit_bounds_oversized_multiframe_animations() {
+        let frames: Vec<image::Frame> = (0..10)
+            .map(|i| {
+                image::Frame::new(image::RgbaImage::from_pixel(
+                    1600,
+                    1200,
+                    image::Rgba([i as u8, 10, 20, 255]),
+                ))
+            })
+            .collect();
+        let animated = Arc::new(RenderImage::new(frames));
+        let bounded = fit(animated, 4096);
+        let first = bounded.size(0);
+        assert!(first.width.0.max(first.height.0) <= 800);
+        assert!(decoded_bytes(&bounded) <= 16 * 1024 * 1024);
+        assert!(bounded.frame_count() >= 1);
+    }
+
+    #[gpui::test]
+    fn insert_ready_respects_budget_and_evicts_lru(cx: &mut gpui::TestAppContext) {
+        let image_bytes = 64 * 64 * 4;
+        let cache = cx.update(|cx| BoundedImages::new(4096, 2 * image_bytes, cx));
+        cache.update(cx, |cache, cx| {
+            cache.insert_ready(10, solid(64, 64), cx);
+            cache.insert_ready(20, solid(64, 64), cx);
+        });
+        assert!(cache.update(cx, |cache, _| cache.get(10).is_some()));
+        assert!(cache.update(cx, |cache, _| cache.get(20).is_some()));
+        cache.update(cx, |cache, _| {
+            for (key, entry) in &mut cache.entries {
+                if let Entry::Ready { used, .. } = entry {
+                    *used -= KEEP_RECENT * if *key == 10 { 5 } else { 2 };
+                }
+            }
+        });
+        cache.update(cx, |cache, cx| {
+            cache.insert_ready(30, solid(64, 64), cx);
+        });
+        cx.run_until_parked();
+        cache.update(cx, |cache, _| {
+            assert_eq!(cache.bytes, 2 * image_bytes);
+            assert!(!cache.entries.contains_key(&10));
+            assert!(cache.entries.contains_key(&20) && cache.entries.contains_key(&30));
         });
     }
 }

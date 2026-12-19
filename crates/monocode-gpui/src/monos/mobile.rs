@@ -33,25 +33,34 @@ impl Monos {
             .iter()
             .filter(|v| mono.launches.iter().any(|l| l.session_id == v.id))
             .collect();
-        let state = self
-            .chats
-            .get(&mono.id)
-            .map(|chat| chat.read(cx).mono_status().to_string())
-            .unwrap_or_else(|| "idle".into());
+        let chat = self.chats.get(&mono.id);
+        let raw_state = chat
+            .map(|chat| chat.read(cx).mono_status(cx))
+            .unwrap_or("idle");
+        let live_activity =
+            chat.and_then(|chat| chat.read(cx).transcript.read(cx).mono_live_activity());
         let busy: Vec<_> = mine.iter().filter(|v| v.busy).collect();
-        let state = match state.as_str() {
+        // Mobile's MascotStatus only knows idle/working/needs-you; map waiting
+        // onto working on the wire while keeping the rich waiting label below.
+        let state = match raw_state {
+            "waiting" => "working",
             "idle" if !busy.is_empty() => "working",
             s => s,
         }
         .to_string();
         // The dashboard's live line, word for word.
-        let status = match (state.as_str(), busy.first()) {
+        let status = match (raw_state, busy.first()) {
             ("needs-you", _) => "Waiting for your input".to_string(),
+            ("waiting", _) => live_activity
+                .map(|a| a.label)
+                .unwrap_or_else(|| "Waiting…".to_string()),
             (_, Some(v)) if busy.len() > 1 => {
                 format!("Working on {} +{} more", v.title, busy.len() - 1)
             }
             (_, Some(v)) => format!("Working on {}", v.title),
-            ("working", None) => "Thinking…".to_string(),
+            ("working", None) => live_activity
+                .map(|a| a.label)
+                .unwrap_or_else(|| "Thinking…".to_string()),
             _ => match mine.iter().map(|v| v.updated_at).max().filter(|t| *t > 0) {
                 Some(at) => format!("Idle · last active {} ago", relative(at, now)),
                 None => "Idle".to_string(),
@@ -250,6 +259,9 @@ impl Monos {
                 .retain(|p| !paths.iter().any(|r| r.as_str() == Some(p.as_str())));
         }
         mono.normalize();
+        if let Some(pinned) = params["pinned"].as_bool() {
+            self.roster.set_pinned(id, pinned);
+        }
         self.configure_chat(id, cx);
         self.save(cx);
         cx.notify();

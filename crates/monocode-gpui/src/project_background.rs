@@ -2,11 +2,9 @@
 //! view-relative masks happen while painting, including during live resize.
 use crate::popover::AnchorSlot;
 use gpui::{
-    App, Asset, Bounds, Context, ObjectFit, RenderImage, Role, Window, canvas, div, img,
-    prelude::*, px,
+    App, Asset, Bounds, Context, Corners, DevicePixels, Pixels, RenderImage, Role, Size, Window,
+    canvas, div, point, prelude::*, px, size,
 };
-#[cfg(any(target_os = "macos", test))]
-use gpui::{Corners, Pixels};
 #[cfg(target_os = "macos")]
 use monocode_core::project_appearance::background_texture;
 use monocode_core::project_appearance::{Background, Effect, read_image};
@@ -136,6 +134,9 @@ impl ProjectBackground {
     pub(crate) fn prepared_image(&self) -> Option<Arc<RenderImage>> {
         self.image.clone()
     }
+    pub(crate) fn image_size(&self) -> Option<Size<DevicePixels>> {
+        self.image.as_ref().map(|image| image.size(0))
+    }
     pub(crate) fn preview() -> Self {
         Self {
             preview: true,
@@ -230,6 +231,7 @@ impl ProjectBackground {
         let preview = self.preview;
         let empty = self.empty;
         let haze = settings.effect == Effect::GradientBlur;
+        let dither = settings.effect == Effect::Dither;
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -246,7 +248,7 @@ impl ProjectBackground {
                             ..Default::default()
                         })
                         .border_color(gpui_apple::metal_renderer::background_mask_marker(
-                            begin, empty, haze, preview, opacity,
+                            begin, empty, haze, dither, preview, opacity,
                         )),
                 );
                 #[cfg(not(target_os = "macos"))]
@@ -304,6 +306,124 @@ fn corners(bounds: Bounds<Pixels>, preview: bool, card: Option<Bounds<Pixels>>) 
         bottom_left: if bottom && left { radius } else { px(0.) },
     }
 }
+fn texture_effect(effect: Effect) -> Effect {
+    #[cfg(target_os = "macos")]
+    if matches!(effect, Effect::Dither | Effect::GradientBlur) {
+        return Effect::None;
+    }
+    effect
+}
+fn covered_size(
+    bounds: Size<Pixels>,
+    image_size: Size<DevicePixels>,
+    zoom: f32,
+) -> (f32, f32, f32, f32) {
+    let bw = bounds.width.as_f32().max(1.);
+    let bh = bounds.height.as_f32().max(1.);
+    let iw = (image_size.width.0 as f32).max(1.);
+    let ih = (image_size.height.0 as f32).max(1.);
+    let zoom = if zoom.is_finite() {
+        zoom.clamp(Background::MIN_ZOOM, Background::MAX_ZOOM)
+    } else {
+        Background::MIN_ZOOM
+    };
+    let scale = (bw / iw).max(bh / ih) * zoom;
+    (bw, bh, iw * scale, ih * scale)
+}
+pub(crate) fn framed_image_bounds(
+    bounds: Bounds<Pixels>,
+    image_size: Size<DevicePixels>,
+    position_x: f32,
+    position_y: f32,
+    zoom: f32,
+) -> Bounds<Pixels> {
+    let (bw, bh, sw, sh) = covered_size(bounds.size, image_size, zoom);
+    let pos_x = if position_x.is_finite() {
+        position_x.clamp(0., 1.)
+    } else {
+        0.5
+    };
+    let pos_y = if position_y.is_finite() {
+        position_y.clamp(0., 1.)
+    } else {
+        0.5
+    };
+    let excess_x = (sw - bw).max(0.);
+    let excess_y = (sh - bh).max(0.);
+    Bounds {
+        origin: point(
+            bounds.origin.x - px(excess_x * pos_x),
+            bounds.origin.y - px(excess_y * pos_y),
+        ),
+        size: size(px(sw), px(sh)),
+    }
+}
+pub(crate) fn can_pan(bounds: Size<Pixels>, image_size: Size<DevicePixels>, zoom: f32) -> bool {
+    let (bw, bh, sw, sh) = covered_size(bounds, image_size, zoom);
+    (sw - bw) > 1. || (sh - bh) > 1.
+}
+pub(crate) fn pan_framing(
+    bounds: Size<Pixels>,
+    image_size: Size<DevicePixels>,
+    start_x: f32,
+    start_y: f32,
+    zoom: f32,
+    delta_x: f32,
+    delta_y: f32,
+) -> (f32, f32) {
+    let (bw, bh, sw, sh) = covered_size(bounds, image_size, zoom);
+    let excess_x = (sw - bw).max(0.);
+    let excess_y = (sh - bh).max(0.);
+    let x = if excess_x > 0.5 {
+        (start_x - delta_x / excess_x).clamp(0., 1.)
+    } else {
+        start_x.clamp(0., 1.)
+    };
+    let y = if excess_y > 0.5 {
+        (start_y - delta_y / excess_y).clamp(0., 1.)
+    } else {
+        start_y.clamp(0., 1.)
+    };
+    (x, y)
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn zoom_framing(
+    bounds: Size<Pixels>,
+    image_size: Size<DevicePixels>,
+    pos_x: f32,
+    pos_y: f32,
+    old_zoom: f32,
+    new_zoom: f32,
+    anchor_u: f32,
+    anchor_v: f32,
+) -> (f32, f32, f32) {
+    let clamped_zoom = if new_zoom.is_finite() {
+        new_zoom.clamp(Background::MIN_ZOOM, Background::MAX_ZOOM)
+    } else {
+        Background::MIN_ZOOM
+    };
+    let u = anchor_u.clamp(0., 1.);
+    let v = anchor_v.clamp(0., 1.);
+    let (bw, bh, old_sw, old_sh) = covered_size(bounds, image_size, old_zoom);
+    let (_, _, new_sw, new_sh) = covered_size(bounds, image_size, clamped_zoom);
+    let old_ex = (old_sw - bw).max(0.);
+    let old_ey = (old_sh - bh).max(0.);
+    let new_ex = (new_sw - bw).max(0.);
+    let new_ey = (new_sh - bh).max(0.);
+    let img_u = (old_ex * pos_x.clamp(0., 1.) + u * bw) / old_sw;
+    let img_v = (old_ey * pos_y.clamp(0., 1.) + v * bh) / old_sh;
+    let next_x = if new_ex > 0.5 {
+        ((img_u * new_sw - u * bw) / new_ex).clamp(0., 1.)
+    } else {
+        pos_x.clamp(0., 1.)
+    };
+    let next_y = if new_ey > 0.5 {
+        ((img_v * new_sh - v * bh) / new_ey).clamp(0., 1.)
+    } else {
+        pos_y.clamp(0., 1.)
+    };
+    (next_x, next_y, clamped_zoom)
+}
 impl Render for ProjectBackground {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(settings) = self.settings.clone().filter(|s| s.opacity(self.empty) > 0.) else {
@@ -311,7 +431,7 @@ impl Render for ProjectBackground {
         };
         let key = Key {
             path: settings.path.clone(),
-            effect: settings.effect,
+            effect: texture_effect(settings.effect),
             #[cfg(not(target_os = "macos"))]
             empty: settings.effect != Effect::GradientBlur || self.empty,
             #[cfg(not(target_os = "macos"))]
@@ -330,19 +450,51 @@ impl Render for ProjectBackground {
             .size_full()
             .overflow_hidden()
             .when_some(self.image.clone(), |d, image| {
+                let pos_x = settings.position_x;
+                let pos_y = settings.position_y;
+                let zoom = settings.zoom;
+                let preview = self.preview;
+                let has_clip = self.clip.is_some();
                 d.child(self.mask(true, &settings, opacity))
-                    .child(img(image).size_full().object_fit(ObjectFit::Cover).when(
-                        cfg!(not(target_os = "macos")),
-                        |image| {
-                            image.opacity(opacity).rounded(px(if self.preview {
-                                11.
-                            } else if self.clip.is_some() {
-                                9.
-                            } else {
-                                0.
-                            }))
-                        },
-                    ))
+                    .child(
+                        div()
+                            .size_full()
+                            .when(cfg!(not(target_os = "macos")), |d| d.opacity(opacity))
+                            .child(
+                                canvas(
+                                    |_, _, _| {},
+                                    move |bounds, _, window, _| {
+                                        let image_bounds = framed_image_bounds(
+                                            bounds,
+                                            image.size(0),
+                                            pos_x,
+                                            pos_y,
+                                            zoom,
+                                        );
+                                        let radii = if cfg!(not(target_os = "macos")) {
+                                            Corners::all(px(if preview {
+                                                11.
+                                            } else if has_clip {
+                                                9.
+                                            } else {
+                                                0.
+                                            }))
+                                        } else {
+                                            Corners::default()
+                                        };
+                                        let _ = window.paint_image(
+                                            bounds,
+                                            image_bounds,
+                                            radii,
+                                            image.clone(),
+                                            0,
+                                            false,
+                                        );
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                    )
                     .child(self.mask(false, &settings, opacity))
             })
             .into_any_element()
@@ -352,7 +504,7 @@ impl Render for ProjectBackground {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, point, size};
+    use gpui::TestAppContext;
 
     #[test]
     fn textures_shrink_only_to_still_cover_the_largest_screen() {
@@ -464,10 +616,36 @@ mod tests {
             assert!(!background.loading);
             assert!(Arc::ptr_eq(background.image.as_ref().unwrap(), &image));
         });
+        #[cfg(target_os = "macos")]
+        {
+            warm.update(cx, |background, cx| {
+                background.configure(
+                    Some(Background {
+                        effect: Effect::None,
+                        ..settings.clone()
+                    }),
+                    true,
+                    None,
+                    cx,
+                );
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+            warm.read_with(cx, |background, _| {
+                assert!(!background.loading);
+                assert!(
+                    Arc::ptr_eq(background.image.as_ref().unwrap(), &image),
+                    "GPU-shaded Dither and None share the source texture on macOS"
+                );
+            });
+        }
         warm.update(cx, |background, cx| {
             background.configure(
                 Some(Background {
-                    effect: Effect::None,
+                    effect: Effect::Ascii,
                     ..settings.clone()
                 }),
                 true,
@@ -526,7 +704,7 @@ mod tests {
                         empty: true,
                         key: Some(Key {
                             path: "prepared-artwork".into(),
-                            effect: Effect::Dither,
+                            effect: texture_effect(Effect::Dither),
                             #[cfg(not(target_os = "macos"))]
                             empty: true,
                             #[cfg(not(target_os = "macos"))]
@@ -553,7 +731,7 @@ mod tests {
                         #[cfg(target_os = "macos")]
                         {
                             let marker = gpui_apple::metal_renderer::background_mask_marker(
-                                false, true, false, true, 0.24,
+                                false, true, false, true, true, 0.24,
                             );
                             let quads = _window.painted_quads();
                             let mask = quads
@@ -586,10 +764,52 @@ mod tests {
                         let mut settings = background.settings.clone().unwrap();
                         settings.empty_opacity = 0.24;
                         settings.session_opacity = 0.33;
+                        settings.position_x = 0.2;
+                        settings.position_y = 0.8;
+                        settings.zoom = 1.75;
                         background.configure(Some(settings), true, None, cx);
                     })
                 })
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn framing_geometry_covers_pans_and_zooms_around_anchor() {
+        let viewport = Bounds::new(point(px(10.), px(20.)), size(px(400.), px(200.)));
+        let wide_image = size(DevicePixels(1600), DevicePixels(400));
+        // Base cover scale = 200 / 400 = 0.5 -> 800x200 (excess_x = 400, excess_y = 0).
+        let centered = framed_image_bounds(viewport, wide_image, 0.5, 0.5, 1.);
+        assert_eq!(centered.size, size(px(800.), px(200.)));
+        assert_eq!(centered.origin, point(px(-190.), px(20.)));
+
+        let left_edge = framed_image_bounds(viewport, wide_image, 0., 0.5, 1.);
+        assert_eq!(left_edge.origin, point(px(10.), px(20.)));
+
+        let right_edge = framed_image_bounds(viewport, wide_image, 1., 0.5, 1.);
+        assert_eq!(right_edge.origin, point(px(-390.), px(20.)));
+
+        // Dragging right by 100px shifts focal point left by 100 / 400 = 0.25.
+        let (px_next, py_next) = pan_framing(viewport.size, wide_image, 0.5, 0.5, 1., 100., 50.);
+        assert!((px_next - 0.25).abs() < 1e-5);
+        assert!((py_next - 0.5).abs() < 1e-5);
+
+        // Zooming 2x around viewport center keeps the centered image coordinate anchored.
+        let (zx, zy, z) = zoom_framing(viewport.size, wide_image, 0.25, 0.5, 1., 2., 0.5, 0.5);
+        assert_eq!(z, 2.);
+        let zoomed = framed_image_bounds(viewport, wide_image, zx, zy, z);
+        // Before zoom: center of viewport (x=210) sampled image x = (210 - (10 - 100)) / 800 = 300/800 = 0.375.
+        let before_u = (viewport.center().x
+            - framed_image_bounds(viewport, wide_image, 0.25, 0.5, 1.)
+                .origin
+                .x)
+            / px(800.);
+        let after_u = (viewport.center().x - zoomed.origin.x) / zoomed.size.width;
+        assert!((before_u - after_u).abs() < 1e-5);
+
+        // Exact aspect match cannot pan at 1x, but can once zoomed in.
+        let matching = size(DevicePixels(800), DevicePixels(400));
+        assert!(!can_pan(viewport.size, matching, 1.));
+        assert!(can_pan(viewport.size, matching, 1.25));
     }
 }

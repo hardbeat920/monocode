@@ -6,6 +6,7 @@ process.env.MONOCODE_PERFORMANCE = "1";
 
 export default defineConfig({
   ...base,
+  workers: 1,
   testDir: ".",
   testMatch: "workspace-performance.spec.ts",
   webServer: {

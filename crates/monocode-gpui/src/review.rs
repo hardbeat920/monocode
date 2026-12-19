@@ -60,6 +60,19 @@ pub(crate) enum ReviewTab {
         session: i64,
         path: Option<String>,
     },
+    /// A GitHub pull request or issue opened inline beside the chat.
+    PullRequest {
+        cwd: String,
+        #[serde(default)]
+        provider: String,
+        #[serde(default)]
+        repo: String,
+        #[serde(default)]
+        kind: Option<String>,
+        number: i64,
+        #[serde(default)]
+        title: Option<String>,
+    },
 }
 impl ReviewTab {
     /// SurfaceTabs's `surfaceTabPresentation`.
@@ -91,6 +104,37 @@ impl ReviewTab {
                 }
             }
             Self::Session { .. } => "Session Changes".into(),
+            Self::PullRequest { number, title, .. } => {
+                match title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                    Some(title) => format!("#{number} {title}"),
+                    None => format!("#{number}"),
+                }
+            }
+        }
+    }
+    /// Stable identity key for tab open/close motion animations (unaffected by
+    /// async title updates on a PullRequest tab).
+    fn motion_key(&self) -> String {
+        match self {
+            Self::PullRequest {
+                cwd,
+                provider,
+                repo,
+                number,
+                ..
+            } => {
+                let scope = if repo.trim().is_empty() {
+                    cwd.as_str()
+                } else {
+                    repo.trim()
+                };
+                format!(
+                    "pr:{}:{}:{number}",
+                    provider.to_ascii_lowercase(),
+                    scope.to_ascii_lowercase()
+                )
+            }
+            _ => format!("{self:?}"),
         }
     }
     /// `editorTabKey`: one Changes tab per checkout and side, one per commit.
@@ -120,6 +164,30 @@ impl ReviewTab {
                     cwd: b, session: y, ..
                 },
             ) => a == b && x == y,
+            (
+                Self::PullRequest {
+                    cwd: a_cwd,
+                    provider: a_provider,
+                    repo: a_repo,
+                    number: a_num,
+                    ..
+                },
+                Self::PullRequest {
+                    cwd: b_cwd,
+                    provider: b_provider,
+                    repo: b_repo,
+                    number: b_num,
+                    ..
+                },
+            ) => {
+                a_num == b_num
+                    && a_provider.eq_ignore_ascii_case(b_provider)
+                    && if !a_repo.trim().is_empty() && !b_repo.trim().is_empty() {
+                        a_repo.trim().eq_ignore_ascii_case(b_repo.trim())
+                    } else {
+                        a_cwd == b_cwd
+                    }
+            }
             _ => false,
         }
     }
@@ -139,6 +207,10 @@ pub(crate) struct ReviewState {
 pub(crate) enum ReviewEvent {
     Changed,
     Comment(String),
+    StartSession {
+        item: Box<monocode_core::inbox::Item>,
+        prompt: String,
+    },
     DragPane(Point<Pixels>),
     /// The last tab closed.
     Empty,
@@ -162,6 +234,8 @@ struct Source {
     editor: Option<Entity<FileEditor>>,
     editor_mode: bool,
     _editor_events: Option<Subscription>,
+    work_item: Option<Entity<crate::inbox::WorkItemView>>,
+    _work_item_events: Option<Subscription>,
     files: Option<Vec<ChangedFile>>,
     error: Option<String>,
     loaded: HashMap<String, Arc<Loaded>>,
@@ -221,7 +295,11 @@ impl ReviewCache {
         self.sources.remove(ix)
     }
     fn remember(&mut self, source: &Source) {
-        if source.editor.is_some() || source.files.is_none() || source.error.is_some() {
+        if source.editor.is_some()
+            || source.work_item.is_some()
+            || source.files.is_none()
+            || source.error.is_some()
+        {
             return;
         }
         let text_bytes = source
@@ -473,10 +551,82 @@ impl ReviewPane {
                 cx.notify();
             })
         });
+        let work_item = if let ReviewTab::PullRequest {
+            cwd,
+            provider,
+            repo,
+            kind,
+            number,
+            ..
+        } = &tab
+        {
+            let cwd_path = PathBuf::from(cwd);
+            let provider = if provider.is_empty() {
+                "github".into()
+            } else {
+                provider.clone()
+            };
+            let repo = repo.clone();
+            let kind = kind.clone();
+            let number = *number;
+            Some(cx.new(|cx| {
+                crate::inbox::WorkItemView::new(
+                    cwd_path.clone(),
+                    cwd_path,
+                    provider,
+                    repo,
+                    kind,
+                    number,
+                    cx,
+                )
+            }))
+        } else {
+            None
+        };
+        let work_item_events = work_item.as_ref().map(|view| {
+            cx.subscribe(
+                view,
+                |this, view, event: &crate::inbox::WorkItemEvent, cx| match event {
+                    crate::inbox::WorkItemEvent::Loaded { title, kind, repo } => {
+                        if let Some(source) = this
+                            .sources
+                            .iter_mut()
+                            .find(|s| s.work_item.as_ref() == Some(&view))
+                            && let ReviewTab::PullRequest {
+                                title: tab_title,
+                                kind: tab_kind,
+                                repo: tab_repo,
+                                ..
+                            } = &mut source.tab
+                        {
+                            *tab_title = Some(title.clone());
+                            *tab_kind = Some(kind.clone());
+                            if !repo.is_empty() {
+                                *tab_repo = repo.clone();
+                            }
+                            this.sync_state();
+                            cx.emit(ReviewEvent::Changed);
+                            cx.notify();
+                        }
+                    }
+                    crate::inbox::WorkItemEvent::Comment(text) => {
+                        cx.emit(ReviewEvent::Comment(text.clone()));
+                    }
+                    crate::inbox::WorkItemEvent::StartSession { item, prompt } => {
+                        cx.emit(ReviewEvent::StartSession {
+                            item: item.clone(),
+                            prompt: prompt.clone(),
+                        });
+                    }
+                },
+            )
+        });
         Source {
             editor_mode,
             editor,
             _editor_events: editor_events,
+            work_item,
+            _work_item_events: work_item_events,
             tab,
             view,
             files: cached.as_ref().and_then(|s| s.files.clone()),
@@ -508,7 +658,9 @@ impl ReviewPane {
                     ReviewTab::Changes { staged: b, .. }
                 ) if a == b
             ) && matches!(tab, ReviewTab::Changes { .. } | ReviewTab::Session { .. });
-            self.sources[ix].tab = tab;
+            if !matches!(tab, ReviewTab::PullRequest { .. }) {
+                self.sources[ix].tab = tab;
+            }
             if reload {
                 self.sources[ix].cancel();
                 self.sources[ix].files = None;
@@ -745,6 +897,7 @@ impl ReviewPane {
         if let Some(source) = self.sources.get(self.state.active) {
             for handle in std::iter::once(source.view.focus_handle(cx))
                 .chain(source.editor.as_ref().map(|editor| editor.focus_handle(cx)))
+                .chain(source.work_item.as_ref().map(|view| view.focus_handle(cx)))
             {
                 if !self
                     .retiring_focus
@@ -952,7 +1105,7 @@ impl ReviewPane {
         let Some(source) = self.sources.get_mut(ix) else {
             return;
         };
-        if source.editor_mode && source.editor.is_some() {
+        if source.work_item.is_some() || (source.editor_mode && source.editor.is_some()) {
             return;
         }
         if source.complete && matches!(source.tab, ReviewTab::Commit { .. }) {
@@ -976,7 +1129,7 @@ impl ReviewPane {
             let tab = tab.clone();
             async move {
                 match &tab {
-                    ReviewTab::File { .. } => unreachable!(),
+                    ReviewTab::File { .. } | ReviewTab::PullRequest { .. } => unreachable!(),
                     ReviewTab::Changes { cwd, .. } => {
                         let root = PathBuf::from(cwd);
                         let index = scm::review_index(&root, known_index.as_ref())?;
@@ -1004,7 +1157,9 @@ impl ReviewPane {
                     Ok((files, versions)) => {
                         source.error = None;
                         let order: Vec<(String, Option<bool>, ChangedFile)> = match &tab {
-                            ReviewTab::File { .. } => unreachable!(),
+                            ReviewTab::File { .. } | ReviewTab::PullRequest { .. } => {
+                                unreachable!()
+                            }
                             ReviewTab::Changes { path, staged, .. } => {
                                 let mut entries: Vec<_> = entries(&files, *staged)
                                     .into_iter()
@@ -1102,7 +1257,9 @@ impl ReviewPane {
                             .background_executor()
                             .spawn(async move {
                                 let diff = match &tab {
-                                    ReviewTab::File { .. } => unreachable!(),
+                                    ReviewTab::File { .. } | ReviewTab::PullRequest { .. } => {
+                                        unreachable!()
+                                    }
                                     ReviewTab::Changes { cwd, .. } => scm::file_diff(
                                         &PathBuf::from(cwd),
                                         &relative,
@@ -1213,7 +1370,7 @@ impl ReviewPane {
             return;
         };
         let models: Vec<DiffFile> = match &source.tab {
-            ReviewTab::File { .. } => return,
+            ReviewTab::File { .. } | ReviewTab::PullRequest { .. } => return,
             ReviewTab::Changes { staged, .. } => entries(files, *staged)
                 .into_iter()
                 .map(|(id, kind, file)| {
@@ -1332,7 +1489,7 @@ impl ReviewPane {
             .iter()
             .fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions));
         let (focus, file_count) = match &source.tab {
-            ReviewTab::File { .. } => return,
+            ReviewTab::File { .. } | ReviewTab::PullRequest { .. } => return,
             ReviewTab::Changes { path, staged, .. } => (
                 path.as_ref().and_then(|p| {
                     entries(files, *staged)
@@ -1482,7 +1639,7 @@ impl ReviewPane {
         let keyed = self
             .sources
             .iter()
-            .map(|s| (format!("{:?}", s.tab), s.tab.clone()))
+            .map(|s| (s.tab.motion_key(), s.tab.clone()))
             .collect();
         let (slots, moving) = self
             .tab_motion
@@ -1492,11 +1649,7 @@ impl ReviewPane {
         }
         let mut live: Vec<Option<AnyElement>> =
             self.tab_elements(cx).into_iter().map(Some).collect();
-        let keys: Vec<String> = self
-            .sources
-            .iter()
-            .map(|s| format!("{:?}", s.tab))
-            .collect();
+        let keys: Vec<String> = self.sources.iter().map(|s| s.tab.motion_key()).collect();
         // TabWidthMotion: `w-56 min-w-28` eases in from nothing, or out to it.
         let slot = |open: f32| {
             div()
@@ -1543,10 +1696,7 @@ impl ReviewPane {
                                             .rounded_md()
                                             .text_size(px(13.))
                                             .text_color(content(0.5))
-                                            .child(crate::tab_tile::file_tile(
-                                                matches!(ghost, ReviewTab::File { .. })
-                                                    .then_some(label.as_ref()),
-                                            ))
+                                            .child(review_tab_tile(&ghost, label.as_ref()))
                                             .child(div().min_w_0().truncate().child(label)),
                                     ),
                             )
@@ -1688,10 +1838,7 @@ impl ReviewPane {
                                     d.text_color(content(0.5))
                                 }
                             })
-                            .child(crate::tab_tile::file_tile(
-                                matches!(source.tab, ReviewTab::File { .. })
-                                    .then_some(label.as_ref()),
-                            ))
+                            .child(review_tab_tile(&source.tab, label.as_ref()))
                             .child(
                                 div()
                                     .flex_1()
@@ -1745,6 +1892,16 @@ impl ReviewPane {
     }
 }
 
+fn review_tab_tile(tab: &ReviewTab, label: &str) -> gpui::Div {
+    match tab {
+        ReviewTab::PullRequest { kind, .. } => {
+            crate::tab_tile::pr_tile(kind.as_deref() == Some("issue"))
+        }
+        ReviewTab::File { .. } => crate::tab_tile::file_tile(Some(label)),
+        _ => crate::tab_tile::file_tile(None),
+    }
+}
+
 fn log_error(error: &str) {
     eprintln!("monocode: review action failed: {error}");
 }
@@ -1791,6 +1948,13 @@ impl Render for ReviewPane {
         let body: AnyElement = match self.sources.get(self.state.active) {
             None => div().into_any_element(),
             Some(_) if self.deferred => div().into_any_element(),
+            Some(source) if source.work_item.is_some() => {
+                let work_item = source.work_item.as_ref().unwrap();
+                if self.focus.is_focused(window) {
+                    window.focus(&work_item.focus_handle(cx), cx);
+                }
+                work_item.clone().into_any_element()
+            }
             Some(source) if source.editor_mode && source.editor.is_some() => {
                 let editor = source.editor.as_ref().unwrap();
                 if self.focus.is_focused(window) {
@@ -1803,7 +1967,8 @@ impl Render for ReviewPane {
                     ReviewTab::File { cwd, .. }
                     | ReviewTab::Changes { cwd, .. }
                     | ReviewTab::Commit { cwd, .. }
-                    | ReviewTab::Session { cwd, .. } => cwd,
+                    | ReviewTab::Session { cwd, .. }
+                    | ReviewTab::PullRequest { cwd, .. } => cwd,
                 };
                 if cwd.is_empty() || cwd == "~" {
                     centered()
@@ -1824,6 +1989,7 @@ impl Render for ReviewPane {
                                     "Couldn’t load changes"
                                 }
                                 ReviewTab::Commit { .. } => "Couldn’t load commit",
+                                ReviewTab::PullRequest { .. } => "Couldn’t load pull request",
                             },
                         ))
                         .child(
@@ -2316,5 +2482,57 @@ mod tests {
             path: Some("a".into()),
             staged: None
         }));
+    }
+
+    #[test]
+    fn pull_request_tab_identity_and_labels() {
+        let bare = ReviewTab::PullRequest {
+            cwd: "/work/mono".into(),
+            provider: "github".into(),
+            repo: String::new(),
+            kind: None,
+            number: 5,
+            title: None,
+        };
+        let resolved = ReviewTab::PullRequest {
+            cwd: "/work/mono".into(),
+            provider: "github".into(),
+            repo: "Acme/Mono".into(),
+            kind: Some("pr".into()),
+            number: 5,
+            title: Some("Fix tabs".into()),
+        };
+        let other = ReviewTab::PullRequest {
+            cwd: "/work/mono".into(),
+            provider: "github".into(),
+            repo: "acme/mono".into(),
+            kind: Some("pr".into()),
+            number: 6,
+            title: None,
+        };
+        assert_eq!(bare.label(), "#5");
+        assert_eq!(resolved.label(), "#5 Fix tabs");
+        assert!(bare.same_tab(&resolved));
+        assert!(resolved.same_tab(&ReviewTab::PullRequest {
+            cwd: "/other/worktree".into(),
+            provider: "github".into(),
+            repo: "acme/mono".into(),
+            kind: Some("pr".into()),
+            number: 5,
+            title: None,
+        }));
+        assert!(!resolved.same_tab(&other));
+        assert_eq!(
+            resolved.motion_key(),
+            ReviewTab::PullRequest {
+                cwd: "/work/mono".into(),
+                provider: "github".into(),
+                repo: "Acme/Mono".into(),
+                kind: Some("pr".into()),
+                number: 5,
+                title: Some("Updated title".into()),
+            }
+            .motion_key()
+        );
     }
 }

@@ -11,10 +11,24 @@ fn verify() -> Result<(), String> {
     let key = env::var("TAURI_UPDATER_PUBKEY").map_err(|_| "Missing update public key")?;
     let expected =
         env::var("MONOCODE_NATIVE_VERSION").map_err(|_| "Missing native release version")?;
-    let config = Config::new(
+    let channel = env::var("MONOCODE_NATIVE_UPDATER_CHANNEL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| monocode_core::app_update::CHANNEL.to_owned());
+    let expected_targets: usize = env::var("MONOCODE_NATIVE_EXPECTED_TARGETS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| {
+            v.parse::<usize>()
+                .map_err(|e| format!("Invalid MONOCODE_NATIVE_EXPECTED_TARGETS: {e}"))
+        })
+        .transpose()?
+        .unwrap_or(6);
+    let config = Config::with_channel(
         "https://offline.example.test/native-preview/latest.json",
         &key,
         "0.0.0-0",
+        &channel,
     )?;
     let feed = fs::read(directory.join("latest.json")).map_err(|e| e.to_string())?;
     let mut verified = 0;
@@ -43,7 +57,7 @@ fn verify() -> Result<(), String> {
                 return Err("Invalid package filename".into());
             }
             let update = verify_feed(&feed, &config, target)?
-                .ok_or("No native preview update in the signed feed")?;
+                .ok_or("No native update in the signed feed")?;
             if update.version.to_string() != expected {
                 return Err("Signed feed version does not match the native release".into());
             }
@@ -51,12 +65,14 @@ fn verify() -> Result<(), String> {
             verified += 1;
         }
     }
-    if verified != 6 {
+    if verified != expected_targets {
         return Err(format!(
-            "Expected six signed native update packages, verified {verified}"
+            "Expected {expected_targets} signed native update package(s), verified {verified}"
         ));
     }
-    println!("Verified the native feed and all six updater packages with the client verifier.");
+    println!(
+        "Verified the signed native feed ({channel}) and {verified} updater package(s) with the client verifier."
+    );
     Ok(())
 }
 fn main() {

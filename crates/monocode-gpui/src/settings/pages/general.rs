@@ -181,6 +181,64 @@ impl SettingsView {
                 |this, v, cx| this.update(cx, |p| p.set_terminal_placement(v)),
             )],
         ));
+        let clone_dir_label = p
+            .default_clone_dir
+            .as_deref()
+            .filter(|dir| !dir.trim().is_empty())
+            .map(|dir| format!("Cloned repositories default to {dir}."))
+            .unwrap_or_else(|| {
+                "Where repositories cloned from Git are saved. Automatic uses your existing projects folder."
+                    .into()
+            });
+        let has_clone_dir = p
+            .default_clone_dir
+            .as_deref()
+            .is_some_and(|dir| !dir.trim().is_empty());
+        workspace.push(self.row(
+            Some("default-clone-dir"),
+            false,
+            "Default clone folder",
+            Some(clone_dir_label.into()),
+            vec![
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(has_clone_dir, |d| {
+                        d.child(
+                            secondary_button("reset-default-clone-dir", "Automatic", false, false)
+                                .child("Automatic")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.update(cx, |p| p.default_clone_dir = None);
+                                })),
+                        )
+                    })
+                    .child(
+                        secondary_button("choose-default-clone-dir", "Choose…", false, false)
+                            .child("Choose…")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+                                    files: false,
+                                    directories: true,
+                                    multiple: false,
+                                    prompt: Some("Choose default clone folder".into()),
+                                });
+                                cx.spawn(async move |this, cx| {
+                                    if let Ok(Ok(Some(paths))) = picker.await
+                                        && let Some(path) = paths.first()
+                                    {
+                                        let dir = path.to_string_lossy().into_owned();
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.update(cx, |p| p.default_clone_dir = Some(dir));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })),
+                    )
+                    .into_any_element(),
+            ],
+        ));
         if cfg!(target_os = "windows") {
             workspace.push(self.row(
                 Some("close-to-tray"),
@@ -197,59 +255,84 @@ impl SettingsView {
                 )],
             ));
         }
-        let version = crate::notifications::updater::version();
+        let version = crate::notifications::updater::display_version();
+        let updater_entity = cx
+            .try_global::<updater::Shared>()
+            .map(|shared| shared.0.clone());
+        let source_badge = updater_entity
+            .as_ref()
+            .and_then(|u| updater::source_badge(u, cx));
+        let status = updater_entity.as_ref().map(|u| updater::status_info(u, cx));
+        let version_description = status
+            .as_ref()
+            .map(|s| s.text.clone())
+            .unwrap_or_else(|| "View release notes and check for app updates.".into());
+        let version_is_error = status.as_ref().is_some_and(|s| s.is_error);
+        let version_label = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child("Version")
+            .child(
+                div()
+                    .font_family(crate::fonts::mono())
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(content(0.45))
+                    .child(version),
+            )
+            .when_some(source_badge, |d, badge| {
+                d.child(
+                    div()
+                        .rounded(px(4.))
+                        .bg(content(0.08))
+                        .px(px(6.))
+                        .py(px(1.))
+                        .text_size(px(10.5))
+                        .line_height(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(content(0.6))
+                        .child(badge),
+                )
+            });
+        let harness_busy = self.ctx.harness_checking;
+        let harness_description = self.ctx.harness_status.clone().unwrap_or_else(|| {
+            "Check installed coding agent CLIs (Claude Code, Codex, etc.) for updates.".into()
+        });
         let about = vec![
             self.row(
                 Some("update"),
                 true,
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .child("Version")
-                    .child(
-                        div()
-                            .font_family(crate::fonts::mono())
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(content(0.45))
-                            .child(version),
-                    ),
-                Some(
-                    cx.try_global::<updater::Shared>()
-                        .and_then(|shared| updater::status(&shared.0, cx))
-                        .unwrap_or_else(|| {
-                            "View release notes and check for app and agent updates.".into()
-                        })
-                        .into(),
-                ),
-                vec![
+                div().flex().flex_col().gap_1().child(version_label).child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            secondary_button("whats-new", "What's new", false, false)
-                                .child("What's new")
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(crate::settings::SettingsEvent::WhatsNew)
-                                })),
-                        )
-                        .child(
-                            secondary_button(
-                                "check-harness-updates",
-                                "Check harness updates",
-                                false,
-                                false,
-                            )
-                            .child("Check harness updates")
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(crate::settings::SettingsEvent::CheckHarnessUpdates)
-                            })),
-                        )
-                        .child(self.app_update_button(cx))
+                        .text_size(px(12.))
+                        .line_height(px(19.5))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(if version_is_error {
+                            gpui::rgb(super::super::widgets::RED).into()
+                        } else {
+                            content(0.45)
+                        })
+                        .child(version_description),
+                ),
+                None,
+                vec![
+                    secondary_button("whats-new", "What's new", false, false)
+                        .child("What's new")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(crate::settings::SettingsEvent::WhatsNew)
+                        }))
                         .into_any_element(),
+                    self.app_update_button(cx),
                 ],
+            ),
+            self.row(
+                Some("harness-updates"),
+                false,
+                "Agent CLIs",
+                Some(harness_description.into()),
+                vec![self.harness_update_button(harness_busy, cx)],
             ),
         ];
         vec![
@@ -260,14 +343,13 @@ impl SettingsView {
     }
 }
 impl SettingsView {
-    /// Check for updates, or once one is found, install it in place.
+    /// Check for updates, install an available update in place, or open Releases when manual.
     fn app_update_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let updater = cx
             .try_global::<updater::Shared>()
             .map(|shared| shared.0.clone());
         match updater.as_ref().map(|u| updater::action(u, cx)) {
-            Some(Action::Install(version)) => {
-                let label = format!("Update to {version}");
+            Some(Action::Install(label)) => {
                 let mut ink = shell_fill();
                 ink.a = 1.;
                 primary_button("check-updates", label.clone(), false)
@@ -282,8 +364,26 @@ impl SettingsView {
             }
             Some(Action::Busy(label)) => {
                 secondary_button("check-updates", label.clone(), false, true)
-                    .child(icon("loader", 14.).text_color(content(0.7)))
+                    .child(crate::pulse::looping(
+                        "settings-app-update-spin",
+                        std::time::Duration::from_secs(1),
+                        crate::pulse::Rate::Smooth,
+                        |turn| {
+                            icon("loader", 14.)
+                                .text_color(content(0.7))
+                                .with_transformation(gpui::Transformation::rotate(
+                                    gpui::percentage(turn),
+                                ))
+                        },
+                    ))
                     .child(label)
+                    .into_any_element()
+            }
+            Some(Action::OpenReleases) => {
+                secondary_button("check-updates", "View releases", false, false)
+                    .child(icon("external-link", 14.).text_color(content(0.7)))
+                    .child("View releases")
+                    .on_click(|_, _, cx| cx.open_url(updater::releases_url()))
                     .into_any_element()
             }
             Some(Action::Check) | None => {
@@ -295,6 +395,39 @@ impl SettingsView {
                     }))
                     .into_any_element()
             }
+        }
+    }
+
+    fn harness_update_button(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+        if busy {
+            secondary_button("check-harness-updates", "Checking…", false, true)
+                .child(crate::pulse::looping(
+                    "settings-harness-update-spin",
+                    std::time::Duration::from_secs(1),
+                    crate::pulse::Rate::Smooth,
+                    |turn| {
+                        icon("loader", 14.)
+                            .text_color(content(0.7))
+                            .with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                                turn,
+                            )))
+                    },
+                ))
+                .child("Checking…")
+                .into_any_element()
+        } else {
+            secondary_button(
+                "check-harness-updates",
+                "Check for CLI updates",
+                false,
+                false,
+            )
+            .child(icon("refresh-cw", 14.).text_color(content(0.7)))
+            .child("Check for CLI updates")
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(crate::settings::SettingsEvent::CheckHarnessUpdates)
+            }))
+            .into_any_element()
         }
     }
 }

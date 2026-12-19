@@ -12,7 +12,13 @@ import {
 } from "../../core/preview";
 import { acpAgentInfo } from "../../core/acpSubagents";
 
-export type AntigravityModeId = "default" | "auto_edit" | "yolo";
+export type AntigravityModeId =
+  | "default"
+  | "auto_edit"
+  | "accept-edits"
+  | "auto"
+  | "plan"
+  | "yolo";
 
 export type AntigravityPermissionRequest = {
   title: string;
@@ -39,17 +45,50 @@ export function antigravityPromptBlocks(
   return promptBlocks(text, attachments);
 }
 
-/** The raw .par locates sibling resources relative to its process directory. */
+export function isLegacyAntigravityPar(binary: string): boolean {
+  const separator = Math.max(binary.lastIndexOf("/"), binary.lastIndexOf("\\"));
+  const name = separator >= 0 ? binary.slice(separator + 1) : binary;
+  return name.toLowerCase() === "agy_acp_server.par";
+}
+
+/** The legacy .par locates sibling resources relative to its process directory; `agy acp` uses the workspace cwd. */
 export function antigravitySpawnCwd(binary: string, fallback: string): string {
+  if (!isLegacyAntigravityPar(binary)) return fallback;
   const separator = Math.max(binary.lastIndexOf("/"), binary.lastIndexOf("\\"));
   return separator >= 0 ? binary.slice(0, separator + 1) : fallback;
+}
+
+export function readAvailableModeIds(raw: unknown): string[] {
+  const modes = asRecord(asRecord(raw)?.modes)?.availableModes;
+  if (!Array.isArray(modes)) return [];
+  const ids: string[] = [];
+  for (const mode of modes) {
+    const id = asRecord(mode)?.id;
+    if (typeof id === "string" && id.trim()) ids.push(id.trim());
+  }
+  return ids;
 }
 
 export function antigravityModeId(
   runtimeMode: RuntimeMode,
   planning = false,
+  availableModes?: readonly string[],
 ): AntigravityModeId {
-  // No native plan mode. Use default and deny non-read permissions on the client.
+  const candidates: readonly AntigravityModeId[] = planning
+    ? ["plan", "default"]
+    : runtimeMode === "full-access"
+      ? ["yolo", "auto", "default"]
+      : runtimeMode === "auto"
+        ? ["auto", "default"]
+        : runtimeMode === "auto-accept-edits"
+          ? ["accept-edits", "auto_edit", "default"]
+          : ["default"];
+  if (availableModes && availableModes.length > 0) {
+    for (const candidate of candidates) {
+      if (availableModes.includes(candidate)) return candidate;
+    }
+  }
+  // Legacy fallback when the server does not advertise availableModes.
   if (planning) return "default";
   if (runtimeMode === "full-access") return "yolo";
   if (runtimeMode === "auto-accept-edits") return "auto_edit";

@@ -1,10 +1,15 @@
 use super::*;
-use crate::accounts::AccountEvent;
+use crate::accounts::{AccountEvent, Key};
+use crate::notifications::account_usage::{Alert, Alternative, Level};
 impl Shell {
     pub(super) fn observe_accounts(&mut self, cx: &mut Context<Self>) {
         let Some(center) = crate::accounts::get(cx) else {
             return;
         };
+        self.observations.push(cx.observe(&center, |this, _, cx| {
+            this.sync_account_usage_notice(cx);
+            cx.notify();
+        }));
         self.observations.push(cx.subscribe(
             &center,
             |this, _, event: &AccountEvent, cx| match event {
@@ -12,8 +17,14 @@ impl Shell {
                     kind,
                     id,
                     project,
+                    mono,
                     session,
-                } => this.select_provider_account(*kind, id, project, *session, cx),
+                } => {
+                    this.select_provider_account(*kind, id, project, mono.as_deref(), *session, cx)
+                }
+                AccountEvent::ScopeChanged { kind, scope, id } => {
+                    this.apply_scoped_provider_account(*kind, scope, id, cx);
+                }
                 AccountEvent::Removing(kind, id) => {
                     for view in this.sessions.values() {
                         if view.read(cx).summary.provider == kind.id()
@@ -25,6 +36,7 @@ impl Shell {
                     if let Some(monos) = &this.monos {
                         monos.update(cx, |m, cx| m.account_changed(*kind, id, true, cx));
                     }
+                    this.sync_account_usage_notice(cx);
                 }
                 AccountEvent::Authenticated(kind, id) => {
                     for view in this.sessions.values() {
@@ -52,11 +64,224 @@ impl Shell {
             },
         ));
     }
+
+    fn apply_scoped_provider_account(
+        &mut self,
+        kind: Kind,
+        scope: &monocode_core::accounts::Scope,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(center) = crate::accounts::get(cx) else {
+            return;
+        };
+        if !center.read(cx).book.exists(kind, id) {
+            return;
+        }
+        let (profile, book) = {
+            let center = center.read(cx);
+            (center.profile(id), center.book.clone())
+        };
+        match scope {
+            monocode_core::accounts::Scope::Global => {
+                let blank_sessions: Vec<_> = self
+                    .sessions
+                    .values()
+                    .filter(|view| {
+                        let current = view.read(cx);
+                        current.summary.provider == kind.id()
+                            && !current.is_remote()
+                            && !current.busy
+                            && !current.summary.has_messages
+                            && current.settings.account.id != id
+                            && current.account_recovery_limit(cx).is_none()
+                            && book.project_override(kind, &current.summary.cwd).is_none()
+                    })
+                    .cloned()
+                    .collect();
+                for view in blank_sessions {
+                    let profile = profile.clone();
+                    view.update(cx, |v, cx| v.set_blank_account(profile, cx));
+                }
+                if let Some(monos) = &self.monos {
+                    monos.update(cx, |m, cx| m.apply_global_account(kind, profile, &book, cx));
+                }
+            }
+            monocode_core::accounts::Scope::Project(project) => {
+                let target_key = monocode_core::accounts::project_key(project);
+                let blank_sessions: Vec<_> = self
+                    .sessions
+                    .values()
+                    .filter(|view| {
+                        let current = view.read(cx);
+                        current.summary.provider == kind.id()
+                            && !current.is_remote()
+                            && !current.busy
+                            && !current.summary.has_messages
+                            && current.settings.account.id != id
+                            && current.account_recovery_limit(cx).is_none()
+                            && monocode_core::accounts::project_key(&current.summary.cwd)
+                                == target_key
+                    })
+                    .cloned()
+                    .collect();
+                for view in blank_sessions {
+                    let profile = profile.clone();
+                    view.update(cx, |v, cx| v.set_blank_account(profile, cx));
+                }
+            }
+            monocode_core::accounts::Scope::Mono(mono_id) => {
+                if let Some(monos) = &self.monos {
+                    monos.update(cx, |m, cx| {
+                        m.apply_account(mono_id, kind, profile, true, cx)
+                    });
+                }
+            }
+        }
+        self.update_usage_provider(cx);
+    }
+
+    pub(super) fn sync_account_usage_notice(&self, cx: &mut Context<Self>) {
+        let Some(center) = crate::accounts::get(cx) else {
+            self.notification_state
+                .account_usage
+                .update(cx, |notice, cx| notice.set_alert(None, cx));
+            return;
+        };
+        let Some(view) = self.active_usage_view(cx) else {
+            self.notification_state
+                .account_usage
+                .update(cx, |notice, cx| notice.set_alert(None, cx));
+            return;
+        };
+        let mono = self.active_usage_mono(cx);
+        let (kind, account_id, project, session, usage_limit) = {
+            let view = view.read(cx);
+            if view.is_remote() {
+                self.notification_state
+                    .account_usage
+                    .update(cx, |notice, cx| notice.set_alert(None, cx));
+                return;
+            }
+            (
+                Kind::from_id(&view.summary.provider),
+                view.settings.account.id.clone(),
+                view.summary.cwd.clone(),
+                Some(view.summary.id),
+                view.settings.usage_limit.clone(),
+            )
+        };
+        if !monocode_core::accounts::supports_profiles(kind) {
+            self.notification_state
+                .account_usage
+                .update(cx, |notice, cx| notice.set_alert(None, cx));
+            return;
+        }
+        let now = monocode_core::usage::now_ms();
+        let (alert, recovered, needs_sibling_load) = {
+            let center = center.read(cx);
+            let accounts = center.book.list(kind);
+            let has_other_accounts = accounts.iter().any(|a| a.id != account_id);
+            let account_label = accounts
+                .iter()
+                .find(|a| a.id == account_id)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| "Account".into());
+            let key = Key::new(kind, center.profile(&account_id), None);
+            let snapshot = center.usage.get(&key).and_then(|u| u.snapshot.as_ref());
+            let snapshot_headroom = snapshot.and_then(|s| s.headroom(now));
+            let limit_active = usage_limit
+                .as_ref()
+                .is_some_and(|limit| limit.resets_at.is_none_or(|at| at > now));
+
+            let triggered = if snapshot_headroom.is_some_and(|h| h <= 0.) || limit_active {
+                let resets_at = usage_limit
+                    .as_ref()
+                    .and_then(|l| l.resets_at)
+                    .or_else(|| snapshot.and_then(|s| s.exhausted_reset()));
+                Some((Level::Exhausted, 0., resets_at))
+            } else if let Some(headroom) = snapshot_headroom.filter(|h| *h <= 20.) {
+                let resets_at = snapshot.and_then(|s| s.tightest_reset(now));
+                Some((Level::Low, headroom, resets_at))
+            } else {
+                None
+            };
+
+            if let Some((level, headroom, resets_at)) = triggered {
+                let default_id = center.book.default_account(kind);
+                let alternative = center
+                    .best_alternative_for_headroom(kind, &account_id, headroom, now)
+                    .map(|(account, alt_headroom)| Alternative {
+                        is_default: account.id == default_id,
+                        id: account.id,
+                        label: account.label,
+                        headroom: alt_headroom,
+                    });
+                let checking_others = has_other_accounts
+                    && alternative.is_none()
+                    && accounts.iter().any(|a| {
+                        a.id != account_id
+                            && center
+                                .usage
+                                .get(&Key::new(kind, center.profile(&a.id), None))
+                                .is_some_and(|u| u.fetching)
+                    });
+                let needs_sibling_load = has_other_accounts
+                    && accounts.iter().any(|a| {
+                        a.id != account_id
+                            && !center.usage.contains_key(&Key::new(
+                                kind,
+                                center.profile(&a.id),
+                                None,
+                            ))
+                    });
+                (
+                    Some(Alert {
+                        kind,
+                        account_id: account_id.clone(),
+                        account_label,
+                        level,
+                        headroom,
+                        resets_at,
+                        project,
+                        mono,
+                        session,
+                        alternative,
+                        has_other_accounts,
+                        checking_others,
+                    }),
+                    false,
+                    needs_sibling_load,
+                )
+            } else {
+                (None, snapshot_headroom.is_some_and(|h| h > 20.), false)
+            }
+        };
+
+        if recovered {
+            self.notification_state
+                .account_usage
+                .update(cx, |notice, cx| {
+                    notice.account_recovered(kind, &account_id, cx);
+                });
+        }
+        self.notification_state
+            .account_usage
+            .update(cx, |notice, cx| notice.set_alert(alert, cx));
+
+        if needs_sibling_load {
+            let center = center.clone();
+            cx.defer(move |cx| {
+                center.update(cx, |center, cx| center.load_provider(kind, false, cx));
+            });
+        }
+    }
     fn select_provider_account(
         &mut self,
         kind: Kind,
         id: &str,
         project: &str,
+        mono: Option<&str>,
         session: Option<i64>,
         cx: &mut Context<Self>,
     ) {
@@ -67,8 +292,9 @@ impl Shell {
             return;
         }
         let profile = center.read(cx).profile(id);
-        let view = session
-            .and_then(|id| self.sessions.get(&id).cloned())
+        let view = mono
+            .and_then(|mono_id| self.monos.as_ref()?.read(cx).open_chat(mono_id))
+            .or_else(|| session.and_then(|id| self.sessions.get(&id).cloned()))
             .or_else(|| {
                 self.monos
                     .as_ref()
@@ -79,7 +305,11 @@ impl Shell {
             return;
         };
         let current = view.read(cx);
-        if current.summary.provider != kind.id() || current.summary.cwd != project {
+        if current.summary.provider != kind.id()
+            || (mono.is_none()
+                && monocode_core::accounts::project_key(&current.summary.cwd)
+                    != monocode_core::accounts::project_key(project))
+        {
             return;
         }
         // The footer can be used while a restored/evicted conversation is
@@ -89,13 +319,21 @@ impl Shell {
             let owner = cx.weak_entity();
             let id = id.to_owned();
             let project = project.to_owned();
+            let mono = mono.map(str::to_owned);
             let session = Some(current.summary.id);
             view.update(cx, |view, cx| {
                 view.defer_history_action(
                     move |_, cx| {
                         cx.defer(move |cx| {
                             let _ = owner.update(cx, |shell, cx| {
-                                shell.select_provider_account(kind, &id, &project, session, cx)
+                                shell.select_provider_account(
+                                    kind,
+                                    &id,
+                                    &project,
+                                    mono.as_deref(),
+                                    session,
+                                    cx,
+                                )
                             });
                         });
                     },
@@ -108,7 +346,7 @@ impl Shell {
             return;
         }
         // An idle conversation moves to the account in place, limited or not.
-        // Only a running turn falls through to a fresh session.
+        // Only a running turn on a workspace session falls through to a fresh session.
         if !current.busy {
             if current.summary.has_messages || current.account_recovery_limit(cx).is_some() {
                 view.update(cx, |v, cx| v.switch_account(profile, cx));
@@ -116,6 +354,9 @@ impl Shell {
                 view.update(cx, |v, cx| v.set_blank_account(profile, cx));
                 self.update_usage_provider(cx);
             }
+            return;
+        }
+        if mono.is_some() || current.settings.mono.is_some() {
             return;
         }
         let mut settings = current.settings.clone();
@@ -251,6 +492,7 @@ mod tests {
                         Kind::Claude,
                         target.id,
                         "/work/monocode".into(),
+                        None,
                         Some(id),
                         cx,
                     );
@@ -348,6 +590,7 @@ mod tests {
                     Kind::Claude,
                     &account.id,
                     "/work/monocode",
+                    None,
                     Some(id),
                     cx,
                 );
@@ -358,6 +601,7 @@ mod tests {
                     Kind::Claude,
                     monocode_core::accounts::DEFAULT,
                     "/work/monocode",
+                    None,
                     Some(id),
                     cx,
                 );
@@ -371,6 +615,240 @@ mod tests {
                 assert_eq!(view.settings.account.id, monocode_core::accounts::DEFAULT);
                 assert!(view.settings.usage_limit.is_none());
                 assert_eq!(shell.sessions.len(), count);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn proactive_usage_toast_surfaces_on_low_or_exhausted_usage_and_switches_default(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use monocode_core::usage::{Snapshot, Window as UsageWindow};
+        let (window, _, id) = crate::shell::tests::window(cx);
+        let work_id = window
+            .update(cx, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                let work = center.update(cx, |center, cx| {
+                    let work = center.book.add(Kind::Claude, "Work").unwrap();
+                    let default_key = Key::new(
+                        Kind::Claude,
+                        center.profile(monocode_core::accounts::DEFAULT),
+                        None,
+                    );
+                    let work_key = Key::new(Kind::Claude, center.profile(&work.id), None);
+                    center
+                        .usage
+                        .entry(default_key)
+                        .or_default()
+                        .complete(Ok(Snapshot {
+                            windows: vec![UsageWindow {
+                                used_percent: 85.,
+                                minutes: 300,
+                                resets_at: Some(monocode_core::usage::now_ms() + 3_600_000),
+                            }],
+                            updated_at: monocode_core::usage::now_ms(),
+                            ..Default::default()
+                        }));
+                    center
+                        .usage
+                        .entry(work_key)
+                        .or_default()
+                        .complete(Ok(Snapshot {
+                            windows: vec![UsageWindow {
+                                used_percent: 12.,
+                                minutes: 300,
+                                resets_at: Some(monocode_core::usage::now_ms() + 3_600_000),
+                            }],
+                            updated_at: monocode_core::usage::now_ms(),
+                            ..Default::default()
+                        }));
+                    cx.notify();
+                    work
+                });
+                locked(&shell.store)
+                    .unwrap()
+                    .save_provider_accounts(&center.read(cx).book)
+                    .unwrap();
+                work.id
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.refresh().unwrap();
+        assert!(visual.debug_bounds("account-usage-notice").is_some());
+        let switch_default = visual.debug_bounds("account-usage-switch-default").unwrap();
+        visual.simulate_click(switch_default.center(), Default::default());
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+
+        window
+            .update(visual, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                assert_eq!(center.read(cx).book.default_account(Kind::Claude), work_id);
+                assert_eq!(
+                    center.read(cx).book.selected(Kind::Claude, "/another/repo"),
+                    work_id
+                );
+                assert_eq!(shell.sessions[&id].read(cx).settings.account.id, work_id);
+                assert!(!shell.notification_state.account_usage.read(cx).is_visible());
+                assert_eq!(
+                    locked(&shell.store)
+                        .unwrap()
+                        .provider_accounts()
+                        .unwrap()
+                        .default_account(Kind::Claude),
+                    work_id
+                );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn setting_provider_default_updates_blank_sessions_without_touching_active_threads(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (window, _, id) = crate::shell::tests::window(cx);
+        let work_id = window
+            .update(cx, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                let work = center.update(cx, |center, _| {
+                    center.book.add(Kind::Claude, "Work").unwrap()
+                });
+                locked(&shell.store)
+                    .unwrap()
+                    .save_provider_accounts(&center.read(cx).book)
+                    .unwrap();
+                center.update(cx, |center, cx| {
+                    center.set_default(Kind::Claude, work.id.clone(), cx);
+                });
+                work.id
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                assert_eq!(center.read(cx).book.default_account(Kind::Claude), work_id);
+                // Blank session follows the new default automatically.
+                assert_eq!(shell.sessions[&id].read(cx).settings.account.id, work_id);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn project_and_mono_scopes_override_global_default_and_revert_when_cleared(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use monocode_core::accounts::Scope;
+        let (window, _, id) = crate::shell::tests::window(cx);
+        let (work_id, personal_id, other_session) = window
+            .update(cx, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                let (work, personal) = center.update(cx, |center, _| {
+                    (
+                        center.book.add(Kind::Claude, "Work").unwrap(),
+                        center.book.add(Kind::Claude, "Personal").unwrap(),
+                    )
+                });
+                let other_summary = locked(&shell.store)
+                    .unwrap()
+                    .create("claude", "/work/other")
+                    .unwrap();
+                let other_id = other_summary.id;
+                shell.add(other_summary, cx);
+                locked(&shell.store)
+                    .unwrap()
+                    .save_provider_accounts(&center.read(cx).book)
+                    .unwrap();
+                // Pin /work/monocode to Personal while keeping /work/other inheriting Global.
+                center.update(cx, |center, cx| {
+                    center.set_for_scope(
+                        Kind::Claude,
+                        Scope::Project("/work/monocode".into()),
+                        personal.id.clone(),
+                        cx,
+                    );
+                });
+                (work.id, personal.id, other_id)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        // Changing Global to Work updates /work/other (inheriting) without clobbering /work/monocode.
+        window
+            .update(cx, |shell, _, cx| {
+                assert_eq!(
+                    shell.sessions[&id].read(cx).settings.account.id,
+                    personal_id
+                );
+                assert_eq!(
+                    shell.sessions[&other_session].read(cx).settings.account.id,
+                    monocode_core::accounts::DEFAULT
+                );
+                let center = crate::accounts::get(cx).unwrap();
+                center.update(cx, |center, cx| {
+                    center.set_for_scope(Kind::Claude, Scope::Global, work_id.clone(), cx);
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |shell, _, cx| {
+                assert_eq!(
+                    shell.sessions[&id].read(cx).settings.account.id,
+                    personal_id
+                );
+                assert_eq!(
+                    shell.sessions[&other_session].read(cx).settings.account.id,
+                    work_id
+                );
+                // Clearing the /work/monocode override reverts it to Global (Work),
+                // and pinning a Mono stores an independent Mono override.
+                let center = crate::accounts::get(cx).unwrap();
+                center.update(cx, |center, cx| {
+                    center.clear_scope(Kind::Claude, Scope::Project("/work/monocode".into()), cx);
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |shell, _, cx| {
+                assert_eq!(shell.sessions[&id].read(cx).settings.account.id, work_id);
+                let center = crate::accounts::get(cx).unwrap();
+                center.update(cx, |center, cx| {
+                    center.set_for_scope(
+                        Kind::Claude,
+                        Scope::Mono("mono-alpha".into()),
+                        personal_id.clone(),
+                        cx,
+                    );
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                let book = &center.read(cx).book;
+                assert_eq!(book.default_account(Kind::Claude), work_id);
+                assert_eq!(book.project_override(Kind::Claude, "/work/monocode"), None);
+                assert_eq!(
+                    book.selected_for_mono(Kind::Claude, "mono-alpha"),
+                    personal_id
+                );
+                assert_eq!(book.selected_for_mono(Kind::Claude, "mono-beta"), work_id);
+                assert_eq!(
+                    locked(&shell.store)
+                        .unwrap()
+                        .provider_accounts()
+                        .unwrap()
+                        .selected_for_mono(Kind::Claude, "mono-alpha"),
+                    personal_id
+                );
             })
             .unwrap();
     }

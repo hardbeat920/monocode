@@ -45,6 +45,7 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
                 internal: false,
                 error: None,
                 attachments: vec!["/tmp/image.png".into()],
+                ..Default::default()
             };
             assert!(
                 !view.mono_dispatch(&message, cx),
@@ -87,6 +88,75 @@ fn mono_messages_steer_the_ready_provider_once_and_keep_their_send_time(cx: &mut
             assert!(view.mono_ui.sending.is_none());
         })
         .unwrap();
+}
+
+#[gpui::test]
+fn external_outcome_reports_only_the_latest_turn_whoever_sent_its_prompt(cx: &mut TestAppContext) {
+    type Row<'a> = (&'a str, &'a str);
+    type Case<'a> = (&'a [Row<'a>], &'a [Row<'a>], &'a str);
+    let earlier = [
+        ("user", "Earlier question"),
+        ("assistant", "Earlier answer."),
+    ];
+    let cases: [Case<'_>; 5] = [
+        // A peer request, or a coordinator's report, after the user's turn.
+        (
+            &earlier,
+            &[
+                ("mono-system", "Request"),
+                ("assistant", "Checking."),
+                ("assistant", "Partial."),
+            ],
+            "Checking.\n\nPartial.",
+        ),
+        // It failed before writing anything.
+        (
+            &earlier,
+            &[("mono-system", "Request"), ("error", "boom")],
+            "",
+        ),
+        // An automation in a chat that has run before.
+        (&earlier, &[("user", "Run"), ("assistant", "Ran.")], "Ran."),
+        // An orchestration worker's only turn, with a follow-up sent during it.
+        (
+            &[("user", "Task"), ("assistant", "Started.")],
+            &[("user", "Also this"), ("assistant", "Done.")],
+            "Done.",
+        ),
+        // A habit's session has no user prompt at all.
+        (
+            &[],
+            &[
+                ("mono-system", "Habit"),
+                ("assistant", "Looking."),
+                ("assistant", "Found it."),
+            ],
+            "Looking.\n\nFound it.",
+        ),
+    ];
+    for (before, turn, prose) in cases {
+        let window = conversation(cx);
+        window
+            .update(cx, |view, _, cx| {
+                let mut transcript = monocode_core::transcript::Transcript::default();
+                for (role, text) in before.iter().chain(turn) {
+                    transcript.begin(role);
+                    transcript.append(text);
+                }
+                view.transcript
+                    .update(cx, |t, cx| t.patch(0, transcript.rows, cx));
+                // The status leads, which is how callers tell a stop from a failure.
+                for (status, ok) in [("Ready", true), ("Stopped", false), ("boom", false)] {
+                    view.status = status.into();
+                    assert_eq!(
+                        view.external_outcome(cx),
+                        (ok, format!("{status}\n{prose}")),
+                        "{turn:?}"
+                    );
+                }
+            })
+            .unwrap();
+    }
 }
 
 #[gpui::test]
@@ -312,4 +382,102 @@ fn stopping_before_the_worker_runs_keeps_the_optimistic_message(cx: &mut TestApp
             })
             .unwrap();
     }
+}
+
+fn sized(root: &Path, name: &str, size: u64) -> std::path::PathBuf {
+    let path = root.join(name);
+    std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+    path
+}
+
+#[gpui::test]
+fn overflowing_attachments_are_kept_with_a_notice_that_follows_the_list(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("attach-{}", monocode_core::mono::new_id()));
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    let over = monocode_core::composer::MAX_EMBED_BYTES + 1;
+    let files = vec![
+        sized(&root, "small.png", 4),
+        sized(&root, "huge.png", over),
+        root.join("folder"),
+    ];
+    let window = conversation(cx);
+    window
+        .update(cx, |view, _, cx| {
+            let mut dropped = files.clone();
+            dropped.insert(1, root.join("missing.txt"));
+            view.add_attachments(dropped, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.refresh().unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    window
+        .update(visual, |view, _, _| {
+            assert_eq!(view.attachments, files);
+            assert!(
+                view.attachment_error
+                    .as_ref()
+                    .unwrap()
+                    .contains("missing.txt")
+            );
+            assert_eq!(
+                view.attachment_previews.notice().unwrap(),
+                "1 embedded, 2 sent as paths (1 over the 20 MB limit, 1 folder)"
+            );
+            assert!(view.attachment_previews.photo(&files[0]).is_some());
+            assert!(view.attachment_previews.photo(&files[1]).is_none());
+            assert!(view.attachment_previews.is_folder(&files[2]));
+        })
+        .unwrap();
+    assert!(visual.debug_bounds("attachment-notice").is_some());
+    // Only an embedded image opens full screen.
+    assert!(visual.debug_bounds("composer-image-0").is_some());
+    assert!(visual.debug_bounds("composer-image-1").is_none());
+
+    window
+        .update(visual, |view, _, cx| {
+            view.attachments.truncate(1);
+            cx.notify();
+        })
+        .unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    assert!(visual.debug_bounds("attachment-notice").is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn a_large_batch_keeps_every_file_but_bounds_thumbnails_and_chips(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("attach-{}", monocode_core::mono::new_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let files: Vec<_> = (0..60)
+        .map(|i| sized(&root, &format!("{i}.png"), 4))
+        .collect();
+    let window = conversation(cx);
+    window
+        .update(cx, |view, _, cx| view.add_attachments(files.clone(), cx))
+        .unwrap();
+    cx.run_until_parked();
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.refresh().unwrap();
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    window
+        .update(visual, |view, _, _| {
+            assert_eq!(view.attachments, files);
+            assert_eq!(
+                view.attachment_previews.notice().unwrap(),
+                "20 embedded, 40 sent as paths (40 past the 20-image limit)"
+            );
+            let photos = files
+                .iter()
+                .filter(|path| view.attachment_previews.photo(path).is_some());
+            assert_eq!(photos.count(), 20);
+        })
+        .unwrap();
+    assert!(visual.debug_bounds("composer-image-19").is_some());
+    assert!(visual.debug_bounds("composer-image-20").is_none());
+    std::fs::remove_dir_all(root).unwrap();
 }

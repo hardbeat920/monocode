@@ -9,7 +9,10 @@ pub(super) fn install(
     update: &Update,
     download: Download,
     installation: &Installation,
+    relaunch: bool,
 ) -> Result<Installed, String> {
+    #[cfg(not(windows))]
+    let _ = relaunch;
     match installation.kind {
         #[cfg(target_os = "macos")]
         PackageKind::App => install_mac(update, &download.path, &installation.path),
@@ -48,9 +51,14 @@ pub(super) fn install(
                 .parent()
                 .ok_or("Cannot locate the installation")?;
             // NSIS requires /D to be last and unquoted, including paths with spaces.
-            Command::new(&installer)
+            let mut command = Command::new(&installer);
+            command
                 .arg("/S")
-                .arg(format!("/UPDATEPID={}", std::process::id()))
+                .arg(format!("/UPDATEPID={}", std::process::id()));
+            if !relaunch {
+                command.arg("/NORELAUNCH");
+            }
+            command
                 .raw_arg(format!("/D={}", directory.display()))
                 .spawn()
                 .map_err(|e| e.to_string())?;
@@ -216,7 +224,18 @@ fn install_mac(update: &Update, package: &Path, target: &Path) -> Result<Install
         let next = parent.join(format!(".{suffix}.new.app"));
         let previous = parent.join(format!(".{suffix}.previous.app"));
         let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"));
-        let shell = format!("set -e; /usr/bin/ditto {} {}; /bin/mv {} {}; if /bin/mv {} {}; then /bin/rm -rf {}; else /bin/mv {} {}; exit 1; fi", quote(&prepared), quote(&next), quote(target), quote(&previous), quote(&next), quote(target), quote(&previous), quote(&previous), quote(target));
+        let shell = format!(
+            "set -e; /usr/bin/ditto {} {}; /bin/mv {} {}; if /bin/mv {} {}; then /bin/rm -rf {}; else /bin/mv {} {}; exit 1; fi",
+            quote(&prepared),
+            quote(&next),
+            quote(target),
+            quote(&previous),
+            quote(&next),
+            quote(target),
+            quote(&previous),
+            quote(&previous),
+            quote(target)
+        );
         let script = format!(
             "do shell script {} with administrator privileges",
             serde_json::to_string(&shell).map_err(|e| e.to_string())?

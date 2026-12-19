@@ -293,6 +293,7 @@ fn attachment_upload_is_bounded_journaled_and_retries_the_same_uuid() {
         .unwrap();
     assert!(prepare_attachments(&[huge], "too-big").is_err());
     assert!(prepare_attachments(&vec![file; 21], "too-many").is_err());
+    assert!(prepare_attachments(std::slice::from_ref(&dir.0), "folder").is_err());
 }
 
 #[test]

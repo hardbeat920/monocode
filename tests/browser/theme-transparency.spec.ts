@@ -14,7 +14,7 @@ test("keeps the window opaque when its workspace theme or color scheme changes",
     localStorage.setItem("monocode.insetLayout", "1");
     localStorage.setItem("monocode.colorScheme", "dark");
   });
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await expect(page.locator(".inset-shell")).toBeVisible({ timeout: 15_000 });
   await page.evaluate(async () => {
     const fixture = window as unknown as {

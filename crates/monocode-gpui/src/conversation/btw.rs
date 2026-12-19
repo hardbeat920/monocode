@@ -290,6 +290,9 @@ impl Btw {
     pub(super) fn is_open(&self) -> bool {
         self.open
     }
+    pub(super) fn is_rendered(&self) -> bool {
+        self.open || self.rendered
+    }
     /// Esc: close the model menu if it is up, else fold the sheet away.
     /// False leaves the key to others (closed sheet, or IME composition).
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1866,11 +1869,14 @@ impl Conversation {
                     cx,
                 )
             });
-            // Only the composer's fade needs this view to redraw with the sheet.
+            // Redraw when the composer fade or the sheet's rendered presence changes.
             self._btw_observer = Some(cx.observe(&btw, |this, btw, cx| {
-                let home = btw.read(cx).home_opacity(Instant::now());
-                if home != this.btw_home.1 {
+                let btw = btw.read(cx);
+                let home = btw.home_opacity(Instant::now());
+                let rendered = btw.is_rendered();
+                if home != this.btw_home.1 || rendered != this.btw_rendered {
                     this.btw_home.1 = home;
+                    this.btw_rendered = rendered;
                     cx.notify();
                 }
             }));

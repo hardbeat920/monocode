@@ -415,6 +415,7 @@ impl VisualView {
                     .id(SharedString::from(format!("visual-table-{key}")))
                     .w_full()
                     .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
                     .flex()
                     .flex_col()
                     .text_size(px(12.));
@@ -433,7 +434,9 @@ impl VisualView {
                         .children(cells.iter().map(|cell| {
                             div()
                                 .w(px(width))
+                                .min_w_0()
                                 .flex_shrink_0()
+                                .overflow_hidden()
                                 .px_2()
                                 .py_2()
                                 .child(cell.clone())

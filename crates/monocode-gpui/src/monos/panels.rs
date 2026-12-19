@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{AnyView, Div, FontWeight, Stateful};
 use monocode_core::mono::heartbeat;
-use monocode_core::project_appearance::{MASCOTS, ProjectAppearance};
+use monocode_core::project_appearance::{MASCOTS, ProjectAppearance, import_image};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum OverviewTab {
     Overview,
@@ -25,6 +25,8 @@ pub(super) enum SettingsSection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Route {
     Review,
+    /// The Mono's linked pull requests and issues.
+    WorkItems,
     Session(i64),
     Document(String),
     Habit(String),
@@ -34,6 +36,7 @@ impl Route {
     pub(super) fn key(&self) -> String {
         match self {
             Self::Review => "review".into(),
+            Self::WorkItems => "work-items".into(),
             Self::Session(id) => format!("session:{id}"),
             Self::Document(id) => format!("document:{id}"),
             Self::Habit(id) => format!("habit:{id}"),
@@ -63,7 +66,10 @@ impl PanelView {
     /// return to their tab's list.
     pub(super) fn restored(mut self, exists: impl Fn(&Route) -> bool) -> Self {
         self.route = self.route.filter(|route| {
-            matches!(route, Route::Session(_) | Route::Document(_)) && exists(route)
+            matches!(
+                route,
+                Route::Session(_) | Route::Document(_) | Route::WorkItems
+            ) && exists(route)
         });
         self
     }
@@ -88,6 +94,7 @@ impl Monos {
         let mono = self.roster.get(id);
         let view = saved.restored(|route: &Route| match route {
             Route::Session(_) => true,
+            Route::WorkItems => self.work_items.pane(id).is_some(),
             Route::Document(document) => {
                 mono.is_some_and(|m| m.documents.iter().any(|d| &d.id == document))
             }
@@ -459,7 +466,7 @@ pub(super) fn empty_state(glyph: &'static str, message: &str) -> AnyElement {
         )
         .into_any_element()
 }
-fn empty(message: &str) -> AnyElement {
+pub(super) fn empty(message: &str) -> AnyElement {
     div()
         .px_5()
         .py_8()
@@ -469,12 +476,14 @@ fn empty(message: &str) -> AnyElement {
         .child(message.to_string())
         .into_any_element()
 }
+/// The name, mascot and color. The photo goes through [`Monos::choose_photo`].
 struct LookChanged {
     mono: Mono,
 }
 /// Enter in the name field: MonoMenu commits the name and closes.
 struct LookSubmitted;
 struct LookEditor {
+    owner: WeakEntity<Monos>,
     mono: Mono,
     name: Entity<Input>,
     color: Entity<Input>,
@@ -487,7 +496,7 @@ struct LookEditor {
 impl EventEmitter<LookChanged> for LookEditor {}
 impl EventEmitter<LookSubmitted> for LookEditor {}
 impl LookEditor {
-    fn new(mono: Mono, cx: &mut Context<Self>) -> Self {
+    fn new(owner: Entity<Monos>, mono: Mono, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| {
             let mut f = Input::field("Mono name", mono.label(), content(0.45), cx);
             f.set_text(mono.name.clone(), cx);
@@ -500,6 +509,7 @@ impl LookEditor {
         });
         let custom = cx.new(|cx| super::color_picker::ColorPicker::new(mono.color, cx));
         let events = vec![
+            cx.observe(&owner, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &custom,
                 |this, _, event: &super::color_picker::Picked, cx| {
@@ -538,6 +548,7 @@ impl LookEditor {
             }),
         ];
         Self {
+            owner: owner.downgrade(),
             mono,
             name,
             color,
@@ -596,6 +607,7 @@ impl gpui::Render for LookEditor {
                     .text_size(px(13.))
                     .child(self.name.clone()),
             )
+            .child(div().mb_2().child(self.photo_row(cx)))
             .child(
                 div()
                     .mb_2()
@@ -733,6 +745,115 @@ impl gpui::Render for LookEditor {
     }
 }
 impl LookEditor {
+    /// AppearanceControls' logo row, for the Mono's photo.
+    fn photo_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        // Read live: a photo can arrive after this editor opened.
+        let (logo, choosing) = self
+            .owner
+            .read_with(cx, |owner, _| {
+                let mono = owner.roster.get(&self.mono.id);
+                (
+                    mono.and_then(|mono| mono.logo.clone()),
+                    owner.choosing_photos.contains(&self.mono.id),
+                )
+            })
+            .unwrap_or_default();
+        let label = if logo.is_some() {
+            "Change photo"
+        } else {
+            "Choose photo"
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(2.))
+            .child(
+                div()
+                    .id("choose-mono-photo")
+                    .debug_selector(|| "choose-mono-photo".into())
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_lg()
+                    .group("choose-mono-photo")
+                    .child(
+                        div()
+                            .size(px(36.))
+                            .flex_shrink_0()
+                            .rounded_lg()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(logo.is_some(), |d| {
+                                d.group_hover("choose-mono-photo", |s| s.opacity(0.85))
+                            })
+                            .when(logo.is_none(), |d| {
+                                d.border_1()
+                                    .border_color(content(0.1))
+                                    .bg(content(0.05))
+                                    .group_hover("choose-mono-photo", |s| s.bg(content(0.1)))
+                            })
+                            .child(match &logo {
+                                Some(logo) => avatar::portrait(
+                                    Some(logo),
+                                    &self.mono.mascot,
+                                    self.mono.color,
+                                    "idle",
+                                    36.,
+                                    true,
+                                ),
+                                None => icon("image-add", 16.)
+                                    .text_color(content(0.7))
+                                    .into_any_element(),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .line_height(px(16.5))
+                            .text_color(content(0.5))
+                            .child(label)
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(content(0.7))
+                                    .child(if choosing {
+                                        "Saving image…"
+                                    } else {
+                                        "Shown instead of the mascot"
+                                    }),
+                            ),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let id = this.mono.id.clone();
+                        let _ = this
+                            .owner
+                            .update(cx, |owner, cx| owner.choose_photo(&id, cx));
+                    })),
+            )
+            .when(logo.is_some(), |d| {
+                d.child(
+                    icon_button("remove-mono-photo", "Remove photo", "trash")
+                        .debug_selector(|| "remove-mono-photo".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let id = this.mono.id.clone();
+                            let _ = this
+                                .owner
+                                .update(cx, |owner, cx| owner.set_photo(&id, None, cx));
+                        })),
+                )
+            })
+            .into_any_element()
+    }
     fn settings_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         const COLOR_NAMES: [&str; 9] = [
             "Blue", "Coral", "Yellow", "Green", "Pink", "Purple", "Teal", "Orange", "Indigo",
@@ -741,13 +862,15 @@ impl LookEditor {
             .id("mono-settings-look-picker")
             .debug_selector(|| "mono-settings-look-picker".into())
             .role(Role::Dialog)
-            .aria_label("Mascot and color")
+            .aria_label("Photo, mascot and color")
             .track_focus(&self.focus)
             .p_3()
             .w_full()
             .flex()
             .flex_col()
             .gap_3()
+            .child(self.photo_row(cx))
+            .child(div().h(px(1.)).bg(content(0.1)))
             .child(
                 div()
                     .id("mono-mascot-options")
@@ -907,12 +1030,63 @@ impl LookEditor {
     }
 }
 impl Monos {
+    /// Picks and imports a photo. This belongs to the manager, not the look
+    /// editor: the system's picker leaves the window usable, and a click there
+    /// closes the menu holding the editor before a photo is chosen.
+    fn choose_photo(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.choosing_photos.insert(id.into()) {
+            return;
+        }
+        cx.notify();
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose photo".into()),
+        });
+        let id = id.to_string();
+        let directory = self.photos.clone();
+        cx.spawn(async move |this, cx| {
+            let result = match picker.await {
+                Ok(Ok(Some(paths))) if !paths.is_empty() => {
+                    let source = paths[0].clone();
+                    let mono = id.clone();
+                    cx.background_executor()
+                        .spawn(
+                            async move { import_image(&source, &directory, &mono, true).map(Some) },
+                        )
+                        .await
+                }
+                Ok(Ok(_)) => Ok(None),
+                _ => Err("Could not open the image picker.".into()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.choosing_photos.remove(&id);
+                match result {
+                    Ok(Some(path)) => this.set_photo(&id, Some(path), cx),
+                    Ok(None) => {}
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn set_photo(&mut self, id: &str, logo: Option<String>, cx: &mut Context<Self>) {
+        let Some(mono) = self.roster.get_mut(id) else {
+            return;
+        };
+        mono.logo = logo;
+        self.configure_chat(id, cx);
+        self.save(cx);
+    }
     fn open_settings_look(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mono) = self.roster.get(id).cloned() else {
             return;
         };
+        let owner = cx.entity();
         let editor = cx.new(|cx| {
-            let mut editor = LookEditor::new(mono, cx);
+            let mut editor = LookEditor::new(owner, mono, cx);
             editor.settings = true;
             editor
         });
@@ -927,7 +1101,7 @@ impl Monos {
         });
         let menu = cx.new(|cx| {
             Menu::new(
-                "Mascot and color",
+                "Photo, mascot and color",
                 vec![MenuItem::Custom(editor.into(), focus)],
                 window,
                 cx,
@@ -1475,6 +1649,7 @@ impl Monos {
                     d.child(div().flex_1().min_h_0().child(review))
                 })
                 .into_any_element(),
+            Route::WorkItems => self.work_items_page(mono, cx),
             Route::Session(id) => {
                 let view = self.owner.upgrade().and_then(|owner| {
                     owner.update(cx, |owner, cx| owner.mono_ensure_session(id, cx))
@@ -1894,6 +2069,32 @@ impl Monos {
             .as_ref()
             .map(|v| v.read(cx).summary.provider.clone())
             .unwrap_or_else(|| "codex".into());
+        let kind = Kind::from_id(&provider);
+        let account_row = monocode_core::accounts::supports_profiles(kind)
+            .then(|| crate::accounts::get(cx))
+            .flatten()
+            .and_then(|center| {
+                let center = center.read(cx);
+                let accounts = center.book.list(kind);
+                if accounts.len() <= 1 {
+                    return None;
+                }
+                let pinned = center.book.mono_override(kind, &mono.id);
+                let effective = pinned
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| center.book.default_account(kind));
+                let label = accounts
+                    .iter()
+                    .find(|a| a.id == effective)
+                    .map(|a| a.label.clone())
+                    .unwrap_or_else(|| "Default".into());
+                let display = if pinned.is_some() {
+                    label
+                } else {
+                    format!("{label} (Global)")
+                };
+                Some((mono.id.clone(), kind, pinned.is_none(), display))
+            });
         let mode = chat
             .as_ref()
             .map(|v| v.read(cx).settings.access)
@@ -1931,11 +2132,12 @@ impl Monos {
             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("General"))
             .child(div().flex().flex_col().items_center().pt_4().pb_6()
                 .child(div().id("mono-look").debug_selector(||"mono-look".into()).role(Role::Button)
-                    .aria_label("Change mascot and color").relative().size(px(80.)).flex_shrink_0()
-                    .flex().items_center().justify_center().rounded_2xl().border_1().border_color(content(0.04))
-                    .bg(content(0.04)).hover(|s|s.bg(content(0.08)))
+                    .aria_label("Change photo, mascot and color").relative().size(px(80.)).flex_shrink_0()
+                    .flex().items_center().justify_center().rounded_2xl()
+                    .when(mono.logo.is_some(),|d|d.hover(|s|s.opacity(0.85)))
+                    .when(mono.logo.is_none(),|d|d.hover(|s|s.bg(content(0.06))))
                     .child(self.settings_anchor.probe())
-                    .child(avatar::avatar(&mono.mascot, mono.color, "idle", 48., false))
+                    .child(avatar::mono_avatar(mono, "idle", if mono.logo.is_some() { 80. } else { 64. }, false))
                     .on_click(cx.listener(move |this, _, w, cx|this.open_settings_look(&look,w,cx))))
                 .child(div().id("mono-name-field").debug_selector(||"mono-name-field".into()).mt_3().h(px(32.)).w(px(256.)).max_w_full().px_2().py_1p5()
                     .rounded_md().font_weight(FontWeight::MEDIUM).hover(|s|s.bg(content(0.05))).child(name)))
@@ -1961,6 +2163,40 @@ impl Monos {
                                 } else { this.open_model_option(option.label.clone(),option.submenu.clone(),anchor.clone(),w,cx); }
                             })).into_any_element()).border_t_1().border_color(content(0.04)))
                 }))
+                .when_some(account_row, |d, (mono_id, kind, inherited, display)| {
+                    d.child(
+                        setting(
+                            "Account",
+                            Some("Which provider account this Mono uses."),
+                            div()
+                                .id("mono-settings-account")
+                                .debug_selector(|| "mono-settings-account".into())
+                                .role(Role::Button)
+                                .aria_label(format!("Account, {display}"))
+                                .h(px(28.))
+                                .max_w(px(220.))
+                                .px_1p5()
+                                .mx(px(-6.))
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(12.))
+                                .text_color(content(0.85))
+                                .hover(|s| s.bg(content(0.06)))
+                                .child(self.account_anchor.probe())
+                                .when(inherited, |d| d.child(icon("globe", 13.)))
+                                .child(div().min_w_0().truncate().child(display))
+                                .child(icon("chevron-down", 12.))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.open_account_picker(&mono_id, kind, w, cx)
+                                }))
+                                .into_any_element(),
+                        )
+                        .border_t_1()
+                        .border_color(content(0.04)),
+                    )
+                })
                 .child(setting("Permissions",Some("What it may do without asking."),
                     div().id("mono-settings-access").role(Role::Button).aria_label(format!("Permissions, {}",mode.label()))
                         .h(px(28.)).max_w(px(208.)).px_1p5().mx(px(-6.)).rounded_md().flex().items_center().gap_2()
@@ -1979,8 +2215,8 @@ impl Monos {
                     let group:SharedString=format!("mono-project-{ix}").into();
                     div().id(("mono-project",ix)).group(group.clone()).min_h(px(48.)).flex().items_center().gap_3().px_3().py_2()
                         .when(ix>0,|d|d.border_t_1().border_color(content(0.04)))
-                        .child(div().size(px(32.)).flex_shrink_0().rounded_lg().bg(content(0.05)).flex().items_center().justify_center()
-                            .child(crate::project_settings::project_icon(&appearance,project,16.)))
+                        .child(div().size(px(32.)).flex_shrink_0().rounded_lg().flex().items_center().justify_center()
+                            .child(crate::project_settings::project_icon_sized(&appearance,project,32.,24.)))
                         .child(div().flex_1().min_w_0()
                             .child(div().text_size(px(13.)).line_height(px(20.)).text_color(content(0.9)).truncate().child(label))
                             .child(div().text_size(px(11.)).line_height(px(16.)).text_color(content(0.4)).truncate().child(pretty)))
@@ -1990,7 +2226,7 @@ impl Monos {
                                 this.configure_chat(&id,cx);this.save(cx);
                             }})))
                 }))
-                .child(div().id("mono-add-project").role(Role::Button).aria_label("Add project").h(px(44.)).px_3().flex().items_center().gap_3()
+                .child(div().id("mono-add-project").debug_selector(||"mono-add-project".into()).role(Role::Button).aria_label("Add project").h(px(44.)).px_3().flex().items_center().gap_3()
                     .text_size(px(13.)).text_color(content(0.55)).hover(|s|s.bg(content(0.04)).text_color(content(1.)))
                     .when(!mono.projects.is_empty(),|d|d.border_t_1().border_color(content(0.04)))
                     .child(self.projects_anchor.probe())
@@ -2118,7 +2354,9 @@ impl Monos {
         let Some(mono) = self.roster.get(id).cloned() else {
             return;
         };
-        let editor = cx.new(|cx| LookEditor::new(mono, cx));
+        let pinned = mono.pinned;
+        let owner = cx.entity();
+        let editor = cx.new(|cx| LookEditor::new(owner, mono, cx));
         let focus = editor.read(cx).name.focus_handle(cx);
         let changed = cx.subscribe(&editor, |this, _, event: &LookChanged, cx| {
             if let Some(mono) = this.roster.get_mut(&event.mono.id) {
@@ -2139,6 +2377,9 @@ impl Monos {
                 vec![
                     MenuItem::Custom(AnyView::from(editor), focus.clone()),
                     MenuItem::Separator,
+                    MenuAction::new("pin", if pinned { "Unpin mono" } else { "Pin mono" })
+                        .icon(if pinned { "pin-off" } else { "pin" })
+                        .into(),
                     MenuAction::new("background", "Background image")
                         .icon("image-add")
                         .into(),
@@ -2158,6 +2399,7 @@ impl Monos {
             this.menu = None;
             if let MenuEvent::Picked(action, _) = event {
                 match action.as_ref() {
+                    "pin" => this.toggle_pin(&target, cx),
                     "background" => this.open_background(&target, w, cx),
                     "delete" => this.delete_mono(&target, w, cx),
                     _ => {}
@@ -2256,8 +2498,18 @@ impl Monos {
             .filter(|v| v.read(cx).summary.provider == kind.id())
             .map(|v| v.read(cx).settings.account.clone())
             .or_else(|| {
-                let project = chat.as_ref().map(|v| v.read(cx).summary.cwd.clone())?;
-                crate::accounts::get(cx).map(|c| c.read(cx).selected(kind, &project))
+                crate::accounts::get(cx).map(|c| {
+                    let c = c.read(cx);
+                    if let Some(id) = c.book.mono_override(kind, &mono.id) {
+                        c.profile(id)
+                    } else if let Some(project) =
+                        chat.as_ref().map(|v| v.read(cx).summary.cwd.clone())
+                    {
+                        c.selected(kind, &project)
+                    } else {
+                        c.selected_for_mono(kind, &mono.id)
+                    }
+                })
             })
             .unwrap_or_default();
         let models = monocode_core::catalog::cached_models_for(kind, &profile).unwrap_or_default();
@@ -2500,27 +2752,153 @@ impl Monos {
         });
         cx.notify();
     }
+    fn open_account_picker(
+        &mut self,
+        mono_id: &str,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(center) = crate::accounts::get(cx) else {
+            return;
+        };
+        let (accounts, default_id, pinned) = {
+            let center = center.read(cx);
+            (
+                center.book.list(kind),
+                center.book.default_account(kind),
+                center.book.mono_override(kind, mono_id).map(str::to_owned),
+            )
+        };
+        let global_label = accounts
+            .iter()
+            .find(|a| a.id == default_id)
+            .map(|a| a.label.clone())
+            .unwrap_or_else(|| "Default".into());
+        let mut items = vec![
+            MenuAction::new("account:global", format!("Use global ({global_label})"))
+                .checked(pinned.is_none())
+                .into(),
+            MenuItem::Separator,
+        ];
+        for account in accounts {
+            let is_pinned = pinned.as_deref() == Some(account.id.as_str());
+            items.push(
+                MenuAction::new(format!("account:{}", account.id), account.label)
+                    .checked(is_pinned)
+                    .into(),
+            );
+        }
+        let mono_id = mono_id.to_string();
+        let menu = cx.new(|cx| Menu::new("Account", items, window, cx).width(260.));
+        let picked = cx.subscribe(&menu, move |this, _, event: &MenuEvent, cx| {
+            if let MenuEvent::Picked(id, _) = event
+                && let Some(center) = crate::accounts::get(cx)
+            {
+                let scope = monocode_core::accounts::Scope::Mono(mono_id.clone());
+                if id == "account:global" {
+                    center.update(cx, |center, cx| center.clear_scope(kind, scope, cx));
+                } else if let Some(account_id) = id.strip_prefix("account:") {
+                    center.update(cx, |center, cx| {
+                        center.set_for_scope(kind, scope, account_id.to_owned(), cx);
+                    });
+                }
+            }
+            this.picker = None;
+            this.changed(cx);
+        });
+        self.picker = Some(OpenPicker {
+            menu,
+            anchor: Anchor::Slot(self.account_anchor.clone()),
+            width: 260.,
+            align: crate::popover::Align::Start,
+            _events: vec![picked],
+        });
+        cx.notify();
+    }
     fn pick_project(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let projects = self
+        let (projects, appearances) = self
             .owner
             .upgrade()
-            .map(|owner| owner.read(cx).workspace.projects.clone())
+            .map(|owner| {
+                let ws = &owner.read(cx).workspace;
+                (ws.projects.clone(), ws.project_appearance.clone())
+            })
             .unwrap_or_default();
-        let mono = id.to_string();
-        let paths = projects.clone();
-        let mut items: Vec<MenuItem> = projects
-            .into_iter()
-            .enumerate()
-            .map(|(ix, path)| MenuAction::new(format!("project:{ix}"), path).into())
+        let mut seen = std::collections::HashSet::new();
+        let remaining: Vec<String> = projects
+            .iter()
+            .filter(|path| {
+                self.roster.get(id).is_none_or(|m| !m.works_on(path))
+                    && seen.insert(monocode_core::files::path_key(path))
+            })
+            .cloned()
             .collect();
-        items.push(MenuItem::Separator);
-        items.push(MenuAction::new("browse", "Open project…").into());
-        let menu = cx.new(|cx| Menu::new("Add project", items, window, cx).width(300.));
+        let mono = id.to_string();
+        let paths = remaining.clone();
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .filter(|h| !h.is_empty());
+        let mut items: Vec<MenuItem> = Vec::new();
+        if !remaining.is_empty() {
+            items.push(
+                MenuAction::new("all", "Add all projects")
+                    .icon("plus")
+                    .icon_color(content(0.65))
+                    .value(remaining.len().to_string())
+                    .into(),
+            );
+            items.push(MenuItem::Separator);
+            items.extend(remaining.iter().enumerate().map(|(ix, path)| {
+                let appearance = appearances
+                    .get(path)
+                    .cloned()
+                    .or_else(|| {
+                        let key = monocode_core::files::path_key(path);
+                        appearances
+                            .iter()
+                            .find(|(candidate, _)| monocode_core::files::path_key(candidate) == key)
+                            .map(|(_, appearance)| appearance.clone())
+                    })
+                    .unwrap_or_default();
+                let label = appearance.label(path);
+                let pretty = home
+                    .as_deref()
+                    .and_then(|h| std::path::Path::new(path).strip_prefix(h).ok())
+                    .map(|rest| {
+                        if rest.as_os_str().is_empty() {
+                            "~".to_owned()
+                        } else {
+                            format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display())
+                        }
+                    })
+                    .unwrap_or_else(|| path.clone());
+                MenuAction::new(format!("project:{ix}"), label)
+                    .description(pretty)
+                    .project_icon(path.clone(), appearance)
+                    .into()
+            }));
+            items.push(MenuItem::Separator);
+        } else if !projects.is_empty() {
+            items.push(MenuItem::Note(
+                "All workspace projects are already added.".into(),
+            ));
+            items.push(MenuItem::Separator);
+        }
+        items.push(
+            MenuAction::new("browse", "Open project…")
+                .icon("folder-open")
+                .icon_color(content(0.65))
+                .into(),
+        );
+        let menu = cx.new(|cx| Menu::new("Add project", items, window, cx).width(320.));
         let picked = cx.subscribe(&menu, move |this, _, event: &MenuEvent, cx| {
             this.picker = None;
             if let MenuEvent::Picked(action, _) = event {
                 if action == "browse" {
                     this.browse_project(&mono, cx);
+                } else if action == "all" {
+                    this.add_projects(&mono, paths.clone(), cx);
                 } else if let Some(path) = action
                     .strip_prefix("project:")
                     .and_then(|n| n.parse::<usize>().ok())
@@ -2534,35 +2912,51 @@ impl Monos {
         self.picker = Some(OpenPicker {
             menu,
             anchor: Anchor::Slot(self.projects_anchor.clone()),
-            width: 300.,
+            width: 320.,
             align: crate::popover::Align::Start,
             _events: vec![picked],
         });
         cx.notify();
     }
     fn add_project(&mut self, id: &str, path: String, cx: &mut Context<Self>) {
+        self.add_projects(id, [path], cx);
+    }
+    fn add_projects(
+        &mut self,
+        id: &str,
+        paths: impl IntoIterator<Item = String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
         if let Some(m) = self.roster.get_mut(id) {
-            m.projects.push(path);
+            let before = m.projects.clone();
+            m.projects.extend(paths);
             m.normalize();
+            changed = m.projects != before;
         }
-        self.configure_chat(id, cx);
-        self.save(cx);
+        if changed {
+            self.configure_chat(id, cx);
+            self.save(cx);
+            cx.notify();
+        }
     }
     fn browse_project(&mut self, id: &str, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
-            multiple: false,
+            multiple: true,
             prompt: Some("Add project".into()),
         });
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.add_project(&id, path.to_string_lossy().into(), cx)
-                });
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let paths: Vec<String> = paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                if !paths.is_empty() {
+                    let _ = this.update(cx, |this, cx| this.add_projects(&id, paths, cx));
+                }
             }
         })
         .detach();
@@ -2621,12 +3015,33 @@ impl Monos {
         if let Some((id, _, Some(over))) = self.drag.take()
             && self.skip_click
         {
-            let mut ids = self.rail_ids.clone();
+            let Some(dragged_pinned) = self.roster.get(&id).map(|m| m.pinned) else {
+                return;
+            };
+            let Some(over_pinned) = self.roster.get(&over).map(|m| m.pinned) else {
+                return;
+            };
+            if dragged_pinned != over_pinned {
+                return;
+            }
+            let mut ids: Vec<String> = self
+                .rail_ids
+                .iter()
+                .filter(|candidate| {
+                    self.roster
+                        .get(candidate)
+                        .is_some_and(|m| m.pinned == dragged_pinned)
+                })
+                .cloned()
+                .collect();
             if let Some((from, to)) = ids
                 .iter()
                 .position(|s| s == &id)
                 .zip(ids.iter().position(|s| s == &over))
             {
+                if from == to {
+                    return;
+                }
                 let id = ids.remove(from);
                 ids.insert(to, id);
                 self.roster.reorder(&ids);

@@ -14,9 +14,11 @@ use unicode_segmentation::UnicodeSegmentation;
 mod code;
 mod command;
 mod context_menu;
+mod history;
 mod mention;
 mod spelling;
 pub(crate) use command::{Command, CommandRemoved};
+use history::EditKind;
 use mention::{DisplayLayout, MentionIcon};
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -120,8 +122,6 @@ pub fn bind(cx: &mut App) {
         "ctrl"
     };
     cx.bind_keys([
-        KeyBinding::new(&format!("{modifier}-z"), Undo, Some("CodeEditor")),
-        KeyBinding::new(&format!("{modifier}-shift-z"), Redo, Some("CodeEditor")),
         KeyBinding::new("ctrl-space", Complete, Some("CodeEditor")),
         KeyBinding::new("cmd-alt-[", FoldCode, Some("CodeEditor")),
         KeyBinding::new("cmd-alt-]", UnfoldCode, Some("CodeEditor")),
@@ -134,6 +134,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-tab", Outdent, Some("CodeEditor")),
     ]);
     cx.bind_keys([
+        KeyBinding::new(&format!("{modifier}-z"), Undo, Some("Composer")),
+        KeyBinding::new(&format!("{modifier}-shift-z"), Redo, Some("Composer")),
         KeyBinding::new(&format!("{modifier}-a"), SelectAll, Some("Composer")),
         KeyBinding::new(&format!("{modifier}-c"), Copy, Some("Composer")),
         KeyBinding::new(&format!("{modifier}-v"), Paste, Some("Composer")),
@@ -159,6 +161,7 @@ pub fn bind(cx: &mut App) {
         ]);
     } else {
         cx.bind_keys([
+            KeyBinding::new("ctrl-y", Redo, Some("Composer")),
             KeyBinding::new("ctrl-home", DocumentStart, Some("Composer")),
             KeyBinding::new("ctrl-end", DocumentEnd, Some("Composer")),
             KeyBinding::new("ctrl-shift-home", SelectDocumentStart, Some("Composer")),
@@ -203,6 +206,10 @@ pub fn bind(cx: &mut App) {
 pub struct Input {
     context_menu: Option<context_menu::EditingMenu>,
     code: Option<code::Code>,
+    history: history::History,
+    /// Set by Backspace/Delete so the edit they make joins a deleting run,
+    /// with the caret undo puts back.
+    edit_kind: Option<(EditKind, Option<usize>)>,
     focus: FocusHandle,
     height: f32,
     single_line: bool,
@@ -253,11 +260,16 @@ impl Input {
     /// Keep authentication text out of drawing, accessibility and clipboard.
     pub(crate) fn set_secret(&mut self, secret: bool) {
         self.secret = secret;
+        if secret {
+            self.history.clear();
+        }
     }
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             context_menu: None,
             code: None,
+            history: Default::default(),
+            edit_kind: None,
             focus: cx.focus_handle(),
             height: MIN_HEIGHT,
             single_line: false,
@@ -516,6 +528,7 @@ impl Input {
         }
         let text = self.content.to_string();
         self.content = "".into();
+        self.history.clear();
         self.lines.clear();
         self.selection = 0..0;
         self.reversed = false;
@@ -537,7 +550,13 @@ impl Input {
         }
         yields
     }
+    /// Load text the person did not type, such as another item's value.
+    /// Undo starts over; use [`Self::replace_all`] to keep it.
     pub(crate) fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
+        self.history.clear();
+        self.load_text(text, cx);
+    }
+    fn load_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.manual_scroll = false;
         self.reveal_pending = self.reveal_in_parent;
         self.clear_folds();
@@ -640,7 +659,7 @@ impl Input {
             self.code_scroll(event, window, cx);
             return;
         }
-        if self.single_line {
+        if self.single_line || self.content.is_empty() {
             return;
         }
         let line_height = px(self.line_height);
@@ -673,9 +692,18 @@ impl Input {
         let offset = self.clip_offset(offset);
         self.selection = offset..offset;
         self.reversed = false;
+        // Typing after a move is a new step, even back at the same offset.
+        self.history.break_run();
         cx.notify();
     }
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        // Typing after the selection moves is a new step, as after a caret move.
+        self.history.break_run();
+        self.extend_selection_to(offset, cx);
+    }
+    /// Backspace and Delete select the character they remove. That selection
+    /// is part of the edit, so a run of them stays one step.
+    fn extend_selection_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.manual_scroll = false;
         self.reveal_pending = self.reveal_in_parent;
         self.reveal_code();
@@ -1003,13 +1031,15 @@ impl Input {
             return;
         }
         if self.selection.is_empty() {
-            self.select_to(self.prev(self.cursor()), cx);
+            self.edit_kind = Some((EditKind::Deleting, Some(self.cursor())));
+            self.extend_selection_to(self.prev(self.cursor()), cx);
         }
         self.replace_text_in_range(None, "", w, cx);
     }
     fn delete(&mut self, _: &Delete, w: &mut Window, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
-            self.select_to(self.next(self.cursor()), cx);
+            self.edit_kind = Some((EditKind::Deleting, Some(self.cursor())));
+            self.extend_selection_to(self.next(self.cursor()), cx);
         }
         self.replace_text_in_range(None, "", w, cx);
     }
@@ -1053,6 +1083,8 @@ impl Input {
     }
     fn paste(&mut self, _: &Paste, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            // A pasted character is not part of a typing run.
+            self.edit_kind = Some((EditKind::Other, None));
             self.replace_text_in_range(None, &text.replace("\r\n", "\n"), w, cx);
         }
     }
@@ -1166,6 +1198,9 @@ impl Input {
         if self.code.is_some() {
             return self.code_max_scroll_y();
         }
+        if self.single_line || self.content.is_empty() {
+            return px(0.);
+        }
         let total = self
             .lines
             .iter()
@@ -1277,6 +1312,7 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let edit_kind = self.edit_kind.take();
         if self.read_only {
             return;
         }
@@ -1330,7 +1366,6 @@ impl EntityInputHandler for Input {
             );
             normalized = limit_utf16(&normalized, remaining);
         }
-        self.record_undo();
         let text = bounded(
             &normalized,
             (if self.code.is_some() {
@@ -1340,6 +1375,27 @@ impl EntityInputHandler for Input {
             })
             .saturating_sub(self.content.len() - (r.end - r.start)),
         );
+        if !r.is_empty() || !text.is_empty() {
+            let kind = match edit_kind {
+                Some((kind, caret)) => {
+                    // Undo puts the caret back, not the one-character
+                    // selection Backspace/Delete makes to remove it.
+                    if let Some(caret) = caret {
+                        self.selection = caret..caret;
+                    }
+                    kind
+                }
+                None if corrected.is_none()
+                    && r.is_empty()
+                    && !text.contains('\n')
+                    && text.graphemes(true).count() == 1 =>
+                {
+                    EditKind::Typing
+                }
+                None => EditKind::Other,
+            };
+            self.record_undo(kind, &r, r.start + text.len(), cx);
+        }
         self.map_code_folds(&r, text.len());
         self.content = format!(
             "{}{}{}",
@@ -1383,7 +1439,7 @@ impl EntityInputHandler for Input {
             );
             normalized = limit_utf16(&normalized, remaining);
         }
-        self.record_undo();
+        self.record_undo(EditKind::Other, &r, r.start, cx);
         let text = bounded(
             &normalized,
             (if self.code.is_some() {
@@ -1650,16 +1706,24 @@ impl Element for InputElement {
             base += line.len() + 1;
             y += line.size(line_height).height;
         }
-        // A line taller than its viewport cannot fit, so anchor its top to avoid oscillation.
-        let scroll_y = if i.manual_scroll {
+        // Empty placeholders and single-line fields never scroll vertically, and a line
+        // at least as tall as its viewport anchors its top to avoid oscillation.
+        let scroll_y = if placeholder || i.single_line {
+            px(0.)
+        } else if i.manual_scroll {
             i.scroll_y
-        } else if i.single_line || bounds.size.height < line_height || caret.y < i.scroll_y {
+        } else if bounds.size.height <= line_height || caret.y < i.scroll_y {
             caret.y
         } else if caret.y + line_height > i.scroll_y + bounds.size.height {
             caret.y + line_height - bounds.size.height
         } else {
             i.scroll_y
         };
+        let content_height = lines
+            .iter()
+            .map(|line| line.size(line_height).height)
+            .fold(px(0.), |a, b| a + b);
+        let scroll_y = scroll_y.min((content_height - bounds.size.height).max(px(0.)));
         let scroll_x = if !i.single_line || placeholder {
             px(0.)
         } else if caret.x < i.scroll_x {
@@ -2051,8 +2115,8 @@ mod native_input_tests {
                 assert!(!input.selecting);
             })
             .unwrap();
-        // Cut is first, Copy second. Exercise the real menu's keyboard path.
-        cx.simulate_keystrokes(window.into(), "down enter");
+        // Undo, Redo, Cut, then Copy. Exercise the real menu's keyboard path.
+        cx.simulate_keystrokes(window.into(), "down down down enter");
         cx.run_until_parked();
         window
             .update(cx, |input, w, cx| {
@@ -2076,7 +2140,7 @@ mod native_input_tests {
             })
             .unwrap();
         cx.refresh().unwrap();
-        cx.simulate_keystrokes(window.into(), "down down enter");
+        cx.simulate_keystrokes(window.into(), "down down down down enter");
         cx.run_until_parked();
         window
             .update(cx, |input, w, _| {
@@ -2420,6 +2484,54 @@ mod native_input_tests {
     }
 
     #[gpui::test]
+    fn composer_placeholder_stays_still_at_exact_line_height(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        window
+            .update(cx, |input, _, cx| {
+                input.height = LINE_HEIGHT;
+                cx.notify();
+            })
+            .unwrap();
+        for _ in 0..12 {
+            cx.refresh().unwrap();
+            assert_eq!(
+                window.update(cx, |input, _, _| input.scroll_y).unwrap(),
+                px(0.)
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn composer_placeholder_ignores_wheel_scroll_in_short_viewport(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        window
+            .update(cx, |input, _, cx| {
+                input.height = 20.;
+                cx.notify();
+            })
+            .unwrap();
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let position = window
+            .update(visual, |input, _, _| input.bounds.unwrap().center())
+            .unwrap();
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        visual.run_until_parked();
+        window
+            .update(visual, |input, _, _| {
+                assert!(!input.manual_scroll);
+                assert_eq!(input.scroll_y, px(0.));
+                assert_eq!(input.max_scroll_y(), px(0.));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn search_repaints_keep_placeholder_still_and_long_queries_scroll_horizontally(
         cx: &mut TestAppContext,
     ) {
@@ -2543,5 +2655,24 @@ mod native_input_tests {
                 assert_eq!(input.take(cx).as_deref(), Some("line one\nline two"));
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn backspacing_overflowed_newlines_scrolls_the_draft_back_into_view(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        let input = window.root(cx).unwrap();
+        replace(window, "one\ntwo\nthree", cx);
+        for _ in 0..10 {
+            cx.simulate_keystrokes(window.into(), "shift-enter");
+        }
+        assert!(input.read_with(cx, |i, _| i.scroll_y) > px(0.));
+        for _ in 0..10 {
+            cx.simulate_keystrokes(window.into(), "backspace");
+        }
+        assert_eq!(
+            input.read_with(cx, |i, _| i.content.to_string()),
+            "one\ntwo\nthree"
+        );
+        assert_eq!(input.read_with(cx, |i, _| i.scroll_y), px(0.));
     }
 }

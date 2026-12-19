@@ -1,7 +1,10 @@
-//! PixelMascot.tsx / pixelMascots.ts rendered as native quads.
-use gpui::{AnyElement, Hsla, canvas, prelude::*, px, rgb, rgba};
+//! PixelMascot.tsx / pixelMascots.ts rendered as native quads, and the photo
+//! a Mono can show in its mascot's place.
+use crate::theme::*;
+use gpui::{AnyElement, Hsla, ObjectFit, canvas, div, prelude::*, px, rgb, rgba};
+use monocode_core::mono::Mono;
 use serde::Deserialize;
-use std::sync::LazyLock;
+use std::{path::PathBuf, sync::LazyLock};
 #[derive(Deserialize)]
 struct Sprite {
     name: String,
@@ -39,6 +42,106 @@ fn material(name: &str, x: usize, y: usize, base: Hsla) -> Hsla {
         "frog" if y == 4 => tone(rgb(0xf5e7ad).into(), -0.03),
         _ => base,
     }
+}
+/// MonoStatusDot and MonoStatus's dot: accent when it needs you, calm amber
+/// while waiting, the Mono's color while it works, grey at rest.
+pub(super) fn status_fill(state: &str, color: u32) -> Hsla {
+    match state {
+        "working" => visible_indicator_color(color, background_base()),
+        "waiting" => crate::card_surface::amber_ink(),
+        "needs-you" => accent_color(),
+        _ => content(0.3),
+    }
+}
+/// A Mono's photo, or its mascot.
+pub(crate) fn mono_avatar(mono: &Mono, status: &str, side: f32, still: bool) -> AnyElement {
+    portrait(
+        mono.logo.as_deref(),
+        &mono.mascot,
+        mono.color,
+        status,
+        side,
+        still,
+    )
+}
+/// `avatar`, with `logo` in its place when there is one. A photo can't hop or
+/// raise a mark, so a dot on its corner shows the status instead.
+pub(crate) fn portrait(
+    logo: Option<&str>,
+    name: &str,
+    color: u32,
+    status: &str,
+    side: f32,
+    still: bool,
+) -> AnyElement {
+    let Some(logo) = logo else {
+        return avatar(name, color, status, side, still);
+    };
+    let path = PathBuf::from(logo);
+    let photo = if side <= 24. {
+        crate::image_memory::thumbnail(path)
+    } else {
+        crate::image_memory::image(path)
+    };
+    let name = name.to_owned();
+    div()
+        .debug_selector(|| "mono-photo".into())
+        .relative()
+        .size(px(side))
+        .flex_shrink_0()
+        .child(
+            photo
+                .size(px(side))
+                .rounded(px(side * 0.25))
+                .object_fit(ObjectFit::Cover)
+                // The file is gone. The dot still shows the status.
+                .with_fallback(move || {
+                    div()
+                        .debug_selector(|| "mono-photo-fallback".into())
+                        .child(avatar(&name, color, "idle", side, still))
+                        .into_any_element()
+                }),
+        )
+        .children(photo_status(status, color, side))
+        .into_any_element()
+}
+fn photo_status(status: &str, color: u32, side: f32) -> Option<AnyElement> {
+    if !matches!(status, "working" | "waiting" | "needs-you") {
+        return None;
+    }
+    let working = status == "working";
+    let fill = status_fill(status, color);
+    let selector = format!("mono-photo-{status}");
+    let dot = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            // As with the mascot, work moves while "waiting" and "needs-you" hold still.
+            let pulse = working && crate::pulse::request(crate::pulse::Rate::Half, window, cx);
+            let opacity = if pulse {
+                0.7 + 0.3 * (crate::pulse::elapsed(cx).as_secs_f32() * 4.).cos()
+            } else {
+                1.
+            };
+            let ring = rgb(crate::right_panel::BACKGROUND_BASE);
+            let radius = bounds.size.width / 2.;
+            window.paint_quad(gpui::fill(bounds, ring).corner_radii(radius));
+            window.paint_quad(
+                gpui::fill(bounds.inset(px(1.)), fill.opacity(opacity))
+                    .corner_radii(radius - px(1.)),
+            );
+        },
+    )
+    .size_full();
+    Some(
+        div()
+            .debug_selector(move || selector)
+            .absolute()
+            .top(px(-2.))
+            .right(px(-2.))
+            .size(px((side * 0.25).clamp(6., 12.)))
+            .child(dot)
+            .into_any_element(),
+    )
 }
 pub(crate) fn avatar(name: &str, color: u32, status: &str, side: f32, still: bool) -> AnyElement {
     let index = SPRITES.iter().position(|m| m.name == name).unwrap_or(1);

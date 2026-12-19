@@ -500,3 +500,38 @@ fn ambiguous_legacy_requests_block_send_retry_and_restore_without_consuming_draf
         })
     });
 }
+
+#[gpui::test]
+fn remote_composer_never_falls_back_to_local_paths(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("remote-{}", monocode_core::mono::new_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let small = root.join("small.txt");
+    std::fs::write(&small, "ok").unwrap();
+    let huge = root.join("huge.png");
+    std::fs::File::create(&huge)
+        .unwrap()
+        .set_len(monocode_core::composer::MAX_EMBED_BYTES + 1)
+        .unwrap();
+    let view = conversation(cx);
+    for blocked in [huge, root.clone()] {
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.add_attachments(vec![small.clone(), blocked], cx)
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(view.attachments.is_empty());
+            assert!(view.attachment_error.is_some());
+        });
+    }
+    cx.update(|cx| view.update(cx, |view, cx| view.add_attachments(vec![small.clone()], cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.attachments, [small]);
+        assert!(view.attachment_error.is_none());
+    });
+    std::fs::remove_dir_all(root).unwrap();
+}

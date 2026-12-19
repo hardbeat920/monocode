@@ -25,7 +25,7 @@ async function drag(
   page: Page,
   fromId: string,
   toId: string,
-  { steps = 12, settle = 400, sag = 0 } = {},
+  { steps = 12, sag = 0 } = {},
 ) {
   const from = await center(page, fromId);
   const to = await center(page, toId);
@@ -33,7 +33,6 @@ async function drag(
   await page.mouse.down();
   await page.mouse.move(to.x, to.y + sag, { steps });
   await page.mouse.up();
-  if (settle) await page.waitForTimeout(settle);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -47,32 +46,33 @@ test.beforeEach(async ({ page }) => {
 
 test("slow drag reorders", async ({ page }) => {
   await drag(page, "a", "c", { steps: 30 });
-  expect(await order(page)).toBe("bcade");
+  await expect.poll(() => order(page)).toBe("bcade");
 });
 
 test("fast flick reorders", async ({ page }) => {
   await drag(page, "a", "d", { steps: 2 });
-  expect(await order(page)).toBe("bcdae");
+  await expect.poll(() => order(page)).toBe("bcdae");
 });
 
 test("back-to-back drags both land", async ({ page }) => {
-  await drag(page, "a", "c", { settle: 0 });
-  await drag(page, "e", "a", { settle: 0 });
-  await page.waitForTimeout(400);
-  expect(await order(page)).toBe("ebcad");
+  await drag(page, "a", "c");
+  await drag(page, "e", "a");
+  await expect.poll(() => order(page)).toBe("ebcad");
 });
 
 test("drag while the title bar re-renders", async ({ page }) => {
   await page.evaluate(() => (window as unknown as Fixture).startTicking());
   await drag(page, "a", "c", { steps: 30 });
-  expect(await order(page)).toBe("bcade");
+  await expect.poll(() => order(page)).toBe("bcade");
 });
 
 test("an inactive tab that sags below the title bar still reorders", async ({
   page,
 }) => {
   await drag(page, "b", "d", { steps: 20, sag: 25 });
-  expect(await order(page)).toBe("acdbe");
+  await expect.poll(() => order(page)).toBe("acdbe");
+  // Nothing signals that a placement did not happen, so allow time for a late one.
+  await page.waitForTimeout(400);
   expect(await placed(page)).toEqual([]);
 });
 
@@ -80,8 +80,10 @@ test("pulling an inactive tab well below the title bar places it on a pane", asy
   page,
 }) => {
   await drag(page, "b", "d", { steps: 20, sag: 120 });
+  await expect.poll(() => placed(page)).toEqual(["b"]);
+  // A wrong reorder would only commit after its animation, so allow time for it.
+  await page.waitForTimeout(400);
   expect(await order(page)).toBe("abcde");
-  expect(await placed(page)).toEqual(["b"]);
 });
 
 test("a fast release whose last moves report no button still drops", async ({
@@ -108,6 +110,5 @@ test("a fast release whose last moves report no button still drops", async ({
     to,
   );
   await page.mouse.up();
-  await page.waitForTimeout(400);
-  expect(await order(page)).toBe("bcdae");
+  await expect.poll(() => order(page)).toBe("bcdae");
 });

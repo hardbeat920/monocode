@@ -1206,9 +1206,14 @@ fn github_check_conclusion_state(value: &str) -> String {
     match value.trim().to_ascii_uppercase().as_str() {
         "SUCCESS" => "pass".into(),
         "FAILURE" | "ERROR" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => "fail".into(),
-        "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" | "REQUESTED" => "pending".into(),
+        // A required status that has not reported yet is EXPECTED.
+        "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" | "REQUESTED" | "EXPECTED" => {
+            "pending".into()
+        }
         "NEUTRAL" | "SKIPPED" => "skipping".into(),
         "CANCELLED" => "cancel".into(),
+        // GitHub gave up waiting for the check to finish.
+        "STALE" => "stale".into(),
         _ => "unknown".into(),
     }
 }
@@ -1347,5 +1352,26 @@ fn git_diff_full_context(root: &Path, base: &str, head: &str) -> Result<(String,
         Ok((String::new(), true))
     } else {
         Ok((output, false))
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn pr_checks_separate_expected_and_stale_from_unknown() {
+        let json = r#"{
+            "headRefOid": "abc123",
+            "statusCheckRollup": [
+                {"__typename": "StatusContext", "context": "deploy", "state": "EXPECTED"},
+                {"__typename": "CheckRun", "name": "old", "status": "COMPLETED", "conclusion": "STALE"},
+                {"__typename": "CheckRun", "name": "rerun", "status": "QUEUED", "conclusion": "STALE"},
+                {"__typename": "CheckRun", "name": "new", "status": "COMPLETED", "conclusion": "MYSTERY"}
+            ]
+        }"#;
+        let checks = parse_github_pr_checks(json).unwrap();
+        let states: Vec<&str> = checks.checks.iter().map(|c| c.state.as_str()).collect();
+        assert_eq!(states, ["pending", "stale", "pending", "unknown"]);
     }
 }

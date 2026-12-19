@@ -3,6 +3,7 @@ import type { Attachment, Session } from "../../sessions/model/session";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import { displayAttachments } from "../../sessions/model/attachments";
 import { listMonos, monoLook, monoState, type MonoStatus } from "./mono";
+import type { OpenWorkItemRequest } from "../../inbox/model/openWorkItemContext";
 import { pixelLayers } from "../../projects/model/pixelMascots";
 
 export const FLOATING_MONO_CHANGED = "mono_chat_changed";
@@ -32,6 +33,7 @@ export type FloatingMonoAction =
   | { kind: "reveal" }
   | { kind: "openFile"; path: string }
   | { kind: "openArtifact"; id: string }
+  | { kind: "openWorkItem"; request: OpenWorkItemRequest }
   | { kind: "resume" };
 export type FloatingMonoRequest = {
   id: number;
@@ -110,6 +112,11 @@ export type FloatingMonoHost = {
   reveal(monoId: string): Promise<void>;
   openFile(path: string): void | Promise<void>;
   openArtifact?(monoId: string, id: string): void | Promise<void>;
+  /** Show a pull request or issue beside the Mono in the workspace. */
+  openWorkItem?(
+    monoId: string,
+    request: OpenWorkItemRequest,
+  ): void | Promise<void>;
   resume(sessionId: string): void;
   /** Add a Mono and show it in place of the chat that asked. */
   create?(fromMonoId: string): Promise<void>;
@@ -155,6 +162,11 @@ export async function deliverFloatingMonoRequest(
     case "openArtifact":
       if (!host.openArtifact) throw new Error("Artifacts are unavailable.");
       await host.openArtifact(request.monoId, action.id);
+      break;
+    case "openWorkItem":
+      if (!host.openWorkItem)
+        throw new Error("Pull requests are unavailable here.");
+      await host.openWorkItem(request.monoId, action.request);
       break;
     case "resume":
       host.resume(session.id);

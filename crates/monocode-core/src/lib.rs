@@ -16,6 +16,8 @@ pub mod git;
 pub mod github_star;
 pub mod harness_updates;
 pub mod inbox;
+pub mod inline_media;
+pub mod local_models;
 pub mod mobile;
 pub mod mono;
 pub mod notes;

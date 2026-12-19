@@ -1,9 +1,9 @@
 //! Provider-neutral question card: one question per page, sliding between
 //! pages, laid over the composer it temporarily replaces.
-use crate::{input, theme::*};
+use crate::{card_surface, input, theme::*};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, Hsla, MouseButton, Role, Subscription, Window, canvas, div, prelude::*, px,
+    Focusable, FontWeight, MouseButton, Role, Subscription, Window, canvas, div, prelude::*, px,
 };
 use monocode_core::agent::Question;
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ const FADE: Duration = Duration::from_millis(200);
 /// One page sliding in while the previous one slides out.
 const SLIDE: Duration = Duration::from_millis(260);
 const SLIDE_DISTANCE: f32 = 28.;
-const RADIUS: f32 = 12.;
+const RADIUS: f32 = card_surface::CARD_RADIUS;
 
 pub(crate) struct Answered {
     pub id: String,
@@ -288,75 +288,77 @@ impl QuestionCard {
             let selected = self.selected[ix].contains(&label);
             let highlighted = live && self.highlighted == Some(oi);
             div()
-                .when(oi > 0, |d| {
-                    d.child(div().mx(px(12.)).h(px(1.)).bg(content(0.06)))
+                .id(("question-option", ix * 1024 + oi))
+                .debug_selector(move || format!("question-option-{ix}-{oi}"))
+                .role(if multiple {
+                    Role::CheckBox
+                } else {
+                    Role::RadioButton
                 })
+                .aria_label(label.clone())
+                .aria_selected(selected)
+                .cursor_pointer()
+                .group("question-option")
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .when(selected, |d| d.bg(card_surface::well_row_selected()))
+                .when(highlighted && !selected, |d| {
+                    d.bg(card_surface::well_row_hover())
+                })
+                .hover(|s| s.bg(card_surface::well_row_hover()))
+                .child(badge(
+                    div().child(if selected && multiple {
+                        icon("check", 12.)
+                            .text_color(card_surface::emerald_on_ink())
+                            .into_any_element()
+                    } else {
+                        div().child((oi + 1).to_string()).into_any_element()
+                    }),
+                    selected,
+                ))
                 .child(
                     div()
-                        .id(("question-option", ix * 1024 + oi))
-                        .debug_selector(move || format!("question-option-{ix}-{oi}"))
-                        .role(if multiple {
-                            Role::CheckBox
-                        } else {
-                            Role::RadioButton
-                        })
-                        .aria_label(label.clone())
-                        .aria_selected(selected)
-                        .group("question-option")
+                        .flex_1()
+                        .min_w_0()
+                        .pt(px(1.))
                         .flex()
-                        .items_start()
-                        .gap(px(12.))
-                        .px(px(10.))
-                        .py(px(9.))
-                        .rounded(px(8.))
-                        .when(selected, |d| d.bg(content(0.05)))
-                        .when(highlighted && !selected, |d| d.bg(content(0.04)))
-                        .hover(|s| s.bg(content(0.05)))
-                        .child(badge(
-                            div().child(if selected && multiple {
-                                icon("check", 12.)
-                                    .text_color(inverse_ink())
-                                    .into_any_element()
-                            } else {
-                                div().child((oi + 1).to_string()).into_any_element()
-                            }),
-                            selected,
-                        ))
+                        .flex_col()
+                        .gap(px(2.))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .pt(px(2.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(content(if selected { 1. } else { 0.85 }))
-                                        .child(label.clone()),
-                                )
-                                .when(!option.description.is_empty(), |d| {
-                                    d.child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .line_height(px(16.))
-                                            .text_color(content(0.5))
-                                            .child(option.description.clone()),
-                                    )
-                                }),
+                                .text_size(px(13.))
+                                .font_weight(if selected {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(content(if selected { 1. } else { 0.88 }))
+                                .child(label.clone()),
                         )
-                        .when(selected && !multiple, |d| {
+                        .when(!option.description.is_empty(), |d| {
                             d.child(
                                 div()
-                                    .pt(px(4.))
-                                    .child(icon("check", 14.).text_color(content(0.7))),
+                                    .text_size(px(11.5))
+                                    .line_height(px(16.))
+                                    .text_color(card_surface::secondary_ink())
+                                    .child(option.description.clone()),
                             )
-                        })
-                        .when(live, |d| {
-                            d.on_click(cx.listener(move |this, _, _, cx| this.choose(ix, oi, cx)))
                         }),
                 )
+                .when(selected && !multiple, |d| {
+                    d.child(
+                        div()
+                            .pt(px(3.))
+                            .child(icon("check", 14.).text_color(card_surface::emerald_ink())),
+                    )
+                })
+                .when(live, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| this.choose(ix, oi, cx)))
+                })
         });
         div()
             .flex()
@@ -369,8 +371,8 @@ impl QuestionCard {
                     } else {
                         48.
                     }))
-                    .pt(px(14.))
-                    .pb(px(8.))
+                    .pt(px(15.))
+                    .pb(px(10.))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -378,28 +380,28 @@ impl QuestionCard {
                         div()
                             .text_size(px(14.))
                             .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(content(0.95))
                             .child(item.prompt.clone()),
                     )
                     .when(multiple, |d| {
                         d.child(
                             div()
-                                .text_size(px(11.))
-                                .text_color(content(0.45))
+                                .text_size(px(11.5))
+                                .text_color(card_surface::quiet_ink())
                                 .child("Select all that apply"),
                         )
                     }),
             )
             .when(!item.options.is_empty(), |d| {
                 d.child(
-                    div()
-                        .id(("question-options", ix))
-                        .px(px(6.))
-                        .max_h(px(280.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .children(options),
+                    div().px(px(10.)).child(
+                        card_surface::well()
+                            .id(("question-options", ix))
+                            .max_h(px(280.))
+                            .overflow_y_scroll()
+                            .children(options),
+                    ),
                 )
             })
             .into_any_element()
@@ -417,15 +419,22 @@ impl QuestionCard {
         });
         div()
             .absolute()
-            .top(px(10.))
-            .right(px(10.))
+            .top(px(11.))
+            .right(px(11.))
             .flex()
             .items_center()
             .gap(px(2.))
             .text_size(px(12.))
-            .text_color(content(0.45))
+            .text_color(card_surface::quiet_ink())
             .when_some(countdown, |d, text| {
-                d.child(div().mr(px(6.)).text_size(px(11.)).child(text))
+                d.child(
+                    div()
+                        .mr(px(6.))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(card_surface::amber_ink())
+                        .child(text),
+                )
             })
             .when(total > 1, |d| {
                 d.child(
@@ -475,19 +484,26 @@ impl QuestionCard {
         // button. A revisited page offers the way forward too.
         let proceed = ready && (item.multiple || typing || ix < self.reached || !item.allow_custom);
         div()
-            .m(px(6.))
-            .mt(px(4.))
+            .mx(px(10.))
+            .mt(px(8.))
+            .mb(px(10.))
             .pl(px(10.))
-            .pr(px(6.))
-            .py(px(6.))
-            .rounded(px(9.))
-            .bg(content(if typing { 0.06 } else { 0.04 }))
+            .pr(px(8.))
+            .py(px(7.))
+            .rounded(px(card_surface::WELL_RADIUS))
+            .border_1()
+            .border_color(if typing {
+                card_surface::border_hover()
+            } else {
+                gpui::transparent_black()
+            })
+            .bg(card_surface::well_fill())
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(10.))
             .when(item.allow_custom, |d| {
                 d.child(badge(
-                    icon("pencil-line", 12.).text_color(content(0.6)),
+                    icon("pencil-line", 12.).text_color(card_surface::quiet_ink()),
                     false,
                 ))
                 .child(div().flex_1().min_w_0().child(field.clone()))
@@ -498,7 +514,7 @@ impl QuestionCard {
                         .flex_1()
                         .pl(px(2.))
                         .text_size(px(12.))
-                        .text_color(content(0.4))
+                        .text_color(card_surface::quiet_ink())
                         .child(if item.options.len() > 1 {
                             format!("Press 1–{} to choose", item.options.len().min(9))
                         } else {
@@ -541,8 +557,21 @@ fn badge(child: impl IntoElement, filled: bool) -> impl IntoElement {
         .items_center()
         .justify_center()
         .text_size(px(11.))
-        .bg(content(if filled { 0.9 } else { 0.07 }))
-        .text_color(if filled { inverse_ink() } else { content(0.6) })
+        .font_weight(if filled {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .bg(if filled {
+            card_surface::emerald_ink()
+        } else {
+            content(if is_light() { 0.06 } else { 0.07 })
+        })
+        .text_color(if filled {
+            card_surface::emerald_on_ink()
+        } else {
+            card_surface::quiet_ink()
+        })
         .child(child)
 }
 fn footer_button(
@@ -550,34 +579,37 @@ fn footer_button(
     label: &'static str,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let (primary_bg, primary_fg) = card_surface::primary_button_colors(true);
     div()
         .id(id)
         .role(Role::Button)
         .aria_label(label)
+        .cursor_pointer()
         .flex_shrink_0()
-        .h(px(28.))
-        .px(px(12.))
-        .rounded(px(7.))
+        .h(px(29.))
+        .px(px(13.))
+        .rounded_full()
         .flex()
         .items_center()
         .text_size(px(12.))
+        .font_weight(if primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .when(primary, |d| {
-            d.bg(content(0.9))
-                .text_color(inverse_ink())
-                .hover(|s| s.bg(content(0.75)))
+            d.bg(primary_bg)
+                .text_color(primary_fg)
+                .hover(|s| s.opacity(0.88))
         })
         .when(!primary, |d| {
-            d.border_1()
-                .border_color(content(0.12))
-                .text_color(content(0.75))
-                .hover(|s| s.bg(content(0.08)).text_color(content(1.)))
+            d.bg(content(if is_light() { 0.065 } else { 0.075 }))
+                .text_color(content(0.88))
+                .hover(|s| {
+                    s.bg(content(if is_light() { 0.11 } else { 0.13 }))
+                        .text_color(content(1.))
+                })
         })
-}
-/// Ink for text on a `content(0.9)` fill.
-fn inverse_ink() -> Hsla {
-    let mut ink = shell_fill();
-    ink.a = 1.;
-    ink
 }
 fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
@@ -642,14 +674,8 @@ impl Render for QuestionCard {
             .w_full()
             .rounded(px(RADIUS))
             .border_1()
-            .border_color(composer_border(true))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., 0.18),
-                offset: gpui::point(px(0.), px(8.)),
-                blur_radius: px(24.),
-                spread_radius: px(-6.),
-                inset: false,
-            }])
+            .border_color(card_surface::border_hover())
+            .shadow(card_surface::plate_shadow())
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -678,6 +704,7 @@ impl Render for QuestionCard {
                 .left_0()
                 .size_full(),
             )
+            .children(card_surface::top_hairline(card_surface::CardTone::Amber))
             .child(
                 div()
                     .relative()

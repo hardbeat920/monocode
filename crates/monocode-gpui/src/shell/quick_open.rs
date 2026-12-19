@@ -47,6 +47,7 @@ impl Shell {
                 Picked::Command(command) => match command {
                     Command::New => window.dispatch_action(Box::new(NewCodex), cx),
                     Command::Project => window.dispatch_action(Box::new(OpenProject), cx),
+                    Command::CloneProject => window.dispatch_action(Box::new(CloneProject), cx),
                     Command::Model => window.dispatch_action(Box::new(SwitchModel), cx),
                     Command::Settings => window.dispatch_action(Box::new(OpenSettings), cx),
                     Command::Sidebar => window.dispatch_action(Box::new(ToggleSidebar), cx),

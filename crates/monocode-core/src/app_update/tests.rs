@@ -111,3 +111,94 @@ fn unsigned_tauri_production_feed_is_never_accepted_as_native() {
     )
     .is_err());
 }
+#[test]
+fn custom_channel_isolates_fork_feeds_from_preview_feeds() {
+    let fork_config = Config::with_channel(
+        "https://github.com/bubb4rd/monocode/releases/latest/download/latest.json",
+        KEY,
+        "0.16.0-fork.2",
+        FORK_CHANNEL,
+    )
+    .unwrap();
+    assert!(verify_feed(FEED, &fork_config, "darwin-aarch64-app")
+        .unwrap_err()
+        .contains("different application or release channel"));
+
+    let envelope: Envelope = serde_json::from_slice(FEED).unwrap();
+    let payload = STANDARD.decode(envelope.payload).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+    manifest["channel"] = serde_json::json!(FORK_CHANNEL);
+    manifest["version"] = serde_json::json!("0.16.0-fork.10");
+    let update = select(
+        serde_json::from_value(manifest).unwrap(),
+        &fork_config,
+        "darwin-aarch64-app",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(update.version.to_string(), "0.16.0-fork.10");
+}
+
+#[test]
+fn parses_fork_versions_and_tags() {
+    let release = parse_fork_version("0.16.0-fork.10").unwrap();
+    assert_eq!(release.base, "0.16.0");
+    assert_eq!(release.sequence, 10);
+    assert!(!release.dev);
+    assert_eq!(release.tag(), "fork-v0.16.0-10");
+    assert_eq!(release.release_version(), "0.16.0-fork.10");
+
+    let dev = parse_fork_version("0.16.0-fork.10.dev").unwrap();
+    assert_eq!(dev.base, "0.16.0");
+    assert_eq!(dev.sequence, 10);
+    assert!(dev.dev);
+    assert_eq!(dev.tag(), "fork-v0.16.0-10");
+    assert_eq!(dev.release_version(), "0.16.0-fork.10");
+
+    for non_fork in [
+        "0.16.0",
+        "0.16.0-preview.1",
+        "0.16.0-fork.",
+        "0.16.0-fork.abc",
+        "",
+    ] {
+        assert!(parse_fork_version(non_fork).is_none(), "{non_fork}");
+    }
+}
+
+#[test]
+fn extracts_github_repo_from_releases_url() {
+    assert_eq!(
+        github_repo_from_releases_url("https://github.com/bubb4rd/monocode/releases").as_deref(),
+        Some("bubb4rd/monocode")
+    );
+    assert_eq!(
+        github_repo_from_releases_url(
+            "https://github.com/bubb4rd/monocode/releases/tag/fork-v0.16.0-10"
+        )
+        .as_deref(),
+        Some("bubb4rd/monocode")
+    );
+    assert!(github_repo_from_releases_url("http://github.com/bubb4rd/monocode/releases").is_none());
+    assert!(
+        github_repo_from_releases_url("https://example.com/bubb4rd/monocode/releases").is_none()
+    );
+    assert!(github_repo_from_releases_url("https://github.com/../monocode/releases").is_none());
+    assert!(github_repo_from_releases_url("https://github.com/bubb4rd/../releases").is_none());
+}
+
+#[test]
+fn parses_github_release_notes_response() {
+    let payload = br####"{"body":"### What's new\n\n- Added feature (#41)\n","published_at":"2026-12-08T06:55:39Z"}"####;
+    let parsed = parse_github_release_response("fork-v0.16.0-10", payload)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.tag, "fork-v0.16.0-10");
+    assert_eq!(parsed.date.as_deref(), Some("2026-12-08"));
+    assert_eq!(parsed.body, "### What's new\n\n- Added feature (#41)");
+
+    let empty = br#"{"body":"   ","published_at":"2026-12-08T06:55:39Z"}"#;
+    assert!(parse_github_release_response("fork-v0.16.0-10", empty)
+        .unwrap()
+        .is_none());
+}

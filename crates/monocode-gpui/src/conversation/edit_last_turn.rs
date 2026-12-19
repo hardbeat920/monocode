@@ -484,4 +484,60 @@ mod tests {
             assert!(!chat.cancel_edit_last_turn(cx));
         });
     }
+    #[gpui::test]
+    fn recalled_overflow_attachments_stay_editable_and_explain_their_delivery(
+        cx: &mut TestAppContext,
+    ) {
+        let root = std::env::temp_dir().join(format!("recall-{}", monocode_core::mono::new_id()));
+        std::fs::create_dir_all(root.join("folder")).unwrap();
+        let huge = root.join("huge.png");
+        std::fs::File::create(&huge)
+            .unwrap()
+            .set_len(monocode_core::composer::MAX_EMBED_BYTES + 1)
+            .unwrap();
+        let files = vec![huge, root.join("folder")];
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let mut session = store.create("pi", "/project").unwrap();
+        store.provider_id(session.id, "original").unwrap();
+        session.provider_id = Some("original".into());
+        let mut transcript = Transcript::default();
+        transcript.begin("user");
+        transcript.append("Compare these");
+        transcript.attach_files(&files);
+        transcript.begin("assistant");
+        transcript.append("Done");
+        store.write_rows(session.id, 0, &transcript.rows).unwrap();
+        let window = cx.update(|cx| {
+            input::bind(cx);
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|cx| Conversation::new(session, Arc::new(Mutex::new(store)), cx))
+            })
+            .unwrap()
+        });
+        window
+            .update(cx, |chat, window, cx| {
+                chat.loaded = true;
+                chat.transcript
+                    .update(cx, |view, cx| view.patch(0, transcript.rows.clone(), cx));
+                chat.begin_edit_last_turn(0, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |chat, _, cx| {
+                assert!(chat.editing_last_turn.prepared.is_some(), "{}", chat.status);
+                assert_eq!(chat.input.read(cx).content, "Compare these");
+                assert_eq!(chat.attachments, files);
+                // The check made before rewinding accepts the same files.
+                monocode_core::composer::validate_attachments(&chat.attachments).unwrap();
+                assert_eq!(
+                    chat.attachment_previews.notice().unwrap(),
+                    "2 sent as paths (1 over the 20 MB limit, 1 folder)"
+                );
+            })
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

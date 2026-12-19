@@ -67,7 +67,9 @@ export function WorkspaceSidebar() {
         {!projects.length ? <Text style={styles.empty}>No projects selected.</Text> : null}
 
         {monos.length ? <Text accessibilityRole="header" style={styles.section}>Monos</Text> : null}
-        {monos.map((mono) => (
+        {[...monos]
+          .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+          .map((mono) => (
           <Pressable
             key={mono.id}
             accessibilityRole="button"

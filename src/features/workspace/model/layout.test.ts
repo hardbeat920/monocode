@@ -6,6 +6,7 @@ import {
   isChangesTab,
   isCommitTab,
   isFilesystemTab,
+  isPullRequestTab,
   isReleaseNotesTab,
   isReviewTab,
   isSessionChangesTab,
@@ -18,6 +19,7 @@ import {
   newEditorWorkspaceTab,
   newFileTab,
   newPlanTab,
+  newPullRequestTab,
   newReleaseNotesWorkspaceTab,
   newSessionChangesTab,
   newTab,
@@ -30,6 +32,7 @@ import {
   openChangesTab,
   openCommitTab,
   openEditorTab,
+  openPullRequestTab,
   openSessionChangesTab,
   pinEditorFile,
   openWorkspaceFile,
@@ -38,6 +41,7 @@ import {
   placePane,
   splitPane,
   splitSizesAtBoundary,
+  updatePullRequestTab,
   updateTerminalTab,
   type WorkspaceTab,
 } from "./layout";
@@ -772,3 +776,58 @@ describe("placePane", () => {
     expect(placePane(tree, "a", "a", "right")).toBe(tree);
   });
 });
+
+describe("pullRequest tabs", () => {
+  it("opens PR tabs in the right pane, keeps multiple PRs open, and deduplicates bare vs qualified refs", () => {
+    const base = newTab("session-a");
+    const first = openPullRequestTab(base, "/repo", { number: 5 });
+    expect(first.editorPanes).toHaveLength(1);
+    const pane1 = first.editorPanes[0];
+    expect(pane1?.files).toHaveLength(1);
+    expect(pane1?.files[0] && isPullRequestTab(pane1.files[0])).toBe(true);
+    expect(pane1?.files[0]?.pullRequest?.number).toBe(5);
+    expect(pane1?.files[0]?.preview).toBeUndefined();
+
+    // Opening a second PR adds a sibling tab in the same editor pane.
+    const second = openPullRequestTab(first, "/repo", {
+      repo: "acme/mono",
+      kind: "pr",
+      number: 12,
+    });
+    expect(second.editorPanes[0]?.files).toHaveLength(2);
+    expect(second.editorPanes[0]?.activeFileId).toBe(
+      second.editorPanes[0]?.files[1]?.id,
+    );
+
+    // Re-opening #5 with a qualified repo deduplicates against the bare #5 tab on the same cwd.
+    const refocused = openPullRequestTab(second, "/repo", {
+      repo: "acme/mono",
+      kind: "pr",
+      number: 5,
+    });
+    expect(refocused.editorPanes[0]?.files).toHaveLength(2);
+    expect(refocused.editorPanes[0]?.activeFileId).toBe(
+      refocused.editorPanes[0]?.files[0]?.id,
+    );
+
+    // Patching resolved metadata updates the matching tab in place.
+    const firstId = refocused.editorPanes[0]?.files[0]?.id ?? "";
+    const patched = updatePullRequestTab(refocused, firstId, {
+      repo: "acme/mono",
+      kind: "pr",
+      title: "Add PR tabs",
+      url: "https://github.com/acme/mono/pull/5",
+    });
+    expect(patched.editorPanes[0]?.files[0]?.pullRequest).toEqual({
+      repo: "acme/mono",
+      kind: "pr",
+      number: 5,
+      title: "Add PR tabs",
+      url: "https://github.com/acme/mono/pull/5",
+    });
+    expect(editorTabKey(newPullRequestTab("/repo", { repo: "Acme/Mono", number: 5 }))).toBe(
+      "pr:acme/mono:5",
+    );
+  });
+});
+

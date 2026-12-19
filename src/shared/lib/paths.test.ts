@@ -4,6 +4,7 @@ import {
   isEqualOrInside,
   joinPath,
   parentPath,
+  pathKey,
   prettyCwd,
   projectName,
   rebasePath,
@@ -336,5 +337,28 @@ describe("document images", () => {
         "remote://box/home/me/repo",
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("Windows verbatim paths", () => {
+  it("matches verbatim drive and UNC paths against standard Windows paths", () => {
+    expect(pathKey("\\\\?\\C:\\Users\\me\\Repo")).toBe(
+      pathKey("C:/Users/me/Repo"),
+    );
+    expect(pathKey("//?/C:/Users/me/Repo")).toBe(pathKey("C:/Users/me/Repo"));
+    expect(pathKey("\\\\?\\UNC\\Server\\Share\\Repo")).toBe(
+      pathKey("\\\\Server\\Share\\Repo"),
+    );
+    expect(isEqualOrInside("\\\\?\\C:\\Users\\me\\Repo\\src", "C:/Users/me/Repo")).toBe(
+      true,
+    );
+    expect(displayPath("\\\\?\\C:\\Users\\me\\Repo\\src\\a.ts", "C:/Users/me/Repo")).toBe(
+      "src/a.ts",
+    );
+    expect(
+      rebasePath("\\\\?\\C:\\Users\\me\\Repo\\src\\a.ts", "C:/Users/me/Repo", "D:/x"),
+    ).toBe("D:/x/src/a.ts");
+    expect(prettyCwd("\\\\?\\C:\\Users\\me\\Repo")).toBe("~/Repo");
+    expect(projectName("\\\\?\\C:\\Users\\me\\Repo")).toBe("Repo");
   });
 });

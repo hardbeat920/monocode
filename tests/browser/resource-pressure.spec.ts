@@ -4,12 +4,13 @@ test.use({ viewport: { width: 1300, height: 900 } });
 
 test("keeps many processes compact, with details and stop controls on demand", async ({
   page,
-}, testInfo) => {
+}) => {
   test.setTimeout(60_000);
+  await page.clock.install();
   await page.addInitScript(() =>
     localStorage.setItem("monocode.insetLayout", "1"),
   );
-  await page.goto("/tests/browser/workspace-performance.html");
+  await page.goto("/tests/browser/workspace-performance.html?lite");
   await expect(page.locator(".inset-shell")).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => {
     const fixture = window as unknown as {
@@ -54,6 +55,11 @@ test("keeps many processes compact, with details and stop controls on demand", a
     name: "High resource usage",
     exact: true,
   });
+  for (let poll = 0; poll < 4; poll++) {
+    await page.clock.runFor(3_500);
+    if (await chip.isVisible()) break;
+  }
+  await page.clock.resume();
   await expect(chip).toBeVisible({ timeout: 15_000 });
   await expect(chip).toHaveText("High usage");
   await chip.click();
@@ -74,9 +80,6 @@ test("keeps many processes compact, with details and stop controls on demand", a
   const bounds = await dialog.boundingBox();
   expect(bounds!.width).toBeLessThanOrEqual(420);
   expect(bounds!.height).toBeLessThan(550);
-  await page.screenshot({
-    path: testInfo.outputPath("resource-pressure-dark.png"),
-  });
 
   await group.locator("summary").click();
   await expect(group.locator("code").first()).toBeVisible();
@@ -95,17 +98,11 @@ test("keeps many processes compact, with details and stop controls on demand", a
   expect(
     await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
   ).toBe(true);
-  await page.screenshot({
-    path: testInfo.outputPath("resource-pressure-details.png"),
-  });
   await group.locator("summary").click();
 
   await page.evaluate(() =>
     document.documentElement.classList.add("theme-light"),
   );
-  await page.screenshot({
-    path: testInfo.outputPath("resource-pressure-light.png"),
-  });
   await page.setViewportSize({ width: 360, height: 640 });
   const small = await dialog.boundingBox();
   expect(small!.width).toBeLessThanOrEqual(336);
@@ -114,9 +111,6 @@ test("keeps many processes compact, with details and stop controls on demand", a
   expect(
     await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
   ).toBe(true);
-  await page.screenshot({
-    path: testInfo.outputPath("resource-pressure-small.png"),
-  });
 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

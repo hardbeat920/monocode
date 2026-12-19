@@ -11,18 +11,22 @@ import {
   isChangesTab,
   isCommitTab,
   isPlanTab,
+  isPullRequestTab,
   isReleaseNotesTab,
   isReviewTab,
   isSessionChangesTab,
   isTerminalTab,
   type EditorPane,
   type FilePaneTab,
+  type PullRequestTabSource,
 } from "../../workspace/model/layout";
 import { isImagePath, isVideoPath } from "../model/filePreview";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import type { EditorNavigationTarget } from "../../search/model/search";
 import { editorPathsEqual } from "../../search/model/search";
 import type { PlanBuildTarget, Session } from "../../sessions/model/session";
+import type { SessionSummary } from "../../sessions/data/sessionStore";
+import type { PullRequestRepairHandler } from "../../inbox/ui/PullRequestPane";
 import { Play } from "../../../shared/ui/icons";
 import { BuildTargetButton } from "../../sessions/ui/SecondOpinionButton";
 import {
@@ -43,6 +47,10 @@ const CommitDiff = lazySurface(async () => {
 const FileEditor = lazySurface(async () => {
   const module = await import("./FileEditor");
   return { default: module.FileEditor };
+});
+const PullRequestPane = lazySurface(async () => {
+  const module = await import("../../inbox/ui/PullRequestPane");
+  return { default: module.PullRequestPane };
 });
 const SessionChangesDiff = lazySurface(async () => {
   const module = await import("../../source-control/ui/SessionChangesDiff");
@@ -65,6 +73,7 @@ type Props = {
   dirtyFileIds: Set<string>;
   fileErrorCounts: Map<string, number>;
   sessions: Session[];
+  repairSessions?: readonly SessionSummary[];
   onFocus: (paneId: string) => void;
   onSelectFile: (paneId: string, fileId: string) => void;
   onCloseFile: (paneId: string, fileId: string) => void;
@@ -83,6 +92,12 @@ type Props = {
   editorNavigation?: EditorNavigationTarget | null;
   onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void;
   onTerminalMetaChange?: (fileId: string, patch: TerminalMetaPatch) => void;
+  onUpdatePullRequestTab?: (
+    fileId: string,
+    patch: Partial<PullRequestTabSource>,
+  ) => void;
+  onRepairChecks?: PullRequestRepairHandler;
+  onOpenSession?: (sessionId: string) => void | Promise<void>;
 };
 
 function FilePaneComponent({
@@ -94,6 +109,7 @@ function FilePaneComponent({
   dirtyFileIds,
   fileErrorCounts,
   sessions,
+  repairSessions,
   onFocus,
   onSelectFile,
   onCloseFile,
@@ -108,6 +124,9 @@ function FilePaneComponent({
   editorNavigation,
   onPaneDragStart,
   onTerminalMetaChange,
+  onUpdatePullRequestTab,
+  onRepairChecks,
+  onOpenSession,
 }: Props) {
   const diffViewer = useSyncExternalStore(
     subscribeDiffViewer,
@@ -157,6 +176,17 @@ function FilePaneComponent({
                   cwd={file.cwd}
                   sessionId={file.sessionChanges.sessionId}
                   focusPath={file.path}
+                />
+              ) : isPullRequestTab(file) ? (
+                <PullRequestPane
+                  fileId={file.id}
+                  cwd={file.cwd}
+                  source={file.pullRequest}
+                  visible={active}
+                  repairSessions={repairSessions}
+                  onRepairChecks={onRepairChecks}
+                  onOpenSession={onOpenSession}
+                  onUpdateTab={onUpdatePullRequestTab}
                 />
               ) : isCommitTab(file) ? (
                 <CommitDiff
@@ -257,7 +287,12 @@ export const FilePane = memo(FilePaneComponent, (previous, next) => {
     previous.onBuildPlan !== next.onBuildPlan ||
     previous.editorNavigation !== next.editorNavigation ||
     Boolean(previous.onPaneDragStart) !== Boolean(next.onPaneDragStart) ||
-    previous.onTerminalMetaChange !== next.onTerminalMetaChange
+    previous.onTerminalMetaChange !== next.onTerminalMetaChange ||
+    previous.onUpdatePullRequestTab !== next.onUpdatePullRequestTab ||
+    previous.onRepairChecks !== next.onRepairChecks ||
+    previous.onOpenSession !== next.onOpenSession ||
+    (next.pane.files.some(isPullRequestTab) &&
+      previous.repairSessions !== next.repairSessions)
   ) {
     return false;
   }

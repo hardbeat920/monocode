@@ -13,6 +13,7 @@ import {
   type FilePaneTab,
   type LayoutNode,
   type PlanTabSource,
+  type PullRequestTabSource,
   type SessionChangesSource,
   type WorkspaceTab,
 } from "./layout";
@@ -564,12 +565,15 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
   const releaseNotes = sanitizeReleaseNotes(value.releaseNotes);
   const hasCommit = "commit" in value;
   const commit = sanitizeCommit(value.commit);
+  const hasPullRequest = "pullRequest" in value;
+  const pullRequest = sanitizePullRequest(value.pullRequest);
   const hasSessionChanges = "sessionChanges" in value;
   const sessionChanges = sanitizeSessionChanges(value.sessionChanges);
   const hasRemoteFile = "remoteFile" in value;
   const remoteFile = sanitizeRemoteFile(value.remoteFile);
   if (hasReleaseNotes && !releaseNotes) return null;
   if (hasCommit && !commit) return null;
+  if (hasPullRequest && !pullRequest) return null;
   if (hasSessionChanges && !sessionChanges) return null;
   if (hasRemoteFile && !remoteFile) return null;
   const remoteOwner =
@@ -582,6 +586,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     (value.plan != null ||
       releaseNotes ||
       commit ||
+      pullRequest ||
       sessionChanges ||
       value.terminal === true)
   )
@@ -591,6 +596,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     (value.plan != null ||
       releaseNotes != null ||
       commit != null ||
+      pullRequest != null ||
       value.changes === true ||
       value.terminal === true)
   ) {
@@ -603,12 +609,24 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
       value.changes === true ||
       sessionChanges != null ||
       value.terminal === true ||
-      commit != null)
+      commit != null ||
+      pullRequest != null)
   ) {
     return null;
   }
   if (
     commit &&
+    (value.plan != null ||
+      value.review === true ||
+      value.changes === true ||
+      sessionChanges != null ||
+      value.terminal === true ||
+      pullRequest != null)
+  ) {
+    return null;
+  }
+  if (
+    pullRequest &&
     (value.plan != null ||
       value.review === true ||
       value.changes === true ||
@@ -627,6 +645,7 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
     ...(plan ? { plan } : {}),
     ...(releaseNotes ? { releaseNotes } : {}),
     ...(commit ? { commit } : {}),
+    ...(pullRequest ? { pullRequest } : {}),
     ...(sessionChanges ? { sessionChanges, review: true } : {}),
     ...(value.review === true ? { review: true } : {}),
     ...(value.changes === true ? { changes: true, review: true } : {}),
@@ -679,6 +698,34 @@ function sanitizeCommit(raw: unknown): CommitTabSource | undefined {
     sha: value.sha.trim(),
     shortSha: value.shortSha.trim(),
     subject: value.subject,
+  };
+}
+
+function sanitizePullRequest(raw: unknown): PullRequestTabSource | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const value = raw as Record<string, unknown>;
+  const num = Number(value.number);
+  if (!Number.isSafeInteger(num) || num < 1) return undefined;
+  const repo =
+    typeof value.repo === "string" && value.repo.trim()
+      ? value.repo.trim()
+      : undefined;
+  const kind =
+    value.kind === "pr" || value.kind === "issue" ? value.kind : undefined;
+  const title =
+    typeof value.title === "string" && value.title.trim()
+      ? value.title.trim()
+      : undefined;
+  const url =
+    typeof value.url === "string" && value.url.trim()
+      ? value.url.trim()
+      : undefined;
+  return {
+    number: num,
+    ...(repo ? { repo } : {}),
+    ...(kind ? { kind } : {}),
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
   };
 }
 

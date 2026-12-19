@@ -24,11 +24,13 @@ export function SettingsPage({
   children,
   onRefresh,
   refreshing = false,
+  scrollEnabled = true,
 }: {
   top?: number;
   children: ReactNode;
   onRefresh?: () => void;
   refreshing?: boolean;
+  scrollEnabled?: boolean;
 }) {
   const styles = useStyles();
   const colors = useColors();
@@ -39,6 +41,7 @@ export function SettingsPage({
   const contentTop = top ?? (Platform.OS === "android" ? headerHeight + 12 : undefined);
   return (
     <ScrollView
+      scrollEnabled={scrollEnabled}
       refreshControl={
         onRefresh ? (
           <RefreshControl

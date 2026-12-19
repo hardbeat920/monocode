@@ -3,6 +3,7 @@ import {
   newChangesTab,
   newCommitTab,
   newFileTab,
+  newPullRequestTab,
   newReleaseNotesWorkspaceTab,
   newSessionChangesTab,
   newTerminalFile,
@@ -68,6 +69,33 @@ describe("surfaceTabPresentation", () => {
       tooltip: "abc1234 — Fix the graph",
     });
   });
+
+  it("labels a pull request tab before and after its title resolves", () => {
+    expect(
+      surfaceTabPresentation(newPullRequestTab("/repo", { number: 5 })),
+    ).toEqual({
+      name: "#5",
+      label: "#5",
+      iconName: "PR",
+      tooltip: "#5",
+    });
+
+    expect(
+      surfaceTabPresentation(
+        newPullRequestTab("/repo", {
+          repo: "acme/mono",
+          kind: "pr",
+          number: 5,
+          title: "Add PR tabs",
+        }),
+      ),
+    ).toEqual({
+      name: "#5 Add PR tabs",
+      label: "#5 Add PR tabs",
+      iconName: "PR",
+      tooltip: "acme/mono #5 — Add PR tabs",
+    });
+  });
 });
 
 describe("appendProblems", () => {
@@ -106,6 +134,26 @@ describe("surfaceTabMenuItems", () => {
         "Close Others",
       ]);
     }
+  });
+
+  it("offers GitHub actions for pull request tabs", () => {
+    const items = surfaceTabMenuItems(
+      newPullRequestTab("/repo", {
+        repo: "acme/mono",
+        kind: "pr",
+        number: 5,
+        url: "https://github.com/acme/mono/pull/5",
+      }),
+    );
+    expect(
+      items.flatMap((item) => (item.kind === "item" ? [item.label] : [])),
+    ).toEqual([
+      "Open on GitHub",
+      "Copy #5",
+      "Copy Link Address",
+      "Close",
+      "Close Others",
+    ]);
   });
 
   it("offers close actions when a tab has no real file", () => {

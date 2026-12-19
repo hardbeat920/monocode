@@ -19,6 +19,7 @@ use std::{
 
 pub const APP_ID: &str = "dev.usemono.gpui";
 pub const CHANNEL: &str = "native-preview";
+pub const FORK_CHANNEL: &str = "native-fork";
 const MAX_FEED: u64 = 2 * 1024 * 1024;
 const MAX_PACKAGE: u64 = 1024 * 1024 * 1024;
 
@@ -53,6 +54,7 @@ pub struct Installation {
 impl Installation {
     pub fn detect() -> Result<Self, String> {
         let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+        let executable = std::fs::canonicalize(&executable).unwrap_or(executable);
         #[cfg(target_os = "macos")]
         {
             let app = executable
@@ -110,6 +112,29 @@ impl Installation {
         }
     }
 
+    pub fn is_homebrew_cask(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let in_applications = self
+                .path
+                .parent()
+                .is_some_and(|parent| parent == Path::new("/Applications"));
+            if !in_applications {
+                return false;
+            }
+            [
+                "/opt/homebrew/Caskroom/monocode-native",
+                "/usr/local/Caskroom/monocode-native",
+            ]
+            .iter()
+            .any(|dir| Path::new(dir).is_dir())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     pub fn target(&self) -> Result<String, String> {
         let os = match std::env::consts::OS {
             "macos" => "darwin",
@@ -130,15 +155,30 @@ pub struct Config {
     pub endpoint: String,
     pub public_key: String,
     pub current: Version,
+    pub channel: String,
 }
 impl Config {
     pub fn new(endpoint: &str, public_key: &str, current: &str) -> Result<Self, String> {
+        Self::with_channel(endpoint, public_key, current, CHANNEL)
+    }
+
+    pub fn with_channel(
+        endpoint: &str,
+        public_key: &str,
+        current: &str,
+        channel: &str,
+    ) -> Result<Self, String> {
         https_url(endpoint)?;
         decode_key(public_key)?;
+        let channel = channel.trim();
+        if channel.is_empty() {
+            return Err("Update channel must not be empty".into());
+        }
         Ok(Self {
             endpoint: endpoint.into(),
             public_key: public_key.into(),
             current: Version::parse(current).map_err(|e| e.to_string())?,
+            channel: channel.into(),
         })
     }
 }
@@ -195,7 +235,10 @@ pub fn schedule_relaunch(executable: &Path) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         let (script, path) = (
             "pid=$1; app=$2; shift 2; while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -n \"$app\" --args \"$@\"",
-            executable.ancestors().nth(3).ok_or("Cannot locate the updated app bundle")?,
+            executable
+                .ancestors()
+                .nth(3)
+                .ok_or("Cannot locate the updated app bundle")?,
         );
         #[cfg(not(target_os = "macos"))]
         let (script, path) = (
@@ -253,7 +296,7 @@ fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<(), String> {
 }
 
 fn select(manifest: Manifest, config: &Config, target: &str) -> Result<Option<Update>, String> {
-    if manifest.app_id != APP_ID || manifest.channel != CHANNEL {
+    if manifest.app_id != APP_ID || manifest.channel != config.channel {
         return Err("The update feed belongs to a different application or release channel".into());
     }
     if manifest.version <= config.current {
@@ -387,8 +430,175 @@ impl Update {
         download: Download,
         installation: &Installation,
     ) -> Result<Installed, String> {
+        self.install_with_relaunch(download, installation, true)
+    }
+
+    pub fn install_with_relaunch(
+        &self,
+        download: Download,
+        installation: &Installation,
+        relaunch: bool,
+    ) -> Result<Installed, String> {
         // Reverify immediately before installation, including cached downloads.
         self.verify_file(&download.path)?;
-        install::install(self, download, installation)
+        install::install(self, download, installation, relaunch)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkVersion {
+    pub base: String,
+    pub sequence: u32,
+    pub dev: bool,
+}
+
+impl ForkVersion {
+    pub fn tag(&self) -> String {
+        format!("fork-v{}-{}", self.base, self.sequence)
+    }
+
+    pub fn release_version(&self) -> String {
+        format!("{}-fork.{}", self.base, self.sequence)
+    }
+}
+
+/// Parses fork version strings such as `0.16.0-fork.10` or `0.16.0-fork.10.dev`.
+pub fn parse_fork_version(version: &str) -> Option<ForkVersion> {
+    let trimmed = version.trim();
+    let (base, tail) = trimmed.split_once("-fork.")?;
+    if base.is_empty()
+        || !base
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let (seq_str, dev) = match tail.strip_suffix(".dev") {
+        Some(prefix) => (prefix, true),
+        None => (tail, false),
+    };
+    if seq_str.is_empty() || !seq_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let sequence = seq_str.parse::<u32>().ok()?;
+    Some(ForkVersion {
+        base: base.to_owned(),
+        sequence,
+        dev,
+    })
+}
+
+/// Extracts `owner/repo` from a GitHub releases URL such as
+/// `https://github.com/bubb4rd/monocode/releases`.
+pub fn github_repo_from_releases_url(releases_url: &str) -> Option<String> {
+    let url = url::Url::parse(releases_url.trim()).ok()?;
+    if url.scheme() != "https" || url.host_str() != Some("github.com") {
+        return None;
+    }
+    let mut segments = url.path_segments()?.filter(|s| !s.is_empty());
+    let owner = segments.next()?;
+    let repo = segments.next()?;
+    if segments.next() != Some("releases") {
+        return None;
+    }
+    let valid = |s: &str| {
+        !s.is_empty()
+            && !matches!(s, "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    };
+    if !valid(owner) || !valid(repo) {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteReleaseNotes {
+    pub tag: String,
+    pub date: Option<String>,
+    pub body: String,
+}
+
+fn iso_date_prefix(value: &str) -> Option<String> {
+    let prefix = value.get(..10)?;
+    if prefix.bytes().enumerate().all(|(i, b)| {
+        if i == 4 || i == 7 {
+            b == b'-'
+        } else {
+            b.is_ascii_digit()
+        }
+    }) {
+        Some(prefix.to_owned())
+    } else {
+        None
+    }
+}
+
+fn parse_github_release_response(
+    tag: &str,
+    bytes: &[u8],
+) -> Result<Option<RemoteReleaseNotes>, String> {
+    #[derive(Deserialize)]
+    struct GitHubRelease {
+        body: Option<String>,
+        published_at: Option<String>,
+    }
+    let release: GitHubRelease =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid GitHub release JSON: {e}"))?;
+    let body = release.body.unwrap_or_default().trim().to_owned();
+    if body.is_empty() {
+        return Ok(None);
+    }
+    let date = release.published_at.as_deref().and_then(iso_date_prefix);
+    Ok(Some(RemoteReleaseNotes {
+        tag: tag.to_owned(),
+        date,
+        body,
+    }))
+}
+
+pub fn fetch_github_release_notes(
+    releases_url: &str,
+    tag: &str,
+) -> Result<Option<RemoteReleaseNotes>, String> {
+    let Some(repo) = github_repo_from_releases_url(releases_url) else {
+        return Ok(None);
+    };
+    let tag = tag.trim();
+    if tag.is_empty()
+        || matches!(tag, "." | "..")
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Ok(None);
+    }
+    let api_url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
+    https_url(&api_url)?;
+    let response = match ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(10))
+        .build()
+        .get(&api_url)
+        .set("User-Agent", "Monocode-Native-Updater")
+        .set("Accept", "application/vnd.github+json")
+        .set("Accept-Encoding", "identity")
+        .call()
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(404, _)) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    https_url(response.get_url())?;
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(MAX_FEED + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_FEED {
+        return Err("GitHub release notes exceed size limit".into());
+    }
+    parse_github_release_response(tag, &bytes)
 }

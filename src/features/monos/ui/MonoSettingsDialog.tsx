@@ -348,14 +348,14 @@ function LookButton({ monoId, agent }: { monoId: string; agent: MonoLook }) {
         aria-expanded={open}
         title="Change mascot and color"
         onClick={() => setOpen((value) => !value)}
-        className={`grid size-20 shrink-0 place-items-center rounded-2xl border border-stroke hover:bg-content/8 ${
-          open ? "bg-content/8" : "bg-content/4"
+        className={`grid size-20 shrink-0 place-items-center rounded-2xl hover:bg-content/6 ${
+          open ? "bg-content/6" : ""
         }`}
       >
         <PixelMascot
           name={agent.mascot}
           color={agent.color}
-          className="size-12 shrink-0"
+          className="size-16 shrink-0"
         />
       </button>
       {open ? (

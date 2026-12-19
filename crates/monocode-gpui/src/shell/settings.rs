@@ -64,10 +64,14 @@ impl Shell {
                 catalogs.insert(session.summary.provider.clone(), models);
             }
         }
+        let (harness_checking, harness_status) =
+            self.notification_state.harness.read(cx).settings_status();
         SettingsContext {
             remote: Some(self.remote.clone()),
             mobile: self.mobile_status(),
             mobile_invite: self.mobile.invite.clone(),
+            harness_checking,
+            harness_status,
             quick_error: self.quick.error.clone(),
             inbox_connections: self
                 .inbox
@@ -98,6 +102,7 @@ impl Shell {
                             name: m.label(),
                             mascot: m.mascot.clone(),
                             color: m.color,
+                            logo: m.logo.clone(),
                             projects: m.projects.iter().map(|p| self.project_label(p)).collect(),
                             show: m.show_started_sessions_in_sidebar,
                             folders: m.use_sidebar_folders,
@@ -247,6 +252,7 @@ impl Shell {
                     open_router,
                     remote_address,
                 } => this.mobile_configure(*enabled, *open_router, remote_address.clone(), cx),
+                SettingsEvent::MobileKeepAwake(on) => this.mobile_keep_awake(*on, cx),
                 SettingsEvent::MobilePair => this.pair_mobile(cx),
                 SettingsEvent::MobileCancelInvite => this.mobile_cancel_invite(cx),
                 SettingsEvent::MobileRevoke(id) => this.mobile_revoke(id, cx),
@@ -416,6 +422,9 @@ impl Shell {
                 let _ = this.update_in(cx, |this, window, cx| match result {
                     Ok(path) => {
                         this.workspace.preferences.chat_background = Some(path);
+                        this.workspace.preferences.chat_background_x = 0.5;
+                        this.workspace.preferences.chat_background_y = 0.5;
+                        this.workspace.preferences.chat_background_zoom = 1.;
                         this.persist(cx);
                         this.sync_settings(cx);
                         cx.notify();

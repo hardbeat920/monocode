@@ -256,17 +256,18 @@ fn mono_card(rows: &[Row], at: usize, end: usize) -> Option<Value> {
             let options: Vec<&str> = value["options"]
                 .as_array()?
                 .iter()
-                .filter_map(Value::as_str)
+                .filter_map(|item| {
+                    item.as_str()
+                        .or_else(|| item.get("label").and_then(Value::as_str))
+                })
                 .collect();
             if options.is_empty() {
                 return None;
             }
             let mut item =
                 object(json!({"type": "choices", "id": format!("r{at}"), "options": options}));
-            // The reply sent after it answers it, as on the desktop.
-            let reply = messages_in(rows, end, rows.len())
-                .find(|&(at, _)| rows[at].role == "user")
-                .map(|(at, end)| joined(&rows[at..end]));
+            // Use the card's own recorded answer, or the first unclaimed reply after it.
+            let reply = monocode_core::mono::cards::resolve_choices_answer(rows, at, &value, &[]);
             put(&mut item, "chosen", reply);
             Some(Value::Object(item))
         }
@@ -1367,5 +1368,33 @@ mod tests {
         let mut open = source(&rows[..5], &infos, false);
         open.mono = Some("Ada");
         assert!(all(&open)[0]["items"][3].get("chosen").is_none());
+    }
+
+    #[test]
+    fn multiple_choices_cards_stay_independent_when_only_one_is_answered() {
+        let rows = [
+            sent("user", "Status check?", 1_000),
+            row("assistant", "Two decisions:"),
+            row(
+                "mono-card",
+                r#"{"id":"c1","type":"choices","question":"Kenning?","options":[{"label":"Commit locally","recommended":true},"Discard"],"chosen":"Commit locally","chosenMessage":"Kenning?\nCommit locally"}"#,
+            ),
+            row(
+                "mono-card",
+                r#"{"id":"c2","type":"choices","question":"MonoCode?","options":[{"label":"Hand off","recommended":true},"Leave local"]}"#,
+            ),
+            sent("user", "Kenning?\nCommit locally", 2_000),
+        ];
+        let infos = HashMap::new();
+        let mut mono = source(&rows, &infos, false);
+        mono.mono = Some("Ada");
+        let turns = all(&mono);
+        let items = &turns[0]["items"];
+        assert_eq!(items[3]["type"], "choices");
+        assert_eq!(items[3]["options"], json!(["Commit locally", "Discard"]));
+        assert_eq!(items[3]["chosen"], "Commit locally");
+        assert_eq!(items[4]["type"], "choices");
+        assert_eq!(items[4]["options"], json!(["Hand off", "Leave local"]));
+        assert!(items[4].get("chosen").is_none());
     }
 }

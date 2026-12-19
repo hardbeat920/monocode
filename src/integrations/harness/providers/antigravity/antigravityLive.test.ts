@@ -22,7 +22,9 @@ const mock = vi.hoisted(() => {
     promptStop: "end_turn",
     blockWrites: false,
     resolveGates: null as Array<() => void> | null,
+    resolvedBinary: null as { path: string; args: string[] } | null,
     setupConfigOptions: null as unknown[] | null,
+    setupModes: null as unknown,
     setConfigResult: null as unknown,
   };
 });
@@ -32,7 +34,7 @@ vi.mock("../../core/child", () => ({
     if (mock.resolveGates) {
       await new Promise<void>((resolve) => mock.resolveGates.push(resolve));
     }
-    return { path: "/fake/agy_acp_server.par", args: ["--uid="] };
+    return mock.resolvedBinary ?? { path: "/fake/agy_acp_server.par", args: ["--uid="] };
   },
   spawnChild: mock.spawn,
   killChild: mock.kill,
@@ -66,6 +68,7 @@ vi.mock("../../core/child", () => ({
       }
       const setup = {
         sessionId: "provider-session",
+        ...(mock.setupModes != null ? { modes: mock.setupModes } : {}),
         configOptions: mock.setupConfigOptions ?? [
           { id: "model", category: "model", currentValue: "m1", options: [
             { value: "m1", name: "Model One" }, { value: "m2", name: "Model Two" },
@@ -133,7 +136,9 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     mock.promptStop = "end_turn";
     mock.blockWrites = false;
     mock.resolveGates = null;
+    mock.resolvedBinary = null;
     mock.setupConfigOptions = null;
+    mock.setupModes = null;
     mock.setConfigResult = null;
     mock.spawn.mockClear();
     mock.kill.mockClear();
@@ -854,5 +859,42 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
       vi.useRealTimers();
       mock.blockWrites = false;
     }
+  });
+
+  it("spawns modern `agy acp` in workspace cwd and adapts modes to availableModes", async () => {
+    mock.resolvedBinary = { path: "/fake/agy", args: ["acp"] };
+    mock.setupModes = {
+      currentModeId: "default",
+      availableModes: [
+        { id: "default" },
+        { id: "accept-edits" },
+        { id: "auto" },
+        { id: "plan" },
+      ],
+    };
+    mock.autoPrompt = true;
+
+    await provider.send({ ...input, runtimeMode: "full-access", intent: "plan" });
+    expect(mock.spawn).toHaveBeenCalledWith(
+      genKey,
+      "/fake/agy",
+      ["acp"],
+      "/repo",
+      undefined,
+      provider.id,
+    );
+    expect(
+      mock.sent.findLast((m) => m.method === "session/set_mode")?.params?.modeId,
+    ).toBe("plan");
+
+    await provider.send({ ...input, runtimeMode: "auto-accept-edits" });
+    expect(
+      mock.sent.findLast((m) => m.method === "session/set_mode")?.params?.modeId,
+    ).toBe("accept-edits");
+
+    await provider.send({ ...input, runtimeMode: "full-access" });
+    expect(
+      mock.sent.findLast((m) => m.method === "session/set_mode")?.params?.modeId,
+    ).toBe("auto");
   });
 });

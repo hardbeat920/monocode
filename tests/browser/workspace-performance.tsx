@@ -249,19 +249,33 @@ localStorage.setItem("monocode.pacedReveal", "0");
 localStorage.setItem("monocode.diffViewer", "unified");
 localStorage.setItem("monocode.measureNavigation", "1");
 localStorage.setItem("monocode.measureStreaming", "1");
+const lite = params.has("lite");
 const sessions = Array.from({ length: 6 }, (_, index) => {
-  const blocks: Block[] = Array.from({ length: 100 }, (_, turn) => [
-    {
-      id: `${index}-u${turn}`,
-      role: "user" as const,
-      text: `Inspect module ${turn}.`,
-    },
-    {
-      id: `${index}-a${turn}`,
-      role: "assistant" as const,
-      text: `## Module ${turn}\n\nReview [sample.ts](sample.ts).\n\n${"This module processes the local sample data and records its result. ".repeat(12)}\n\n\`\`\`typescript\n${Array.from({ length: 25 }, (_, line) => `const value${line} = processItem(${line});`).join("\n")}\n\`\`\``,
-    },
-  ]).flat();
+  const blocks: Block[] = lite
+    ? Array.from({ length: 2 }, (_, turn) => [
+        {
+          id: `${index}-u${turn}`,
+          role: "user" as const,
+          text: `Inspect module ${turn}.`,
+        },
+        {
+          id: `${index}-a${turn}`,
+          role: "assistant" as const,
+          text: `Reviewed module ${turn} in sample.ts.`,
+        },
+      ]).flat()
+    : Array.from({ length: 100 }, (_, turn) => [
+        {
+          id: `${index}-u${turn}`,
+          role: "user" as const,
+          text: `Inspect module ${turn}.`,
+        },
+        {
+          id: `${index}-a${turn}`,
+          role: "assistant" as const,
+          text: `## Module ${turn}\n\nReview [sample.ts](sample.ts).\n\n${"This module processes the local sample data and records its result. ".repeat(12)}\n\n\`\`\`typescript\n${Array.from({ length: 25 }, (_, line) => `const value${line} = processItem(${line});`).join("\n")}\n\`\`\``,
+        },
+      ]).flat();
   return {
     ...newSession("claude", projectRoot),
     id: `workspace-session-${index}`,

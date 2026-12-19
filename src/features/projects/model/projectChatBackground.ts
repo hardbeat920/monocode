@@ -10,6 +10,10 @@ import {
   type ChatBackgroundScope,
   type NewThreadBackgroundEffect,
 } from "../../settings/model/appearance";
+import {
+  normalizeBackgroundFraming,
+  type BackgroundFraming,
+} from "../../settings/model/backgroundFraming";
 
 const KEY = "monocode:project-chat-backgrounds";
 
@@ -28,12 +32,24 @@ export type ProjectChatBackgroundSettings = {
   sessionOpacity: number;
   scope: ChatBackgroundScope;
   effect: NewThreadBackgroundEffect;
+  positionX: number;
+  positionY: number;
+  zoom: number;
 };
+
+export type ProjectChatBackgroundSettingsInput = Omit<
+  ProjectChatBackgroundSettings,
+  keyof BackgroundFraming
+> &
+  Partial<BackgroundFraming>;
 
 type StoredProjectChatBackground = Partial<ProjectChatBackground> & {
   emptyOpacity?: number;
   sessionOpacity?: number;
   effect?: NewThreadBackgroundEffect;
+  positionX?: number;
+  positionY?: number;
+  zoom?: number;
 };
 
 let revision = Date.now();
@@ -98,6 +114,7 @@ export function loadProjectChatBackgroundSettings(
   const hasStoredEmptyOpacity =
     typeof stored.emptyOpacity === "number" &&
     Number.isFinite(stored.emptyOpacity);
+  const framing = normalizeBackgroundFraming(stored);
   return {
     path,
     emptyOpacity: storedOpacity(stored.emptyOpacity, legacyOpacity),
@@ -113,16 +130,20 @@ export function loadProjectChatBackgroundSettings(
     effect: validEffect(stored.effect)
       ? stored.effect
       : NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
+    positionX: framing.positionX,
+    positionY: framing.positionY,
+    zoom: framing.zoom,
   };
 }
 
 export function saveProjectChatBackgroundSettings(
   project: string,
-  value: ProjectChatBackgroundSettings,
+  value: ProjectChatBackgroundSettingsInput,
   imageChanged = false,
 ) {
   const path = value.path.trim();
   if (!project || !path) return;
+  const framing = normalizeBackgroundFraming(value);
   const next = read();
   next[project] = {
     path,
@@ -134,6 +155,9 @@ export function saveProjectChatBackgroundSettings(
     effect: validEffect(value.effect)
       ? value.effect
       : NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
+    positionX: framing.positionX,
+    positionY: framing.positionY,
+    zoom: framing.zoom,
   };
   write(next);
   notifyProjectChatBackgroundChanged(imageChanged);

@@ -58,6 +58,7 @@ vi.mock("../../../integrations/harness/core/jsonRpc", () => ({
 import { invoke } from "@tauri-apps/api/core";
 import {
   cachedDevinIdentity,
+  fetchAntigravityRateLimits,
   fetchCodexRateLimits,
   fetchDevinRateLimits,
 } from "./rateLimitsFetch";
@@ -117,5 +118,42 @@ describe("fetchCodexRateLimits", () => {
     expect(results.map((result) => result.session?.usedPercent)).toEqual([
       10, 10, 10,
     ]);
+  });
+});
+
+describe("fetchAntigravityRateLimits", () => {
+  it("parses grouped usage from fetch_antigravity_usage and surfaces unavailable state", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({
+      status: "ok",
+      body: JSON.stringify({
+        status: "SUCCESS",
+        command: {
+          name: "usage",
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  { window: "5h", remaining_fraction: 0.8, reset_time: "2026-12-09T08:00:00Z" },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const ok = await fetchAntigravityRateLimits();
+    expect(invoke).toHaveBeenLastCalledWith("fetch_antigravity_usage");
+    expect(ok.status).toBe("ok");
+    expect(ok.groups?.[0].name).toBe("Gemini");
+    expect(ok.session?.usedPercent).toBeCloseTo(20, 5);
+
+    vi.mocked(invoke).mockResolvedValueOnce({
+      status: "unavailable",
+      error: "Antigravity not signed in. Run `agy` in a terminal to sign in.",
+    });
+    const signedOut = await fetchAntigravityRateLimits();
+    expect(signedOut.status).toBe("unavailable");
+    expect(signedOut.error).toContain("not signed in");
   });
 });

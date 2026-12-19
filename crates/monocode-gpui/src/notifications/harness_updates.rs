@@ -22,6 +22,7 @@ pub(crate) struct HarnessUpdates {
     updates: Vec<Update>,
     rows: HashMap<Kind, RowState>,
     checking: bool,
+    checked_once: bool,
     generation: u64,
 }
 impl EventEmitter<HarnessUpdatesEvent> for HarnessUpdates {}
@@ -31,6 +32,7 @@ impl HarnessUpdates {
             updates: Vec::new(),
             rows: HashMap::new(),
             checking: false,
+            checked_once: false,
             generation: 0,
         };
         if harness_updates::claim_launch_check() {
@@ -44,6 +46,25 @@ impl HarnessUpdates {
     fn busy(&self) -> bool {
         self.rows.values().any(|s| matches!(s, RowState::Updating))
     }
+    pub(crate) fn settings_status(&self) -> (bool, Option<String>) {
+        let busy = self.checking || self.busy();
+        let status = if self.checking {
+            Some("Checking installed agent CLIs…".into())
+        } else if self.busy() {
+            Some("Updating agent CLIs…".into())
+        } else if !self.updates.is_empty() {
+            let count = self.updates.len();
+            Some(format!(
+                "{count} agent CLI update{} available.",
+                if count == 1 { "" } else { "s" }
+            ))
+        } else if self.checked_once {
+            Some("All installed agent CLIs are up to date.".into())
+        } else {
+            None
+        };
+        (busy, status)
+    }
     /// Explicit refresh is permitted after the launch claim or a dismissal.
     pub(crate) fn check_now(&mut self, hidden: Vec<String>, cx: &mut Context<Self>) {
         if self.checking || self.busy() {
@@ -51,6 +72,8 @@ impl HarnessUpdates {
         }
         self.checking = true;
         self.generation += 1;
+        cx.emit(HarnessUpdatesEvent::Changed);
+        cx.notify();
         let generation = self.generation;
         let work = cx
             .background_executor()
@@ -62,6 +85,7 @@ impl HarnessUpdates {
                     return;
                 }
                 this.checking = false;
+                this.checked_once = true;
                 this.updates = updates;
                 this.rows.clear();
                 cx.emit(HarnessUpdatesEvent::Changed);

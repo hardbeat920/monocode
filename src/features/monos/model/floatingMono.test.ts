@@ -46,6 +46,17 @@ describe("floating Mono delivery", () => {
     );
     expect(runtime.openArtifact).toHaveBeenCalledWith("mono", "doc-report");
   });
+  it("opens a linked pull request beside its Mono in the workspace", async () => {
+    const runtime = host();
+    runtime.openWorkItem = vi.fn();
+    const request = { repo: "acme/api", kind: "pr" as const, number: 6 };
+    await deliverFloatingMonoRequest(
+      { id: 1, monoId: "mono", action: { kind: "openWorkItem", request } },
+      runtime,
+      async () => true,
+    );
+    expect(runtime.openWorkItem).toHaveBeenCalledWith("mono", request);
+  });
   it("uses the existing session for chat and approvals", async () => {
     const runtime = host();
     const accept = vi.fn().mockResolvedValue(true);

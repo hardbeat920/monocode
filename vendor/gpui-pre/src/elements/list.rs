@@ -714,9 +714,12 @@ impl ListState {
             let start_ix = cursor.start().count;
             let start_item_top = cursor.start().height;
 
-            if start_ix >= scroll_top.item_ix {
+            let start_offset = goal_top - start_item_top;
+            if start_ix > scroll_top.item_ix
+                || (start_ix == scroll_top.item_ix && start_offset > scroll_top.offset_in_item)
+            {
                 scroll_top.item_ix = start_ix;
-                scroll_top.offset_in_item = goal_top - start_item_top;
+                scroll_top.offset_in_item = start_offset;
             }
         }
 
@@ -3051,5 +3054,59 @@ mod test {
              the bottom of its track, even when content has grown during the drag \
              (so frozen_bottom < live_bottom)"
         );
+    }
+
+    #[gpui::test]
+    fn test_scroll_to_reveal_item_preserves_offset_within_scrolled_tall_item(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+
+        // Item 0 is 300px tall; items 1..5 are 40px tall each. Viewport is 250px.
+        let state = ListState::new(5, crate::ListAlignment::Top, px(0.)).measure_all();
+
+        struct TestView(ListState);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |ix, _, _| {
+                    let height = if ix == 0 { px(300.) } else { px(40.) };
+                    div().h(height).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+
+        let view = cx.update(|_, cx| cx.new(|_| TestView(state.clone())));
+
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(250.)), |_, _| {
+            view.clone().into_any_element()
+        });
+
+        // Scroll partway into item 0 so items 1 (300..340) and 2 (340..380) are fully visible
+        // inside the viewport [150..400].
+        let scrolled = crate::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(150.),
+        };
+        state.scroll_to(scrolled);
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(250.)), |_, _| {
+            view.clone().into_any_element()
+        });
+        let actual = state.logical_scroll_top();
+        assert_eq!(actual.item_ix, scrolled.item_ix);
+        assert_eq!(actual.offset_in_item, scrolled.offset_in_item);
+
+        // Revealing item 1 (bottom 340, goal_top 90 < 150) must not jump upward.
+        state.scroll_to_reveal_item(1);
+        let actual = state.logical_scroll_top();
+        assert_eq!(actual.item_ix, scrolled.item_ix);
+        assert_eq!(actual.offset_in_item, scrolled.offset_in_item);
+
+        // Revealing item 4 (bottom 460, goal_top 210 > 150) must still scroll down.
+        state.scroll_to_reveal_item(4);
+        let actual = state.logical_scroll_top();
+        assert_eq!(actual.item_ix, 0);
+        assert_eq!(actual.offset_in_item, px(210.));
     }
 }

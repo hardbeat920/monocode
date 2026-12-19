@@ -3,9 +3,55 @@
 mod avatar;
 mod diff;
 mod document;
+mod pr_view;
 mod ui;
 pub(crate) use avatar::image as avatar_image;
+pub(crate) use pr_view::{WorkItemEvent, WorkItemView};
 pub(crate) use ui::relative_time;
+
+/// Open a GitHub pull request or issue in a right-hand review tab (or externally
+/// in the browser when `external` is set, e.g. via Cmd/Ctrl+Click).
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = inbox, no_json)]
+pub(crate) struct OpenWorkItem {
+    pub repo: Option<String>,
+    pub kind: Option<String>,
+    pub number: i64,
+    pub url: Option<String>,
+    pub external: bool,
+}
+
+impl OpenWorkItem {
+    /// Opens the item in the browser. A bare `#N` is looked up in `projects`.
+    pub(crate) fn open_external(&self, projects: Vec<String>, cx: &mut App) {
+        if let Some(url) = self.url.as_deref().filter(|url| !url.is_empty()) {
+            cx.open_url(url);
+            return;
+        }
+        let segment = if self.kind.as_deref() == Some("issue") {
+            "issues"
+        } else {
+            "pull"
+        };
+        let number = self.number;
+        if let Some(repo) = self.repo.as_deref().filter(|repo| !repo.is_empty()) {
+            cx.open_url(&format!("https://github.com/{repo}/{segment}/{number}"));
+            return;
+        }
+        let project = cx
+            .background_executor()
+            .spawn(async move { model::work_item_project(&projects, None) });
+        cx.spawn(async move |cx| {
+            let (_, repo) = project.await;
+            if !repo.is_empty() {
+                cx.update(|cx| {
+                    cx.open_url(&format!("https://github.com/{repo}/{segment}/{number}"))
+                });
+            }
+        })
+        .detach();
+    }
+}
 
 use crate::{
     diff_view::{DiffEvent, DiffView},

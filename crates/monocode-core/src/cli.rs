@@ -98,6 +98,20 @@ pub fn inspect(kind: Kind, path: Option<&str>) -> Result<Inspection, String> {
     if !path.is_file() {
         return Err("CLI executable does not exist.".into());
     }
+    if kind == Kind::Antigravity {
+        if crate::provider::is_legacy_antigravity_par(&path) {
+            return Ok(Inspection {
+                path,
+                version: "ACP server".into(),
+            });
+        }
+        if !crate::provider::matches_binary(kind, &path) {
+            return Err(
+                "This Antigravity CLI does not support `agy acp`. Update Antigravity CLI, or select agy_acp_server.par."
+                    .into(),
+            );
+        }
+    }
     let cwd = crate::scm::shell::dirs_home()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"));
@@ -150,5 +164,36 @@ mod tests {
         assert!(inspect(Kind::Codex, path.to_str())
             .unwrap_err()
             .contains("invalid version"));
+
+        let agy = dir.path().join("agy");
+        std::fs::write(
+            &agy,
+            "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf 'Usage of agy:\\n  acp  Start the Agent Client Protocol (ACP) stdio server\\n' >&2; else printf '1.5.20\\n'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            inspect(Kind::Antigravity, agy.to_str()).unwrap().version,
+            "1.5.20"
+        );
+
+        let old_agy = dir.path().join("agy-old");
+        std::fs::write(
+            &old_agy,
+            "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf 'Usage of agy:\\n  --print\\n' >&2; else printf '1.0.0\\n'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&old_agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(inspect(Kind::Antigravity, old_agy.to_str())
+            .unwrap_err()
+            .contains("agy acp"));
+
+        let legacy = dir.path().join("agy_acp_server.par");
+        std::fs::write(&legacy, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            inspect(Kind::Antigravity, legacy.to_str()).unwrap().version,
+            "ACP server"
+        );
     }
 }

@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,25 +50,68 @@ jobs:
       - run: npx vitest run --config mobile/vitest.config.ts
 
   browser:
+    name: Browser (${{ matrix.project }})
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [chromium, webkit]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Skip unless browser test inputs changed
+        id: browser-inputs
+        run: |
+          set -euo pipefail
+          pattern='^(src/|tests/browser/|public/|index\.html$|quick-composer\.html$|mono-chat\.html$|CHANGELOG\.md$|\.npmrc$|[^/]+\.config\.[cm]?[jt]s$|tsconfig[^/]*\.json$|package\.json$|package-lock\.json$|\.github/workflows/ci\.yml$)'
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+            if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not resolve $base; running browser tests."
+            exit 0
+          fi
+          # Skip only on a clean "no match" (grep exit 1); any error runs the tests.
+          # -z stops Git from quoting unusual paths, which would hide them from the pattern.
+          match=0
+          { changed="$(mktemp)" &&
+            git diff -z --name-only --no-renames "$base" "${{ github.sha }}" | tr '\0' '\n' > "$changed"; } || match=2
+          if [ "$match" -eq 0 ]; then
+            grep -Eq "$pattern" "$changed" || match=$?
+          fi
+          if [ "$match" -eq 1 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Browser test inputs unchanged; skipping browser tests."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
+        if: steps.browser-inputs.outputs.run == 'true'
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm run test:browser
+        if: steps.browser-inputs.outputs.run == 'true'
+      - run: npx playwright install --with-deps ${{ matrix.project }}
+        if: steps.browser-inputs.outputs.run == 'true'
+      - run: npx playwright test --project=${{ matrix.project }}
+        if: steps.browser-inputs.outputs.run == 'true'
       - name: Upload browser failure traces
-        if: failure()
+        if: failure() && steps.browser-inputs.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.project }}
           path: test-results/
           retention-days: 7
           if-no-files-found: ignore
@@ -101,11 +144,41 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if Rust workspace files changed
+        id: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not resolve base commit; running Rust checks."
+            exit 0
+          fi
+          pattern='^(Cargo\.(toml|lock)|(src-tauri|crates/mobile-link|crates/git-clone|vendor/portable-pty)/.*|scripts/install-linux-deps-debian\.sh|\.github/workflows/ci\.yml)$'
+          changed="$(mktemp)"
+          trap 'rm -f "$changed"' EXIT
+          git diff --name-only --no-renames "$base" "${{ github.sha }}" > "$changed"
+          if grep -Eq "$pattern" "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Rust workspace files unchanged; skipping Rust checks."
+          fi
 
       - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.rust.outputs.run == 'true'
         run: bash scripts/install-linux-deps-debian.sh --sources /etc/apt/sources.list.d/ubuntu.sources
 
       - uses: actions/setup-node@v4
@@ -114,16 +187,24 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.rust.outputs.run == 'true'
         with:
           components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.rust.outputs.run == 'true'
+        with:
+          key: ci-check-${{ matrix.os }}
 
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
       - run: cargo fmt --check
+        if: steps.rust.outputs.run == 'true'
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo check
+        if: steps.rust.outputs.run == 'true'
       - run: cargo test
+        if: steps.rust.outputs.run == 'true'
 
   appimage:
     name: AppImage host libraries

@@ -125,3 +125,57 @@ it.runIf(process.platform !== "win32")(
     }
   },
 );
+
+it.runIf(process.platform !== "win32")(
+  "recognizes an ACP-capable agy binary without executing it and ignores unrelated agy",
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), "monocode-agy-identity-"));
+    const candidate = join(directory, "agy");
+    const sentinel = join(directory, "executed");
+    writeFileSync(candidate, `#!/bin/sh\nprintf bad > '${sentinel}'\n`);
+    chmodSync(candidate, 0o755);
+    vi.stubEnv("PATH", directory);
+    try {
+      const unrelated = await resolveProvider("antigravity").catch(
+        () => undefined,
+      );
+      expect(unrelated).not.toBe(candidate);
+      expect(existsSync(sentinel)).toBe(false);
+
+      writeFileSync(
+        candidate,
+        `#!/bin/sh\n# Start the Agent Client Protocol (ACP) stdio server\nprintf bad > '${sentinel}'\n`,
+      );
+      chmodSync(candidate, 0o755);
+      expect(await resolveProvider("antigravity")).toBe(candidate);
+      expect(existsSync(sentinel)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.runIf(process.platform !== "win32")(
+  "prefers ACP-capable agy over a legacy agy_acp_server.par in an earlier PATH entry",
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), "monocode-agy-precedence-"));
+    const parDir = join(directory, "par");
+    const agyDir = join(directory, "agy");
+    mkdirSync(parDir);
+    mkdirSync(agyDir);
+    const par = join(parDir, "agy_acp_server.par");
+    const agy = join(agyDir, "agy");
+    writeFileSync(par, "#!/bin/sh\n");
+    writeFileSync(agy, "#!/bin/sh\n# Antigravity ACP Server\n");
+    chmodSync(par, 0o755);
+    chmodSync(agy, 0o755);
+    vi.stubEnv("PATH", `${parDir}:${agyDir}`);
+    try {
+      expect(await resolveProvider("antigravity")).toBe(agy);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

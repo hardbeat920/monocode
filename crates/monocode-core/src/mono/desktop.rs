@@ -14,6 +14,7 @@ const IDENTITY_FIELDS: &[&str] = &[
     "showStartedSessionsInSidebar",
     "useSidebarFolders",
     "background",
+    "pinned",
 ];
 
 impl Roster {
@@ -22,6 +23,11 @@ impl Roster {
         store: &Store,
         preferences: &DesktopPreferences,
     ) -> Result<(), String> {
+        if self.desktop_source.is_none()
+            && preferences.get("monocode:mono-others-collapsed") == Some("true")
+        {
+            self.others_collapsed = true;
+        }
         let Some(raw) = preferences.get("monocode:mono-roster") else {
             return Ok(());
         };
@@ -111,6 +117,7 @@ impl Roster {
             });
         }
         self.monos = merged;
+        self.partition_order();
         self.desktop_source = Some(source);
         Ok(())
     }
@@ -169,6 +176,10 @@ fn desktop_mono(store: &Store, value: &Value, backgrounds: Option<&Value>) -> Op
             .unwrap_or(false),
         use_sidebar_folders: value
             .get("useSidebarFolders")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        pinned: value
+            .get("pinned")
             .and_then(Value::as_bool)
             .unwrap_or(false),
         background,
@@ -292,6 +303,13 @@ mod tests {
             .unwrap();
         roster.get_mut("existing").unwrap().name = "Native rename".into();
         roster.get_mut("existing").unwrap().seen_rows = 42;
+        roster.get_mut("existing").unwrap().logo = Some("/photos/mono.png".into());
+        roster.get_mut("existing").unwrap().created_from_card = Some("card-1".into());
+        roster
+            .get_mut("existing")
+            .unwrap()
+            .card_outcomes
+            .insert("card-offer".into(), CardOutcome::Dismissed);
         roster.monos.retain(|m| m.id != "removed");
         let raw = serde_json::to_string(&roster).unwrap();
         let mut roster: Roster = serde_json::from_str(&raw).unwrap();
@@ -304,6 +322,13 @@ mod tests {
         assert_eq!(mono.mascot, "rocket");
         assert_eq!(mono.session_id, Some(51));
         assert_eq!(mono.seen_rows, 42);
+        // The desktop roster has no photos, so it can't clear this one.
+        assert_eq!(mono.logo.as_deref(), Some("/photos/mono.png"));
+        assert_eq!(mono.created_from_card.as_deref(), Some("card-1"));
+        assert_eq!(
+            mono.card_outcomes.get("card-offer"),
+            Some(&CardOutcome::Dismissed)
+        );
         assert!(roster.get("removed").is_none());
         roster.merge_desktop(Vec::new()).unwrap();
         assert!(roster.monos.is_empty());
@@ -343,5 +368,54 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["two", "one", "three"]
         );
+    }
+
+    #[test]
+    fn desktop_pins_and_others_collapsed_reconcile_and_preserve_native_overrides() {
+        let store = Store::open_monocode(Path::new(":memory:")).unwrap();
+        let initial_prefs = DesktopPreferences::from_values(&[
+            (
+                "monocode:mono-roster",
+                json!([
+                    { "id": "alpha", "name": "Alpha", "projects": ["/a"] },
+                    { "id": "beta", "name": "Beta", "pinned": true, "projects": ["/b"] }
+                ]),
+            ),
+            ("monocode:mono-others-collapsed", json!(true)),
+        ]);
+        let mut roster = Roster::default();
+        roster.reconcile_desktop(&store, &initial_prefs).unwrap();
+        assert!(roster.others_collapsed);
+        assert_eq!(
+            roster
+                .monos
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["beta", "alpha"]
+        );
+        assert!(roster.get("beta").unwrap().pinned);
+        assert!(!roster.get("alpha").unwrap().pinned);
+
+        // Native unpins beta, pins alpha, and opens Others.
+        roster.set_pinned("beta", false);
+        roster.set_pinned("alpha", true);
+        roster.set_others_collapsed(false);
+
+        // Subsequent desktop reconciliation preserves native overrides and project access.
+        roster.reconcile_desktop(&store, &initial_prefs).unwrap();
+        assert!(!roster.others_collapsed);
+        assert!(roster.get("alpha").unwrap().pinned);
+        assert!(!roster.get("beta").unwrap().pinned);
+        assert_eq!(
+            roster
+                .monos
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["alpha", "beta"]
+        );
+        assert_eq!(roster.get("alpha").unwrap().projects, vec!["/a"]);
+        assert_eq!(roster.get("beta").unwrap().projects, vec!["/b"]);
     }
 }

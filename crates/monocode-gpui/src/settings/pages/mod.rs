@@ -6,6 +6,7 @@ mod connections;
 mod general;
 mod inbox;
 mod keybindings;
+mod local_models;
 mod mcp;
 mod mobile;
 mod monos;
@@ -17,6 +18,7 @@ pub(super) use appearance::parse_hex;
 pub(crate) use appearance::{ACCENTS, swatch};
 pub(super) use connections::ConnectionsState;
 pub(crate) use keybindings::command_shortcut;
+pub(super) use local_models::LocalModelsState;
 pub(super) use mobile::MobileState;
 
 use super::{Section, SettingsView};

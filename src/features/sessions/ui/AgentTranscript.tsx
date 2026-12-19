@@ -53,6 +53,8 @@ import { streamMeasurement } from "../model/streamingPerformance";
 import { useReplyReflowAnchor } from "./useReplyReflowAnchor";
 import { FilePreview } from "../../files/ui/FilePreview";
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
+import { findPrReferences } from "../../files/model/prReferences";
+import { useOpenWorkItem } from "../../inbox/model/openWorkItemContext";
 import { ToolDiffPreview } from "./ToolDiffPreview";
 import { PlanPreview } from "./PlanPreview";
 import { OrchestrationPreview } from "../../orchestration/ui/OrchestrationPreview";
@@ -2808,9 +2810,9 @@ function UserMessageBlock({
                   className="user-message-with-link min-w-0 whitespace-pre-wrap break-words font-sans text-sm"
                   data-selectable-agent-response={block.id}
                 >
-                  {messageLink.beforeText}
+                  <UserTextWithPrLinks text={messageLink.beforeText} cwd={cwd} />
                   <UserLinkPreview link={messageLink.link} cwd={cwd} compact />
-                  {messageLink.afterText}
+                  <UserTextWithPrLinks text={messageLink.afterText} cwd={cwd} />
                 </div>
               ) : displayText ? (
                 <pre
@@ -2820,7 +2822,7 @@ function UserMessageBlock({
                   }}
                   className={`min-w-0 whitespace-pre-wrap break-words font-sans text-sm ${expanded ? "" : "line-clamp-4"}`}
                 >
-                  {displayText}
+                  <UserTextWithPrLinks text={displayText} cwd={cwd} />
                 </pre>
               ) : null}
               {overflows ? (
@@ -5435,3 +5437,57 @@ function syncTranscriptViewport(el: HTMLElement | null) {
   if (el.style.getPropertyValue("--transcript-viewport") === next) return;
   el.style.setProperty("--transcript-viewport", next);
 }
+
+function UserTextWithPrLinks({ text, cwd }: { text: string; cwd?: string }) {
+  const openWorkItem = useOpenWorkItem();
+  if (!text) return null;
+  if (!openWorkItem) return <>{text}</>;
+  const refs = findPrReferences(text);
+  if (refs.length === 0) return <>{text}</>;
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  for (const ref of refs) {
+    if (ref.start > cursor) {
+      nodes.push(text.slice(cursor, ref.start));
+    }
+    const label = text.slice(ref.start, ref.end);
+    nodes.push(
+      <a
+        key={`${ref.start}:${ref.end}`}
+        role="link"
+        tabIndex={0}
+        className="cursor-pointer text-sky-400/90 hover:text-sky-300 hover:underline"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openWorkItem?.({
+            repo: ref.repo,
+            number: ref.number,
+            cwd,
+            external: event.metaKey || event.ctrlKey,
+          });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            openWorkItem?.({
+              repo: ref.repo,
+              number: ref.number,
+              cwd,
+              external: event.metaKey || event.ctrlKey,
+            });
+          }
+        }}
+      >
+        {label}
+      </a>,
+    );
+    cursor = ref.end;
+  }
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return <>{nodes}</>;
+}
+

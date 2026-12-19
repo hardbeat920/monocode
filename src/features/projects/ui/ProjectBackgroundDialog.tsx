@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Loader } from "../../../shared/ui/icons";
 import { Modal } from "../../../shared/ui/Modal";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
@@ -8,6 +8,7 @@ import {
   CHAT_BACKGROUND_OPACITY_MIN,
   chatBackgroundSrc,
   loadChatBackgroundEmptyOpacity,
+  loadChatBackgroundFraming,
   loadChatBackgroundPath,
   loadChatBackgroundSessionOpacity,
   loadChatBackgroundScope,
@@ -20,6 +21,15 @@ import {
   type NewThreadBackgroundEffect,
 } from "../../settings/model/appearance";
 import {
+  DEFAULT_BACKGROUND_FRAMING,
+  normalizeBackgroundFraming,
+  type BackgroundFraming,
+} from "../../settings/model/backgroundFraming";
+import {
+  BackgroundCropPreview,
+  type BackgroundPreviewMode,
+} from "../../settings/ui/BackgroundCropPreview";
+import {
   clearProjectChatBackground,
   pickAndSaveProjectChatBackground,
   projectChatBackgroundSrc,
@@ -31,14 +41,14 @@ import {
   saveProjectChatBackgroundSettings,
 } from "../model/projectChatBackground";
 import { useProjectBackgroundEffect } from "./useProjectBackgroundEffect";
-import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground";
 
 type Props = {
   project: string;
   name: string;
   /**
-   * Only the image can change: it shows as a dimmed Haze on every chat, and
-   * nothing falls back to the global background. A Mono's chat is like this.
+   * Only the image (and its crop/framing) can change: it shows as a dimmed Haze
+   * on every chat, and nothing falls back to the global background. A Mono's
+   * chat is like this.
    */
   locked?: boolean;
   onClose: () => void;
@@ -78,18 +88,29 @@ export function ProjectBackgroundDialog({
       ? LOCKED_LOOK.effect
       : (initial?.effect ?? NEW_THREAD_BACKGROUND_EFFECT_DEFAULT),
   );
+  const [framing, setFraming] = useState<BackgroundFraming>(() =>
+    initial ? normalizeBackgroundFraming(initial) : DEFAULT_BACKGROUND_FRAMING,
+  );
+  const [previewMode, setPreviewMode] =
+    useState<BackgroundPreviewMode>("empty");
   const [revision, setRevision] = useState(projectChatBackgroundImageRevision);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const globalPath = loadChatBackgroundPath();
+  const rawProjectSrc = path ? projectChatBackgroundSrc(path, revision) : null;
   const effectPreviewSrc = useProjectBackgroundEffect(path, effect, revision);
   const previewSrc = path
-    ? (effectPreviewSrc ?? projectChatBackgroundSrc(path, revision))
+    ? (effectPreviewSrc ?? rawProjectSrc)
     : locked
       ? null
       : chatBackgroundSrc(globalPath);
   const previewEffect =
     path || locked ? effect : loadNewThreadBackgroundEffect();
+  const previewFraming = path
+    ? framing
+    : locked
+      ? DEFAULT_BACKGROUND_FRAMING
+      : loadChatBackgroundFraming();
 
   const save = (
     nextPath: string,
@@ -97,6 +118,7 @@ export function ProjectBackgroundDialog({
     nextSessionOpacity: number,
     nextScope: ChatBackgroundScope,
     nextEffect: NewThreadBackgroundEffect,
+    nextFraming: BackgroundFraming,
     imageChanged = false,
   ) => {
     saveProjectChatBackgroundSettings(
@@ -107,6 +129,9 @@ export function ProjectBackgroundDialog({
         sessionOpacity: nextSessionOpacity,
         scope: nextScope,
         effect: nextEffect,
+        positionX: nextFraming.positionX,
+        positionY: nextFraming.positionY,
+        zoom: nextFraming.zoom,
       },
       imageChanged,
     );
@@ -119,7 +144,16 @@ export function ProjectBackgroundDialog({
     try {
       const nextPath = await pickAndSaveProjectChatBackground(project);
       if (!nextPath) return;
-      save(nextPath, emptyOpacity, sessionOpacity, scope, effect, true);
+      setFraming(DEFAULT_BACKGROUND_FRAMING);
+      save(
+        nextPath,
+        emptyOpacity,
+        sessionOpacity,
+        scope,
+        effect,
+        DEFAULT_BACKGROUND_FRAMING,
+        true,
+      );
       setPath(nextPath);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -135,6 +169,7 @@ export function ProjectBackgroundDialog({
       await clearProjectChatBackground(project);
       clearProjectChatBackgroundSetting(project);
       setPath(null);
+      setFraming(DEFAULT_BACKGROUND_FRAMING);
       if (!locked) {
         setEmptyOpacity(loadChatBackgroundEmptyOpacity());
         setSessionOpacity(loadChatBackgroundSessionOpacity());
@@ -158,17 +193,28 @@ export function ProjectBackgroundDialog({
     const nextSessionOpacity = kind === "session" ? next : sessionOpacity;
     if (kind === "empty") setEmptyOpacity(next);
     else setSessionOpacity(next);
-    if (path) save(path, nextEmptyOpacity, nextSessionOpacity, scope, effect);
+    setPreviewMode(kind);
+    if (path) {
+      save(path, nextEmptyOpacity, nextSessionOpacity, scope, effect, framing);
+    }
   };
 
   const updateScope = (next: ChatBackgroundScope) => {
     setScope(next);
-    if (path) save(path, emptyOpacity, sessionOpacity, next, effect);
+    if (path) save(path, emptyOpacity, sessionOpacity, next, effect, framing);
   };
 
   const updateEffect = (next: NewThreadBackgroundEffect) => {
     setEffect(next);
-    if (path) save(path, emptyOpacity, sessionOpacity, scope, next);
+    if (path) save(path, emptyOpacity, sessionOpacity, scope, next, framing);
+  };
+
+  const updateFraming = (next: BackgroundFraming) => {
+    const normalized = normalizeBackgroundFraming(next);
+    setFraming(normalized);
+    if (path) {
+      save(path, emptyOpacity, sessionOpacity, scope, effect, normalized);
+    }
   };
 
   return (
@@ -181,42 +227,27 @@ export function ProjectBackgroundDialog({
     >
       <div className="flex flex-col gap-5 p-4">
         <div>
-          <div
-            className={`overflow-hidden rounded-xl border border-content/10 ${previewEffect === "gradient-blur" ? "bg-background-base" : "bg-content/5"}`}
-          >
-            {previewSrc ? (
-              previewEffect === "gradient-blur" ? (
-                <div className="relative h-40">
-                  <GradientBlurBackground
-                    className="gradient-blur-preview absolute inset-0"
-                    style={
-                      {
-                        "--chat-background-image": `url(${JSON.stringify(previewSrc)})`,
-                        opacity: emptyOpacity,
-                      } as CSSProperties
-                    }
-                  />
-                </div>
-              ) : (
-                <img
-                  src={previewSrc}
-                  alt=""
-                  draggable={false}
-                  className="chat-background-fade h-40 w-full object-cover"
-                  style={{ opacity: emptyOpacity }}
-                />
-              )
-            ) : (
-              <div className="grid h-40 place-items-center text-[12px] text-content/40">
-                No background selected
-              </div>
-            )}
-          </div>
+          <BackgroundCropPreview
+            src={previewSrc}
+            measureSrc={rawProjectSrc ?? previewSrc}
+            effect={previewEffect}
+            emptyOpacity={emptyOpacity}
+            sessionOpacity={sessionOpacity}
+            scope={scope}
+            framing={previewFraming}
+            interactive={Boolean(path)}
+            previewMode={locked ? "empty" : previewMode}
+            onPreviewModeChange={setPreviewMode}
+            onFramingChange={updateFraming}
+            busy={busy}
+            heightClassName="h-52"
+            showModeToggle={!locked}
+          />
           <button
             type="button"
             onClick={() => void choose()}
             disabled={busy}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1.5 text-[12px] text-content/70 hover:bg-content/10 hover:text-content disabled:opacity-40"
+            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1.5 text-[12px] text-content/70 hover:bg-content/10 hover:text-content disabled:opacity-40"
           >
             {busy ? (
               <Loader className="size-3.5 animate-spin" aria-hidden />

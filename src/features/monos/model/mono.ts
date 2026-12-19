@@ -52,10 +52,14 @@ export type Mono = {
    * it inherits. The folder moves under its id the first time it is read.
    */
   legacyProject?: string;
+  /** Pinned Monos stay at the top of the rail outside the collapsible Others section. */
+  pinned?: boolean;
 };
 
 const ROSTER_KEY = "monocode:mono-roster";
 const MONOS_CHANGED = "monocode:monos-changed";
+const OTHERS_COLLAPSED_KEY = "monocode:mono-others-collapsed";
+const OTHERS_COLLAPSED_CHANGED = "monocode:mono-others-collapsed-changed";
 export const HANDED_KEY = "monocode:mono-handed";
 
 /** Storage from when each project had one Mono, keyed by project. */
@@ -171,9 +175,35 @@ function parseMono(value: unknown): Mono | undefined {
       ? { showStartedSessionsInSidebar: entry.showStartedSessionsInSidebar }
       : {}),
     ...(entry.useSidebarFolders === true ? { useSidebarFolders: true } : {}),
+    ...(entry.pinned === true ? { pinned: true } : {}),
     ...(instructions ? { instructions } : {}),
     ...(legacyProject ? { legacyProject } : {}),
   };
+}
+
+/** Keeps pinned Monos ahead of unpinned ones without changing relative order. */
+export function sortMonosPinnedFirst<T extends Pick<Mono, "pinned">>(
+  monos: readonly T[],
+): T[] {
+  const pinned: T[] = [];
+  const others: T[] = [];
+  for (const mono of monos) {
+    if (mono.pinned) pinned.push(mono);
+    else others.push(mono);
+  }
+  return [...pinned, ...others];
+}
+
+export function partitionMonos<T extends Pick<Mono, "pinned">>(
+  monos: readonly T[],
+): { pinned: T[]; others: T[] } {
+  const pinned: T[] = [];
+  const others: T[] = [];
+  for (const mono of monos) {
+    if (mono.pinned) pinned.push(mono);
+    else others.push(mono);
+  }
+  return { pinned, others };
 }
 
 /** Every Mono, in the order the rail shows them. */
@@ -181,12 +211,17 @@ export function listMonos(): Mono[] {
   migrateLegacyMonoStorage();
   const parsed = readJson(ROSTER_KEY);
   if (!Array.isArray(parsed)) return [];
-  return parsed.flatMap((entry) => parseMono(entry) ?? []);
+  return sortMonosPinnedFirst(
+    parsed.flatMap((entry) => parseMono(entry) ?? []),
+  );
 }
 
 function saveRoster(roster: readonly Mono[]): void {
   try {
-    localStorage.setItem(ROSTER_KEY, JSON.stringify(roster));
+    localStorage.setItem(
+      ROSTER_KEY,
+      JSON.stringify(sortMonosPinnedFirst(roster)),
+    );
   } catch {
     return;
   }
@@ -306,6 +341,50 @@ export function reorderMonos(ids: readonly string[]): void {
   );
 }
 
+/**
+ * Pins or unpins a Mono without changing its assigned projects.
+ * Newly pinned Monos append to the pinned group; newly unpinned ones move to
+ * the top of Others.
+ */
+export function setMonoPinned(id: string, pinned: boolean): void {
+  const roster = listMonos();
+  const index = roster.findIndex((mono) => mono.id === id);
+  if (index < 0 || Boolean(roster[index]!.pinned) === pinned) return;
+  const [target] = roster.splice(index, 1);
+  const updated: Mono = { ...target! };
+  if (pinned) updated.pinned = true;
+  else delete updated.pinned;
+  const insertAt = roster.filter((mono) => mono.pinned).length;
+  roster.splice(insertAt, 0, updated);
+  saveRoster(roster);
+}
+
+export function loadMonoOthersCollapsed(): boolean {
+  try {
+    return localStorage.getItem(OTHERS_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveMonoOthersCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(OTHERS_COLLAPSED_KEY, collapsed ? "true" : "false");
+  } catch {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(OTHERS_COLLAPSED_CHANGED));
+}
+
+export function subscribeMonoOthersCollapsed(onChange: () => void): () => void {
+  window.addEventListener(OTHERS_COLLAPSED_CHANGED, onChange);
+  return () => window.removeEventListener(OTHERS_COLLAPSED_CHANGED, onChange);
+}
+
+export function monoOthersCollapsedSnapshot(): boolean {
+  return loadMonoOthersCollapsed();
+}
+
 export function saveMonoSessionId(monoId: string, sessionId: string): void {
   updateMono(monoId, (mono) => ({ ...mono, sessionId }));
 }
@@ -319,9 +398,17 @@ export function saveMonoMascot(monoId: string, mascot: string): void {
 }
 
 export function addMonoProject(monoId: string, path: string): void {
+  addMonoProjects(monoId, [path]);
+}
+
+export function addMonoProjects(
+  monoId: string,
+  paths: readonly string[],
+): void {
+  if (paths.length === 0) return;
   updateMono(monoId, (mono) => ({
     ...mono,
-    projects: [...mono.projects, path],
+    projects: [...mono.projects, ...paths],
   }));
 }
 

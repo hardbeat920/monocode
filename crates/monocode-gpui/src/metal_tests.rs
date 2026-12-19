@@ -172,12 +172,12 @@ fn background_artwork_mask_rounds_fades_and_blurs_without_touching_the_backdrop(
         corner_radii: Default::default(),
         border_widths: Default::default(),
     };
-    let render = |renderer: &mut MetalRenderer, haze, empty, alpha| {
+    let render = |renderer: &mut MetalRenderer, haze, dither, empty, alpha| {
         let mut scene = Scene::default();
         scene.insert_primitive(quad(full, gpui::rgba(0x20408080).into()));
         let marker = |begin| {
             let mut q = quad(layer, black());
-            q.border_color = background_mask_marker(begin, empty, haze, false, 0.65);
+            q.border_color = background_mask_marker(begin, empty, haze, dither, false, 0.65);
             q.border_widths = Edges {
                 left: ScaledPixels(1.),
                 ..Default::default()
@@ -206,7 +206,7 @@ fn background_artwork_mask_rounds_fades_and_blurs_without_touching_the_backdrop(
             .render_scene_to_image(&scene, size(DevicePixels(128), DevicePixels(200)))
             .unwrap()
     };
-    let plain = render(&mut renderer, false, true, 1.);
+    let plain = render(&mut renderer, false, false, true, 1.);
     let base = plain.get_pixel(0, 0);
     assert_eq!(
         plain.get_pixel(8, 8),
@@ -232,12 +232,12 @@ fn background_artwork_mask_rounds_fades_and_blurs_without_touching_the_backdrop(
             "React fade at {percent}%"
         );
     }
-    let translucent = render(&mut renderer, false, true, 0.5);
+    let translucent = render(&mut renderer, false, false, true, 0.5);
     assert!(
         (167..=173).contains(&translucent.get_pixel(35, 30)[3]),
         "the artwork's alpha survives isolation and masking"
     );
-    let haze = render(&mut renderer, true, true, 1.);
+    let haze = render(&mut renderer, true, false, true, 1.);
     assert_eq!(haze.get_pixel(8, 8), base);
     assert_eq!(
         haze.get_pixel(35, 30),
@@ -257,8 +257,55 @@ fn background_artwork_mask_rounds_fades_and_blurs_without_touching_the_backdrop(
         base,
         "the fade preserves the actual native backdrop"
     );
-    let session = render(&mut renderer, false, false, 1.);
+    let session = render(&mut renderer, false, false, false, 1.);
     assert!(session.get_pixel(35, 70)[3] < plain.get_pixel(35, 70)[3]);
+
+    // Retro Bayer 2×2 dither runs in the shader on a midtone surface without touching corners or fade.
+    let render_midtone = |renderer: &mut MetalRenderer, dither, empty| {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(full, gpui::rgba(0x20408080).into()));
+        let marker = |begin| {
+            let mut q = quad(layer, black());
+            q.border_color = background_mask_marker(begin, empty, false, dither, false, 1.);
+            q.border_widths = Edges {
+                left: ScaledPixels(1.),
+                ..Default::default()
+            };
+            q.corner_radii = Corners::all(ScaledPixels(12.));
+            q
+        };
+        scene.insert_primitive(marker(true));
+        scene.insert_primitive(quad(layer, gpui::rgba(0x82b4d2ff).into()));
+        scene.insert_primitive(marker(false));
+        scene.finish();
+        renderer
+            .render_scene_to_image(&scene, size(DevicePixels(128), DevicePixels(200)))
+            .unwrap()
+    };
+    let dithered = render_midtone(&mut renderer, true, true);
+    assert_eq!(dithered.get_pixel(8, 8), base);
+    assert_eq!(dithered.get_pixel(35, 190), base);
+    let mut distinct = std::collections::HashSet::new();
+    for y in (20..36).step_by(2) {
+        for x in (20..36).step_by(2) {
+            let cell = dithered.get_pixel(x, y);
+            assert_eq!(dithered.get_pixel(x + 1, y), cell, "2×2 Bayer cell uniform");
+            assert_eq!(dithered.get_pixel(x, y + 1), cell, "2×2 Bayer cell uniform");
+            assert_eq!(
+                dithered.get_pixel(x + 1, y + 1),
+                cell,
+                "2×2 Bayer cell uniform"
+            );
+            distinct.insert(cell.0);
+        }
+    }
+    assert_eq!(
+        distinct.len(),
+        2,
+        "Retro Bayer dithers a flat midtone across its two adjacent quantized steps"
+    );
+    let dithered_session = render_midtone(&mut renderer, true, false);
+    assert!(dithered_session.get_pixel(35, 70)[3] < dithered.get_pixel(35, 70)[3]);
 }
 
 #[test]
@@ -622,6 +669,56 @@ fn drop_shadows_paint_only_outside_their_element() {
     let alpha = |x, y| pixels.get_pixel(x, y)[3];
     assert_eq!(alpha(24, 24), 0, "the box's own interior stays clear");
     assert!(alpha(24, 37) > 0, "the drop still shows below the box");
+}
+
+/// The off-screen Monos' haze: a shadow whose element is far from it.
+#[test]
+#[ignore = "Requires a Metal device; run explicitly on macOS"]
+fn shadow_cast_from_afar_is_dense_inside_and_fades_without_an_edge() {
+    let mut renderer = MetalRenderer::new_headless(Arc::new(parking_lot::Mutex::new(
+        InstanceBufferPool::default(),
+    )));
+    renderer.update_transparency(true);
+    let full = Bounds::new(
+        point(ScaledPixels(0.), ScaledPixels(0.)),
+        size(ScaledPixels(160.), ScaledPixels(64.)),
+    );
+    // A 24px label grown by 2px, with a sigma of 5px.
+    let patch = Bounds::new(
+        point(ScaledPixels(28.), ScaledPixels(18.)),
+        size(ScaledPixels(104.), ScaledPixels(28.)),
+    );
+    let mut scene = Scene::default();
+    scene.insert_primitive(gpui::Shadow {
+        order: 0,
+        blur_radius: ScaledPixels(5.),
+        bounds: patch,
+        corner_radii: Corners::all(ScaledPixels(12.)),
+        content_mask: ContentMask { bounds: full },
+        color: gpui::white(),
+        element_bounds: patch - point(ScaledPixels(20_000.), ScaledPixels(0.)),
+        element_corner_radii: Corners::all(ScaledPixels(12.)),
+        inset: 0,
+        pad: 0,
+    });
+    scene.finish();
+    let pixels = renderer
+        .render_scene_to_image(&scene, size(DevicePixels(160), DevicePixels(64)))
+        .unwrap();
+    let alpha = |x, y| pixels.get_pixel(x, y)[3];
+    assert!(alpha(80, 32) > 235, "centre alpha={}", alpha(80, 32));
+    // The working dot's centre, after the padding, the chevron and the gap.
+    assert!(alpha(59, 32) > 235, "dot alpha={}", alpha(59, 32));
+    // Down from the middle it only ever fades, with no step like a pill's edge.
+    for y in 32..63 {
+        let (here, next) = (alpha(80, y), alpha(80, y + 1));
+        assert!(next <= here + 1, "brightens at y={y}: {here} -> {next}");
+        assert!(
+            here.saturating_sub(next) < 40,
+            "edge at y={y}: {here} -> {next}"
+        );
+    }
+    assert!(alpha(80, 62) < 8, "outer alpha={}", alpha(80, 62));
 }
 
 #[test]

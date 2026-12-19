@@ -266,3 +266,12 @@ it("opens a document over its tab with a way back", async () => {
   );
   expect(onBackFromDocument).toHaveBeenCalledOnce();
 });
+
+it("opens its pull requests over the overview", async () => {
+  await render("sessions", vi.fn(), {
+    workItemsPage: createElement("p", { "data-work-items": "" }),
+  });
+  const page = container.querySelector("[data-work-items]")!;
+  expect(page.closest("[inert]")).toBeNull();
+  expect(tabs()[0].closest("[inert]")).not.toBeNull();
+});

@@ -20,7 +20,7 @@ const binaryNames: Record<RemoteProvider, string[]> = {
   omp: ["omp"],
   fx: ["fx"],
   hermes: ["hermes"],
-  antigravity: ["agy_acp_server.par"],
+  antigravity: ["agy", "agy_acp_server.par"],
   devin: ["devin"],
 };
 
@@ -88,6 +88,12 @@ async function matchesProvider(
       "fx_model",
       "createfxagent",
       "fx acp",
+    ]);
+  if (provider === "antigravity" && name === "agy")
+    return fileContains(candidate, [
+      "antigravity acp server",
+      "start the agent client protocol (acp) stdio server",
+      "agy acp",
     ]);
   return true;
 }
@@ -171,26 +177,33 @@ export async function resolveProvider(
   provider: RemoteProvider,
 ): Promise<string> {
   const windows = process.platform === "win32";
-  if (windows && provider === "antigravity")
-    throw new Error("Antigravity ACP is not available on Windows");
-  for (const directory of providerDirectories(provider)) {
-    if (!directory) continue;
-    for (const name of binaryNames[provider]) {
-      for (const extension of windows
-        ? [".exe", ".cmd", ".bat", ".com"]
-        : [""]) {
-        const candidate = join(
-          directory.replace(/^"|"$/g, ""),
-          name + extension,
-        );
-        try {
-          await access(candidate, windows ? constants.F_OK : constants.X_OK);
-          if (!(await stat(candidate)).isFile()) continue;
-          await providerLaunch(candidate, []);
-          if (!(await matchesProvider(candidate, provider, name))) continue;
-          return candidate;
-        } catch {
-          /* try the next installed launcher */
+  const directories = providerDirectories(provider);
+  const nameGroups =
+    provider === "antigravity"
+      ? windows
+        ? [["agy"]]
+        : [["agy"], ["agy_acp_server.par"]]
+      : [binaryNames[provider]];
+  for (const names of nameGroups) {
+    for (const directory of directories) {
+      if (!directory) continue;
+      for (const name of names) {
+        for (const extension of windows
+          ? [".exe", ".cmd", ".bat", ".com"]
+          : [""]) {
+          const candidate = join(
+            directory.replace(/^"|"$/g, ""),
+            name + extension,
+          );
+          try {
+            await access(candidate, windows ? constants.F_OK : constants.X_OK);
+            if (!(await stat(candidate)).isFile()) continue;
+            await providerLaunch(candidate, []);
+            if (!(await matchesProvider(candidate, provider, name))) continue;
+            return candidate;
+          } catch {
+            /* try the next installed launcher */
+          }
         }
       }
     }

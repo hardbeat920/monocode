@@ -299,6 +299,26 @@ impl Shell {
         .detach();
     }
 
+    pub(super) fn mobile_keep_awake(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(host) = self.mobile.host.clone() else {
+            return;
+        };
+        let work = cx
+            .background_executor()
+            .spawn(async move { host.set_keep_awake(on) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.error = Some(format!("Mobile access: {error}"));
+                }
+                this.sync_settings(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn mobile_invite(&mut self, cx: &mut Context<Self>) {
         let Some(host) = self.mobile.host.clone() else {
             return;
@@ -491,8 +511,12 @@ impl Shell {
                             let chat = chat.read(cx);
                             let rows = chat.transcript.read(cx).source_rows();
                             let last = turns::messages(rows).pop();
+                            let wire_status = match chat.mono_status(cx) {
+                                "waiting" => "working",
+                                s => s,
+                            };
                             json!({
-                                "status": chat.mono_status(),
+                                "status": wire_status,
                                 "busy": chat.busy,
                                 "harness": chat.summary.provider,
                                 "model": mobile_catalog::model_id(Kind::from_id(&chat.summary.provider), chat.mobile_model()),
@@ -572,6 +596,7 @@ impl Shell {
                         "name": mono.label(),
                         "mascot": mono.mascot,
                         "color": hex(mono.color),
+                        "pinned": mono.pinned,
                         "projectIds": mono.projects.iter().map(|p| project_id(p)).collect::<Vec<_>>(),
                         "unread": 0,
                         "status": "idle",
@@ -1835,7 +1860,7 @@ impl Shell {
                 std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
                 paths.push(path);
             }
-            monocode_core::composer::validate_attachments(&paths)?;
+            monocode_core::composer::validate_uploads(&paths)?;
             Ok(paths)
         })
     }

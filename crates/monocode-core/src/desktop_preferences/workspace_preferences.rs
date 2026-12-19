@@ -199,6 +199,14 @@ impl DesktopPreferences {
                 json!((opacity * 100.).round() as u32),
             );
         }
+        for (field, key, default, min, max) in [
+            ("chat_background_x", "chatBackgroundPositionX", 0.5, 0., 1.),
+            ("chat_background_y", "chatBackgroundPositionY", 0.5, 0., 1.),
+            ("chat_background_zoom", "chatBackgroundZoom", 1., 1., 3.),
+        ] {
+            let value = self.number(key).unwrap_or(default).clamp(min, max);
+            reconcile_preference(target, baseline, next, field, json!(value));
+        }
         reconcile_preference(
             target,
             baseline,
@@ -735,6 +743,9 @@ mod tests {
             ("monocode.sidebarOpacity", "0.42"),
             ("monocode.uiScale", "1.4"),
             ("monocode.chatBackgroundSessionOpacity", "0.31"),
+            ("monocode.chatBackgroundPositionX", "0.25"),
+            ("monocode.chatBackgroundPositionY", "0.75"),
+            ("monocode.chatBackgroundZoom", "1.8"),
             (
                 "monocode.rightPanelTabOrder",
                 "[\"changes\",\"files\",\"changes\"]",
@@ -762,6 +773,9 @@ mod tests {
         assert_eq!(settings["sidebar_opacity"], 42);
         assert_eq!(settings["ui_scale"], 140);
         assert_eq!(settings["chat_background_session"], 31);
+        assert_eq!(settings["chat_background_x"], 0.25);
+        assert_eq!(settings["chat_background_y"], 0.75);
+        assert_eq!(settings["chat_background_zoom"], 1.8);
         assert_eq!(settings["show_archived"], true);
         assert_eq!(settings["default_models"]["codex"], "gpt-6.1-sol");
         assert_eq!(settings["default_models"]["claude"], "claude-opus-4-8");
@@ -820,7 +834,7 @@ mod tests {
     fn project_backgrounds_keep_independent_opacities_and_native_overrides() {
         let source = source(&[(
             "monocode:project-chat-backgrounds",
-            r#"{"/work":{"path":"/images/background.png","emptyOpacity":0.2,"sessionOpacity":0.4,"scope":"empty","effect":"ascii"}}"#,
+            r#"{"/work":{"path":"/images/background.png","emptyOpacity":0.2,"sessionOpacity":0.4,"scope":"empty","effect":"ascii","positionX":0.2,"positionY":0.8,"zoom":1.75}}"#,
         )]);
         let mut workspace = json!({});
         source.apply_workspace(&mut workspace);
@@ -829,6 +843,9 @@ mod tests {
         let background = appearance.background.unwrap();
         assert!((background.empty_opacity - 0.2).abs() < 1e-6);
         assert!((background.session_opacity - 0.4).abs() < 1e-6);
+        assert!((background.position_x - 0.2).abs() < 1e-6);
+        assert!((background.position_y - 0.8).abs() < 1e-6);
+        assert!((background.zoom - 1.75).abs() < 1e-6);
         assert_eq!(background.scope, crate::project_appearance::Scope::Empty);
         assert_eq!(background.effect, crate::project_appearance::Effect::Ascii);
         workspace["project_appearance"]["/work"]["background"]["empty_opacity"] = json!(0.3);

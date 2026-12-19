@@ -310,6 +310,8 @@ impl<V: View> IntoElement for ViewElement<V> {
 }
 
 struct ViewElementState {
+    prepaint_frame_id: u64,
+    paint_frame_id: u64,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
@@ -533,7 +535,17 @@ fn prepaint_view(
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
 
+                let rendered_frame_id = window.rendered_frame.frame_id;
+                let next_frame_id = window.next_frame.frame_id;
+
+                // Only reuse cached prepaint/paint slices if they were both recorded
+                // against the immediately preceding `rendered_frame`. A cached child
+                // carried across a reused ancestor frame (or left behind by a rolled-back
+                // `Window::transact`) can still hold indices from an older frame.
                 if let Some(mut element_state) = element_state
+                    && rendered_frame_id != 0
+                    && element_state.prepaint_frame_id == rendered_frame_id
+                    && element_state.paint_frame_id == rendered_frame_id
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
@@ -548,6 +560,7 @@ fn prepaint_view(
                     cx.entities
                         .extend_accessed(&element_state.accessed_entities);
                     let prepaint_end = window.prepaint_index();
+                    element_state.prepaint_frame_id = next_frame_id;
                     element_state.prepaint_range = prepaint_start..prepaint_end;
 
                     return (None, element_state);
@@ -568,6 +581,8 @@ fn prepaint_view(
                 (
                     Some(element),
                     ViewElementState {
+                        prepaint_frame_id: next_frame_id,
+                        paint_frame_id: 0,
                         accessed_entities,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -624,6 +639,7 @@ fn paint_view(
                     }
 
                     let paint_end = window.paint_index();
+                    element_state.paint_frame_id = window.next_frame.frame_id;
                     element_state.paint_range = paint_start..paint_end;
 
                     ((), element_state)

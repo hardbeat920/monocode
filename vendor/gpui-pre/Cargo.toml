@@ -89,6 +89,11 @@ path = "src/gpui.rs"
 name = "action_macros"
 path = "tests/action_macros.rs"
 
+[[test]]
+name = "cached_view_reuse"
+path = "tests/cached_view_reuse.rs"
+required-features = ["test-support"]
+
 [dependencies.accesskit]
 version = "0.24.0"
 features = ["enumn"]

@@ -1458,7 +1458,7 @@ impl MetalRenderer {
     ) {
         let mode = (quad.border_color.s * 8.).round();
         let scale = quad.border_widths.left.0.max(1.);
-        let haze = !clear && mode >= 3.;
+        let haze = !clear && (3. ..=5.).contains(&mode);
         let kernels = haze.then(|| {
             let (soft, strong) = if mode == 5. {
                 (2., 5.)
@@ -2256,22 +2256,30 @@ pub fn text_reveal_marker(begin: bool, start: f32, end: f32) -> Hsla {
     }
 }
 /// A source-image layer with a view-local fade, four rounded corners and
-/// optional Haze. Give the marker a 1px left border to carry the display scale.
+/// optional Haze or Bayer Dither. Give the marker a 1px left border to carry
+/// the display scale.
 pub fn background_mask_marker(
     begin: bool,
     empty: bool,
     haze: bool,
+    dither: bool,
     preview: bool,
     opacity: f32,
 ) -> Hsla {
-    let mode = if !haze {
-        if empty { 1. } else { 2. }
-    } else if preview {
-        5.
+    let mode = if haze {
+        if preview {
+            5.
+        } else if empty {
+            3.
+        } else {
+            4.
+        }
+    } else if dither {
+        if empty { 6. } else { 7. }
     } else if empty {
-        3.
+        1.
     } else {
-        4.
+        2.
     };
     Hsla {
         h: if begin {

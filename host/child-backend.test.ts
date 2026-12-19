@@ -21,10 +21,22 @@ it("resolves every provider and runs only allowed provider commands", async () =
         `harness_resolve_${provider}`,
       );
       expect(resolved.path).toBe(file);
-      if (provider === "antigravity")
-        expect(resolved.args).toEqual(
-          process.platform === "linux" ? ["--uid="] : [],
-        );
+      if (provider === "antigravity") expect(resolved.args).toEqual(["acp"]);
+    }
+    const legacyPar = join(directory, "agy_acp_server.par");
+    writeFileSync(legacyPar, "");
+    const legacyBackend = new HostChildBackend({ antigravity: legacyPar });
+    try {
+      const resolvedLegacy = await legacyBackend.invoke<{
+        path: string;
+        args?: string[];
+      }>("harness_resolve_antigravity");
+      expect(resolvedLegacy.path).toBe(legacyPar);
+      expect(resolvedLegacy.args).toEqual(
+        process.platform === "linux" ? ["--uid="] : [],
+      );
+    } finally {
+      await legacyBackend.close();
     }
     const output = await backend.invoke<string>("harness_exec", {
       command: file,

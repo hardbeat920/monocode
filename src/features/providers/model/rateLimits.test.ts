@@ -9,6 +9,7 @@ import {
   formatWindowLabel,
   idleRateLimits,
   mapUsageWindow,
+  parseAntigravityUsage,
   parseClaudeOAuthUsage,
   parseCodexRateLimits,
   formatExtraUsageBalance,
@@ -16,6 +17,7 @@ import {
   parseOpencodeGoUsage,
   parseResetTimestamp,
   rateLimitWindowTooltip,
+  selectRateLimitGroup,
 } from "./rateLimits";
 
 describe("parseDevinUsage", () => {
@@ -390,4 +392,75 @@ describe("rateLimitWindowTooltip", () => {
       ).toBe(`${remaining} remaining · wk window`);
     },
   );
+});
+
+describe("parseAntigravityUsage", () => {
+  const payload = JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            description:
+              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Argon)",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                window: "weekly",
+                remaining_fraction: 0.25,
+                reset_time: "2026-12-13T06:05:52Z",
+              },
+              {
+                id: "gemini-5h",
+                window: "5h",
+                remaining_fraction: 0.9,
+                reset_time: "2026-12-09T07:56:28Z",
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+            buckets: [
+              {
+                id: "3p-weekly",
+                window: "weekly",
+                remaining_fraction: 0.89,
+                reset_time: "2026-12-15T04:50:00Z",
+              },
+              {
+                id: "3p-5h",
+                window: "5h",
+                remaining_fraction: 1,
+                reset_time: "1970-01-01T00:00:00Z",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  it("parses grouped windows, ignores epoch-zero reset times, and matches active models", () => {
+    const now = Date.parse("2026-12-09T03:00:00Z");
+    const limits = parseAntigravityUsage(payload, now);
+
+    expect(limits.status).toBe("ok");
+    expect(limits.groups?.map((g) => g.name)).toEqual(["Gemini", "Claude and GPT"]);
+    expect(limits.groups?.[0].windows.map((w) => w.windowMinutes)).toEqual([300, 10_080]);
+    expect(limits.groups?.[0].windows[0].usedPercent).toBeCloseTo(10, 5);
+    expect(limits.groups?.[0].windows[1].usedPercent).toBeCloseTo(75, 5);
+    expect(limits.groups?.[1].windows[0].resetsAt).toBeNull();
+    expect(limits.weekly?.usedPercent).toBeCloseTo(75, 5);
+
+    expect(selectRateLimitGroup(limits.groups, "claude-opus-5-5-high", now)?.name).toBe(
+      "Claude and GPT",
+    );
+    expect(
+      selectRateLimitGroup(limits.groups, "gemini-pro-orchestrator-argon", now)?.name,
+    ).toBe("Gemini");
+    expect(selectRateLimitGroup(limits.groups, undefined, now)?.name).toBe("Gemini");
+  });
 });

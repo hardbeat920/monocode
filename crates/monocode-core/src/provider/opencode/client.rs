@@ -580,19 +580,20 @@ fn normalize_directory(value: &str) -> String {
     value.replace('\\', "/").trim_end_matches('/').into()
 }
 fn parts(request: &Request) -> Result<Vec<Value>, String> {
+    use crate::composer::Delivery;
     let mut parts = Vec::new();
     if !request.prompt.is_empty() {
         parts.push(json!({"type":"text","text":request.prompt}));
     }
-    for path in &request.settings.attachments {
-        let mime = crate::composer::image_mime(path)
-            .map(str::to_owned)
-            .or_else(|| {
-                std::fs::read(path)
-                    .ok()
-                    .filter(|bytes| !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok())
-                    .map(|_| "text/plain".into())
-            });
+    // OpenCode opens these files itself, so only send what the plan embeds.
+    let attachments = &request.settings.attachments;
+    let plan = crate::composer::plan_attachments(attachments, 0)?;
+    for (path, delivery) in attachments.iter().zip(plan) {
+        let mime = match delivery {
+            Delivery::Image(mime) => Some(mime),
+            Delivery::Text(_) => Some("text/plain"),
+            Delivery::Path(_) => None,
+        };
         if let Some(mime) = mime {
             let file = url::Url::from_file_path(path)
                 .map_err(|_| "OpenCode attachment path must be absolute")?;
@@ -689,5 +690,64 @@ impl Read for HttpBody {
             self.separator = true;
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn file_parts_follow_the_attachment_plan() {
+        let temp = tempfile::tempdir().unwrap();
+        let sized = |name: &str, size| {
+            let path = temp.path().join(name);
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+            path
+        };
+        let over = crate::composer::MAX_EMBED_BYTES + 1;
+        let mut attachments = vec![
+            sized("huge.png", over),
+            sized("huge.log", over),
+            temp.path().to_owned(),
+            sized("small.png", 4),
+        ];
+        for index in 0..5 {
+            let path = temp.path().join(format!("{index}.txt"));
+            std::fs::write(&path, "x".repeat(128 * 1024)).unwrap();
+            attachments.push(path);
+        }
+        let settings = Settings {
+            attachments,
+            ..Default::default()
+        };
+        let request = Request {
+            kind: Kind::OpenCode,
+            binary: "unused".into(),
+            cwd: temp.path().into(),
+            prompt: "Look".into(),
+            provider_id: None,
+            model: None,
+            settings,
+        };
+        let parts = parts(&request).unwrap();
+        let files: Vec<_> = parts[1..]
+            .iter()
+            .map(|part| {
+                (
+                    part["filename"].as_str().unwrap(),
+                    part["mime"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("small.png", "image/png"),
+                ("0.txt", "text/plain"),
+                ("1.txt", "text/plain"),
+                ("2.txt", "text/plain"),
+                ("3.txt", "text/plain"),
+            ]
+        );
     }
 }

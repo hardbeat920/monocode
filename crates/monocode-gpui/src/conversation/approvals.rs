@@ -31,8 +31,7 @@ impl Conversation {
         let Some(approval) = self.approvals.front() else {
             return div().into_any_element();
         };
-        let mut ink = shell_fill();
-        ink.a = 1.;
+        let (allow_bg, allow_fg) = crate::card_surface::primary_button_colors(true);
         let deny_id = approval.id.clone();
         let session_id = approval.id.clone();
         let allow_id = approval.id.clone();
@@ -43,8 +42,8 @@ impl Conversation {
             .gap(px(6.))
             .child(
                 approval_button("approval-deny", "Deny")
-                    .text_color(content(0.5))
-                    .hover(|s| s.bg(content(0.08)).text_color(content(0.9)))
+                    .text_color(crate::card_surface::quiet_ink())
+                    .hover(|s| s.bg(content(0.07)).text_color(content(1.)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.decide_notification_request(&deny_id, Decision::Deny, cx);
                     })),
@@ -52,8 +51,12 @@ impl Conversation {
             .when(approval.can_remember, |d| {
                 d.child(
                     approval_button("approval-session", "Allow for this session")
-                        .bg(content(0.06))
-                        .hover(|s| s.bg(content(0.1)))
+                        .bg(content(if is_light() { 0.065 } else { 0.075 }))
+                        .text_color(content(0.88))
+                        .hover(|s| {
+                            s.bg(content(if is_light() { 0.11 } else { 0.13 }))
+                                .text_color(content(1.))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.decide_notification_request(&session_id, Decision::Session, cx);
                         })),
@@ -61,10 +64,10 @@ impl Conversation {
             })
             .child(
                 approval_button("approval-allow", "Allow once")
-                    .bg(content(1.))
-                    .text_color(ink)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .hover(move |s| s.bg(content(0.85)).text_color(ink))
+                    .bg(allow_bg)
+                    .text_color(allow_fg)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .hover(move |s| s.opacity(0.88))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.decide_notification_request(&allow_id, Decision::Allow, cx);
                     })),
@@ -76,17 +79,18 @@ impl Conversation {
             .child(
                 div()
                     .debug_selector(|| "approval-header".into())
-                    .min_h(px(32.))
+                    .min_h(px(34.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(icon("square-lock", 14.).text_color(gpui::rgb(0xfbbf24)))
+                    .child(icon("square-lock", 14.).text_color(crate::card_surface::amber_ink()))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .py_1()
-                            .text_color(content(0.75))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(content(0.88))
                             .child(approval.title.clone()),
                     )
                     .child(actions),
@@ -97,15 +101,18 @@ impl Conversation {
                         .id("approval-detail")
                         .role(Role::Label)
                         .aria_label(approval.detail.clone())
-                        .border_t_1()
-                        .border_color(content(0.05))
-                        .py_1()
+                        .mt(px(4.))
+                        .mb(px(6.))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .rounded(px(9.))
+                        .bg(crate::card_surface::well_fill())
                         .max_h(px(180.))
                         .overflow_y_scroll()
                         .font_family(crate::fonts::mono())
                         .text_size(px(12.))
                         .line_height(px(18.))
-                        .text_color(content(0.75))
+                        .text_color(content(0.82))
                         .child(approval.detail.clone()),
                 )
             });
@@ -125,12 +132,13 @@ fn approval_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui
         .aria_label(label)
         .cursor_pointer()
         .flex_shrink_0()
-        .h(px(26.))
-        .px(px(10.))
-        .rounded_md()
+        .h(px(27.))
+        .px(px(11.))
+        .rounded_full()
         .flex()
         .items_center()
         .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
         .child(label)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }

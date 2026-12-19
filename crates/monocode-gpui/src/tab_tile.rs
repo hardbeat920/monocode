@@ -441,6 +441,22 @@ pub(crate) fn file_tile(name: Option<&str>) -> Div {
     })
 }
 
+/// A pull-request or issue tab's tile on a neutral tile.
+pub(crate) fn pr_tile(issue: bool) -> Div {
+    neutral_tile(
+        icon(
+            if issue {
+                "circle-dot"
+            } else {
+                "git-pull-request"
+            },
+            14.,
+        )
+        .text_color(tile_ink())
+        .into_any_element(),
+    )
+}
+
 /// A terminal tab's tile: the agent CLI running in it on its brand colour,
 /// or a white prompt on a dark tile, like a terminal app's icon.
 pub(crate) fn terminal_tile(agent: Option<&str>) -> Div {

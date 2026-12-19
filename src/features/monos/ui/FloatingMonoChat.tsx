@@ -9,6 +9,10 @@ import {
   useArtifact,
 } from "../../artifacts/ui/ArtifactContent";
 import { artifactLabel } from "../../artifacts/artifacts";
+import {
+  OpenWorkItemContext,
+  type OpenWorkItemFn,
+} from "../../inbox/model/openWorkItemContext";
 import { PixelMascot } from "../../projects/ui/PixelMascot";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { QuestionForm } from "../../sessions/ui/QuestionForm";
@@ -383,6 +387,12 @@ function FloatingConversation({
   onOpenArtifact: (id: string) => void;
 }) {
   const transcript = useMonoTranscript(session, true);
+  // The panel has no room for a viewer, so the workspace shows the item
+  // beside this Mono, or finds its repository for the browser.
+  const openWorkItem = useCallback<OpenWorkItemFn>(
+    (request) => void action({ kind: "openWorkItem", request }),
+    [action],
+  );
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
@@ -410,45 +420,47 @@ function FloatingConversation({
             </p>
           </div>
         ) : null}
-        <AgentTranscript
-          blocks={
-            transcript.viewingOlderPage
-              ? transcript.blocks
-              : monoPendingTranscriptBlocks(session, transcript.blocks)
-          }
-          historicalBlockIds={transcript.historicalBlockIds}
-          initialTurns={MONO_PAGE_TURNS}
-          pageSize={MONO_PAGE_TURNS}
-          busy={!!session.busy && !transcript.viewingOlderPage}
-          cwd={sessionWorkCwd(session)}
-          agentName={mono.name}
-          agentMascot={mono}
-          bottomAligned
-          inlineWork
-          daySeparators
-          hideTurnMetrics
-          visible
-          messageDeliveries={monoMessageDeliveries(session)}
-          hasEarlier={transcript.hasEarlier}
-          loadEarlierOnScroll
-          onLoadEarlier={transcript.loadEarlier}
-          onReturnToLatest={
-            transcript.viewingOlderPage ? transcript.latest : undefined
-          }
-          harness={session.harness}
-          model={session.model}
-          modelSettings={session.modelSettings}
-          pendingQuestion={!!session.pendingQuestion}
-          backgroundTasks={session.backgroundTasks}
-          onApproval={(requestId, decision) =>
-            void action({ kind: "approval", requestId, decision })
-          }
-          onOpenFile={(path) => void action({ kind: "openFile", path })}
-          onOpenArtifact={onOpenArtifact}
-          onOpenDiff={() => void action({ kind: "reveal" })}
-          onShowWork={() => void action({ kind: "reveal" })}
-          onOpenSession={() => void action({ kind: "reveal" })}
-        />
+        <OpenWorkItemContext.Provider value={openWorkItem}>
+          <AgentTranscript
+            blocks={
+              transcript.viewingOlderPage
+                ? transcript.blocks
+                : monoPendingTranscriptBlocks(session, transcript.blocks)
+            }
+            historicalBlockIds={transcript.historicalBlockIds}
+            initialTurns={MONO_PAGE_TURNS}
+            pageSize={MONO_PAGE_TURNS}
+            busy={!!session.busy && !transcript.viewingOlderPage}
+            cwd={sessionWorkCwd(session)}
+            agentName={mono.name}
+            agentMascot={mono}
+            bottomAligned
+            inlineWork
+            daySeparators
+            hideTurnMetrics
+            visible
+            messageDeliveries={monoMessageDeliveries(session)}
+            hasEarlier={transcript.hasEarlier}
+            loadEarlierOnScroll
+            onLoadEarlier={transcript.loadEarlier}
+            onReturnToLatest={
+              transcript.viewingOlderPage ? transcript.latest : undefined
+            }
+            harness={session.harness}
+            model={session.model}
+            modelSettings={session.modelSettings}
+            pendingQuestion={!!session.pendingQuestion}
+            backgroundTasks={session.backgroundTasks}
+            onApproval={(requestId, decision) =>
+              void action({ kind: "approval", requestId, decision })
+            }
+            onOpenFile={(path) => void action({ kind: "openFile", path })}
+            onOpenArtifact={onOpenArtifact}
+            onOpenDiff={() => void action({ kind: "reveal" })}
+            onShowWork={() => void action({ kind: "reveal" })}
+            onOpenSession={() => void action({ kind: "reveal" })}
+          />
+        </OpenWorkItemContext.Provider>
       </div>
       {session.pendingQuestion ? (
         <div className="max-h-[45%] shrink-0 overflow-y-auto px-2 pb-2">

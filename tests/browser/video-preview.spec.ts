@@ -72,5 +72,4 @@ test("file preview decodes, plays and seeks a video, then pauses on tab change",
   expect(
     await video.evaluate((element: HTMLVideoElement) => element.paused),
   ).toBe(true);
-  await page.screenshot({ path: test.info().outputPath("video-preview.png") });
 });

@@ -29,6 +29,9 @@ export function monoChatBackground(
     sessionOpacity: CHAT_BACKGROUND_OPACITY_DEFAULT,
     scope: "all",
     effect: "gradient-blur",
+    positionX: stored.positionX,
+    positionY: stored.positionY,
+    zoom: stored.zoom,
   };
 }
 

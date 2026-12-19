@@ -1,5 +1,6 @@
 //! Subscription usage, ported from rateLimits.ts and src-tauri/rate_limits.rs.
 //! Blocking probes belong on a worker. Credentials are read only, never rotated.
+mod antigravity;
 pub(crate) mod claude;
 mod devin;
 mod opencode;
@@ -40,9 +41,19 @@ impl Window {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WindowGroup {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub windows: Vec<Window>,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
     pub windows: Vec<Window>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<WindowGroup>,
     pub updated_at: i64,
     #[serde(default)]
     pub reset_credits: Option<ResetCredits>,
@@ -141,6 +152,9 @@ pub fn fetch_for(
     }
     if kind == Kind::Pi {
         return fetch_pi(model);
+    }
+    if kind == Kind::Antigravity {
+        return antigravity::fetch(profile);
     }
     if !kind.subscription_usage() {
         return Err(FetchError::unavailable(format!(
@@ -315,6 +329,37 @@ pub fn consume_reset(
     }
 }
 impl Snapshot {
+    /// Every window across all groups, or the flat `windows` list for
+    /// single-group providers.
+    pub fn all_windows(&self) -> Vec<&Window> {
+        if self.groups.is_empty() {
+            self.windows.iter().collect()
+        } else {
+            self.groups
+                .iter()
+                .flat_map(|group| group.windows.iter())
+                .collect()
+        }
+    }
+    /// The quota group matching `model`, falling back to the group closest to
+    /// its limit. Returns `None` for single-group providers.
+    pub fn active_group(&self, model: Option<&str>, now: i64) -> Option<&WindowGroup> {
+        if self.groups.is_empty() {
+            return None;
+        }
+        model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .and_then(|m| antigravity::match_group_for_model(&self.groups, m))
+            .or_else(|| antigravity::most_constrained_group(&self.groups, now))
+            .or_else(|| self.groups.first())
+    }
+    /// The windows to show in a compact meter for `model`.
+    pub fn windows_for_model(&self, model: Option<&str>, now: i64) -> &[Window] {
+        self.active_group(model, now)
+            .map(|group| group.windows.as_slice())
+            .unwrap_or(&self.windows)
+    }
     pub fn headroom(&self, now: i64) -> Option<f64> {
         self.windows
             .iter()
@@ -338,6 +383,17 @@ impl Snapshot {
         } else {
             exhausted.iter().filter_map(|w| w.resets_at).max()
         }
+    }
+    pub fn tightest_reset(&self, now: i64) -> Option<i64> {
+        self.windows
+            .iter()
+            .filter(|w| w.resets_at.is_none_or(|at| at > now))
+            .max_by(|a, b| {
+                a.used_percent
+                    .clamp(0., 100.)
+                    .total_cmp(&b.used_percent.clamp(0., 100.))
+            })
+            .and_then(|w| w.resets_at)
     }
 }
 
@@ -386,6 +442,7 @@ fn timestamp(value: &Value) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(value.as_str()?)
         .ok()
         .map(|d| d.timestamp_millis())
+        .filter(|&ms| ms > 0)
 }
 fn window(value: &Value, minutes: u64, percent_keys: &[&str]) -> Option<Window> {
     Some(Window {

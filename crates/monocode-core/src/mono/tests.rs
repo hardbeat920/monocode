@@ -162,6 +162,25 @@ fn delivery_receipt_is_saved_with_the_user_message() {
 }
 
 #[test]
+fn photos_are_optional_in_saved_monos() {
+    let mut mono: Mono = serde_json::from_str(r#"{"id":"old","mascot":"cat"}"#).unwrap();
+    assert_eq!(mono.logo, None);
+    let saved = serde_json::to_value(&mono).unwrap();
+    assert!(saved.get("logo").is_none());
+
+    mono.logo = Some("/photos/mono.png".into());
+    mono.normalize();
+    let saved = serde_json::to_string(&mono).unwrap();
+    let mut mono: Mono = serde_json::from_str(&saved).unwrap();
+    assert_eq!(mono.logo.as_deref(), Some("/photos/mono.png"));
+    assert_eq!(mono.mascot, "cat", "the mascot stays to fall back to");
+
+    mono.logo = Some("  ".into());
+    mono.normalize();
+    assert_eq!(mono.logo, None);
+}
+
+#[test]
 fn context_shows_how_to_delegate_without_running_help() {
     let mono = Mono {
         projects: vec!["/repo".into()],
@@ -253,4 +272,116 @@ fn subsessions_normalize_away_when_everything_is_inherited() {
         ..Default::default()
     };
     assert_eq!(orphan.normalized(), None);
+}
+
+#[test]
+fn existing_monos_load_unpinned_and_others_open_by_default() {
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    // Legacy roster JSON without `pinned` or `others_collapsed`.
+    store
+        .save_setting(
+            "mono-roster",
+            r#"{"monos":[{"id":"m1","name":"Alpha","mascot":"invader","color":60000,"projects":["/a"]},{"id":"m2","name":"Beta","mascot":"ghost","color":70000,"projects":["/b"]}]}"#,
+        )
+        .unwrap();
+    let roster = Roster::load(&store).unwrap();
+    assert!(!roster.others_collapsed);
+    assert_eq!(roster.monos.len(), 2);
+    assert!(roster.monos.iter().all(|m| !m.pinned));
+    assert_eq!(roster.monos[0].id, "m1");
+    assert_eq!(roster.monos[1].id, "m2");
+}
+
+#[test]
+fn pins_others_collapsed_and_order_survive_restart_without_changing_project_access() {
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    let mut roster = Roster::default();
+    let a = roster.create(vec!["/p1".into()]).id.clone();
+    let b = roster.create(vec!["/p1".into(), "/p2".into()]).id.clone();
+    let c = roster.create(vec!["/p2".into()]).id.clone();
+    let d = roster.create(vec!["/p1".into()]).id.clone();
+
+    // Pin c, then a: pinned should stay on top in pin order [c, a], others [b, d].
+    assert!(roster.set_pinned(&c, true));
+    assert!(!roster.set_pinned(&c, true));
+    assert!(roster.set_pinned(&a, true));
+    let ids = |r: &Roster| r.monos.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        ids(&roster),
+        vec![c.clone(), a.clone(), b.clone(), d.clone()]
+    );
+
+    // Reorder within pinned [a, c] and within others [d, b].
+    roster.reorder(&[a.clone(), c.clone()]);
+    roster.reorder(&[d.clone(), b.clone()]);
+    assert_eq!(
+        ids(&roster),
+        vec![a.clone(), c.clone(), d.clone(), b.clone()]
+    );
+
+    // Even if reorder receives mixed ids, pinned stay ahead of unpinned.
+    roster.reorder(&[b.clone(), c.clone(), d.clone(), a.clone()]);
+    assert_eq!(
+        ids(&roster),
+        vec![c.clone(), a.clone(), b.clone(), d.clone()]
+    );
+
+    // Focused visibility stays project-scoped: c is pinned but only works on /p2.
+    let (p1_pinned, p1_others) = roster.visible_for(Some("/p1"));
+    assert_eq!(
+        p1_pinned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec![a.as_str()]
+    );
+    assert_eq!(
+        p1_others.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec![b.as_str(), d.as_str()]
+    );
+    let (p2_pinned, p2_others) = roster.visible_for(Some("/p2"));
+    assert_eq!(
+        p2_pinned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec![c.as_str()]
+    );
+    assert_eq!(
+        p2_others.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec![b.as_str()]
+    );
+
+    // Collapse Others and persist across restart.
+    assert!(roster.set_others_collapsed(true));
+    roster.save(&store).unwrap();
+
+    let reloaded = Roster::load(&store).unwrap();
+    assert!(reloaded.others_collapsed);
+    assert_eq!(
+        ids(&reloaded),
+        vec![c.clone(), a.clone(), b.clone(), d.clone()]
+    );
+    assert!(reloaded.get(&c).unwrap().pinned);
+    assert!(reloaded.get(&a).unwrap().pinned);
+    assert!(!reloaded.get(&b).unwrap().pinned);
+    assert!(!reloaded.get(&d).unwrap().pinned);
+
+    // Project access is completely unchanged by pinning, collapsing, and reordering.
+    assert_eq!(reloaded.get(&a).unwrap().projects, vec!["/p1"]);
+    assert_eq!(reloaded.get(&b).unwrap().projects, vec!["/p1", "/p2"]);
+    assert_eq!(reloaded.get(&c).unwrap().projects, vec!["/p2"]);
+    assert_eq!(reloaded.get(&d).unwrap().projects, vec!["/p1"]);
+    assert!(reloaded.get(&b).unwrap().works_on("/p1"));
+    assert!(reloaded.get(&b).unwrap().works_on("/p2"));
+    assert!(!reloaded.get(&c).unwrap().works_on("/p1"));
+    assert_eq!(
+        reloaded.get(&c).unwrap().project(Some("/p2")).as_deref(),
+        Ok("/p2")
+    );
+    assert!(reloaded.get(&c).unwrap().project(Some("/p1")).is_err());
+
+    // Unpinning moves the Mono to the top of Others without changing project access.
+    let mut reloaded = reloaded;
+    assert!(reloaded.set_pinned(&c, false));
+    assert_eq!(
+        ids(&reloaded),
+        vec![a.clone(), c.clone(), b.clone(), d.clone()]
+    );
+    assert!(!reloaded.get(&c).unwrap().pinned);
+    assert_eq!(reloaded.get(&c).unwrap().projects, vec!["/p2"]);
 }
