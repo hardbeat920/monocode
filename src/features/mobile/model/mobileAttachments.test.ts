@@ -34,6 +34,29 @@ describe("mobileAttachments", () => {
     await expect(mobileAttachments(undefined)).resolves.toEqual([]);
   });
 
+  it("accepts staged path-based descriptors from chunked uploads without base64 decoding", async () => {
+    const [pdf, inline] = await mobileAttachments([
+      {
+        name: "large.pdf",
+        mimeType: "application/pdf",
+        path: "/tmp/monocode-attachments/large.pdf",
+        size: 8 * 1024 * 1024,
+      },
+      { name: "note.txt", mimeType: "text/plain", data: btoa("hi") },
+    ]);
+    expect(pdf).toMatchObject({
+      name: "large.pdf",
+      mimeType: "application/pdf",
+      kind: "file",
+      path: "/tmp/monocode-attachments/large.pdf",
+      size: 8 * 1024 * 1024,
+    });
+    expect(pdf.data).toBeUndefined();
+    expect(inline).toMatchObject({ name: "note.txt", kind: "file" });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("write_attachment", { name: "note.txt", data: btoa("hi") });
+  });
+
   it("refuses malformed or too many files", async () => {
     await expect(mobileAttachments([{ name: "", data: "" }])).rejects.toThrow("name");
     await expect(mobileAttachments([{ name: "a.png", data: "%%%" }])).rejects.toThrow("could not be read");

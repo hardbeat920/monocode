@@ -137,6 +137,11 @@ const SUPPORTED_METHODS: &[&str] = &[
     "conversation.older",
     "conversation.send",
     "session.start",
+    "attachments.begin",
+    "attachments.chunk",
+    "attachments.status",
+    "attachments.commit",
+    "attachments.abort",
     "session.configure",
     "session.answerQuestion",
     "session.respondApproval",
@@ -850,6 +855,11 @@ async fn dispatch_rpc_text_async_conn(
         | "conversation.older"
         | "conversation.send"
         | "session.start"
+        | "attachments.begin"
+        | "attachments.chunk"
+        | "attachments.status"
+        | "attachments.commit"
+        | "attachments.abort"
         | "session.configure"
         | "session.answerQuestion"
         | "session.respondApproval"

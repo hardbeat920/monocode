@@ -5869,6 +5869,49 @@ fn write_attachment_sync(name: &str, data: &str) -> Result<String, String> {
     write_attachment_bytes_sync(name, &bytes)
 }
 
+pub(crate) fn stage_attachment_from_file_sync(
+    name: &str,
+    src_path: &Path,
+) -> Result<String, String> {
+    let meta = std::fs::metadata(src_path).map_err(|e| format!("{}: {e}", src_path.display()))?;
+    if meta.len() > MAX_ATTACHMENT_EMBED_BYTES {
+        return Err(format!(
+            "File is too large to attach (maximum {} MB).",
+            MAX_ATTACHMENT_EMBED_BYTES / 1024 / 1024
+        ));
+    }
+    let dir = std::env::temp_dir().join("monocode-attachments");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let path = dir.join(format!(
+        "{}-{}-{}",
+        std::process::id(),
+        stamp,
+        safe_attachment_name(name)
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let copy_result = (|| -> std::io::Result<()> {
+        let mut src = std::fs::File::open(src_path)?;
+        let mut dst = options.open(&path)?;
+        std::io::copy(&mut src, &mut dst)?;
+        Ok(())
+    })();
+    if let Err(err) = copy_result {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("{}: {err}", path.display()));
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
 pub(crate) fn write_attachment_bytes_sync(name: &str, bytes: &[u8]) -> Result<String, String> {
     if bytes.len() as u64 > MAX_ATTACHMENT_EMBED_BYTES {
         return Err(format!(

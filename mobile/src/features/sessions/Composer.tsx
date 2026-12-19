@@ -16,7 +16,10 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { formatByteLimit } from "@/features/connection/attachmentLimits";
+import { isAbortError } from "@/features/connection/chunkedUploader";
 import { PulsingDot, useOffline } from "@/features/connection/ConnectionNotice";
+import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
 import { useWhisperBridge } from "@/features/sessions/whisperState";
 import { useQueuedDiffPrompt } from "@/features/changes/pendingDiffPrompt";
 import type { Harness } from "@/features/workspace/types";
@@ -135,6 +138,7 @@ export function Composer({
   const colors = useColors();
   const styles = useStyles();
   const offline = useOffline();
+  const { uploadProgress, cancelUpload } = useWorkspace();
   const whisper = useWhisperBridge();
   const whisperConfigured = whisper.configured;
   const whisperPreferred = whisper.preferred;
@@ -346,6 +350,7 @@ export function Composer({
         dropped = restored.dropped;
         return restored.kept;
       });
+      if (isAbortError(reason)) return;
       const why = reason instanceof Error ? reason.message : String(reason);
       showAlert(
         "Message not sent",
@@ -548,6 +553,31 @@ export function Composer({
           </View>
         ) : null}
       </Animated.View>
+
+      {uploadProgress ? (
+        <View style={styles.uploadBanner}>
+          <View style={styles.uploadMeta}>
+            <Text style={styles.uploadText} numberOfLines={1}>
+              {uploadProgress.phase === "committing"
+                ? `Finishing ${uploadProgress.fileName}…`
+                : uploadProgress.phase === "retrying"
+                  ? `Reconnecting… ${uploadProgress.percent}%`
+                  : `Uploading ${uploadProgress.fileName} · ${uploadProgress.percent}% (${formatByteLimit(uploadProgress.uploadedBytes)} / ${formatByteLimit(uploadProgress.totalBytes)})`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel upload"
+              onPress={cancelUpload}
+              hitSlop={8}
+            >
+              <Text style={styles.uploadCancel}>Cancel</Text>
+            </Pressable>
+          </View>
+          <View style={styles.uploadTrack}>
+            <View style={[styles.uploadFill, { width: `${Math.max(2, Math.min(100, uploadProgress.percent))}%` }]} />
+          </View>
+        </View>
+      ) : null}
 
       {dictating ? (
         <Animated.View
@@ -839,6 +869,47 @@ const useStyles = themedStyles((colors) => ({
     right: EDGE,
     bottom: EDGE,
     height: BUTTON,
+  },
+  uploadBanner: {
+    position: "absolute",
+    left: EDGE,
+    right: EDGE,
+    bottom: EDGE,
+    minHeight: BUTTON,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: BUTTON / 2,
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: colors.surfaceRaised,
+  },
+  uploadMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  uploadText: {
+    flex: 1,
+    color: colors.content,
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  uploadCancel: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  uploadTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.fill,
+    overflow: "hidden",
+  },
+  uploadFill: {
+    height: "100%",
+    backgroundColor: colors.accent,
+    borderRadius: 2,
   },
   modelChip: {
     position: "absolute",

@@ -74,6 +74,10 @@ export type Catalog = {
   voiceWhisperConfigured?: boolean;
   /** Desktop prefers Whisper over OS dictation engines. */
   voiceWhisperPreferred?: boolean;
+  /** Desktop supports chunked attachment uploads (`attachments.*`). */
+  attachmentsChunked?: boolean;
+  /** Optional list of companion capability flags advertised by desktop. */
+  capabilities?: string[];
 };
 const EMPTY: Catalog = { projects: [], monos: [], sessions: [] };
 const PAIRING = "monocode.mobile.pairing";

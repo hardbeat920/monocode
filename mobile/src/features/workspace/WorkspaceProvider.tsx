@@ -5,6 +5,12 @@ import {
   resolveAttachmentTransport,
 } from "@/features/connection/attachmentLimits";
 import {
+  supportsChunkedAttachments,
+  uploadAttachmentsChunked,
+  type UploadFileInput,
+  type UploadProgress,
+} from "@/features/connection/chunkedUploader";
+import {
   canUseLan,
   closeWatch,
   hasNativeTranscript,
@@ -12,6 +18,7 @@ import {
   nextUpdates,
   openWatch,
 } from "@/features/connection/nativeLink";
+import { getTransportSnapshot } from "@/features/connection/relayRouter";
 import {
   createContext,
   use,
@@ -70,6 +77,8 @@ type Workspace = {
     attachments?: Attachment[],
   ) => Promise<string>;
   sendMessage: (conversationId: string, text: string, attachments?: Attachment[]) => Promise<void>;
+  uploadProgress: UploadProgress | null;
+  cancelUpload: () => void;
   stop: (conversationId: string) => Promise<void>;
   recoverUsage: (conversationId: string, state: UsageLimitState, automatic?: boolean) => Promise<void>;
   /** Answers, or skips, the question an agent waits on, as the desktop's card does. */
@@ -427,13 +436,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [watching, desktop, read, showQuestion, showUsageLimit]);
   const mutationIds = useRef(new Map<string, string>());
-  const { command, refresh, pairing, transport } = connection;
-  const assertInlineLimit = useCallback(
-    (method: string, params: Record<string, unknown>, attachments: Attachment[]) => {
-      const targetTransport = resolveAttachmentTransport(
-        transport,
-        Boolean(pairing && canUseLan(pairing)),
-      );
+  const { command, refresh, pairing, transport, catalog: connectionCatalog } = connection;
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const cancelUpload = useCallback(() => {
+    uploadAbortRef.current?.abort();
+  }, []);
+  const computeCheapSha256 = useCallback(async (file: UploadFileInput): Promise<string | undefined> => {
+    // Web Companion has native C++ crypto.subtle; skip base64 decoding on RN Hermes where it is expensive.
+    if (typeof globalThis === "undefined" || !globalThis.crypto?.subtle || typeof globalThis.atob !== "function") {
+      return undefined;
+    }
+    try {
+      const bin = globalThis.atob(file.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return undefined;
+    }
+  }, []);
+  const prepareAttachmentsForSend = useCallback(
+    async (
+      method: string,
+      baseParams: Record<string, unknown>,
+      attachments: Attachment[],
+    ): Promise<Record<string, unknown>> => {
+      const hasLan = Boolean(pairing && canUseLan(pairing));
+      const targetTransport = resolveAttachmentTransport(transport, hasLan);
+      const inlineParams = attachments.length
+        ? { ...baseParams, attachments: toWire(attachments) }
+        : baseParams;
       const attachmentRawBytes = attachments.reduce((sum, file) => sum + file.size, 0);
       const attachmentBase64Bytes = attachments.reduce((sum, file) => sum + file.data.length, 0);
       const envelopeOverheadBytes =
@@ -447,17 +481,39 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         transport: targetTransport,
         method,
         id: "00000000-0000-0000-0000-000000000000",
-        params,
+        params: inlineParams,
         attachmentRawBytes,
         attachmentCount: attachments.length,
         attachmentBase64Bytes,
         envelopeOverheadBytes,
       });
-      if (!check.ok) {
+      if (check.ok) return inlineParams;
+      if (attachments.length === 0 || !supportsChunkedAttachments(connectionCatalog)) {
         throw new Error(check.message);
       }
+
+      const controller = new AbortController();
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = controller;
+      try {
+        const attachmentIds = await uploadAttachmentsChunked(attachments, command, {
+          transport: targetTransport,
+          getTransport: () => resolveAttachmentTransport(getTransportSnapshot().transport, hasLan),
+          roomId: pairing?.desktop.relay?.room,
+          deviceId: pairing?.desktop.deviceId || "mobile-companion",
+          signal: controller.signal,
+          onProgress: (progress) => setUploadProgress(progress),
+          computeSha256: computeCheapSha256,
+        });
+        return { ...baseParams, attachmentIds };
+      } finally {
+        if (uploadAbortRef.current === controller) {
+          uploadAbortRef.current = null;
+          setUploadProgress(null);
+        }
+      }
     },
-    [pairing, transport],
+    [connectionCatalog, command, computeCheapSha256, pairing, transport],
   );
   const mutate = useCallback(async <T,>(method: string, params: object): Promise<T> => {
     const signature = JSON.stringify([method, params]);
@@ -482,13 +538,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [command]);
   const startSession = useCallback(
     async (projectId: string, text: string, choice?: StartChoice, attachments: Attachment[] = []) => {
-      const params = {
-        projectId,
-        text,
-        ...(attachments.length ? { attachments: toWire(attachments) } : {}),
-        ...choice,
-      };
-      assertInlineLimit("session.start", params, attachments);
+      const params = await prepareAttachmentsForSend(
+        "session.start",
+        {
+          projectId,
+          text,
+          ...choice,
+        },
+        attachments,
+      );
       const at = Date.now();
       const result = await mutate<{ sessionId: string }>("session.start", params);
       // The new route can show its first prompt immediately, before a watch's
@@ -509,17 +567,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       void refresh();
       return result.sessionId;
     },
-    [assertInlineLimit, mutate, refresh],
+    [mutate, prepareAttachmentsForSend, refresh],
   );
   // The message shows at once, as its own turn, until the desktop's transcript
   // has one more user message than when it was sent.
   const sendMessage = useCallback(async (conversationId: string, text: string, attachments: Attachment[] = []) => {
-    const params = {
-      conversationId,
-      text,
-      ...(attachments.length ? { attachments: toWire(attachments) } : {}),
-    };
-    assertInlineLimit("conversation.send", params, attachments);
+    const params = await prepareAttachmentsForSend(
+      "conversation.send",
+      {
+        conversationId,
+        text,
+      },
+      attachments,
+    );
     const synced = await flushSessionChoice(conversationId);
     if (!synced) {
       throw new Error("Could not apply session settings before sending.");
@@ -560,7 +620,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setPending((previous) =>
       previous[conversationId]?.turn.id === id ? withoutKey(previous, conversationId) : previous,
     );
-  }, [assertInlineLimit, mutate, read]);
+  }, [mutate, prepareAttachmentsForSend, read]);
   // Pages in the turns before the earliest one here.
   const loadingOlder = useRef(new Set<string>());
   const loadOlder = useCallback(
@@ -796,6 +856,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       watch,
       startSession,
       sendMessage,
+      uploadProgress,
+      cancelUpload,
       stop,
       answerQuestion,
       keepQuestionOpen,
@@ -823,6 +885,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     remembered,
     startSession,
     sendMessage,
+    uploadProgress,
+    cancelUpload,
     stop,
     answerQuestion,
     keepQuestionOpen,

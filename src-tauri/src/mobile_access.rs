@@ -1,5 +1,6 @@
 //! A paired phone controls the workspace through its owning app window.
 //! No arbitrary Tauri commands or direct session database writes are exposed.
+use crate::mobile_attachments::{UploadConfig, UploadManager};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pulsecode_core::mobile::{notify, PushRegistration};
 use pulsecode_mobile_link::{now, Address, Gate, Identity, PORT, VERSION};
@@ -93,15 +94,19 @@ struct Inner {
 #[derive(Clone)]
 pub struct MobileHost {
     inner: Arc<Mutex<Inner>>,
+    uploads: Arc<Mutex<UploadManager>>,
     gate: Gate,
     path: PathBuf,
 }
 pub fn init(app: &AppHandle) -> Result<(), String> {
-    let path = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("mobile-access.json");
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let path = app_data.join("mobile-access.json");
+    let upload_temp_dir = app_data.join("mobile-upload-temp");
+    UploadManager::cleanup_stale_dir(&upload_temp_dir);
+    let uploads = Arc::new(Mutex::new(UploadManager::new(
+        upload_temp_dir,
+        UploadConfig::default(),
+    )));
     let config: Config = if path.exists() {
         serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
@@ -133,6 +138,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
             web_port: None,
             bridge_shutdown_tx: None,
         })),
+        uploads,
         gate,
         path,
     };
@@ -309,6 +315,11 @@ const ALLOWED_MOBILE_APP_METHODS: &[&str] = &[
     "project.gitAction",
     "session.start",
     "conversation.send",
+    "attachments.begin",
+    "attachments.chunk",
+    "attachments.status",
+    "attachments.commit",
+    "attachments.abort",
     "session.answerQuestion",
     "session.respondApproval",
     "session.keepQuestionOpen",
@@ -1270,6 +1281,8 @@ fn merged_catalog(app: &AppHandle, inner: &mut Inner) -> Value {
     // old key see the same roster.
     result["monos"] = result["pulses"].clone();
     result["push"] = json!(true);
+    result["attachmentsChunked"] = json!(true);
+    result["capabilities"] = json!(["attachments.chunked.v1"]);
     result["voiceWhisperConfigured"] = json!(inner
         .catalogs
         .values()
@@ -1448,6 +1461,52 @@ async fn handle(
     if !params.is_object() {
         return Err("Invalid mobile parameters".into());
     }
+    if is_attachment_method(method) {
+        let owner_device_id = {
+            let inner = host
+                .inner
+                .lock()
+                .map_err(|_| "Mobile service unavailable")?;
+            if !inner.config.enabled {
+                return Err("Mobile access disabled".into());
+            }
+            if !host.gate.admits(peer) {
+                return Err("Device revoked".into());
+            }
+            inner
+                .config
+                .devices
+                .iter()
+                .find(|device| device.fingerprint == peer)
+                .map(|device| device.id.clone())
+                .ok_or_else(|| "Device is not paired".to_string())?
+        };
+        return dispatch_attachment_method(host, owner_device_id, method.to_string(), params).await;
+    }
+    if matches!(method, "conversation.send" | "session.start")
+        && params.get("attachmentIds").is_some()
+    {
+        let owner_device_id = {
+            let inner = host
+                .inner
+                .lock()
+                .map_err(|_| "Mobile service unavailable")?;
+            if !inner.config.enabled {
+                return Err("Mobile access disabled".into());
+            }
+            if !host.gate.admits(peer) {
+                return Err("Device revoked".into());
+            }
+            inner
+                .config
+                .devices
+                .iter()
+                .find(|device| device.fingerprint == peer)
+                .map(|device| device.id.clone())
+                .ok_or_else(|| "Device is not paired".to_string())?
+        };
+        resolve_and_stage_attachment_ids(host, &owner_device_id, &mut params).await?;
+    }
     let receiver = {
         let mut inner = host
             .inner
@@ -1554,6 +1613,30 @@ async fn handle_forwarded(
     if !params.is_object() {
         params = json!({});
     }
+    if is_attachment_method(method) {
+        let owner_device_id = {
+            let inner = host
+                .inner
+                .lock()
+                .map_err(|_| "Mobile service unavailable")?;
+            verified_relay_sender_id(&inner, &params)?
+        };
+        return dispatch_attachment_method(host, owner_device_id, method.to_string(), params).await;
+    }
+    if matches!(method, "conversation.send" | "session.start") {
+        let has_attachment_ids = params.get("attachmentIds").is_some();
+        if has_attachment_ids {
+            let owner_device_id = {
+                let inner = host
+                    .inner
+                    .lock()
+                    .map_err(|_| "Mobile service unavailable")?;
+                verified_relay_sender_id(&inner, &params)?
+            };
+            resolve_and_stage_attachment_ids(host, &owner_device_id, &mut params).await?;
+        }
+        strip_relay_internal_fields(&mut params);
+    }
     let receiver = {
         let mut inner = host
             .inner
@@ -1623,6 +1706,205 @@ async fn handle_forwarded(
             .unwrap_or("Desktop request failed")
             .into())
     }
+}
+
+fn is_attachment_method(method: &str) -> bool {
+    matches!(
+        method,
+        "attachments.begin"
+            | "attachments.chunk"
+            | "attachments.status"
+            | "attachments.commit"
+            | "attachments.abort"
+    )
+}
+
+fn verified_relay_sender_id(inner: &Inner, params: &Value) -> Result<String, String> {
+    let active_room = inner
+        .relay_room_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or({
+            if inner.config.relay_room_id.is_empty() {
+                None
+            } else {
+                Some(inner.config.relay_room_id.as_str())
+            }
+        });
+    let room_id = params["_relayRoomId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("[UNSUPPORTED] Missing authenticated relay room identity.")?;
+    if !inner.config.relay_enabled || active_room != Some(room_id) {
+        return Err("[UNSUPPORTED] Relay room mismatch.".into());
+    }
+    params["_relaySenderId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .map(str::to_string)
+        .ok_or_else(|| "[UNSUPPORTED] Missing authenticated relay device identity.".into())
+}
+
+fn strip_relay_internal_fields(params: &mut Value) {
+    if let Some(map) = params.as_object_mut() {
+        map.retain(|key, _| !key.starts_with("_relay"));
+    }
+}
+
+/// Consumes committed chunked upload IDs bound to `owner_device_id`, streams
+/// them into permanent desktop attachment staging, deletes temp upload files
+/// unconditionally on success or failure, and replaces `attachmentIds` with
+/// path-based attachment descriptors for the WebView.
+async fn resolve_and_stage_attachment_ids(
+    host: &MobileHost,
+    owner_device_id: &str,
+    params: &mut Value,
+) -> Result<(), String> {
+    let raw_ids = params
+        .get("attachmentIds")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "[BAD_INDEX] attachmentIds must be an array.".to_string())?;
+    if params
+        .get("attachments")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty())
+    {
+        return Err("[BAD_INDEX] Cannot mix inline attachments and attachmentIds.".into());
+    }
+    let mut ids = Vec::with_capacity(raw_ids.len());
+    for entry in raw_ids {
+        let id = entry
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "[BAD_INDEX] Invalid attachment ID.".to_string())?;
+        ids.push(id.to_string());
+    }
+    if ids.is_empty() {
+        if let Some(map) = params.as_object_mut() {
+            map.remove("attachmentIds");
+        }
+        return Ok(());
+    }
+
+    let uploads = Arc::clone(&host.uploads);
+    let owner = owner_device_id.to_string();
+    let staged_refs =
+        tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Value>, String> {
+            let consumed = {
+                let mut mgr = lock_unpoisoned(&uploads);
+                mgr.consume_committed(&owner, &ids).map_err(String::from)?
+            };
+            let mut staged_paths: Vec<String> = Vec::with_capacity(consumed.len());
+            let mut descriptors: Vec<Value> = Vec::with_capacity(consumed.len());
+            for item in &consumed {
+                match crate::fs::stage_attachment_from_file_sync(&item.name, &item.temp_path) {
+                    Ok(path) => {
+                        descriptors.push(json!({
+                            "name": item.name,
+                            "mimeType": item.mime_type,
+                            "path": path,
+                            "size": item.size,
+                        }));
+                        staged_paths.push(path);
+                    }
+                    Err(err) => {
+                        for created in staged_paths {
+                            let _ = std::fs::remove_file(created);
+                        }
+                        // `consumed` drops here and removes every temp upload file.
+                        return Err(format!("[INTERNAL] {err}"));
+                    }
+                }
+            }
+            // `consumed` drops here and deletes every temp upload file.
+            Ok(descriptors)
+        })
+        .await
+        .map_err(|e| format!("[INTERNAL] {e}"))??;
+
+    if let Some(map) = params.as_object_mut() {
+        map.remove("attachmentIds");
+        map.insert("attachments".to_string(), json!(staged_refs));
+    }
+    Ok(())
+}
+
+async fn dispatch_attachment_method(
+    host: &MobileHost,
+    owner_device_id: String,
+    method: String,
+    params: Value,
+) -> Result<Value, String> {
+    let uploads = Arc::clone(&host.uploads);
+    tauri::async_runtime::spawn_blocking(move || -> Result<Value, String> {
+        let mut mgr = lock_unpoisoned(&uploads);
+        let upload_id = params["uploadId"].as_str().unwrap_or("");
+        match method.as_str() {
+            "attachments.begin" => {
+                let name = params["name"].as_str().unwrap_or("attachment");
+                let mime = params["mime"]
+                    .as_str()
+                    .or_else(|| params["mimeType"].as_str())
+                    .unwrap_or("application/octet-stream");
+                let total_bytes = params["totalBytes"]
+                    .as_u64()
+                    .ok_or_else(|| "[BAD_INDEX] Missing or invalid totalBytes.".to_string())?;
+                let chunk_size = params["chunkSize"].as_u64().unwrap_or(0);
+                let chunk_count = params["chunkCount"].as_u64().unwrap_or(0) as u32;
+                let sha256 = params["sha256"].as_str().map(str::to_string);
+                let ack = mgr
+                    .begin(
+                        &owner_device_id,
+                        upload_id,
+                        name,
+                        mime,
+                        total_bytes,
+                        chunk_size,
+                        chunk_count,
+                        sha256,
+                    )
+                    .map_err(String::from)?;
+                serde_json::to_value(ack).map_err(|e| format!("[INTERNAL] {e}"))
+            }
+            "attachments.chunk" => {
+                let index = params["index"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| "[BAD_INDEX] Missing or invalid chunk index.".to_string())?;
+                let data_base64 = params["dataBase64"]
+                    .as_str()
+                    .ok_or_else(|| "[BAD_INDEX] Missing or invalid dataBase64.".to_string())?;
+                let ack = mgr
+                    .write_chunk(&owner_device_id, upload_id, index, data_base64)
+                    .map_err(String::from)?;
+                serde_json::to_value(ack).map_err(|e| format!("[INTERNAL] {e}"))
+            }
+            "attachments.status" => {
+                let status = mgr
+                    .status(&owner_device_id, upload_id)
+                    .map_err(String::from)?;
+                serde_json::to_value(status).map_err(|e| format!("[INTERNAL] {e}"))
+            }
+            "attachments.commit" => {
+                let committed = mgr
+                    .commit(&owner_device_id, upload_id)
+                    .map_err(String::from)?;
+                serde_json::to_value(committed).map_err(|e| format!("[INTERNAL] {e}"))
+            }
+            "attachments.abort" => {
+                let aborted = mgr
+                    .abort(&owner_device_id, upload_id)
+                    .map_err(String::from)?;
+                serde_json::to_value(aborted).map_err(|e| format!("[INTERNAL] {e}"))
+            }
+            _ => Err("[UNSUPPORTED] Unsupported attachment method.".into()),
+        }
+    })
+    .await
+    .map_err(|e| format!("[INTERNAL] {e}"))?
 }
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1820,6 +2102,11 @@ mod tests {
         let host = MobileHost {
             gate,
             path,
+            uploads: Arc::new(Mutex::new(UploadManager::new(
+                std::env::temp_dir()
+                    .join(format!("pulsecode-test-uploads-{}", uuid::Uuid::new_v4())),
+                UploadConfig::default(),
+            ))),
             inner: Arc::new(Mutex::new(Inner {
                 config: Config {
                     enabled: true,

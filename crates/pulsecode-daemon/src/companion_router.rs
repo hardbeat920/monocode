@@ -368,7 +368,18 @@ pub async fn dispatch_relay_companion_rpc_with_id(
     client_id: Option<&str>,
 ) -> Result<Value, (i64, String)> {
     strip_relay_metadata(&mut params);
-    if method == "device.push" {
+    let needs_relay_identity = matches!(
+        method,
+        "device.push"
+            | "conversation.send"
+            | "session.start"
+            | "attachments.begin"
+            | "attachments.chunk"
+            | "attachments.status"
+            | "attachments.commit"
+            | "attachments.abort"
+    );
+    if needs_relay_identity {
         if !params.is_object() {
             params = json!({});
         }
@@ -448,6 +459,11 @@ async fn dispatch_companion_inner(
             | "conversation.older"
             | "conversation.send"
             | "session.start"
+            | "attachments.begin"
+            | "attachments.chunk"
+            | "attachments.status"
+            | "attachments.commit"
+            | "attachments.abort"
             | "session.configure"
             | "session.answerQuestion"
             | "session.respondApproval"
@@ -487,15 +503,27 @@ async fn dispatch_companion_inner(
     );
 
     if supports_gui_forward {
-        if let Ok(gui_result) = state
+        match state
             .companion
             .forward_to_gui(method, &params, client_id)
             .await
         {
-            if matches!(method, "session.respondApproval" | "pulses.respond") {
-                record_companion_approval(state, method, &params);
+            Ok(gui_result) => {
+                if matches!(method, "session.respondApproval" | "pulses.respond") {
+                    record_companion_approval(state, method, &params);
+                }
+                return Ok(gui_result);
             }
-            return Ok(gui_result);
+            Err(err) if method.starts_with("attachments.") => {
+                return Err(err);
+            }
+            Err(err)
+                if matches!(method, "conversation.send" | "session.start")
+                    && err.1.starts_with('[') =>
+            {
+                return Err(err);
+            }
+            Err(_) => {}
         }
     }
 

@@ -39,6 +39,7 @@ mod macos_background;
 mod mcp;
 mod menu;
 mod mobile_access;
+mod mobile_attachments;
 mod mobile_router;
 mod notes;
 mod notifications;
