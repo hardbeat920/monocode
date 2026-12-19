@@ -275,6 +275,16 @@ export function effectiveRuntimeModeForAgentPolicy(
     : requestedMode;
 }
 
+/** Filter a session picker's modes down to what the provider policy allows. */
+export function runtimeModesForAgentPolicy(
+  harness: string,
+  modes: readonly RuntimeMode[],
+): RuntimeMode[] {
+  const ceiling =
+    RUNTIME_MODE_RANK[agentPolicyRuntimeCap(loadAgentPolicy(harness))];
+  return modes.filter((mode) => RUNTIME_MODE_RANK[mode] <= ceiling);
+}
+
 const auditListeners = new Set<(event: AgentPolicyAuditEvent) => void>();
 
 export function subscribeAgentPolicyAudit(

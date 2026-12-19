@@ -6,6 +6,7 @@ import {
   evaluateAgentPolicy,
   loadAgentPolicy,
   policyActionForTool,
+  runtimeModesForAgentPolicy,
   saveAgentPolicy,
   subscribeAgentPolicyAudit,
   type AgentPolicyAuditEvent,
@@ -142,6 +143,25 @@ describe("agent permission policy", () => {
       "full-access",
     );
     expect(effectiveRuntimeModeForAgentPolicy("claude", "auto")).toBe("auto");
+  });
+
+  it("filters session picker modes by the provider policy ceiling", () => {
+    const all = [
+      "supervised",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ] as const;
+    expect(runtimeModesForAgentPolicy("claude", all)).toEqual([
+      "supervised",
+      "auto-accept-edits",
+    ]);
+
+    saveAgentPolicy("claude", "safe");
+    expect(runtimeModesForAgentPolicy("claude", all)).toEqual(["supervised"]);
+
+    saveAgentPolicy("claude", "full");
+    expect(runtimeModesForAgentPolicy("claude", all)).toEqual(all);
   });
 
   it("emits audit events for every decision and unsubscribes", () => {

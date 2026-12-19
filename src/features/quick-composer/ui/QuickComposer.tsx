@@ -46,6 +46,11 @@ import {
   type RuntimeMode,
   harnessSupportsAttachments,
 } from "../../sessions/model/session";
+import {
+  effectiveRuntimeModeForAgentPolicy,
+  loadAgentPolicy,
+  subscribeAgentPolicy,
+} from "../../settings/model/agentPolicy";
 import { Popover } from "../../../shared/ui/Popover";
 import { AttachmentChip } from "../../sessions/ui/AttachmentChip";
 import { quickLaunchAttachments } from "../model/quickAttachments";
@@ -308,6 +313,15 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
     id: choice.model,
     name: "Loading model…",
   };
+  const policyProfile = useSyncExternalStore(
+    subscribeAgentPolicy,
+    () => loadAgentPolicy(model.harness),
+    () => "standard" as const,
+  );
+  const effectiveRuntimeMode = policyProfile
+    ? effectiveRuntimeModeForAgentPolicy(model.harness, runtimeMode)
+    : runtimeMode;
+  const runtimeModeCapped = effectiveRuntimeMode !== runtimeMode;
   const settings = mergeModelSettings(model, modelSettings);
   const optionCount =
     picker === "commands" ? commandOptions.length : projectOptions.length;
@@ -719,10 +733,17 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
             className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] ${picker === "permissions" ? "bg-selection-emphasis text-content" : "text-content/70 hover:bg-selection-hover hover:text-content"}`}
           >
             <QuickPermissionIcon
-              mode={runtimeMode}
+              mode={effectiveRuntimeMode}
               className="size-3.5 shrink-0"
             />
-            <span className="truncate">{RUNTIME_MODE_LABEL[runtimeMode]}</span>
+            <span className="truncate">
+              {RUNTIME_MODE_LABEL[effectiveRuntimeMode]}
+            </span>
+            {runtimeModeCapped ? (
+              <span className="shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-medium text-amber-300">
+                capped
+              </span>
+            ) : null}
             <ChevronDown className="size-3 shrink-0 opacity-60" />
           </button>
         ) : null}
@@ -916,6 +937,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
               value={runtimeMode}
               onChange={setRuntimeMode}
               onClose={closePicker}
+              harness={model.harness}
             />
           ) : null}
 

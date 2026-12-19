@@ -6,7 +6,7 @@ import {
   Sparkles,
 } from "../../../shared/ui/icons";
 import {
-  useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -23,6 +23,7 @@ import {
 import {
   effectiveRuntimeModeForAgentPolicy,
   loadAgentPolicy,
+  runtimeModesForAgentPolicy,
   subscribeAgentPolicy,
 } from "../../settings/model/agentPolicy";
 import { Popover } from "../../../shared/ui/Popover";
@@ -35,7 +36,7 @@ type Props = {
   side?: "top" | "bottom";
   variant?: "pill" | "plain";
   modes?: readonly RuntimeMode[];
-  harness?: HarnessId;
+  harness: HarnessId;
 };
 
 const MENU_WIDTH = 288;
@@ -58,39 +59,43 @@ export function AccessPicker({
   harness,
 }: Props) {
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(() =>
-    Math.max(0, modes.indexOf(value)),
-  );
   const root = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const policyProfile = useSyncExternalStore(
     subscribeAgentPolicy,
-    () => (harness ? loadAgentPolicy(harness) : null),
-    () => null,
+    () => loadAgentPolicy(harness),
+    () => "standard" as const,
   );
-  const effectiveValue =
-    harness && policyProfile
-      ? effectiveRuntimeModeForAgentPolicy(harness, value)
-      : value;
+  const allowedModes = useMemo(
+    () => runtimeModesForAgentPolicy(harness, modes),
+    [harness, modes, policyProfile],
+  );
+  const effectiveValue = policyProfile
+    ? effectiveRuntimeModeForAgentPolicy(harness, value)
+    : value;
+  const [active, setActive] = useState(() =>
+    Math.max(0, allowedModes.indexOf(effectiveValue)),
+  );
   const isCapped = effectiveValue !== value;
-  const cappedHint =
-    isCapped && harness
-      ? ` Capped to ${RUNTIME_MODE_LABEL[effectiveValue]} by ${HARNESS_TITLE[harness]} permission policy (Settings → Permission policies).`
-      : "";
-  const Icon = ICONS[value];
+  const cappedHint = isCapped
+    ? ` Requested ${RUNTIME_MODE_LABEL[value]}, capped to ${RUNTIME_MODE_LABEL[effectiveValue]} by ${HARNESS_TITLE[harness]} permission policy (Settings → Permission policies).`
+    : "";
+  const Icon = ICONS[effectiveValue];
 
   const dismiss = (restore: boolean) => {
     setOpen(false);
     if (restore) onCloseRef.current?.();
   };
 
-  useEffect(() => {
-    if (!open) return;
-    setActive(Math.max(0, modes.indexOf(value)));
-  }, [modes, open, value]);
+  const openMenu = () => {
+    const selectedIndex = allowedModes.indexOf(effectiveValue);
+    setActive(selectedIndex >= 0 ? selectedIndex : 0);
+    setOpen(true);
+  };
 
   const pick = (mode: RuntimeMode) => {
+    if (!allowedModes.includes(mode)) return;
     onChange(mode);
     dismiss(true);
   };
@@ -98,7 +103,7 @@ export function AccessPicker({
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((i) => Math.min(modes.length - 1, i + 1));
+      setActive((i) => Math.min(allowedModes.length - 1, i + 1));
       return;
     }
     if (e.key === "ArrowUp") {
@@ -108,7 +113,7 @@ export function AccessPicker({
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      const mode = modes[active];
+      const mode = allowedModes[active];
       if (mode) pick(mode);
     }
   };
@@ -118,8 +123,8 @@ export function AccessPicker({
       <button
         type="button"
         data-access-picker-trigger
-        title={`${RUNTIME_MODE_HINT[value]}${cappedHint}${busy ? " Changes apply to the next turn." : ""}`}
-        aria-label={RUNTIME_MODE_LABEL[value]}
+        title={`${RUNTIME_MODE_HINT[effectiveValue]}${cappedHint}${busy ? " Changes apply to the next turn." : ""}`}
+        aria-label={RUNTIME_MODE_LABEL[effectiveValue]}
         aria-expanded={open}
         aria-haspopup="listbox"
         onMouseDown={(e) => e.preventDefault()}
@@ -128,7 +133,7 @@ export function AccessPicker({
             dismiss(true);
             return;
           }
-          setOpen(true);
+          openMenu();
         }}
         className={
           variant === "plain"
@@ -143,13 +148,13 @@ export function AccessPicker({
         }
       >
         <Icon
-          className={`size-3.5 shrink-0 ${value === "full-access" ? "text-amber-400/90" : ""}`}
+          className={`size-3.5 shrink-0 ${effectiveValue === "full-access" ? "text-amber-400/90" : ""}`}
           strokeWidth={1.75}
         />
         <span
           className={`min-w-0 truncate ${variant === "plain" ? "" : "text-[11px]"}`}
         >
-          {RUNTIME_MODE_LABEL[value]}
+          {RUNTIME_MODE_LABEL[effectiveValue]}
         </span>
         {isCapped ? (
           <span
@@ -178,15 +183,10 @@ export function AccessPicker({
           onKeyDown={onMenuKey}
           className="p-1"
         >
-          {modes.map((mode, index) => {
+          {allowedModes.map((mode, index) => {
             const ModeIcon = ICONS[mode];
-            const selected = mode === value;
+            const selected = mode === effectiveValue;
             const highlighted = index === active;
-            const modeEffective =
-              harness && policyProfile
-                ? effectiveRuntimeModeForAgentPolicy(harness, mode)
-                : mode;
-            const modeCapped = modeEffective !== mode;
             return (
               <button
                 key={mode}
@@ -213,16 +213,16 @@ export function AccessPicker({
                   <span className="mt-0.5 block text-[11px] leading-4 text-content/50">
                     {RUNTIME_MODE_HINT[mode]}
                   </span>
-                  {modeCapped ? (
-                    <span className="mt-0.5 block text-[10px] leading-4 text-amber-300/90">
-                      Capped to {RUNTIME_MODE_LABEL[modeEffective]} by Settings
-                      → Permission policies
-                    </span>
-                  ) : null}
                 </span>
               </button>
             );
           })}
+          {allowedModes.length < modes.length ? (
+            <p className="px-2 py-1.5 text-[11px] leading-4 text-content/50">
+              Higher access modes are blocked by {HARNESS_TITLE[harness]}{" "}
+              permission policy. Change it in Settings → Permission policies.
+            </p>
+          ) : null}
           {busy ? (
             <p className="px-2 py-1.5 text-[11px] leading-4 text-content/50">
               Access changes apply to the next turn. Stop and resend to apply

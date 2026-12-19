@@ -174,6 +174,10 @@ it("resets once after confirmation", async () => {
 });
 
 it("lets the user choose every permission mode and reflects the saved choice", async () => {
+  localStorage.setItem(
+    "pulsecode.agentPolicy.profiles",
+    JSON.stringify({ codex: "full" }),
+  );
   await render("auto");
   expect(trigger().textContent).toBe("Auto");
 
