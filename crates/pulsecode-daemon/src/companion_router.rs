@@ -1258,4 +1258,54 @@ mod tests {
 
         server.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn forwards_attachment_and_typed_send_gui_errors_instead_of_headless_fallback() {
+        let state = Arc::new(DaemonState::open_in_memory(DaemonConfig::default()).unwrap());
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        state
+            .companion
+            .register_gui("gui-test".to_string(), "main".to_string(), None, tx);
+
+        let router_state = Arc::clone(&state);
+        let responder = tokio::spawn(async move {
+            while let Some(raw) = rx.recv().await {
+                let msg: Value = serde_json::from_str(&raw).unwrap();
+                let req_id = msg["params"]["requestId"].as_str().unwrap().to_string();
+                let method = msg["params"]["method"].as_str().unwrap();
+                let err_msg = match method {
+                    "attachments.begin" => "[TOO_LARGE] File exceeds limit",
+                    "conversation.send" => "[EXPIRED] Attachment expired",
+                    "session.start" => "window busy",
+                    _ => "[INTERNAL] unexpected",
+                };
+                router_state.companion.resolve_gui_reply(
+                    &req_id,
+                    false,
+                    Value::Null,
+                    Some(err_msg.to_string()),
+                );
+            }
+        });
+
+        let attach_err = dispatch_companion_rpc(&state, "attachments.begin", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(attach_err.1, "[TOO_LARGE] File exceeds limit");
+        assert!(!attach_err.1.contains("unavailable headless"));
+
+        let send_err = dispatch_companion_rpc(&state, "conversation.send", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(send_err.1, "[EXPIRED] Attachment expired");
+        assert!(!send_err.1.contains("unavailable headless"));
+
+        // Untyped GUI error on session.start preserves existing fallback behavior.
+        let untyped_err = dispatch_companion_rpc(&state, "session.start", json!({}))
+            .await
+            .unwrap_err();
+        assert!(untyped_err.1.contains("unavailable headless"));
+
+        responder.abort();
+    }
 }

@@ -17,7 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const DEFAULT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// Matches the official mobile client's total raw payload ceiling (~18 MiB from
+/// 24 MiB base64). `pickFiles` keeps its stricter 10 MiB per-file limit on the
+/// phone, while pasted/re-encoded images can be 10–18 MiB on a single attachment.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = DEFAULT_MAX_TOTAL_MESSAGE_BYTES;
 pub const DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
 pub const DEFAULT_MAX_TOTAL_MESSAGE_BYTES: u64 = 18 * 1024 * 1024;
 pub const DEFAULT_DESKTOP_MAX_EMBED_BYTES: u64 = 20 * 1024 * 1024;
@@ -1291,5 +1294,115 @@ mod tests {
         drop(consumed);
         // Temp dir must be completely empty after consume/drop.
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn allows_single_file_up_to_18mib_total_cap_and_rejects_over_18mib() {
+        let (dir, mut mgr) = make_manager(UploadConfig::default());
+        const CHUNK_SIZE: usize = (512 * 1024 / 3) * 3;
+        let twelve_mib = 12 * 1024 * 1024;
+        let data = vec![0xab_u8; twelve_mib];
+
+        let ack = mgr
+            .begin(
+                "dev-1",
+                "up-12mib",
+                "pasted.jpg",
+                "image/jpeg",
+                twelve_mib as u64,
+                CHUNK_SIZE as u64,
+                0,
+                None,
+            )
+            .unwrap();
+        for idx in 0..ack.chunk_count {
+            let start = idx as usize * CHUNK_SIZE;
+            let end = (start + CHUNK_SIZE).min(twelve_mib);
+            mgr.write_chunk("dev-1", "up-12mib", idx, &BASE64.encode(&data[start..end]))
+                .unwrap();
+        }
+        let committed = mgr.commit("dev-1", "up-12mib").unwrap();
+        let consumed = mgr
+            .consume_committed("dev-1", &[committed.attachment_id])
+            .unwrap();
+        assert_eq!(consumed[0].size, twelve_mib as u64);
+        drop(consumed);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        let over = mgr.begin(
+            "dev-1",
+            "up-over-18mib",
+            "too-big.jpg",
+            "image/jpeg",
+            DEFAULT_MAX_TOTAL_MESSAGE_BYTES + 1,
+            CHUNK_SIZE as u64,
+            0,
+            None,
+        );
+        assert_eq!(over.unwrap_err().code, "TOO_LARGE");
+    }
+
+    #[test]
+    fn isolates_uploads_and_single_use_attachments_between_devices_on_quic_and_relay() {
+        let (_dir, mut mgr) = make_manager(UploadConfig {
+            min_chunk_size: 4,
+            ..Default::default()
+        });
+        for (owner, attacker, label) in [
+            ("device-quic-A", "device-quic-B", "quic"),
+            ("device-relay-A", "device-relay-B", "relay"),
+        ] {
+            let up_id = format!("up-authz-{label}");
+            mgr.begin(
+                owner,
+                &up_id,
+                "secret.bin",
+                "application/octet-stream",
+                8,
+                4,
+                2,
+                None,
+            )
+            .unwrap();
+            mgr.write_chunk(owner, &up_id, 0, &BASE64.encode(b"abcd"))
+                .unwrap();
+
+            // Attacker device cannot inspect, mutate, commit, or abort owner's active upload.
+            assert_eq!(mgr.status(attacker, &up_id).unwrap_err().code, "EXPIRED");
+            assert_eq!(
+                mgr.write_chunk(attacker, &up_id, 1, &BASE64.encode(b"efgh"))
+                    .unwrap_err()
+                    .code,
+                "EXPIRED"
+            );
+            assert_eq!(mgr.commit(attacker, &up_id).unwrap_err().code, "EXPIRED");
+            assert!(!mgr.abort(attacker, &up_id).unwrap().aborted);
+
+            // Owner completes upload and commits.
+            mgr.write_chunk(owner, &up_id, 1, &BASE64.encode(b"efgh"))
+                .unwrap();
+            let committed = mgr.commit(owner, &up_id).unwrap();
+
+            // Attacker cannot consume owner's committed attachmentId.
+            assert_eq!(
+                mgr.consume_committed(attacker, &[committed.attachment_id.clone()])
+                    .unwrap_err()
+                    .code,
+                "EXPIRED"
+            );
+
+            // Owner consumes once; second consume must fail (single-use).
+            let first = mgr
+                .consume_committed(owner, &[committed.attachment_id.clone()])
+                .unwrap();
+            assert_eq!(first.len(), 1);
+            drop(first);
+            assert_eq!(
+                mgr.consume_committed(owner, &[committed.attachment_id])
+                    .unwrap_err()
+                    .code,
+                "EXPIRED"
+            );
+        }
     }
 }
