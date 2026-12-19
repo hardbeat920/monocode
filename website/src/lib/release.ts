@@ -144,8 +144,6 @@ export async function latestRelease(options?: {
     // Fall back to latest.json release manifest below.
   }
 
-  if (options?.version) return null;
-
   // Fallback avoids GitHub REST API unauthenticated 60 req/hr rate limits.
   try {
     const manifestRes = await fetch(LATEST_RELEASE_MANIFEST_URL, {
@@ -163,6 +161,9 @@ export async function latestRelease(options?: {
     };
     const version = (manifest.version ?? "").trim().replace(/^v/, "");
     if (!version) return null;
+    if (options?.version && version !== options.version.trim().replace(/^v/, "")) {
+      return null;
+    }
     const assets: { name: string; url: string; size?: number }[] = [];
     const pushUrl = (url?: string) => {
       if (!url) return;

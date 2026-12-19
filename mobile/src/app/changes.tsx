@@ -26,7 +26,10 @@ export default function ChangesRoute() {
     sessionId?: string;
   }>();
   // The route decodes the project's ID back to its path; the desktop wants the ID.
-  const project = projectForRoute(useWorkspace().projects, projectId);
+  const workspace = useWorkspace();
+  const project =
+    projectForRoute(workspace.allProjects, projectId) ??
+    projectForRoute(workspace.projects, projectId);
   if (!project) return <Redirect href="/" />;
   return (
     <ProjectChanges

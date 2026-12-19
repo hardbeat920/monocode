@@ -3,8 +3,7 @@ use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const DEFAULT_UPDATER_ENDPOINT: &str =
-    "https://github.com/Xenonesis/monocode/releases/latest/download/latest.json";
+const DEFAULT_UPDATER_ENDPOINT: &str = "https://pulsecode-one.vercel.app/api/updater/latest.json";
 pub const ANDROID_PORTAL_URL: &str =
     "https://pulsecode-one.vercel.app/api/download?platform=android";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);

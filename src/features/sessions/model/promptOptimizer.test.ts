@@ -374,7 +374,7 @@ describe("optimizeComposerPrompt execution & fallback", () => {
 
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy.mock.calls[0]?.[0]?.model).toBeUndefined();
-    expect(spy.mock.calls[1]?.[0]?.model).toBe("claude:opus-4.6");
+    expect(spy.mock.calls[1]?.[0]?.model).toBe("claude-opus-4-6");
     expect(spy.mock.calls[1]?.[0]?.modelSettings).toEqual({
       thinking: "false",
       fast: "true",

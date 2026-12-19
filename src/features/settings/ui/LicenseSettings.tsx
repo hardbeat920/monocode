@@ -105,7 +105,7 @@ export function LicenseSettings() {
 
   return (
     <section
-      id="license-plan"
+      id="setting-license-plan"
       data-setting-id="license-plan"
       className="pt-8 first:pt-0"
     >

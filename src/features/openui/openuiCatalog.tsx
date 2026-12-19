@@ -3,8 +3,10 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -53,6 +55,7 @@ const TONE_BAR: Record<Tone, string> = {
 type FormBindingContextValue = {
   values: Record<string, string | boolean>;
   setValue: (name: string, value: string | boolean) => void;
+  registerDefault: (name: string, value: string | boolean) => void;
 };
 
 const FormBindingContext = createContext<FormBindingContextValue | null>(null);
@@ -230,7 +233,9 @@ function CardView({ node }: { node: OpenUiElementNode }) {
         ? flattenElements(first)
         : typeof node.args[2] !== "undefined"
           ? flattenElements(node.args[2])
-          : flattenElements(node.args[1]);
+          : Array.isArray(node.args[1]) || isOpenUiElement(node.args[1])
+            ? flattenElements(node.args[1])
+            : [];
 
   return (
     <div className="min-w-0 rounded-xl border border-content/10 bg-content/[0.04] p-3.5">
@@ -916,6 +921,7 @@ function FormView({ node }: { node: OpenUiElementNode }) {
         : flattenElements(node.args[1]);
 
   const [values, setValues] = useState<Record<string, string | boolean>>({});
+  const defaultsRef = useRef<Record<string, string | boolean>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
   const { onAction } = useOpenUiHost();
 
@@ -923,12 +929,23 @@ function FormView({ node }: { node: OpenUiElementNode }) {
     setValues((prev) => ({ ...prev, [name]: val }));
   }, []);
 
-  const ctx = useMemo(() => ({ values, setValue }), [values, setValue]);
+  const registerDefault = useCallback((name: string, val: string | boolean) => {
+    defaultsRef.current[name] = val;
+  }, []);
+
+  const ctx = useMemo(
+    () => ({ values, setValue, registerDefault }),
+    [values, setValue, registerDefault],
+  );
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!onAction) return;
-    const summaryLines = Object.entries(values).map(
+    const merged: Record<string, string | boolean> = {
+      ...defaultsRef.current,
+      ...values,
+    };
+    const summaryLines = Object.entries(merged).map(
       ([k, v]) => `- ${k}: ${String(v)}`,
     );
     const prompt = [
@@ -939,7 +956,7 @@ function FormView({ node }: { node: OpenUiElementNode }) {
       kind: "form",
       label: title ?? submitLabel,
       prompt,
-      values,
+      values: merged,
     });
     setFeedback(formatDispatchLabel(status));
   };
@@ -991,6 +1008,10 @@ function InputView({ node }: { node: OpenUiElementNode }) {
       : defaultValue
     : local;
 
+  useEffect(() => {
+    form?.registerDefault(name, defaultValue);
+  }, [form, name, defaultValue]);
+
   return (
     <label className="flex min-w-0 flex-col gap-1">
       <span className="text-[11px] font-medium text-content/70">{label}</span>
@@ -1012,10 +1033,19 @@ function SelectView({ node }: { node: OpenUiElementNode }) {
   const name = pickString(node, "name", 0) ?? "choice";
   const label = pickString(node, "label", 1) ?? name;
   const rawOpts = pickProp(node, "options", 2);
-  const options: string[] = Array.isArray(rawOpts)
-    ? rawOpts.map((o) => String(o))
+  const options: { label: string; value: string }[] = Array.isArray(rawOpts)
+    ? rawOpts.map((o) => {
+        const rec = asRecord(o);
+        if (rec) {
+          const val = String(rec.value ?? rec.label ?? "");
+          const lbl = String(rec.label ?? rec.value ?? "");
+          return { label: lbl, value: val };
+        }
+        const s = String(o);
+        return { label: s, value: s };
+      })
     : [];
-  const defaultValue = pickString(node, "defaultValue", 3) ?? options[0] ?? "";
+  const defaultValue = pickString(node, "defaultValue", 3) ?? options[0]?.value ?? "";
   const form = useContext(FormBindingContext);
   const [local, setLocal] = useState(defaultValue);
   const current = form
@@ -1023,6 +1053,10 @@ function SelectView({ node }: { node: OpenUiElementNode }) {
       ? (form.values[name] as string)
       : defaultValue
     : local;
+
+  useEffect(() => {
+    form?.registerDefault(name, defaultValue);
+  }, [form, name, defaultValue]);
 
   return (
     <label className="flex min-w-0 flex-col gap-1">
@@ -1036,8 +1070,8 @@ function SelectView({ node }: { node: OpenUiElementNode }) {
         className="h-8 w-full rounded-md border border-content/15 bg-background-base px-2.5 text-[12px] text-content focus:border-accent/60 focus:outline-none"
       >
         {options.map((opt) => (
-          <option key={opt} value={opt}>
-            {opt}
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
           </option>
         ))}
       </select>
@@ -1056,6 +1090,10 @@ function CheckboxView({ node }: { node: OpenUiElementNode }) {
       ? (form.values[name] as boolean)
       : defaultChecked
     : local;
+
+  useEffect(() => {
+    form?.registerDefault(name, defaultChecked);
+  }, [form, name, defaultChecked]);
 
   return (
     <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-content/85">

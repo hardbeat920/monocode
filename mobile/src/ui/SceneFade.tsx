@@ -51,6 +51,8 @@ const MODAL_ROUTES = [
   "/diff",
   "/session",
   "/mono-new",
+  "/approval",
+  "/review",
 ];
 export const isModalRoute = (pathname: string) =>
   MODAL_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));

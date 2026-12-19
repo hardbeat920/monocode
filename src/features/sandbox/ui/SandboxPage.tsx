@@ -28,6 +28,12 @@ export function SandboxPage() {
   } | null>(null);
   const [killingId, setKillingId] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState(() =>
+    config.memoryMb == null ? "" : String(config.memoryMb),
+  );
+  const [cpusDraft, setCpusDraft] = useState(() =>
+    config.cpus == null ? "" : String(config.cpus),
+  );
 
   const refreshStatus = useCallback(async () => {
     setLoadingStatus(true);
@@ -289,12 +295,22 @@ export function SandboxPage() {
               type="number"
               min={128}
               step={256}
-              value={config.memoryMb ?? ""}
-              onChange={(e) => {
-                const raw = e.target.value.trim();
-                updateConfig({
-                  memoryMb: raw ? Math.max(128, Number(raw)) : null,
-                });
+              value={memoryDraft}
+              onChange={(e) => setMemoryDraft(e.target.value)}
+              onBlur={() => {
+                const raw = memoryDraft.trim();
+                if (!raw) {
+                  updateConfig({ memoryMb: null });
+                  return;
+                }
+                const parsed = Number(raw);
+                if (!Number.isFinite(parsed)) {
+                  setMemoryDraft(config.memoryMb == null ? "" : String(config.memoryMb));
+                  return;
+                }
+                const clamped = Math.max(128, Math.round(parsed));
+                setMemoryDraft(String(clamped));
+                updateConfig({ memoryMb: clamped });
               }}
               placeholder="4096"
               className="mt-1.5 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-content outline-none focus:border-accent"
@@ -309,12 +325,22 @@ export function SandboxPage() {
               type="number"
               min={0.5}
               step={0.5}
-              value={config.cpus ?? ""}
-              onChange={(e) => {
-                const raw = e.target.value.trim();
-                updateConfig({
-                  cpus: raw ? Math.max(0.5, Number(raw)) : null,
-                });
+              value={cpusDraft}
+              onChange={(e) => setCpusDraft(e.target.value)}
+              onBlur={() => {
+                const raw = cpusDraft.trim();
+                if (!raw) {
+                  updateConfig({ cpus: null });
+                  return;
+                }
+                const parsed = Number(raw);
+                if (!Number.isFinite(parsed)) {
+                  setCpusDraft(config.cpus == null ? "" : String(config.cpus));
+                  return;
+                }
+                const clamped = Math.max(0.5, parsed);
+                setCpusDraft(String(clamped));
+                updateConfig({ cpus: clamped });
               }}
               placeholder="2"
               className="mt-1.5 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-content outline-none focus:border-accent"

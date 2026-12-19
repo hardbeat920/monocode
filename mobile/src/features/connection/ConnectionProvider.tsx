@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import { AppState, Platform } from "react-native";
+import { showAlert } from "@/ui/alert";
 import Constants from "expo-constants";
+import * as Linking from "expo-linking";
 import { SecureStorage } from "@/platform/secureStorage";
 import { Storage } from "@/platform/storage";
 import type {
@@ -36,6 +38,7 @@ import {
   subscribeTransport,
   type ActiveTransport,
 } from "./relayRouter";
+import { isPairingUrl } from "./invitation";
 import { catalogAgents, type AgentCatalog } from "./catalog";
 import { normalizeSelection, type MobileSelection } from "./selection";
 
@@ -113,6 +116,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const lastCatalog = useRef<string | null>(null);
   const pairingNow = useRef(false);
   const generation = useRef(0);
+  const initialDeepLinkHandled = useRef(false);
   useEffect(() => subscribeTransport(setTransportInfo), []);
   useEffect(() => {
     let disposed = false;
@@ -268,15 +272,26 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         if (!invitation.relay) {
           throw new Error("Desktop LAN connection failed and no E2EE Relay was configured.");
         }
-        let relayDeviceId = `companion-${invitation.relay.room.slice(0, 12)}`;
+        let relayDeviceId: string;
         if (Platform.OS !== "web") {
           const ownFingerprint = await nativeCall<string>({
             operation: "fingerprint",
             identity,
           }).catch(() => "");
-          if (ownFingerprint) {
-            relayDeviceId = `relay-${ownFingerprint.slice(0, 12)}`;
+          relayDeviceId = ownFingerprint
+            ? `relay-${ownFingerprint.slice(0, 12)}`
+            : `companion-${invitation.relay.room.slice(0, 12)}`;
+        } else {
+          const storageKey = "monocode.mobile.webClientId";
+          let clientId = await Storage.getItem(storageKey);
+          if (!clientId) {
+            clientId =
+              typeof globalThis.crypto?.randomUUID === "function"
+                ? globalThis.crypto.randomUUID()
+                : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+            await Storage.setItem(storageKey, clientId);
           }
+          relayDeviceId = `web-${clientId}`;
         }
         desktop = {
           name: invitation.name || "PulseCode Desktop",
@@ -288,11 +303,17 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       }
 
       const value = { desktop, identity };
+      const previous = active.current;
+      if (previous && previous.desktop.fingerprint !== desktop.fingerprint) {
+        closeAllRelaySessions();
+        void request(previous, "device.leave").catch(() => {});
+      }
       await Storage.setItem(PAIRING, JSON.stringify(desktop));
       const chosen = await Storage.getItem(
         key(desktop.fingerprint, "selection"),
       );
       generation.current++;
+      refreshing.current = false;
       active.current = value;
       setPairing(value);
       setCatalog(EMPTY);
@@ -300,7 +321,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setSelection(chosen ? normalizeSelection(JSON.parse(chosen)) : null);
       await refresh();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setError(message);
+      if (active.current) {
+        showAlert("Pairing failed", message);
+      }
     } finally {
       pairingNow.current = false;
       setWorking(false);
@@ -360,6 +385,25 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [pair]);
+  useEffect(() => {
+    if (Platform.OS === "web" || restoring) return;
+    let disposed = false;
+    const handleUrl = (url: string | null) => {
+      if (disposed || !url || !isPairingUrl(url)) return;
+      void pair(url);
+    };
+    if (!initialDeepLinkHandled.current) {
+      initialDeepLinkHandled.current = true;
+      void Linking.getInitialURL().then(handleUrl);
+    }
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      handleUrl(url);
+    });
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }, [pair, restoring]);
   const command = useCallback(
     async <T,>(
       method: string,

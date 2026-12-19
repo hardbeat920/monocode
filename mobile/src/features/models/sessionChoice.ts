@@ -198,9 +198,10 @@ export function useSessionChoice(
     if (sessionId) scheduleConfigure({ runtimeMode: mode }, 0);
   };
   const pickAccount = (pick: ModelPick, name: string, accountId: string) => {
-    // Account-owned provider threads stay with their original chat. Prepare a
-    // new draft with the same model and permissions before opening it.
-    const target = sessionId ? choiceScope(desktop, project?.id) : scope;
+    // Account-owned provider threads stay with their original chat. For project
+    // sessions prepare a new draft with the same model and permissions; for
+    // Pulses (no project) update the active scope directly.
+    const target = sessionId && project ? choiceScope(desktop, project.id) : scope;
     set(target, {
       model: {
         pick: {
@@ -248,7 +249,9 @@ export function useForgetChoiceOnLeave(
       if (sessionId) {
         const state = syncBySession.get(sessionId);
         if (state && state.scope === scope) {
-          if (state.timer) clearTimeout(state.timer);
+          if (state.timer || state.pendingPatch) {
+            void dispatchPending(sessionId, state);
+          }
           syncBySession.delete(sessionId);
         }
       }

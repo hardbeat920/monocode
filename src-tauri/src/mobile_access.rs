@@ -325,6 +325,7 @@ const ALLOWED_MOBILE_APP_METHODS: &[&str] = &[
     "pulses.steer",
     "pulses.stop",
     "voice.transcribe",
+    "preview.open",
     "preview.snapshot",
     "mono.document",
     "mono.profile",
@@ -407,7 +408,9 @@ fn web_companion_url(inner: &Inner) -> Option<String> {
         let encoded: String = url::form_urlencoded::byte_serialize(uri.as_bytes()).collect();
         Some(format!("http://{host_ip}:{port}/#p={encoded}"))
     } else {
-        Some(format!("http://{host_ip}:{port}/"))
+        // Web companion relies on E2EE relay (browsers cannot use QUIC), so
+        // omit the URL rather than handing out an unconnectable bare address.
+        None
     }
 }
 async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(), String> {
@@ -438,14 +441,19 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
     };
     let web_toggle_req_id = uuid::Uuid::new_v4().to_string();
     let web_toggle_params = json!({ "enabled": web_companion_enabled });
-    let _ = pulsecode_daemon::ctl::call_async(
+    if let Err(err) = pulsecode_daemon::ctl::call_async(
         &endpoint,
         "companion.setWebEnabled",
         &web_toggle_params,
         &web_toggle_req_id,
         std::time::Duration::from_secs(10),
     )
-    .await;
+    .await
+    {
+        if web_companion_enabled {
+            return Err(format!("Failed to start Web Companion server: {err}"));
+        }
+    }
     if let Some(room_id) = prev_room {
         let req_id = uuid::Uuid::new_v4().to_string();
         let params = json!({ "roomId": room_id });
@@ -489,13 +497,13 @@ async fn sync_daemon_companion(app: &AppHandle, host: &MobileHost) -> Result<(),
             "main".to_string(),
             None,
             shutdown_rx,
-            move |method, params| {
+            move |method, params, client_id| {
                 let app = app_bridge.clone();
                 let host = host_bridge.clone();
                 async move {
                     let req = json!({
                         "version": VERSION,
-                        "id": uuid::Uuid::new_v4().to_string(),
+                        "id": client_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                         "method": method,
                         "params": params,
                     });
@@ -605,8 +613,15 @@ fn load_saved_relay_secret(host: &MobileHost) -> Option<String> {
 }
 
 fn save_relay_secret(host: &MobileHost, secret: &str) {
-    if let Ok(entry) = relay_secret_entry(host) {
-        let _ = entry.set_password(secret);
+    match relay_secret_entry(host) {
+        Ok(entry) => {
+            if let Err(err) = entry.set_password(secret) {
+                eprintln!("[pulsecode] Failed to persist relay secret in keyring: {err}");
+            }
+        }
+        Err(err) => {
+            eprintln!("[pulsecode] Failed to access keyring for relay secret: {err}");
+        }
     }
 }
 
@@ -629,6 +644,7 @@ fn parse_push_registration(params: &Value) -> Result<Option<PushRegistration>, S
         return Ok(None);
     }
     if token.len() > 256
+        || !token.ends_with(']')
         || (!token.starts_with("ExponentPushToken[") && !token.starts_with("ExpoPushToken["))
     {
         return Err("Unsupported push token format".into());
@@ -991,6 +1007,8 @@ pub fn mobile_invite(host: State<'_, MobileHost>) -> Result<Value, String> {
                 "room": room,
                 "secret": secret,
             });
+        } else if !inner.config.enabled {
+            return Err("E2EE Relay is still connecting. Wait a moment and try again.".into());
         }
     }
     let code = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&invitation).map_err(|e| e.to_string())?);
@@ -1407,8 +1425,13 @@ fn enroll(
     inner.invitations.remove(peer);
     host.gate.remove(peer);
     host.gate.allow(fingerprint, None);
+    let host_fingerprint = inner
+        .identity
+        .as_ref()
+        .ok_or("Mobile host identity is not initialized")?
+        .fingerprint()?;
     Ok(
-        json!({"deviceId":id,"name":crate::mobile_access::name(),"fingerprint":inner.identity.as_ref().unwrap().fingerprint()?,"addresses":addresses(inner)}),
+        json!({"deviceId":id,"name":crate::mobile_access::name(),"fingerprint":host_fingerprint,"addresses":addresses(inner)}),
     )
 }
 async fn handle(

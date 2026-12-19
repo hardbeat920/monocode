@@ -28,7 +28,7 @@ pub async fn run_gui_companion_bridge<F, Fut>(
     mut shutdown_rx: watch::Receiver<bool>,
     handler: F,
 ) where
-    F: Fn(String, Value) -> Fut + Send + Sync + 'static,
+    F: Fn(String, Value, Option<String>) -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = Result<Value, String>> + Send + 'static,
 {
     let handler = Arc::new(handler);
@@ -105,13 +105,18 @@ pub async fn run_gui_companion_bridge<F, Fut>(
                         let req_id = params.get("requestId").and_then(Value::as_str).unwrap_or("").to_string();
                         let fwd_method = params.get("method").and_then(Value::as_str).unwrap_or("").to_string();
                         let fwd_params = params.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let client_id = params
+                            .get("clientId")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
                         if req_id.is_empty() || fwd_method.is_empty() {
                             continue;
                         }
                         let h = Arc::clone(&handler);
                         let tx = reply_tx.clone();
                         tokio::spawn(async move {
-                            let res = h(fwd_method, fwd_params).await;
+                            let res = h(fwd_method, fwd_params, client_id).await;
                             let reply = match res {
                                 Ok(result) => json!({
                                     "jsonrpc": "2.0",
@@ -261,7 +266,12 @@ impl CompanionRouter {
         true
     }
 
-    async fn forward_to_gui(&self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+    async fn forward_to_gui(
+        &self,
+        method: &str,
+        params: &Value,
+        client_id: Option<&str>,
+    ) -> Result<Value, (i64, String)> {
         let tx = {
             let gui = self.gui.lock().unwrap_or_else(PoisonError::into_inner);
             gui.as_ref()
@@ -281,6 +291,7 @@ impl CompanionRouter {
             "method": "companion.forwardedRequest",
             "params": {
                 "requestId": request_id,
+                "clientId": client_id,
                 "method": method,
                 "params": params,
             }
@@ -331,7 +342,7 @@ pub async fn dispatch_companion_rpc(
                 .to_string(),
         ));
     }
-    dispatch_companion_inner(state, method, params).await
+    dispatch_companion_inner(state, method, params, None).await
 }
 
 /// Dispatch an RPC arrived over an authenticated E2EE Relay room, tagging
@@ -341,7 +352,20 @@ pub async fn dispatch_relay_companion_rpc(
     sender_id: &str,
     room_id: &str,
     method: &str,
+    params: Value,
+) -> Result<Value, (i64, String)> {
+    dispatch_relay_companion_rpc_with_id(state, sender_id, room_id, method, params, None).await
+}
+
+/// Like `dispatch_relay_companion_rpc`, while preserving the caller's RPC `id`
+/// for end-to-end idempotency/deduplication on the desktop GUI host.
+pub async fn dispatch_relay_companion_rpc_with_id(
+    state: &Arc<DaemonState>,
+    sender_id: &str,
+    room_id: &str,
+    method: &str,
     mut params: Value,
+    client_id: Option<&str>,
 ) -> Result<Value, (i64, String)> {
     strip_relay_metadata(&mut params);
     if method == "device.push" {
@@ -353,7 +377,10 @@ pub async fn dispatch_relay_companion_rpc(
             map.insert("_relayRoomId".to_string(), json!(room_id));
         }
     }
-    dispatch_companion_inner(state, method, params).await
+    let scoped_id = client_id
+        .filter(|s| !s.is_empty())
+        .map(|cid| format!("relay:{sender_id}:{cid}"));
+    dispatch_companion_inner(state, method, params, scoped_id.as_deref()).await
 }
 
 fn record_companion_approval(state: &Arc<DaemonState>, method: &str, params: &Value) {
@@ -361,14 +388,15 @@ fn record_companion_approval(state: &Arc<DaemonState>, method: &str, params: &Va
         return;
     };
     let session_id = params
-        .get("sessionId")
+        .get("conversationId")
+        .or_else(|| params.get("sessionId"))
         .or_else(|| params.get("pulseId"))
         .and_then(Value::as_str);
     let decision = params
         .get("decision")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    let request_id = params.get("requestId").and_then(Value::as_str);
+    let request_id = params.get("requestId").cloned();
     crate::audit_event(
         &conn,
         "user",
@@ -404,6 +432,7 @@ async fn dispatch_companion_inner(
     state: &Arc<DaemonState>,
     method: &str,
     params: Value,
+    client_id: Option<&str>,
 ) -> Result<Value, (i64, String)> {
     if method == "session.respondApproval" {
         validate_approval_response(&params)?;
@@ -458,7 +487,11 @@ async fn dispatch_companion_inner(
     );
 
     if supports_gui_forward {
-        if let Ok(gui_result) = state.companion.forward_to_gui(method, &params).await {
+        if let Ok(gui_result) = state
+            .companion
+            .forward_to_gui(method, &params, client_id)
+            .await
+        {
             if matches!(method, "session.respondApproval" | "pulses.respond") {
                 record_companion_approval(state, method, &params);
             }

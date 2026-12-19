@@ -169,7 +169,7 @@ describe("Composer prompt optimizer", () => {
 
     expect(runHarnessTextPromptMock).toHaveBeenCalledTimes(1);
     expect(runHarnessTextPromptMock.mock.calls[0]?.[0]?.model).toBe(
-      "claude:opus-4.6",
+      "claude-opus-4-6",
     );
 
     // User edits draft mid-flight -> cancels / invalidates stale rewrite.

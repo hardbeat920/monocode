@@ -113,7 +113,7 @@ export function AuditLog() {
 
   return (
     <section
-      id="audit-log"
+      id="setting-audit-log"
       data-setting-id="audit-log"
       className="pt-8 first:pt-0"
     >

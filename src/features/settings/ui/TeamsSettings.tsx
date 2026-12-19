@@ -14,6 +14,8 @@ export function TeamsSettings() {
   const [webhookUrl, setWebhookUrl] = useState("");
   const [callbackBaseUrl, setCallbackBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
+  const [copiedSecret, setCopiedSecret] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +72,8 @@ export function TeamsSettings() {
     try {
       const value = await generateTeamsSecret();
       setSecret(value);
+      setShowSecret(true);
+      setCopiedSecret(false);
       setConfig((current) =>
         current ? { ...current, secretSet: true } : current,
       );
@@ -111,6 +115,7 @@ export function TeamsSettings() {
 
   return (
     <section
+      id="setting-teams-approvals"
       data-setting-id="teams-approvals"
       className="rounded-xl border border-stroke p-4"
     >
@@ -171,19 +176,44 @@ export function TeamsSettings() {
 
         <label className="grid gap-1.5 text-[12px] text-content/70">
           Shared secret
-          <input
-            type="password"
-            value={secret}
-            onChange={(event) => setSecret(event.target.value)}
-            placeholder={
-              config?.secretSet
-                ? "Secret is set; leave blank to keep it"
-                : "Generate a shared secret"
-            }
-            spellCheck={false}
-            autoComplete="off"
-            className="h-9 rounded-md border border-stroke bg-content/[0.04] px-2.5 text-[12px] text-content outline-none focus:border-content/30"
-          />
+          <div className="flex gap-2">
+            <input
+              type={showSecret ? "text" : "password"}
+              value={secret}
+              onChange={(event) => {
+                setSecret(event.target.value);
+                setCopiedSecret(false);
+              }}
+              placeholder={
+                config?.secretSet
+                  ? "Secret is set; leave blank to keep it"
+                  : "Generate a shared secret"
+              }
+              spellCheck={false}
+              autoComplete="off"
+              className="h-9 flex-1 rounded-md border border-stroke bg-content/[0.04] px-2.5 text-[12px] text-content outline-none focus:border-content/30"
+            />
+            {secret ? (
+              <>
+                <SecondaryButton
+                  type="button"
+                  onClick={() => setShowSecret((v) => !v)}
+                >
+                  {showSecret ? "Hide" : "Show"}
+                </SecondaryButton>
+                <SecondaryButton
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(secret).then(() => {
+                      setCopiedSecret(true);
+                    });
+                  }}
+                >
+                  {copiedSecret ? "Copied" : "Copy"}
+                </SecondaryButton>
+              </>
+            ) : null}
+          </div>
           <span className="text-[11px] text-content/45">
             Signs callback tokens with HMAC-SHA256. Stored locally in the
             daemon database and never sent to Microsoft.

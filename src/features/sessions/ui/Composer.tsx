@@ -1127,7 +1127,9 @@ export function Composer({
     onDraftChange?.("");
     setDraftSelected(false);
     setPlanSelected(false);
+    setOperatorSelected(false);
     setOrchestrationSelected(false);
+    setUiSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
     setMcpPickerOpen(false);
@@ -1467,6 +1469,13 @@ export function Composer({
     setAttachments([]);
     setResendEdited(false);
     onEditingLastTurnChange?.(false);
+    setPlanSelected(false);
+    setOperatorSelected(false);
+    setOrchestrationSelected(false);
+    setDraftSelected(false);
+    setUiSelected(false);
+    setSessionFolderSelected(false);
+    setSessionFolderOpen(false);
     setPlusOpen(false);
     setSlash(null);
     setMention(null);
@@ -1830,11 +1839,32 @@ export function Composer({
     const elementPrefix = pickedElements
       .map(formatElementPromptBlock)
       .join("\n\n");
-    const submitBody = elementPrefix
-      ? submittedText
-        ? `${elementPrefix}\n\n${submittedText}`
-        : elementPrefix
-      : submittedText;
+    const submitBody = (() => {
+      if (!elementPrefix) return submittedText;
+      if (!submittedText) return elementPrefix;
+      // Keep leading /operator and /ui prefixes before element context so
+      // App.tsx's anchored slash parsers still recognize them.
+      let rest = submittedText;
+      const prefixes: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const op = consumeOperatorCommand(rest);
+        if (op.matched) {
+          prefixes.push("/operator");
+          rest = op.text;
+          continue;
+        }
+        const ui = consumeUiCommand(rest);
+        if (ui.matched) {
+          prefixes.push("/ui");
+          rest = ui.text;
+          continue;
+        }
+        break;
+      }
+      if (prefixes.length === 0) return `${elementPrefix}\n\n${submittedText}`;
+      const head = prefixes.join(" ");
+      return rest ? `${head} ${elementPrefix}\n\n${rest}` : `${head} ${elementPrefix}`;
+    })();
     // Clear the parent draft before onSubmit. The app can synchronously remount
     // the composer when the first message leaves an empty session (EmptySession →
     // docked layout). If draftRef still holds the sent text, the new instance
@@ -1866,7 +1896,7 @@ export function Composer({
               resendEdited: true,
               onResendRejected: ({ providerRewound }) => {
                 if (draftRevisionRef.current !== resendDraftRevision) return;
-                restoreDraft(text, files, resendBorrowedAttachmentIds);
+                restoreDraft(value, files, resendBorrowedAttachmentIds);
                 elementContextsRef.current = pickedElements;
                 setElementContexts(pickedElements);
                 setSelectedMcp(resendSelectedMcp);

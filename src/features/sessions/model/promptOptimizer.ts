@@ -21,7 +21,7 @@ import { BTW_HARNESSES, consumeBtwCommand } from "./btw";
 import { isCompactCommand } from "./compact";
 import { isMcpCommand } from "./mcpCommand";
 import { mcpTagParts, type McpTag } from "./mcpPicker";
-import { isEffortSettingId, resolveModel } from "./models";
+import { isEffortSettingId, nativeModelId, resolveModel } from "./models";
 import {
   loadPromptOptimizerCustomTarget,
   loadPromptOptimizerModelMode,
@@ -314,16 +314,23 @@ export function extractOptimizableDraft(
     return { leadingCommand: "", body: "", canOptimize: false };
   }
 
-  const mode = leadingModeCommand(text, skillNames);
-  if (!mode) {
+  let cursor = 0;
+  while (cursor < text.length) {
+    const mode = leadingModeCommand(text.slice(cursor), skillNames);
+    if (!mode) break;
+    cursor += mode.end;
+    const ws = text.slice(cursor).match(/^\s+/);
+    if (ws) cursor += ws[0].length;
+  }
+  if (cursor === 0) {
     return {
       leadingCommand: "",
       body: text,
       canOptimize: text.trim().length > 0,
     };
   }
-  const leadingCommand = text.slice(0, mode.end);
-  const body = text.slice(mode.end).replace(/^\s+/, "");
+  const leadingCommand = text.slice(0, cursor).trim();
+  const body = text.slice(cursor);
   return {
     leadingCommand,
     body,
@@ -666,7 +673,7 @@ export async function optimizeComposerPrompt(
         cwd: input.cwd,
         providerAccountId:
           target.harness === input.harness ? input.providerAccountId : undefined,
-        model: target.model,
+        model: target.model ? nativeModelId(target.model) : undefined,
         modelSettings: target.modelSettings,
         intent: "default",
         prompt,

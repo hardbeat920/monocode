@@ -216,10 +216,11 @@ export function DiffScreen({
     if (!context?.projectId) return;
     const key = diffPromptTargetKey(context.projectId, context.sessionId);
     queueDiffPrompt(key, hunk.promptSnippet);
-    router.back();
-    setTimeout(() => {
-      if (router.canGoBack()) router.back();
-    }, 60);
+    if (router.canDismiss()) {
+      router.dismiss(2);
+    } else {
+      router.back();
+    }
   };
 
   return (

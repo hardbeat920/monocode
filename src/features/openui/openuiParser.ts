@@ -130,6 +130,8 @@ function parseJsonFallback(trimmed: string): OpenUiElementNode | null {
   }
 }
 
+const RAW_DATA_KEYS = new Set(["data", "rows", "entries", "columns", "headers", "options", "series", "points"]);
+
 function coerceJsonElement(value: unknown): OpenUiElementNode | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const rec = value as Record<string, unknown>;
@@ -146,7 +148,9 @@ function coerceJsonElement(value: unknown): OpenUiElementNode | null {
     if (propsSource === rec && (key === "type" || key === "component" || key === "args")) {
       continue;
     }
-    namedArgs[key] = coerceJsonValue(val);
+    namedArgs[key] = RAW_DATA_KEYS.has(key)
+      ? coercePlainJsonValue(val)
+      : coerceJsonValue(val);
   }
 
   const args: OpenUiValue[] = Array.isArray(rec.args)
@@ -159,6 +163,26 @@ function coerceJsonElement(value: unknown): OpenUiElementNode | null {
     args,
     namedArgs,
   };
+}
+
+function coercePlainJsonValue(value: unknown): OpenUiValue {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(coercePlainJsonValue);
+  if (typeof value === "object") {
+    const out: Record<string, OpenUiValue> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = coercePlainJsonValue(val);
+    }
+    return out;
+  }
+  return String(value);
 }
 
 function coerceJsonValue(value: unknown): OpenUiValue {

@@ -32,6 +32,7 @@ export function collectVersions(root = ROOT) {
   const cargoLock = read(root, "Cargo.lock");
   for (const crateName of [
     "pulsecode",
+    "pulsecode-cli",
     "pulsecode-core",
     "pulsecode-daemon",
     "pulsecode-gpui",

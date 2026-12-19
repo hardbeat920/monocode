@@ -114,10 +114,10 @@ export function SessionCard({
         friction={1}
         rightThreshold={ACTION_SIZE}
         overshootRight={false}
-        dragOffsetFromRight={-10}
+        dragOffsetFromRightEdge={-10}
         // Its actions are on the right, so only a swipe left is its own; one
         // right goes to whatever is around it, such as the page before.
-        dragOffsetFromLeft={Number.MAX_SAFE_INTEGER}
+        dragOffsetFromLeftEdge={Number.MAX_SAFE_INTEGER}
         onSwipeableWillOpen={() => {
           opened.current = true;
           if (swipeable.current) onSwipeOpen?.(swipeable.current);

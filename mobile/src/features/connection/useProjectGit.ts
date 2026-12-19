@@ -90,14 +90,22 @@ export function useProjectGit(
   const run = async (action: GitAction) => {
     const id = makeCommandId();
     const params = { ...scope, ...(harness ? { harness } : {}), ...action };
-    for (;;) {
+    const maxAttempts = 20;
+    const startedAt = Date.now();
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const result = await command<{ pending?: boolean; message?: string; url?: string }>(
         "project.gitAction",
         params,
         id,
       );
       if (!result.pending) return result;
+      if (Date.now() - startedAt > 60_000) {
+        throw new Error("Git action timed out while waiting for desktop.");
+      }
+      const delayMs = Math.min(3000, 400 * Math.pow(1.4, attempt));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+    throw new Error("Git action did not finish in time.");
   };
 
   return { status, error, reload, run };

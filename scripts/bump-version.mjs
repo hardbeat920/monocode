@@ -89,6 +89,7 @@ export function applyVersion(version, root = DEFAULT_ROOT) {
   );
   for (const crateName of [
     "pulsecode",
+    "pulsecode-cli",
     "pulsecode-core",
     "pulsecode-daemon",
     "pulsecode-gpui",

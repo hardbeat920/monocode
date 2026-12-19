@@ -17,9 +17,9 @@ import {
   StyleSheet,
   View,
   type StyleProp,
-  type ViewInstance,
   type ViewStyle,
 } from "react-native";
+type ViewInstance = View;
 import Animated, {
   Easing,
   useAnimatedStyle,

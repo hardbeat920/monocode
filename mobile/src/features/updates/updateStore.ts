@@ -236,7 +236,7 @@ export async function checkForUpdates(options?: {
       const now = Date.now();
       void Storage.setItem(LAST_CHECK_AT_KEY, String(now));
 
-      const androidAvailable = data.android?.available !== false;
+      const androidAvailable = data.android?.available === true;
       if (!androidAvailable || !isNewerVersion(version, currentVersion)) {
         cleanupCachedApks();
         setState({

@@ -7,8 +7,8 @@ import {
   Pressable,
   Text,
   TextInput,
-  TextInputInstance,
 } from "react-native";
+type TextInputInstance = TextInput;
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -67,18 +67,26 @@ export default function MonoFileScreen() {
       );
   }, [command, monoId, file]);
 
+  const savingRef = useRef<Promise<void> | null>(null);
   const save = useCallback(async () => {
+    if (savingRef.current) return savingRef.current;
     const from = opened.current;
     const next = latest.current;
     if (!from || next === null || next === from.text) return;
-    const { hash } = await command<{ hash: string }>("mono.saveFile", {
-      monoId,
-      file,
-      text: next,
-      expectedHash: from.hash,
+    const run = (async () => {
+      const { hash } = await command<{ hash: string }>("mono.saveFile", {
+        monoId,
+        file,
+        text: next,
+        expectedHash: from.hash,
+      });
+      opened.current = { text: next, hash };
+      setBase(opened.current);
+    })().finally(() => {
+      savingRef.current = null;
     });
-    opened.current = { text: next, hash };
-    setBase(opened.current);
+    savingRef.current = run;
+    return run;
   }, [command, monoId, file]);
 
   // Leaving with changes, by back or by closing the sheet, saves them.

@@ -11,6 +11,7 @@ import {
 import { AdaptiveBottomSheet } from "@/ui/AdaptiveBottomSheet";
 import { Icon } from "@/ui/Icon";
 import { radii, themedStyles, useColors, withAlpha } from "@/ui/theme";
+import { confirmAllowWithBiometrics } from "@/features/approvals/biometrics";
 import { useConnection, type PulseSummary } from "./ConnectionProvider";
 
 type PulsesSheetProps = {
@@ -135,6 +136,10 @@ export function PulsesSheet({ isPresented, onDismiss }: PulsesSheetProps) {
         await command("pulses.stop", { pulseId: id });
       } else if (action === "allow" || action === "deny" || action === "respond") {
         const decision = action === "allow" ? "allow" : action === "deny" ? "deny" : "allow";
+        if (decision === "allow") {
+          const confirmed = await confirmAllowWithBiometrics();
+          if (!confirmed) return;
+        }
         await command("pulses.respond", {
           pulseId: id,
           ...(pulse.requestId ? { requestId: pulse.requestId } : {}),

@@ -382,6 +382,7 @@ export function SessionNotifications() {
           data: {
             projectId: session.projectId,
             sessionId: session.id,
+            ...(session.monoId ? { monoId: session.monoId } : {}),
           } satisfies Target,
         },
         trigger: Platform.OS === "android" ? { channelId: SESSION_CHANNEL } : null,

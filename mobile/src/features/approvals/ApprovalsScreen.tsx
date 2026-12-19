@@ -58,8 +58,18 @@ export function ApprovalsScreen({ params }: { params: ApprovalParams }) {
         entry.monoId === params.conversationId.slice("mono:".length),
     );
 
-  const pending = session?.approval;
+  const pendingApprovals =
+    session?.approvals && session.approvals.length > 0
+      ? session.approvals
+      : session?.approval
+        ? [session.approval]
+        : [];
   const paramRequestId = asNumber(params.requestId);
+  const pending =
+    paramRequestId !== undefined
+      ? pendingApprovals.find((entry) => entry.requestId === paramRequestId) ??
+        pendingApprovals[0]
+      : pendingApprovals[0];
   const requestId = paramRequestId ?? pending?.requestId;
   const taskId =
     asText(pending?.taskId) ||
@@ -85,7 +95,9 @@ export function ApprovalsScreen({ params }: { params: ApprovalParams }) {
   // already replaced or answered.
   const unavailable = requestId === undefined || conversationId.length === 0;
   const stale = Boolean(
-    pending && requestId !== undefined && pending.requestId !== requestId,
+    pendingApprovals.length > 0 &&
+      requestId !== undefined &&
+      !pendingApprovals.some((entry) => entry.requestId === requestId),
   );
 
   const [now, setNow] = useState(() => Date.now());

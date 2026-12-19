@@ -18,13 +18,14 @@ import {
   findNodeHandle,
   Platform,
   Text,
+  TextInput,
   View,
   type LayoutChangeEvent,
   type StyleProp,
-  type TextInputInstance,
-  type ViewInstance,
   type ViewStyle,
 } from "react-native";
+type TextInputInstance = TextInput;
+type ViewInstance = View;
 import {
   KeyboardGestureArea,
   useKeyboardHandler,

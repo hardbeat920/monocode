@@ -22,7 +22,7 @@ export const PRICING_TIERS: PricingTier[] = [
     summary: "Everything in PulseCode today, with no account and no feature gate.",
     status: "available",
     highlights: [
-      "All current desktop features: 26+ agent CLIs, parallel Git worktrees, pulse orchestration, approval gates, and audit export.",
+      "All current desktop features: 26+ agent CLIs, parallel Git worktrees, pulse orchestration, approval gates, per-CLI permission policies, and audit export.",
       "Android companion with QR pairing over a self-hosted end-to-end encrypted relay.",
       "Works offline; no PulseCode account or license check required.",
       "Bring your own agent subscriptions and API keys — no token markup.",
@@ -38,7 +38,6 @@ export const PRICING_TIERS: PricingTier[] = [
     highlights: [
       "Hosted end-to-end encrypted relay and cross-device sync (planned).",
       "Advanced webhooks and reusable templates (planned).",
-      "Per-CLI permission policies (planned).",
       "Email support and beta update channel (planned).",
     ],
   },

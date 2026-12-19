@@ -195,8 +195,8 @@ PulseCode_${SITE_VERSION}_x64-setup.exe /S
             sessions and settings; it does not revoke provider logins in the agent CLIs.
           </p>
           <p className="mt-3 text-sm leading-6 text-[var(--color-muted-foreground)]">
-            This build does not write a persistent support log file. For a crash, collect the
-            Windows Event Viewer Application log entry and a screenshot. Do not upload{" "}
+            Users can export a redacted diagnostics ZIP from Settings → Diagnostics
+            (with logs and crash markers). Do not upload{" "}
             <code className="font-mono text-xs">pulsecode.db</code> to support: it contains
             session data and may contain credentials or tokens.
           </p>
@@ -266,7 +266,6 @@ PulseCode_${SITE_VERSION}_x64-setup.exe /S
               "ARM64 Windows build",
               "SSO / SAML",
               "ADMX or MDM policy templates",
-              "Audit-log export",
               "Authenticode-signed installer",
             ].map((item) => (
               <li key={item} className="flex items-start gap-2">

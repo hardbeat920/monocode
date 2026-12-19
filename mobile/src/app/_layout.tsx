@@ -220,6 +220,8 @@ function LinkedWorkspace() {
                 <Stack.Screen name="changes" options={screens.changes} />
                 <Stack.Screen name="approval" options={screens.page} />
                 <Stack.Screen name="review" options={screens.page} />
+                <Stack.Screen name="pair" options={{ headerShown: false }} />
+                <Stack.Screen name="relay" options={{ headerShown: false }} />
               </Stack>
             </SessionFrame>
           </Timed>

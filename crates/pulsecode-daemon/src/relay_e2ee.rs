@@ -75,6 +75,10 @@ impl ReplayGuard {
         Ok(())
     }
 
+    pub fn reset_sender(&mut self, sender_id: &str) {
+        self.last_seq.remove(sender_id);
+    }
+
     pub fn reset(&mut self) {
         self.last_seq.clear();
     }

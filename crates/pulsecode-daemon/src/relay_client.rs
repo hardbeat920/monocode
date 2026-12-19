@@ -239,6 +239,7 @@ impl DaemonRelayHost {
                                         }
                                         RelayWireMessage::PeerLeft { device_id: left_id, .. } => {
                                             peer_keys.remove(&left_id);
+                                            replay_guard.reset_sender(&left_id);
                                             let _ = peer_counter.try_update(
                                                 Ordering::Relaxed,
                                                 Ordering::Relaxed,
@@ -512,6 +513,7 @@ async fn dispatch_relay_rpc(
             let info = state.companion.web_info();
             serde_json::to_value(info).map_err(|e| (-32000, e.to_string()))
         }
+        "device.leave" => Ok(json!({ "ok": true })),
         "device.push"
         | "voice.transcribe"
         | "workspace.list"
@@ -554,13 +556,20 @@ async fn dispatch_relay_rpc(
         | "pulses.answer"
         | "pulses.steer"
         | "pulses.stop"
+        | "preview.open"
         | "preview.snapshot" => {
-            companion_router::dispatch_relay_companion_rpc(
+            let client_id_owned = match &id {
+                serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            companion_router::dispatch_relay_companion_rpc_with_id(
                 state,
                 sender_id,
                 room_id,
                 &req.method,
                 req.params,
+                client_id_owned.as_deref(),
             )
             .await
         }

@@ -1,3 +1,4 @@
+import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpClient } from "../../core/acp";
 import {
   execChild,
@@ -133,7 +134,9 @@ async function ensureLive(
   requestedModel?: string,
   modelSettings?: Record<string, string>,
 ): Promise<LiveText> {
-  const model = requestedModel?.trim() || TEXT_MODEL;
+  const model = requestedModel?.trim()
+    ? nativeModelId(requestedModel.trim())
+    : TEXT_MODEL;
   const settingsKey = modelSettingsKey(modelSettings);
   if (
     live &&

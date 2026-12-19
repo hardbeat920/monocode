@@ -18,6 +18,24 @@ export type Invitation = {
 
 const ALLOWED_SCHEMES = new Set(["pulsecode:", "monocode:"]);
 
+function invitationKind(url: URL): "pair" | "relay" | null {
+  if (!ALLOWED_SCHEMES.has(url.protocol)) return null;
+  if (url.hostname === "pair" || url.hostname === "relay") return url.hostname;
+  if (url.hostname === "") {
+    if (url.pathname === "/pair") return "pair";
+    if (url.pathname === "/relay") return "relay";
+  }
+  return null;
+}
+
+export function isPairingUrl(text: string): boolean {
+  try {
+    return invitationKind(new URL(text.trim())) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function validateAddresses(addresses: unknown): addresses is Address[] {
   return (
     Array.isArray(addresses) &&
@@ -75,16 +93,14 @@ export function parseInvitation(text: string): Invitation {
       "Scan a PulseCode pairing code from desktop Settings → Connections",
     );
   }
-  if (
-    !ALLOWED_SCHEMES.has(url.protocol) ||
-    (url.hostname !== "pair" && url.hostname !== "relay")
-  ) {
+  const kind = invitationKind(url);
+  if (!kind) {
     throw new Error(
       "Scan a PulseCode pairing code from desktop Settings → Connections",
     );
   }
 
-  if (url.hostname === "relay") {
+  if (kind === "relay") {
     const relay = validateRelay({
       url: url.searchParams.get("url") ?? "",
       room: url.searchParams.get("room") ?? "",

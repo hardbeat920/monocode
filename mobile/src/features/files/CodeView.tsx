@@ -12,8 +12,8 @@ import {
   ScrollView,
   Text,
   View,
-  type ScrollViewInstance,
 } from "react-native";
+type ScrollViewInstance = ScrollView;
 import Animated, {
   scrollTo,
   useAnimatedRef,

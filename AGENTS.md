@@ -5,7 +5,7 @@
 Nothing reaches GitHub unless the gate passes. Never work around it.
 
 - **Never** use `--no-verify`, change `core.hooksPath` (must stay `.githooks`), or publish a release by hand.
-- `git push` runs `.githooks/pre-push` -> `scripts/push-gate.mjs`: version parity across 9 files, Android `versionCode` parity between `mobile/app.json` and `mobile/android/app/build.gradle`, user-facing website copy (no internal repo URLs, "closed-source", or legacy `monocode-*` binaries), `npm run check:web`, website typecheck, `cargo fmt --check`, `cargo check --workspace`, gate tests.
+- `git push` runs `.githooks/pre-push` -> `scripts/push-gate.mjs`: version parity across 11 files (15 entries), Android `versionCode` parity between `mobile/app.json` and `mobile/android/app/build.gradle`, user-facing website copy (no internal repo URLs, "closed-source", or legacy `monocode-*` binaries), `npm run check:web`, website typecheck, `cargo fmt --check`, `cargo check --workspace`, gate tests.
 - Pushing a `v<X.Y.Z>` tag additionally needs: clean tree, `CHANGELOG.md` has `## [X.Y.Z]`, and in `target/release/bundle/nsis/`: `PulseCode_X.Y.Z_x64-setup.exe`, `.exe.sig`, `PulseCode-X.Y.Z-android.apk`, and a BOM-free UTF-8 `latest.json` whose version, signature and URLs match.
 - `gh release create` must use `--draft`. Publish only with `node scripts/publish-release.mjs X.Y.Z`.
 - If the gate fails, fix the cause. Do not retry with a bypass. If it cannot be fixed, stop and tell the user.

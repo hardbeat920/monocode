@@ -362,7 +362,13 @@ export function DictationBar({
               emitter.addListener("pulseSpeechFinal", (ev: { text?: string }) => {
                 const text = typeof ev?.text === "string" ? ev.text : androidTranscript.current;
                 if (text) androidTranscript.current = text;
-                androidFinalResolver.current?.(text ?? "");
+                if (androidFinalResolver.current) {
+                  androidFinalResolver.current(text ?? "");
+                } else if (stage.current === "recording") {
+                  stage.current = "done";
+                  mod.cancel();
+                  close.current(text?.trim() || null);
+                }
               }),
               emitter.addListener("pulseSpeechRms", (ev: { rmsDb?: number }) => {
                 if (typeof ev?.rmsDb === "number") {
@@ -373,6 +379,10 @@ export function DictationBar({
               emitter.addListener("pulseSpeechError", () => {
                 if (stage.current === "transcribing") {
                   androidFinalResolver.current?.(androidTranscript.current);
+                } else if (stage.current === "recording") {
+                  stage.current = "done";
+                  mod.cancel();
+                  close.current(androidTranscript.current.trim() || null);
                 }
               }),
             );

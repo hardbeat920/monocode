@@ -12,12 +12,13 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
+  ScrollView,
   StyleSheet,
   View,
   type LayoutChangeEvent,
-  type ScrollViewInstance,
   type ScrollViewProps,
 } from "react-native";
+type ScrollViewInstance = ScrollView;
 import Animated, {
   Easing,
   FadeIn,

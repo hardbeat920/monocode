@@ -22,7 +22,7 @@ export function AgentPolicySettings() {
 
   return (
     <section
-      id="agent-policy"
+      id="setting-agent-policy"
       data-setting-id="agent-policy"
       className="pt-8 first:pt-0"
     >

@@ -111,6 +111,7 @@ export class RelaySession {
   private activeKey: string | null = null;
   private ratchetDone = false;
   private seq = 1;
+  private sendQueue: Promise<void> = Promise.resolve();
   private readonly replayGuard = new RelayReplayGuard();
   private readonly pending = new Map<string, PendingRpc>();
   private readonly watches = new Map<number, WatchEntry>();
@@ -168,8 +169,9 @@ export class RelaySession {
     this.emitState("connecting", 0);
     if (!this.baseKey) {
       this.baseKey = await this.crypto.deriveKey(this.config.secret, this.config.room);
-      this.activeKey = this.baseKey;
     }
+    // Always fall back to the pairing-derived base key on reconnect before re-ratcheting.
+    this.activeKey = this.baseKey;
 
     const ws = new WebSocket(this.config.url);
     this.ws = ws;
@@ -391,14 +393,6 @@ export class RelaySession {
       method,
       params: params ?? {},
     });
-    const seq = this.seq++;
-    const envelope = await this.crypto.encrypt(
-      this.activeKey,
-      this.config.room,
-      this.deviceId,
-      seq,
-      reqJson,
-    );
 
     const responsePromise = new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -412,8 +406,42 @@ export class RelaySession {
       });
     });
 
-    const wire: RelayWireMessage = { type: "envelope", envelope };
-    this.ws.send(JSON.stringify(wire));
+    const sendTask = async () => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.activeKey) {
+        const pending = this.pending.get(id);
+        if (pending) {
+          this.pending.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(new Error("Relay socket is not connected"));
+        }
+        return;
+      }
+      const key = this.activeKey;
+      const seq = this.seq;
+      try {
+        const envelope = await this.crypto.encrypt(
+          key,
+          this.config.room,
+          this.deviceId,
+          seq,
+          reqJson,
+        );
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          throw new Error("Relay socket is not connected");
+        }
+        this.seq = seq + 1;
+        const wire: RelayWireMessage = { type: "envelope", envelope };
+        this.ws.send(JSON.stringify(wire));
+      } catch (err) {
+        const pending = this.pending.get(id);
+        if (pending) {
+          this.pending.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    };
+    this.sendQueue = this.sendQueue.then(sendTask, sendTask);
     return responsePromise;
   }
 

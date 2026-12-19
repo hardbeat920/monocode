@@ -1,4 +1,4 @@
-import { modelsFor } from "../../../../features/sessions/model/models";
+import { modelsFor, nativeModelId } from "../../../../features/sessions/model/models";
 import {
   killChild,
   resolveCodexBinary,
@@ -53,7 +53,7 @@ let turns: Promise<void> = Promise.resolve();
 
 function pickTextModel(requested?: string): string {
   const selected = requested?.trim();
-  if (selected) return selected;
+  if (selected) return nativeModelId(selected);
   const models = modelsFor("codex");
   const luna = models.find((model) =>
     /5\.6-luna/i.test(`${model.nativeId ?? ""} ${model.name} ${model.id}`),

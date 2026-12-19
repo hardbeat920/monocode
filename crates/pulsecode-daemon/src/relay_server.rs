@@ -63,6 +63,7 @@ pub enum RelayWireMessage {
 
 struct RoomPeer {
     conn_id: u64,
+    device_id: String,
     tx: mpsc::UnboundedSender<String>,
 }
 
@@ -186,6 +187,21 @@ async fn handle_relay_conn(stream: TcpStream, rooms: Arc<Mutex<RelayRooms>>) -> 
                                     remove_peer(&mut guard, &old_room, conn_id, old_role, &old_dev);
                                 }
                                 let peers = guard.rooms.entry(room_id.clone()).or_default();
+                                // Evict any stale socket sharing the same device_id so reconnects
+                                // cleanly reset host replay guards without clobbering the new peer.
+                                let had_duplicate = peers.iter().any(|p| p.device_id == device_id);
+                                if had_duplicate {
+                                    peers.retain(|p| p.device_id != device_id);
+                                    let left_notice = serde_json::to_string(&RelayWireMessage::PeerLeft {
+                                        room_id: room_id.clone(),
+                                        role,
+                                        device_id: device_id.clone(),
+                                    })
+                                    .unwrap_or_default();
+                                    for peer in peers.iter() {
+                                        let _ = peer.tx.send(left_notice.clone());
+                                    }
+                                }
                                 let peer_count = peers.len();
                                 let join_notice = serde_json::to_string(&RelayWireMessage::PeerJoined {
                                     room_id: room_id.clone(),
@@ -197,6 +213,7 @@ async fn handle_relay_conn(stream: TcpStream, rooms: Arc<Mutex<RelayRooms>>) -> 
                                 }
                                 peers.push(RoomPeer {
                                     conn_id,
+                                    device_id: device_id.clone(),
                                     tx: tx.clone(),
                                 });
                                 joined = Some((room_id.clone(), role, device_id));
@@ -208,12 +225,16 @@ async fn handle_relay_conn(stream: TcpStream, rooms: Arc<Mutex<RelayRooms>>) -> 
                                 let _ = tx.send(ack);
                             }
                             Ok(RelayWireMessage::Envelope { envelope }) => {
-                                let Some((ref room_id, _, _)) = joined else {
+                                let Some((ref room_id, _, ref sender_device_id)) = joined else {
                                     let _ = tx.send(json!({ "type": "error", "message": "Must register room before sending envelopes" }).to_string());
                                     continue;
                                 };
                                 if &envelope.room_id != room_id {
                                     let _ = tx.send(json!({ "type": "error", "message": "Envelope roomId mismatch" }).to_string());
+                                    continue;
+                                }
+                                if &envelope.sender_id != sender_device_id {
+                                    let _ = tx.send(json!({ "type": "error", "message": "Envelope senderId mismatch" }).to_string());
                                     continue;
                                 }
                                 let guard = rooms.lock().await;

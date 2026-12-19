@@ -18,10 +18,11 @@ export function useProjectChanges(projectId: string, enabled: boolean, worktreeP
   // Bumped to read again at once, say after a commit.
   const [nonce, setNonce] = useState(0);
   // Another working copy's changes aren't these; clear them rather than show them meanwhile.
-  const [shown, setShown] = useState(worktreePath);
-  if (shown !== worktreePath) {
-    setShown(worktreePath);
-    setResult(lastRead.get(keyFor(projectId, worktreePath)) ?? null);
+  const scopeKey = keyFor(projectId, worktreePath);
+  const [shown, setShown] = useState(scopeKey);
+  if (shown !== scopeKey) {
+    setShown(scopeKey);
+    setResult(lastRead.get(scopeKey) ?? null);
     setError(null);
   }
   useEffect(() => {

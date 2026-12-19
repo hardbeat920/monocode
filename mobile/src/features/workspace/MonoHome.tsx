@@ -2,7 +2,8 @@ import * as Haptics from "expo-haptics";
 import { Link, router, Stack, useIsFocused, useNavigation } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputInstance, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+type TextInputInstance = TextInput;
 import { showAlert } from "@/ui/alert";
 import Animated, {
   FadeIn,
@@ -98,7 +99,7 @@ export function MonoHome() {
       // As the chat starts to slide over: iOS takes the list off screen the
       // moment the push ends, and with the blurs still on it that stalls.
       navigation.addListener("transitionStart" as never, (event: { data?: { closing?: boolean } }) => {
-        if (event.data?.closing) setCovered(true);
+        if (!event.data?.closing) setCovered(true);
       }),
     [navigation],
   );

@@ -91,7 +91,7 @@ export function MobileSettings() {
     return () => {
       disposed = true;
       clearInterval(timer);
-      void invoke("mobile_cancel_invite");
+      void invoke("mobile_cancel_invite").catch(() => undefined);
     };
   }, []);
 
@@ -105,7 +105,7 @@ export function MobileSettings() {
     known.current = null;
     setInvite(null);
     setNotice(`${paired.name} is paired.`);
-    void invoke("mobile_cancel_invite");
+    void invoke("mobile_cancel_invite").catch(() => undefined);
   }, [invite, status]);
 
   useEffect(() => {
@@ -221,6 +221,7 @@ export function MobileSettings() {
 
   return (
     <div
+      id="setting-mobile-access"
       data-setting-id="mobile-access"
       className="mt-10 flex flex-col gap-5 border-t border-stroke pt-8"
     >

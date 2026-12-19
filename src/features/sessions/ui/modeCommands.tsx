@@ -120,8 +120,8 @@ export function leadingModeCommand(
   text: string,
   names: ReadonlySet<string>,
 ): ModeCommandToken | null {
-  const match = text.match(/^\/([a-z]+)(?=\s|$)/);
-  const name = match?.[1];
+  const match = text.match(/^\s*\/([a-z]+)(?=\s|$)/i);
+  const name = match?.[1]?.toLowerCase();
   if (!match || !name || !names.has(name)) return null;
   const style = MODE_COMMAND_STYLES[name];
   if (!style) return null;

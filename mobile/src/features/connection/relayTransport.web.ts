@@ -33,14 +33,24 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+function requireSubtleCrypto(): SubtleCrypto {
+  if (typeof globalThis === "undefined" || !globalThis.crypto?.subtle) {
+    throw new Error(
+      "Web Crypto is unavailable on plain HTTP LAN URLs. Open the Web Companion over HTTPS or localhost.",
+    );
+  }
+  return globalThis.crypto.subtle;
+}
+
 async function hkdfDeriveAesKeyBase64(secretBytes: Uint8Array<ArrayBuffer>, roomId: string): Promise<string> {
   if (secretBytes.byteLength < 16) {
     throw new Error("Pairing secret must be at least 16 bytes");
   }
-  const keyMaterial = await crypto.subtle.importKey("raw", secretBytes, "HKDF", false, [
+  const subtle = requireSubtleCrypto();
+  const keyMaterial = await subtle.importKey("raw", secretBytes, "HKDF", false, [
     "deriveBits",
   ]);
-  const bits = await crypto.subtle.deriveBits(
+  const bits = await subtle.deriveBits(
     {
       name: "HKDF",
       hash: "SHA-256",
@@ -58,7 +68,7 @@ async function importAesKey(keyBase64: string): Promise<CryptoKey> {
   if (raw.byteLength !== 32) {
     throw new Error("Session key must be 32 bytes");
   }
-  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, [
+  return requireSubtleCrypto().importKey("raw", raw, { name: "AES-GCM" }, false, [
     "encrypt",
     "decrypt",
   ]);
@@ -122,12 +132,13 @@ export const webCryptoBackend: RelayCryptoBackend = {
   },
 
   async createEcdhKeypair(): Promise<{ handleId: string; publicKeyBase64: string }> {
-    const pair = await crypto.subtle.generateKey(
+    const subtle = requireSubtleCrypto();
+    const pair = await subtle.generateKey(
       { name: "ECDH", namedCurve: "P-256" },
       true,
       ["deriveBits"],
     );
-    const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const rawPub = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
     const handleId = `web-ecdh-${nextHandleId++}`;
     ecdhHandles.set(handleId, pair);
     return {

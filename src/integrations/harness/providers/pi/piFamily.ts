@@ -652,22 +652,28 @@ async function startLive(
     },
   );
 
-  await spawnChild(
-    input.sessionId,
-    path,
-    [
-      ...buildPiSpawnArgs(flavor, {
-        resume,
-        model: modelRef ? native : undefined,
-        plan: input.intent === "plan",
-        runtimeMode: input.runtimeMode,
-      }),
-      ...resolveProviderLaunchArgs(flavor.id),
-    ],
-    input.cwd,
-    undefined,
-    flavor.id,
-  );
+  try {
+    await spawnChild(
+      input.sessionId,
+      path,
+      [
+        ...buildPiSpawnArgs(flavor, {
+          resume,
+          model: modelRef ? native : undefined,
+          plan: input.intent === "plan",
+          runtimeMode: input.runtimeMode,
+        }),
+        ...resolveProviderLaunchArgs(flavor.id),
+      ],
+      input.cwd,
+      undefined,
+      flavor.id,
+    );
+  } catch (error) {
+    unwatchChild(input.sessionId);
+    rpc.close(error instanceof Error ? error : new Error(String(error)));
+    throw error;
+  }
 
   liveByThread.set(input.sessionId, live);
 
@@ -780,18 +786,23 @@ async function runTurn(
     if (recoveryLevel && !live.cancelled && attempt === 0) {
       live.pendingThinkingRecovery = null;
       live.thinkingRecoveredThisTurn = true;
-      await live.rpc
+      const applied = await live.rpc
         .request({ type: "set_thinking_level", level: recoveryLevel })
-        .catch(() => undefined);
-      live.thinking = recoveryLevel;
-      live.onEvent({
-        type: "session.configChanged",
-        modelSettings: { thinking: recoveryLevel },
-      });
-      live.onEvent({
-        type: "status",
-        text: `Adjusted thinking to ${recoveryLevel} for this model`,
-      });
+        .then(
+          () => true,
+          () => false,
+        );
+      if (applied) {
+        live.thinking = recoveryLevel;
+        live.onEvent({
+          type: "session.configChanged",
+          modelSettings: { thinking: recoveryLevel },
+        });
+        live.onEvent({
+          type: "status",
+          text: `Adjusted thinking to ${recoveryLevel} for this model`,
+        });
+      }
       continue;
     }
     break;
@@ -1450,13 +1461,19 @@ async function applyModel(
     clampedThinking = true;
   }
 
+  let appliedThinking = false;
   if (targetThinking && targetThinking !== live.thinking) {
-    await live.rpc
+    appliedThinking = await live.rpc
       .request({ type: "set_thinking_level", level: targetThinking })
-      .catch(() => undefined);
-    live.thinking = targetThinking;
+      .then(
+        () => true,
+        () => false,
+      );
+    if (appliedThinking) {
+      live.thinking = targetThinking;
+    }
   }
-  if (clampedThinking && targetThinking && !live.muteUpdates) {
+  if (clampedThinking && appliedThinking && targetThinking && !live.muteUpdates) {
     live.onEvent({
       type: "session.configChanged",
       modelSettings: { thinking: targetThinking },

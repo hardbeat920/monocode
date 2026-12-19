@@ -35,18 +35,24 @@ function sanitizedReleaseNotes(v) {
 const notes = sanitizedReleaseNotes(version);
 
 const p = artifactPaths(version);
-writeSbom(p.dir, version, ROOT);
-const wingetPaths = writeWingetManifests(p.dir, {
-  version,
-  sha256: sha256File(p.exe),
-});
-writeChecksums(p.dir);
-
 const errors = verifyRelease(version, { requireClean: false });
 if (errors.length) {
   console.error("publish-release: BLOCKED\n" + errors.map((e) => `  - ${e}`).join("\n"));
   process.exit(1);
 }
+
+writeSbom(p.dir, version, ROOT);
+const wingetPaths = writeWingetManifests(p.dir, {
+  version,
+  sha256: sha256File(p.exe),
+});
+const checksumTargets = [p.exe, p.sig, p.apk, p.latest, p.sbom, ...Object.values(wingetPaths)];
+if (existsSync(p.portable)) checksumTargets.push(p.portable);
+if (existsSync(p.cli)) checksumTargets.push(p.cli);
+writeChecksums(
+  p.dir,
+  checksumTargets.map((file) => basename(file)),
+);
 
 const files = [p.exe, p.sig, p.apk, p.latest, p.checksums, p.sbom, ...Object.values(wingetPaths)];
 if (existsSync(p.portable)) files.push(p.portable);

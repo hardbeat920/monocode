@@ -237,7 +237,7 @@ export function ConnectionsSettings() {
     }
   };
   return (
-    <div data-setting-id="remote-machines" className="flex flex-col gap-5">
+    <div id="setting-remote-machines" data-setting-id="remote-machines" className="flex flex-col gap-5">
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold text-content">

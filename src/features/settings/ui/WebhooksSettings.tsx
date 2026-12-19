@@ -21,6 +21,8 @@ export function WebhooksSettings() {
   const [events, setEvents] = useState<WebhookEventKind[]>(EVENT_ORDER);
   const [enabled, setEnabled] = useState(false);
   const [secret, setSecret] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
+  const [copiedSecret, setCopiedSecret] = useState(false);
   const [log, setLog] = useState<WebhookDelivery[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -87,6 +89,8 @@ export function WebhooksSettings() {
     try {
       const value = await generateWebhookSecret();
       setSecret(value);
+      setShowSecret(true);
+      setCopiedSecret(false);
       setConfig((current) =>
         current ? { ...current, secretSet: true } : current,
       );
@@ -140,6 +144,7 @@ export function WebhooksSettings() {
     <div className="flex flex-col gap-5">
       <TeamsSettings />
       <section
+        id="setting-outbound-webhooks"
         data-setting-id="outbound-webhooks"
         className="rounded-xl border border-stroke p-4"
       >
@@ -182,19 +187,44 @@ export function WebhooksSettings() {
 
           <label className="grid gap-1.5 text-[12px] text-content/70">
             Signing secret
-            <input
-              type="password"
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
-              placeholder={
-                config?.secretSet
-                  ? "Secret is set; leave blank to keep it"
-                  : "Generate a secret, then copy it"
-              }
-              spellCheck={false}
-              autoComplete="off"
-              className="h-9 rounded-md border border-stroke bg-content/[0.04] px-2.5 text-[12px] text-content outline-none focus:border-content/30"
-            />
+            <div className="flex gap-2">
+              <input
+                type={showSecret ? "text" : "password"}
+                value={secret}
+                onChange={(event) => {
+                  setSecret(event.target.value);
+                  setCopiedSecret(false);
+                }}
+                placeholder={
+                  config?.secretSet
+                    ? "Secret is set; leave blank to keep it"
+                    : "Generate a secret, then copy it"
+                }
+                spellCheck={false}
+                autoComplete="off"
+                className="h-9 flex-1 rounded-md border border-stroke bg-content/[0.04] px-2.5 text-[12px] text-content outline-none focus:border-content/30"
+              />
+              {secret ? (
+                <>
+                  <SecondaryButton
+                    type="button"
+                    onClick={() => setShowSecret((v) => !v)}
+                  >
+                    {showSecret ? "Hide" : "Show"}
+                  </SecondaryButton>
+                  <SecondaryButton
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(secret).then(() => {
+                        setCopiedSecret(true);
+                      });
+                    }}
+                  >
+                    {copiedSecret ? "Copied" : "Copy"}
+                  </SecondaryButton>
+                </>
+              ) : null}
+            </div>
             <span className="text-[11px] text-content/45">
               HMAC-SHA256 over the exact JSON body, sent as{" "}
               <code>X-PulseCode-Signature: sha256=&lt;hex&gt;</code>. Secrets
