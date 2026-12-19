@@ -27,6 +27,11 @@ const mock = vi.hoisted(() => {
   };
 });
 vi.mock("../../../../platform/tauri/fs", () => ({ homeDir: async () => "/home/test" }));
+const settings = vi.hoisted(() => ({ turnTimeout: 30 }));
+vi.mock("../../../../features/settings/model/settings", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loadAntigravityTurnTimeout: () => settings.turnTimeout,
+}));
 vi.mock("../../core/child", () => ({
   resolveAntigravityBinary: async () => {
     if (mock.resolveGates) {
@@ -435,7 +440,30 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     }
   });
 
-  it("recycles a prompt that outlives the hard timeout and resumes once", async () => {
+  it("keeps a prompt that is still streaming past thirty minutes", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = provider.send(input);
+      await flush();
+      const outcome = turn.then(() => "resolved").catch((e: Error) => e.message);
+      const emit = childListener();
+      for (let i = 0; i < 6; i += 1) {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        emit(JSON.stringify({ jsonrpc: "2.0", method: "session/update",
+          params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "working" } } },
+        }));
+      }
+      await expect(Promise.race([outcome, Promise.resolve("still running")]))
+        .resolves.toBe("still running");
+      finishPrompt();
+      await expect(outcome).resolves.toBe("resolved");
+      expect(events).toContainEqual({ type: "message.completed" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recycles a prompt silent for thirty minutes and resumes once", async () => {
     vi.useFakeTimers();
     try {
       const turn = provider.send(input);
@@ -453,6 +481,24 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     const methods = mock.sent.map((m) => m.method);
     expect(methods.filter((m) => m === "session/resume")).toHaveLength(1);
     expect(methods).not.toContain("session/new");
+  });
+
+  it("never stops a silent prompt when the turn timeout is off", async () => {
+    settings.turnTimeout = 0;
+    vi.useFakeTimers();
+    try {
+      const turn = provider.send(input);
+      await flush();
+      const outcome = turn.then(() => "resolved").catch((e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
+      await expect(Promise.race([outcome, Promise.resolve("still running")]))
+        .resolves.toBe("still running");
+      finishPrompt();
+      await expect(outcome).resolves.toBe("resolved");
+    } finally {
+      vi.useRealTimers();
+      settings.turnTimeout = 30;
+    }
   });
 
   it("ignores a retired process emitting after the transport was recycled", async () => {

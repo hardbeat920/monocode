@@ -364,6 +364,10 @@ import {
   saveIdleAgentLimit,
   IDLE_AGENT_LIMITS,
   type IdleAgentLimit,
+  loadAntigravityTurnTimeout,
+  saveAntigravityTurnTimeout,
+  ANTIGRAVITY_TURN_TIMEOUTS,
+  type AntigravityTurnTimeout,
   saveCloseToTray,
   saveCollapsedProjectRailMode,
   saveComposerRunner,
@@ -3386,6 +3390,8 @@ function ProvidersPage({
   const [claudeHooks, setClaudeHooks] = useState(loadClaudeHooks);
   const [idleAgentLimit, setIdleAgentLimit] =
     useState<IdleAgentLimit>(loadIdleAgentLimit);
+  const [antigravityTurnTimeout, setAntigravityTurnTimeout] =
+    useState<AntigravityTurnTimeout>(loadAntigravityTurnTimeout);
   const [scope, setScope] = useState<string>(GLOBAL_PROVIDER_SCOPE);
   const [hiddenGlobally, setHiddenGlobally] = useState(
     loadHiddenPickerProviders,
@@ -3443,6 +3449,12 @@ function ProvidersPage({
   const onClaudeHooks = (next: boolean) => {
     saveClaudeHooks(next);
     setClaudeHooks(next);
+  };
+
+  const onAntigravityTurnTimeout = (next: string) => {
+    const minutes = Number(next) as AntigravityTurnTimeout;
+    saveAntigravityTurnTimeout(minutes);
+    setAntigravityTurnTimeout(minutes);
   };
 
   const onIdleAgentLimit = (next: string) => {
@@ -3567,6 +3579,22 @@ function ProvidersPage({
               label: limit === 0 ? "None" : String(limit),
             }))}
             onChange={onIdleAgentLimit}
+          />
+        </Row>
+        <Row
+          id="antigravity-turn-timeout"
+          label="Antigravity turn timeout"
+          description="Stop an Antigravity turn after it has been silent this long. A turn that keeps working is never stopped. Choose Never for orchestrators that wait on long jobs."
+        >
+          <Segmented
+            label="Antigravity turn timeout"
+            value={String(antigravityTurnTimeout)}
+            options={ANTIGRAVITY_TURN_TIMEOUTS.map((minutes) => ({
+              value: String(minutes),
+              label:
+                minutes === 0 ? "Never" : minutes < 60 ? `${minutes}m` : `${minutes / 60}h`,
+            }))}
+            onChange={onAntigravityTurnTimeout}
           />
         </Row>
         <Row

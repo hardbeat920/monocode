@@ -479,6 +479,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "memory ram cpu performance process warm park background",
   },
   {
+    id: "antigravity-turn-timeout",
+    section: "providers",
+    label: "Antigravity turn timeout",
+    keywords: "gemini timed out stop long running orchestrator silent stuck",
+  },
+  {
     id: "project-notifications",
     section: "inbox",
     label: "Project notifications",
@@ -1128,6 +1134,33 @@ export function loadIdleAgentLimit(): IdleAgentLimit {
 export function saveIdleAgentLimit(value: IdleAgentLimit) {
   try {
     localStorage.setItem(IDLE_AGENT_LIMIT_KEY, String(value));
+  } catch {
+    // private mode / quota
+  }
+}
+
+const ANTIGRAVITY_TURN_TIMEOUT_KEY = "monocode.antigravityTurnTimeoutMinutes";
+
+/** Minutes an Antigravity turn may stay silent before it is stopped; 0 never. */
+export const ANTIGRAVITY_TURN_TIMEOUTS = [15, 30, 60, 120, 0] as const;
+export type AntigravityTurnTimeout = (typeof ANTIGRAVITY_TURN_TIMEOUTS)[number];
+export const ANTIGRAVITY_TURN_TIMEOUT_DEFAULT: AntigravityTurnTimeout = 30;
+
+export function loadAntigravityTurnTimeout(): AntigravityTurnTimeout {
+  try {
+    const raw = Number(localStorage.getItem(ANTIGRAVITY_TURN_TIMEOUT_KEY) ?? NaN);
+    return (
+      ANTIGRAVITY_TURN_TIMEOUTS.find((minutes) => minutes === raw) ??
+      ANTIGRAVITY_TURN_TIMEOUT_DEFAULT
+    );
+  } catch {
+    return ANTIGRAVITY_TURN_TIMEOUT_DEFAULT;
+  }
+}
+
+export function saveAntigravityTurnTimeout(value: AntigravityTurnTimeout) {
+  try {
+    localStorage.setItem(ANTIGRAVITY_TURN_TIMEOUT_KEY, String(value));
   } catch {
     // private mode / quota
   }
