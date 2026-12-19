@@ -1,5 +1,5 @@
+import { turnTimeout } from "../../core/turnTimeout";
 import { nativeModelId } from "../../../../features/sessions/model/models";
-import { loadAntigravityTurnTimeout } from "../../../../features/settings/model/settings";
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
@@ -63,7 +63,6 @@ type Live = {
   turnActive: boolean;
   stallNotified: boolean;
   watchdog?: ReturnType<typeof setTimeout>;
-  deadline?: ReturnType<typeof setTimeout>;
 };
 
 type Resume = {
@@ -305,8 +304,6 @@ function settleLive(live: Live): void {
     clearTimeout(live.watchdog);
     live.watchdog = undefined;
   }
-  clearTimeout(live.deadline);
-  live.deadline = undefined;
   for (const resolve of live.approvals.values()) resolve("deny");
   live.approvals.clear();
 }
@@ -320,20 +317,6 @@ function settleLive(live: Live): void {
 function noteActivity(live: Live): void {
   live.stallNotified = false;
   if (!live.promptInFlight) return;
-  // The turn timeout counts from the server's last traffic, not from the send:
-  // an orchestrating turn that keeps streaming while it waits on long jobs can
-  // run for hours. Settings can lengthen it or turn it off.
-  clearTimeout(live.deadline);
-  live.deadline = undefined;
-  const minutes = loadAntigravityTurnTimeout();
-  if (minutes > 0) {
-    live.deadline = setTimeout(() => {
-      live.deadline = undefined;
-      if (live.promptInFlight && live.approvals.size === 0) {
-        live.acp.rejectPending(new Error("session/prompt timed out"));
-      }
-    }, minutes * 60_000);
-  }
   if (live.watchdog) clearTimeout(live.watchdog);
   live.watchdog = setTimeout(() => {
     live.watchdog = undefined;
@@ -714,6 +697,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         sessionId: live.acpSessionId,
         prompt: blocks,
       },
+      ...turnTimeout(),
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;
@@ -742,8 +726,6 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
       clearTimeout(live.watchdog);
       live.watchdog = undefined;
     }
-    clearTimeout(live.deadline);
-    live.deadline = undefined;
   }
 }
 

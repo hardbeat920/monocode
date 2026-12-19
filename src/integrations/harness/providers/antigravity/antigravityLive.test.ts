@@ -30,7 +30,7 @@ vi.mock("../../../../platform/tauri/fs", () => ({ homeDir: async () => "/home/te
 const settings = vi.hoisted(() => ({ turnTimeout: 30 }));
 vi.mock("../../../../features/settings/model/settings", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  loadAntigravityTurnTimeout: () => settings.turnTimeout,
+  loadAgentTurnTimeout: () => settings.turnTimeout,
 }));
 vi.mock("../../core/child", () => ({
   resolveAntigravityBinary: async () => {

@@ -479,10 +479,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "memory ram cpu performance process warm park background",
   },
   {
-    id: "antigravity-turn-timeout",
+    id: "agent-turn-timeout",
     section: "providers",
-    label: "Antigravity turn timeout",
-    keywords: "gemini timed out stop long running orchestrator silent stuck",
+    label: "Agent turn timeout",
+    keywords: "antigravity fx grok hermes devin timed out stop long running orchestrator silent stuck",
   },
   {
     id: "project-notifications",
@@ -1139,28 +1139,28 @@ export function saveIdleAgentLimit(value: IdleAgentLimit) {
   }
 }
 
-const ANTIGRAVITY_TURN_TIMEOUT_KEY = "monocode.antigravityTurnTimeoutMinutes";
+const AGENT_TURN_TIMEOUT_KEY = "monocode.agentTurnTimeoutMinutes";
 
-/** Minutes an Antigravity turn may stay silent before it is stopped; 0 never. */
-export const ANTIGRAVITY_TURN_TIMEOUTS = [15, 30, 60, 120, 0] as const;
-export type AntigravityTurnTimeout = (typeof ANTIGRAVITY_TURN_TIMEOUTS)[number];
-export const ANTIGRAVITY_TURN_TIMEOUT_DEFAULT: AntigravityTurnTimeout = 30;
+/** Minutes an agent turn may stay silent before it is stopped; 0 never. */
+export const AGENT_TURN_TIMEOUTS = [15, 30, 60, 120, 0] as const;
+export type AgentTurnTimeout = (typeof AGENT_TURN_TIMEOUTS)[number];
+export const AGENT_TURN_TIMEOUT_DEFAULT: AgentTurnTimeout = 30;
 
-export function loadAntigravityTurnTimeout(): AntigravityTurnTimeout {
+export function loadAgentTurnTimeout(): AgentTurnTimeout {
   try {
-    const raw = Number(localStorage.getItem(ANTIGRAVITY_TURN_TIMEOUT_KEY) ?? NaN);
+    const raw = Number(localStorage.getItem(AGENT_TURN_TIMEOUT_KEY) ?? NaN);
     return (
-      ANTIGRAVITY_TURN_TIMEOUTS.find((minutes) => minutes === raw) ??
-      ANTIGRAVITY_TURN_TIMEOUT_DEFAULT
+      AGENT_TURN_TIMEOUTS.find((minutes) => minutes === raw) ??
+      AGENT_TURN_TIMEOUT_DEFAULT
     );
   } catch {
-    return ANTIGRAVITY_TURN_TIMEOUT_DEFAULT;
+    return AGENT_TURN_TIMEOUT_DEFAULT;
   }
 }
 
-export function saveAntigravityTurnTimeout(value: AntigravityTurnTimeout) {
+export function saveAgentTurnTimeout(value: AgentTurnTimeout) {
   try {
-    localStorage.setItem(ANTIGRAVITY_TURN_TIMEOUT_KEY, String(value));
+    localStorage.setItem(AGENT_TURN_TIMEOUT_KEY, String(value));
   } catch {
     // private mode / quota
   }

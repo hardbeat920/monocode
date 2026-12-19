@@ -364,10 +364,10 @@ import {
   saveIdleAgentLimit,
   IDLE_AGENT_LIMITS,
   type IdleAgentLimit,
-  loadAntigravityTurnTimeout,
-  saveAntigravityTurnTimeout,
-  ANTIGRAVITY_TURN_TIMEOUTS,
-  type AntigravityTurnTimeout,
+  loadAgentTurnTimeout,
+  saveAgentTurnTimeout,
+  AGENT_TURN_TIMEOUTS,
+  type AgentTurnTimeout,
   saveCloseToTray,
   saveCollapsedProjectRailMode,
   saveComposerRunner,
@@ -3390,8 +3390,8 @@ function ProvidersPage({
   const [claudeHooks, setClaudeHooks] = useState(loadClaudeHooks);
   const [idleAgentLimit, setIdleAgentLimit] =
     useState<IdleAgentLimit>(loadIdleAgentLimit);
-  const [antigravityTurnTimeout, setAntigravityTurnTimeout] =
-    useState<AntigravityTurnTimeout>(loadAntigravityTurnTimeout);
+  const [agentTurnTimeout, setAgentTurnTimeout] =
+    useState<AgentTurnTimeout>(loadAgentTurnTimeout);
   const [scope, setScope] = useState<string>(GLOBAL_PROVIDER_SCOPE);
   const [hiddenGlobally, setHiddenGlobally] = useState(
     loadHiddenPickerProviders,
@@ -3451,10 +3451,10 @@ function ProvidersPage({
     setClaudeHooks(next);
   };
 
-  const onAntigravityTurnTimeout = (next: string) => {
-    const minutes = Number(next) as AntigravityTurnTimeout;
-    saveAntigravityTurnTimeout(minutes);
-    setAntigravityTurnTimeout(minutes);
+  const onAgentTurnTimeout = (next: string) => {
+    const minutes = Number(next) as AgentTurnTimeout;
+    saveAgentTurnTimeout(minutes);
+    setAgentTurnTimeout(minutes);
   };
 
   const onIdleAgentLimit = (next: string) => {
@@ -3582,19 +3582,19 @@ function ProvidersPage({
           />
         </Row>
         <Row
-          id="antigravity-turn-timeout"
-          label="Antigravity turn timeout"
-          description="Stop an Antigravity turn after it has been silent this long. A turn that keeps working is never stopped. Choose Never for orchestrators that wait on long jobs."
+          id="agent-turn-timeout"
+          label="Agent turn timeout"
+          description="Stop an Antigravity, fx, Grok, Hermes Agent or Devin turn after the agent has been silent this long. A turn that keeps working is never stopped. Choose Never for orchestrators that wait on long jobs. Other agents have no limit."
         >
           <Segmented
-            label="Antigravity turn timeout"
-            value={String(antigravityTurnTimeout)}
-            options={ANTIGRAVITY_TURN_TIMEOUTS.map((minutes) => ({
+            label="Agent turn timeout"
+            value={String(agentTurnTimeout)}
+            options={AGENT_TURN_TIMEOUTS.map((minutes) => ({
               value: String(minutes),
               label:
                 minutes === 0 ? "Never" : minutes < 60 ? `${minutes}m` : `${minutes / 60}h`,
             }))}
-            onChange={onAntigravityTurnTimeout}
+            onChange={onAgentTurnTimeout}
           />
         </Row>
         <Row
