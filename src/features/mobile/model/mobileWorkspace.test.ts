@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   mobileCatalog,
   mobileChoice,
+  mobileConversation,
   mobileQuestionReply,
   mobileSessionWaiting,
 } from "./mobileWorkspace";
@@ -55,24 +56,80 @@ describe("mobile session waiting", () => {
     });
   });
 
-  it("asks for a question with no approval, and nothing when idle", () => {
+  it("carries every pending approval newest first and keeps the primary", () => {
     const session = newSession();
-    session.pendingQuestion = {
-      requestId: 9,
-      title: "Which file?",
-      questions: [
+    session.blocks = [
+      {
+        ...toolApproval,
+        id: "first",
+        tool: { title: "First run", kind: "execute" as const },
+        approval: { requestId: 7 },
+      },
+      {
+        ...toolApproval,
+        id: "second",
+        tool: { title: "Second run", kind: "execute" as const },
+        approval: { requestId: 8 },
+      },
+    ];
+    expect(mobileSessionWaiting(session)).toEqual({
+      waiting: "approval",
+      approval: {
+        requestId: 8,
+        title: "Shell",
+        taskId: "second",
+        command: "Second run",
+      },
+      approvals: [
         {
-          id: "q1",
-          prompt: "Which file?",
-          multiSelect: false,
-          allowCustom: true,
-          options: [{ id: "a.ts", label: "a.ts" }],
+          requestId: 8,
+          title: "Shell",
+          taskId: "second",
+          command: "Second run",
+        },
+        {
+          requestId: 7,
+          title: "Shell",
+          taskId: "first",
+          command: "First run",
         },
       ],
-    };
+    });
+  });
+
+  it("asks for a question with no approval, and nothing when idle", () => {
+    const session = newSession();
+    session.pendingQuestions = [
+      {
+        requestId: 9,
+        title: "Which file?",
+        questions: [
+          {
+            id: "q1",
+            prompt: "Which file?",
+            multiSelect: false,
+            allowCustom: true,
+            options: [{ id: "a.ts", label: "a.ts" }],
+          },
+        ],
+      },
+    ];
     expect(mobileSessionWaiting(session)).toEqual({ waiting: "question" });
-    session.pendingQuestion = undefined;
+    session.pendingQuestions = undefined;
     expect(mobileSessionWaiting(session)).toEqual({});
+  });
+
+  it("exposes the first queued question to the phone", async () => {
+    const session = newSession();
+    session.pendingQuestions = [
+      { requestId: 1, title: "First?", questions: [] },
+      { requestId: 2, title: "Second?", questions: [] },
+    ];
+    const conversation = await mobileConversation(session.id, [session]);
+    expect(conversation.question).toMatchObject({
+      requestId: 1,
+      title: "First?",
+    });
   });
 });
 

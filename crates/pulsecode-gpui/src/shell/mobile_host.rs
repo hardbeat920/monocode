@@ -430,6 +430,7 @@ impl Shell {
                             None => None,
                         },
                         approval: view.mobile_approval(cx),
+                        approvals: view.mobile_approvals(cx),
                     }
                 });
                 Some(CatalogEntry {

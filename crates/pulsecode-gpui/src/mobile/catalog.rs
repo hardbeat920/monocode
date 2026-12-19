@@ -56,6 +56,8 @@ pub(crate) struct LiveSession {
     pub waiting: Option<&'static str>,
     /// The approval the phone may answer: its number for the phone, and label.
     pub approval: Option<(u64, String)>,
+    /// Every approval waiting on the desktop, in order, same shape as approval.
+    pub approvals: Vec<(u64, String)>,
 }
 
 /// The phone keeps model choices across desktop versions. Keep Tauri's
@@ -147,6 +149,20 @@ pub(crate) fn session(
     if let Some((request_id, title)) = live.and_then(|live| live.approval.as_ref()) {
         value["approval"] = json!({ "requestId": request_id, "title": title });
     }
+    if let Some(approvals) = live
+        .map(|live| &live.approvals)
+        .filter(|approvals| !approvals.is_empty())
+    {
+        value["approvals"] = json!(
+            approvals
+                .iter()
+                .map(|(request_id, title)| json!({
+                    "requestId": request_id,
+                    "title": title,
+                }))
+                .collect::<Vec<_>>()
+        );
+    }
     value
 }
 
@@ -215,6 +231,7 @@ mod tests {
             busy: false,
             waiting: None,
             approval: None,
+            approvals: Vec::new(),
         };
         let mut opening = session(
             &summary,
@@ -248,6 +265,7 @@ mod tests {
         live.busy = true;
         live.waiting = Some("approval");
         live.approval = Some((7, "Shell".into()));
+        live.approvals = vec![(7, "Shell".into()), (9, "Edit".into())];
         let changed = session(
             &summary,
             "session",
@@ -263,6 +281,13 @@ mod tests {
         assert_eq!(changed["waiting"], "approval");
         assert_eq!(changed["approval"]["requestId"], 7);
         assert_eq!(changed["approval"]["title"], "Shell");
+        assert_eq!(
+            changed["approvals"],
+            json!([
+                {"requestId": 7, "title": "Shell"},
+                {"requestId": 9, "title": "Edit"},
+            ])
+        );
         assert_eq!(changed["busy"], true);
     }
 

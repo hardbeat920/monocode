@@ -52,17 +52,44 @@ describe("pendingInputNotifications", () => {
       blocks: [
         { id: "p1", role: "tool", text: "approve", approval: { requestId: 1 } },
       ],
-      pendingQuestion: { requestId: 1, questions: [] },
+      pendingQuestions: [{ requestId: 1, questions: [] }],
     });
     const second = { ...first, id: "other" };
     expect(pendingInputNotifications([first, second]).size).toBe(4);
     expect(
       [
         ...pendingInputNotifications([
-          { ...first, pendingQuestion: { requestId: 2, questions: [] } },
+          { ...first, pendingQuestions: [{ requestId: 2, questions: [] }] },
         ]).keys(),
       ].filter((key) => !pendingInputNotifications([first]).has(key)),
     ).toHaveLength(1);
+  });
+
+  it("emits a key for every queued question and approval", () => {
+    const session = chat({
+      blocks: [
+        { id: "p1", role: "tool", text: "approve", approval: { requestId: 1 } },
+      ],
+      pendingQuestions: [
+        { requestId: 2, questions: [] },
+        { requestId: 3, questions: [] },
+      ],
+    });
+    const before = pendingInputNotifications([session]);
+    expect(before.size).toBe(3);
+    const added = [
+      ...pendingInputNotifications([
+        {
+          ...session,
+          pendingQuestions: [
+            ...session.pendingQuestions!,
+            { requestId: 4, questions: [] },
+          ],
+        },
+      ]).keys(),
+    ].filter((key) => !before.has(key));
+    expect(added).toHaveLength(1);
+    expect(added[0]).toContain("4");
   });
 });
 
@@ -213,20 +240,35 @@ describe("notificationText", () => {
     });
   });
 
-  it("names the requested question", () => {
+  it("names the requested question among queued questions", () => {
     const session = chat({
-      pendingQuestion: {
-        requestId: 2,
-        questions: [
-          {
-            id: "q",
-            prompt: "Which database?",
-            multiSelect: false,
-            allowCustom: false,
-            options: [],
-          },
-        ],
-      },
+      pendingQuestions: [
+        {
+          requestId: 1,
+          title: "First question",
+          questions: [
+            {
+              id: "q1",
+              prompt: "Which editor?",
+              multiSelect: false,
+              allowCustom: false,
+              options: [],
+            },
+          ],
+        },
+        {
+          requestId: 2,
+          questions: [
+            {
+              id: "q2",
+              prompt: "Which database?",
+              multiSelect: false,
+              allowCustom: false,
+              options: [],
+            },
+          ],
+        },
+      ],
     });
     expect(notificationText(session, { kind: "question", requestId: 2 })).toEqual({
       title: "PulseCode",

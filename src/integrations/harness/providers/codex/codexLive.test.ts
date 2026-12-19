@@ -1410,9 +1410,9 @@ describe("codex live turn sequence", () => {
       applyHarnessEvent,
       newSession("codex", "/repo"),
     );
-    expect(session.pendingQuestion?.questions[0].prompt).toBe("child_b");
+    expect(session.pendingQuestions?.[0]?.questions[0].prompt).toBe("child_b");
     expect(parse().some((message) => message.id === "child_a")).toBe(false);
-    respondCodexQuestion("codex-live", session.pendingQuestion!.requestId, {
+    respondCodexQuestion("codex-live", session.pendingQuestions![0].requestId, {
       kind: "skipped",
     });
     await waitFor(
@@ -1838,7 +1838,7 @@ describe("codex live turn sequence", () => {
       applyHarnessEvent,
       newSession("codex", "/repo", "codex:gpt-5.4", "supervised"),
     );
-    expect(state.pendingQuestion?.autoResolveAt).toBeUndefined();
+    expect(state.pendingQuestions?.[0]?.autoResolveAt).toBeUndefined();
     respondCodexQuestion("codex-live", question.requestId, {
       kind: "answered",
       answers: {},
@@ -1881,7 +1881,7 @@ describe("codex live turn sequence", () => {
       events.reduce(
         applyHarnessEvent,
         newSession("codex", "/repo", "codex:gpt-5.4", "supervised"),
-      ).pendingQuestion,
+      ).pendingQuestions,
     ).toBeUndefined();
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await turn;
@@ -1983,8 +1983,8 @@ describe("codex live turn sequence", () => {
       busy: true,
     });
     expect(session.busy).toBe(true);
-    expect(session.pendingQuestion?.questions[0].id).toBe("q");
-    respondCodexQuestion("codex-live", session.pendingQuestion!.requestId, {
+    expect(session.pendingQuestions?.[0]?.questions[0].id).toBe("q");
+    respondCodexQuestion("codex-live", session.pendingQuestions![0].requestId, {
       kind: "answered",
       answers: {},
       custom: { q: "chosen name" },

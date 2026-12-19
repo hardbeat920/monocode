@@ -1347,12 +1347,58 @@ describe("clarifying questions", () => {
       title: "Which file?",
       questions,
     });
-    expect(session.pendingQuestion).toEqual({
+    expect(session.pendingQuestions).toEqual([
+      {
+        requestId: 3,
+        title: "Which file?",
+        questions,
+      },
+    ]);
+    expect(session.blocks).toEqual([]);
+  });
+
+  it("keeps concurrent questions in arrival order and resolves only the matching one", () => {
+    let session = newSession("codex", "/repo");
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
       requestId: 3,
-      title: "Which file?",
+      title: "First?",
       questions,
     });
-    expect(session.blocks).toEqual([]);
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
+      requestId: 4,
+      title: "Second?",
+      questions,
+    });
+    session = applyHarnessEvent(session, {
+      type: "question.updated",
+      requestId: 3,
+      autoResolveAt: 1000,
+    });
+    expect(session.pendingQuestions).toEqual([
+      {
+        requestId: 3,
+        title: "First?",
+        questions,
+        autoResolveAt: 1000,
+      },
+      { requestId: 4, title: "Second?", questions },
+    ]);
+    session = applyHarnessEvent(session, {
+      type: "question.resolved",
+      requestId: 3,
+      decision: "answered",
+    });
+    expect(session.pendingQuestions).toEqual([
+      { requestId: 4, title: "Second?", questions },
+    ]);
+    session = applyHarnessEvent(session, {
+      type: "question.resolved",
+      requestId: 4,
+      decision: "answered",
+    });
+    expect(session.pendingQuestions).toBeUndefined();
   });
 
   it("clears the prompt when the user answers or skips", () => {
@@ -1367,18 +1413,23 @@ describe("clarifying questions", () => {
       requestId: 3,
       decision: "answered",
     });
-    expect(session.pendingQuestion).toBeUndefined();
+    expect(session.pendingQuestions).toBeUndefined();
   });
 
-  it("drops a parked prompt when the turn stops", () => {
+  it("drops parked prompts when the turn stops", () => {
     let session = newSession("claude", "/repo");
     session = applyHarnessEvent(session, {
       type: "question.asked",
       requestId: 3,
       questions,
     });
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
+      requestId: 4,
+      questions,
+    });
     session = stopStreaming(session);
-    expect(session.pendingQuestion).toBeUndefined();
+    expect(session.pendingQuestions).toBeUndefined();
   });
 });
 

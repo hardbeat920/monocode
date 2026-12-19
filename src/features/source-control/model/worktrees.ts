@@ -215,7 +215,7 @@ export function detachSessionWorktree<T extends { cwd: string; worktreeCwd?: str
     providerSessionId: undefined,
     context: undefined,
     pendingSwitch: undefined,
-    pendingQuestion: undefined,
+    pendingQuestions: undefined,
     busy: false,
     queueStatus: "paused" as const,
   };

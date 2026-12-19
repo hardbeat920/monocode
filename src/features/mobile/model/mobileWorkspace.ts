@@ -59,6 +59,8 @@ import {
   type SessionSummary,
 } from "../../sessions/data/sessionStore";
 import {
+  firstPendingQuestion,
+  hasPendingQuestions,
   HARNESSES,
   HARNESS_TITLE,
   RUNTIME_MODES,
@@ -80,7 +82,10 @@ import {
 } from "../../sessions/model/models";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { mobileTranscript } from "./mobileTranscript";
-import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
+import {
+  pendingApprovalNoticesForSession,
+  type PendingApprovalNotice,
+} from "../../notifications/model/approvalToast";
 import {
   CUSTOM_OPTION_ID,
   buildQuestionReply,
@@ -233,34 +238,39 @@ export async function mobileCatalog(
 export const APPROVAL_NOTIFICATION_TTL_MS = 5 * 60 * 1000;
 const APPROVAL_COMMAND_MAX_CHARS = 300;
 
-/** What a live session waits on the user for, with the approval it can answer. */
+function mobileApproval(notice: PendingApprovalNotice) {
+  const block = notice.kind === "approval" ? notice.block : undefined;
+  const taskId = block?.tool?.callId || block?.id || String(notice.requestId);
+  const command = (
+    block?.tool?.detail ||
+    block?.tool?.title ||
+    block?.text ||
+    notice.label ||
+    "Approval request"
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, APPROVAL_COMMAND_MAX_CHARS);
+  return {
+    requestId: notice.requestId,
+    title: notice.label,
+    taskId,
+    command: command || "Approval request",
+  };
+}
+
+/** What a live session waits on the user for, with the approvals it can answer. */
 export function mobileSessionWaiting(session: Session) {
-  const pending = pendingApprovalForSession(session);
-  if (pending?.kind === "approval") {
-    const block = pending.block;
-    const taskId = block?.tool?.callId || block?.id || String(pending.requestId);
-    const command = (
-      block?.tool?.detail ||
-      block?.tool?.title ||
-      block?.text ||
-      pending.label ||
-      "Approval request"
-    )
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, APPROVAL_COMMAND_MAX_CHARS);
-    return {
-      waiting: "approval" as const,
-      approval: {
-        requestId: pending.requestId,
-        title: pending.label,
-        taskId,
-        command: command || "Approval request",
-      },
-    };
-  }
-  if (pending?.kind === "question") return { waiting: "question" as const };
-  return {};
+  if (hasPendingQuestions(session)) return { waiting: "question" as const };
+  const approvals = pendingApprovalNoticesForSession(session)
+    .filter((notice) => notice.kind === "approval")
+    .map(mobileApproval);
+  if (approvals.length === 0) return {};
+  return {
+    waiting: "approval" as const,
+    approval: approvals[0],
+    ...(approvals.length > 1 ? { approvals } : {}),
+  };
 }
 
 /** The worktree a session works in, so the phone shows its changes and files
@@ -336,6 +346,7 @@ export async function mobileConversation(
     ? (live.find((session) => session.id === sessionId) ??
       (await readSaved(sessionId, saved)))
     : undefined;
+  const question = session ? firstPendingQuestion(session) : undefined;
   return {
     id,
     messages: session ? mobileMessages(session) : [],
@@ -343,7 +354,7 @@ export async function mobileConversation(
       ? mobileTranscript(session, {
           busy: !!session.busy,
           pulseAgent: pulseAgent ? { name: pulseAgentLook(pulseAgent).name } : undefined,
-          pendingQuestion: !!session.pendingQuestion,
+          pendingQuestion: hasPendingQuestions(session),
           backgroundTasks: session.backgroundTasks,
           ...(pulseAgent
             ? { launch: (launch: PulseAgentSpawnedSession) => mobileLaunch(launch, live) }
@@ -354,12 +365,12 @@ export async function mobileConversation(
     busy: !!session?.busy,
     usageLimit: session ? mobileUsageLimit(session) : null,
     // What the agent asks, for the phone to answer as the desktop's card does.
-    question: session?.pendingQuestion
+    question: question
       ? {
-          requestId: session.pendingQuestion.requestId,
-          title: session.pendingQuestion.title,
-          questions: session.pendingQuestion.questions,
-          autoResolveAt: session.pendingQuestion.autoResolveAt,
+          requestId: question.requestId,
+          title: question.title,
+          questions: question.questions,
+          autoResolveAt: question.autoResolveAt,
         }
       : null,
   };

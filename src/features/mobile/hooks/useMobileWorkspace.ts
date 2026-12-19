@@ -30,7 +30,7 @@ import {
   type Session,
 } from "../../sessions/model/session";
 import { mobileAccountUsage } from "../model/mobileAccountUsage";
-import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
+import { pendingApprovalNoticesForSession } from "../../notifications/model/approvalToast";
 import { isNotificationWindowFocused } from "../../notifications/model/notifications";
 import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
 import { knownNotificationProject } from "../../notifications/model/notificationProjects";
@@ -77,8 +77,8 @@ type Options = {
 };
 type SessionNotifySnapshot = {
   busy: boolean;
-  waitingKind: "approval" | "question" | null;
-  approvalRequestId: number | null;
+  approvalRequestIds: number[];
+  questionRequestIds: number[];
   lastAssistantId: string | null;
 };
 
@@ -537,15 +537,16 @@ export function useMobileWorkspace(options: Options) {
       ) {
         continue;
       }
-      const pending = pendingApprovalForSession(session);
-      const waitingKind = pending?.kind ?? null;
-      const approvalRequestId =
-        pending?.kind === "approval" ? pending.requestId : null;
+      const notices = pendingApprovalNoticesForSession(session);
+      const approvals = notices.filter((notice) => notice.kind === "approval");
+      const questions = notices.filter((notice) => notice.kind === "question");
+      const approvalRequestIds = approvals.map((notice) => notice.requestId);
+      const questionRequestIds = questions.map((notice) => notice.requestId);
       const assistant = lastAssistantReply(session);
       const snapshot: SessionNotifySnapshot = {
         busy: Boolean(session.busy),
-        waitingKind,
-        approvalRequestId,
+        approvalRequestIds,
+        questionRequestIds,
         lastAssistantId: assistant?.id ?? null,
       };
       nextSnapshots.set(session.id, snapshot);
@@ -569,90 +570,105 @@ export function useMobileWorkspace(options: Options) {
         ? pulseAgentLook(pulseAgent).name
         : sessionDisplayTitle(session.title, session.harness);
 
-      let category: "agentInput" | "agentFinished" | "pulseMessages" | null = null;
-      let body = "";
-      let data: Record<string, unknown> | null = null;
+      const notify = (
+        category: "agentInput" | "agentFinished" | "pulseMessages",
+        body: string,
+        data: Record<string, unknown>,
+      ) => {
+        const muteCategory =
+          category === "pulseMessages" ? "agentFinished" : category;
+        if (!allowPushForProject(session.cwd, muteCategory, pulseAgent?.projects)) {
+          return;
+        }
+        void invoke("mobile_notify", {
+          category,
+          title: baseTitle,
+          subtitle: pulseAgent ? null : projectLabel,
+          body,
+          data,
+        }).catch((error) => {
+          console.warn("Mobile push dispatch failed", error);
+        });
+      };
+
+      const seenApprovals = new Set(prev.approvalRequestIds);
+      for (const notice of approvals) {
+        if (seenApprovals.has(notice.requestId)) continue;
+        const approval = approvalPayloadFields(
+          notice.block,
+          notice.label,
+          notice.requestId,
+        );
+        notify(
+          "agentInput",
+          notice.label
+            ? `Needs approval: ${notice.label}`
+            : "Needs your approval",
+          pulseAgent
+            ? {
+                monoId: pulseAgent.id,
+                sessionId: session.id,
+                conversationId: `mono:${pulseAgent.id}`,
+                requestId: notice.requestId,
+                categoryId: "approval",
+                ...approval,
+              }
+            : {
+                projectId: routeProjectId,
+                sessionId: session.id,
+                conversationId: session.id,
+                requestId: notice.requestId,
+                categoryId: "approval",
+                ...approval,
+                ...(habitMonoId ? { monoId: habitMonoId } : {}),
+              },
+        );
+      }
+
+      if (questions.length > 0 && prev.questionRequestIds.length === 0) {
+        notify(
+          "agentInput",
+          "Has a question for you",
+          pulseAgent
+            ? { monoId: pulseAgent.id }
+            : {
+                projectId: routeProjectId,
+                sessionId: session.id,
+                ...(habitMonoId ? { monoId: habitMonoId } : {}),
+              },
+        );
+      }
 
       if (
-        waitingKind === "approval" &&
-        approvalRequestId !== null &&
-        (prev.waitingKind !== "approval" || prev.approvalRequestId !== approvalRequestId)
+        prev.busy &&
+        !snapshot.busy &&
+        approvalRequestIds.length === 0 &&
+        questionRequestIds.length === 0
       ) {
-        category = "agentInput";
-        body = pending?.label ? `Needs approval: ${pending.label}` : "Needs your approval";
-        const approval = approvalPayloadFields(
-          pending?.kind === "approval" ? pending.block : undefined,
-          pending?.label ?? "",
-          approvalRequestId,
-        );
-        data = pulseAgent
-          ? {
-              monoId: pulseAgent.id,
-              sessionId: session.id,
-              conversationId: `mono:${pulseAgent.id}`,
-              requestId: approvalRequestId,
-              categoryId: "approval",
-              ...approval,
-            }
-          : {
-              projectId: routeProjectId,
-              sessionId: session.id,
-              conversationId: session.id,
-              requestId: approvalRequestId,
-              categoryId: "approval",
-              ...approval,
-              ...(habitMonoId ? { monoId: habitMonoId } : {}),
-            };
-      } else if (waitingKind === "question" && prev.waitingKind !== "question") {
-        category = "agentInput";
-        body = "Has a question for you";
-        data = pulseAgent
-          ? { monoId: pulseAgent.id }
-          : {
-              projectId: routeProjectId,
-              sessionId: session.id,
-              ...(habitMonoId ? { monoId: habitMonoId } : {}),
-            };
-      } else if (prev.busy && !snapshot.busy && !waitingKind) {
         const hasNewAssistant =
           assistant !== null && assistant.id !== prev.lastAssistantId;
         if (pulseAgent) {
-          if (hasNewAssistant) {
-            category = "pulseMessages";
-            body = clipPushBody(assistant.text, "Sent you a message");
-          } else {
-            category = "agentFinished";
-            body = "Finished";
-          }
-          data = { monoId: pulseAgent.id };
+          notify(
+            hasNewAssistant ? "pulseMessages" : "agentFinished",
+            hasNewAssistant
+              ? clipPushBody(assistant.text, "Sent you a message")
+              : "Finished",
+            { monoId: pulseAgent.id },
+          );
         } else {
-          category = "agentFinished";
-          body = hasNewAssistant
-            ? clipPushBody(assistant.text, "Finished")
-            : "Finished";
-          data = {
-            projectId: routeProjectId,
-            sessionId: session.id,
-            ...(habitMonoId ? { monoId: habitMonoId } : {}),
-          };
+          notify(
+            "agentFinished",
+            hasNewAssistant
+              ? clipPushBody(assistant.text, "Finished")
+              : "Finished",
+            {
+              projectId: routeProjectId,
+              sessionId: session.id,
+              ...(habitMonoId ? { monoId: habitMonoId } : {}),
+            },
+          );
         }
       }
-
-      if (!category || !data) continue;
-      const muteCategory = category === "pulseMessages" ? "agentFinished" : category;
-      if (!allowPushForProject(session.cwd, muteCategory, pulseAgent?.projects)) {
-        continue;
-      }
-
-      void invoke("mobile_notify", {
-        category,
-        title: baseTitle,
-        subtitle: pulseAgent ? null : projectLabel,
-        body,
-        data,
-      }).catch((error) => {
-        console.warn("Mobile push dispatch failed", error);
-      });
     }
 
     notifyBaseline.current = nextSnapshots;

@@ -205,6 +205,7 @@ import {
 import {
   harnessSupportsAttachments,
   hasPendingApproval,
+  pendingQuestionsOf,
 } from "../features/sessions/model/session";
 import { reminderAppContext } from "../features/sessions/model/reminderCapability";
 import {
@@ -6091,7 +6092,7 @@ function Workspace({
             ...stopStreaming(latest),
             busy: false,
             queueStatus: "paused" as const,
-            pendingQuestion: undefined,
+            pendingQuestions: undefined,
           };
           sessionsRef.current = sessionsRef.current.map((entry) =>
             entry.id === id ? stopped : entry,
@@ -10450,9 +10451,10 @@ function Workspace({
         // read as it is now since opening the session may have taken a while.
         const live = sessionsRef.current.find((current) => current.id === session.id);
         if (!live || live.worktreeRemoved) throw new Error("Session is no longer available");
-        const question = live.pendingQuestion;
-        if (!question || question.requestId !== params.requestId)
-          throw new Error("This question was already answered");
+        const question = pendingQuestionsOf(live).find(
+          (entry) => entry.requestId === params.requestId,
+        );
+        if (!question) throw new Error("This question was already answered");
         if (method === "session.keepQuestionOpen") {
           onQuestionInteraction(live.id, question.requestId);
           return { sessionId: live.id };
@@ -14025,7 +14027,7 @@ function Workspace({
           branch: session.branch,
           turnStatus: session.busy ? "running" : "idle",
           pendingPermissionsCount: hasPendingApproval(session.blocks) ? 1 : 0,
-          pendingQuestionsCount: session.pendingQuestion != null ? 1 : 0,
+          pendingQuestionsCount: pendingQuestionsOf(session).length,
         })),
     [sessions],
   );

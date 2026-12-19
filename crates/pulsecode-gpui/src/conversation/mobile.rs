@@ -251,12 +251,18 @@ impl Conversation {
         Ok(())
     }
 
-    /// The approval waiting on the desktop, numbered for the phone's card.
-    pub(crate) fn mobile_approval(&self, cx: &gpui::App) -> Option<(u64, String)> {
+    /// The approvals waiting on the desktop, numbered for the phone's cards.
+    pub(crate) fn mobile_approvals(&self, cx: &gpui::App) -> Vec<(u64, String)> {
         self.pending_notification_inputs(cx)
             .into_iter()
-            .find(|input| input.kind == InputKind::Approval)
+            .filter(|input| input.kind == InputKind::Approval)
             .map(|input| (approval_request_id(&input.request_id), input.label))
+            .collect()
+    }
+
+    /// The first approval waiting on the desktop, numbered for the phone's card.
+    pub(crate) fn mobile_approval(&self, cx: &gpui::App) -> Option<(u64, String)> {
+        self.mobile_approvals(cx).into_iter().next()
     }
 
     /// A phone's allow or deny for the approval it was shown; the provider's
@@ -816,6 +822,16 @@ mod question_tests {
                 detail: String::new(),
                 can_remember: false,
             });
+            v.approvals.push_back(Approval {
+                id: "43".into(),
+                title: "Edit file".into(),
+                detail: String::new(),
+                can_remember: false,
+            });
+            assert_eq!(
+                v.mobile_approvals(cx),
+                vec![(41, "Run command".to_owned()), (43, "Edit file".to_owned()),]
+            );
             assert_eq!(v.mobile_approval(cx), Some((41, "Run command".to_owned())));
             assert_eq!(
                 v.mobile_respond_approval(42, Decision::Allow, cx)
@@ -826,6 +842,8 @@ mod question_tests {
             let control = received.try_recv().unwrap();
             assert_eq!(control.id, "41");
             assert!(matches!(control.decision, Decision::Allow));
+            assert_eq!(v.mobile_approval(cx), Some((43, "Edit file".to_owned())));
+            v.mobile_respond_approval(43, Decision::Deny, cx).unwrap();
             assert!(v.mobile_approval(cx).is_none());
             assert_eq!(
                 v.mobile_respond_approval(41, Decision::Deny, cx)

@@ -2,6 +2,7 @@ import { composeToolTitle } from "../../../integrations/harness/core/preview";
 import { isInFlightSession } from "./inFlight";
 import { displayPath } from "../../../shared/lib/paths";
 import {
+  firstPendingQuestion,
   sessionDisplayTitle,
   type Block,
   type HarnessId,
@@ -61,7 +62,7 @@ function toLiveAgent(session: Session, unseenFinished: boolean): LiveAgent {
   const pending = session.blocks.find(
     (block) => block.approval && !block.approval.decided,
   );
-  const pendingQuestion = session.pendingQuestion;
+  const pendingQuestion = firstPendingQuestion(session);
   const done = unseenFinished && !isInFlightSession(session);
   const activityBlock = pending ?? lastActivityBlock(session.blocks);
   return {

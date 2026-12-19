@@ -29,11 +29,13 @@ describe("buildAttentionQueue", () => {
     const questionSession = sessionWith({
       id: "s-question",
       title: "Choose DB",
-      pendingQuestion: {
-        requestId: 9,
-        title: "Select migration mode",
-        questions: [],
-      },
+      pendingQuestions: [
+        {
+          requestId: 9,
+          title: "Select migration mode",
+          questions: [],
+        },
+      ],
       blocks: [{ id: "q1", role: "assistant", text: "?", startedAt: 200 }],
     });
     const unreadSession = sessionWith({
@@ -98,6 +100,47 @@ describe("buildAttentionQueue", () => {
     const byTab = attentionTabsById(queue);
     expect(byTab.get("tab-approval")).toBe("approval");
     expect(byTab.get("tab-question")).toBe("question");
+  });
+
+  it("emits one item per pending approval and queued question", () => {
+    const session = sessionWith({
+      id: "s-multi",
+      blocks: [
+        {
+          id: "a1",
+          role: "assistant",
+          text: "",
+          startedAt: 100,
+          tool: { title: "First run" },
+          approval: { requestId: 1 },
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          text: "",
+          startedAt: 200,
+          tool: { title: "Second run" },
+          approval: { requestId: 2 },
+        },
+      ],
+      pendingQuestions: [
+        { requestId: 10, title: "First question", questions: [] },
+        { requestId: 11, title: "Second question", questions: [] },
+      ],
+    });
+    const queue = buildAttentionQueue({
+      sessions: [session],
+      tabs: [],
+      unseenFinishedIds: new Set(["s-multi"]),
+      failedPrChecks: [],
+    });
+    expect(queue.map((item) => item.id).sort()).toEqual([
+      "approval:s-multi:1",
+      "approval:s-multi:2",
+      "question:s-multi:10",
+      "question:s-multi:11",
+    ]);
+    expect(queue.some((item) => item.id === "unread:s-multi")).toBe(false);
   });
 
   it("clears items when approvals decide, questions answer, and unread sessions are viewed", () => {

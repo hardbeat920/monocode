@@ -1,5 +1,9 @@
 import { leafIds, type WorkspaceTab } from "../../workspace/model/layout";
-import type { Block, Session } from "../../sessions/model/session";
+import {
+  pendingQuestionsOf,
+  type Block,
+  type Session,
+} from "../../sessions/model/session";
 import { toolCallLabel } from "../../sessions/model/transcriptActivity";
 
 export type PendingApprovalNotice = {
@@ -10,33 +14,41 @@ export type PendingApprovalNotice = {
   block?: Block;
 };
 
-/** Latest undecided approval or clarifying question in a session, if any. */
-export function pendingApprovalForSession(
+/**
+ * Every pending clarifying question in queue order, then every undecided
+ * approval latest-first so the newest one stays primary.
+ */
+export function pendingApprovalNoticesForSession(
   session: Session,
-): PendingApprovalNotice | null {
-  if (session.pendingQuestion) {
-    return {
+): PendingApprovalNotice[] {
+  const notices: PendingApprovalNotice[] = [];
+  for (const question of pendingQuestionsOf(session)) {
+    notices.push({
       sessionId: session.id,
-      requestId: session.pendingQuestion.requestId,
-      label:
-        session.pendingQuestion.title ||
-        session.pendingQuestion.questions[0]?.prompt ||
-        "Question",
+      requestId: question.requestId,
+      label: question.title || question.questions[0]?.prompt || "Question",
       kind: "question",
-    };
+    });
   }
   for (let i = session.blocks.length - 1; i >= 0; i--) {
     const block = session.blocks[i];
     if (!block.approval || block.approval.decided) continue;
-    return {
+    notices.push({
       sessionId: session.id,
       requestId: block.approval.requestId,
       label: toolCallLabel(block, session.cwd),
       kind: "approval",
       block,
-    };
+    });
   }
-  return null;
+  return notices;
+}
+
+/** Primary pending notice: the first queued question, else the latest approval. */
+export function pendingApprovalForSession(
+  session: Session,
+): PendingApprovalNotice | null {
+  return pendingApprovalNoticesForSession(session)[0] ?? null;
 }
 
 /** True when the conversation pane for this session is focused and active. */
@@ -64,8 +76,8 @@ export function hiddenApprovalNotices(
     if (session.inboxAsk) continue;
     // An orchestrated worker answers to its lead, never to the user directly.
     if (session.orchestrationLeadId) continue;
-    const pending = pendingApprovalForSession(session);
-    if (!pending) continue;
+    const pending = pendingApprovalNoticesForSession(session);
+    if (pending.length === 0) continue;
     if (
       isSessionConversationFocused(
         session.id,
@@ -76,7 +88,7 @@ export function hiddenApprovalNotices(
     ) {
       continue;
     }
-    notices.push({ ...pending, session });
+    for (const notice of pending) notices.push({ ...notice, session });
   }
   return notices;
 }

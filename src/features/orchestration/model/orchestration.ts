@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   HARNESSES,
+  firstPendingQuestion,
   type HarnessId,
   type Session,
 } from "../../sessions/model/session";
@@ -1038,7 +1039,7 @@ export class Orchestrator {
         pending.kind === "approval"
           ? (pending.block?.tool?.detail?.trim() ?? pending.block?.text)
           : undefined,
-      questions: worker?.pendingQuestion?.questions,
+      questions: worker ? firstPendingQuestion(worker)?.questions : undefined,
     };
   }
   waitingFor(

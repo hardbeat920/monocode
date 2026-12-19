@@ -8,6 +8,7 @@ import {
   setWindowFocused,
 } from "../model/notifications";
 import { newSession, type Session } from "../../sessions/model/session";
+import type { UserQuestionPrompt } from "../../sessions/model/userQuestion";
 import { useInputNotifications } from "./useInputNotifications";
 
 const invoke = vi.hoisted(() =>
@@ -39,10 +40,7 @@ function approval(requestId: number, text: string): Session["blocks"][number] {
   };
 }
 
-function question(
-  requestId: number,
-  title: string,
-): Session["pendingQuestion"] {
+function question(requestId: number, title: string): UserQuestionPrompt {
   return { requestId, title, questions: [] };
 }
 
@@ -98,7 +96,10 @@ describe("input notification delivery", () => {
   });
 
   it("describes a new approval while an older question is still pending", async () => {
-    session = { ...session, pendingQuestion: question(1, "Which source?") };
+    session = {
+      ...session,
+      pendingQuestions: [question(1, "Which source?")],
+    };
     await render([session]);
     session = { ...session, blocks: [approval(2, "Read the changelog")] };
     await render([session]);
@@ -106,7 +107,7 @@ describe("input notification delivery", () => {
       { sessionId: "first", body: "Which source?" },
       { sessionId: "first", body: "Approve: Read the changelog" },
     ]);
-    await render([{ ...session, pendingQuestion: undefined }]);
+    await render([{ ...session, pendingQuestions: undefined }]);
     expect(banners()).toHaveLength(2);
   });
 
@@ -127,17 +128,37 @@ describe("input notification delivery", () => {
     expect(banners()).toHaveLength(2);
   });
 
+  it("notifies queued questions one at a time as each resolves", async () => {
+    session = {
+      ...session,
+      pendingQuestions: [question(1, "First?"), question(2, "Second?")],
+    };
+    await render([session]);
+    expect(banners()).toEqual([{ sessionId: "first", body: "First?" }]);
+    session = {
+      ...session,
+      pendingQuestions: [question(2, "Second?")],
+    };
+    await render([session]);
+    expect(banners()).toEqual([
+      { sessionId: "first", body: "First?" },
+      { sessionId: "first", body: "Second?" },
+    ]);
+    await render([session]);
+    expect(banners()).toHaveLength(2);
+  });
+
   it("keeps concurrent questions, approvals and sessions with the same request ID distinct", async () => {
     session = {
       ...session,
       blocks: [approval(1, "Read source")],
-      pendingQuestion: question(1, "Choose a source"),
+      pendingQuestions: [question(1, "Choose a source")],
     };
     const other = {
       ...session,
       id: "other",
       blocks: [],
-      pendingQuestion: question(1, "Choose a branch"),
+      pendingQuestions: [question(1, "Choose a branch")],
     };
     await render([session, other]);
     expect(banners()).toHaveLength(2);
@@ -152,7 +173,10 @@ describe("input notification delivery", () => {
   it("describes a new question while an approval remains pending", async () => {
     session = { ...session, blocks: [approval(1, "Read source")] };
     await render([session]);
-    session = { ...session, pendingQuestion: question(2, "Which branch?") };
+    session = {
+      ...session,
+      pendingQuestions: [question(2, "Which branch?")],
+    };
     await render([session]);
     expect(banners()).toEqual([
       { sessionId: "first", body: "Approve: Read source" },
@@ -184,7 +208,7 @@ describe("input notification delivery", () => {
     expect(play.mock.calls).toEqual([["navigate"]]);
     session = {
       ...session,
-      pendingQuestion: question(2, "Hidden session question"),
+      pendingQuestions: [question(2, "Hidden session question")],
     };
     await render([session], "other");
     expect(banners()).toEqual([

@@ -297,15 +297,23 @@ fn attachment_upload_is_bounded_journaled_and_retries_the_same_uuid() {
 
 #[test]
 fn question_labels_map_to_host_ids_and_resolved_approvals_disappear() {
-    let value = json!({"session":{"pendingQuestion":{"requestId":7,"questions":[
-        {"id":"q","prompt":"Choose","multiSelect":true,"allowCustom":true,"options":[{"id":"stable-id","label":"Visible label"}]}]},
+    let value = json!({"session":{"pendingQuestions":[
+        {"requestId":7,"questions":[
+            {"id":"q","prompt":"Choose","multiSelect":true,"allowCustom":true,"options":[{"id":"stable-id","label":"Visible label"}]}]},
+        {"requestId":8,"title":"Follow up","questions":[
+            {"id":"q2","prompt":"Confirm","options":[{"id":"yes","label":"Yes"}]}]}],
         "blocks":[{"id":"live","text":"Write file","tool":{"title":"Edit","preview":{"title":"/repo/file"}},"approval":{"requestId":2}},
         {"approval":{"requestId":3,"decided":"allow"}},{"approval":{"requestId":4,"decided":"deny"}},{"approval":{"requestId":5,"decided":"cancelled"}}]}});
-    let question = question(&value).unwrap();
+    let parsed = questions(&value);
+    assert_eq!(parsed.len(), 2);
+    let question = &parsed[0];
     assert_eq!(question.id, "7");
     assert!(question.items[0].multiple);
+    assert_eq!(parsed[1].id, "8");
+    assert_eq!(parsed[1].title, "Follow up");
+    assert!(!parsed[1].items[0].multiple);
     let answer = reply(
-        &question,
+        question,
         vec![vec!["Visible label".into(), "custom text".into()]],
     );
     assert_eq!(answer["answers"]["q"], json!(["stable-id"]));
@@ -314,6 +322,20 @@ fn question_labels_map_to_host_ids_and_resolved_approvals_disappear() {
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0].id, "2");
     assert_eq!(approvals[0].detail, "/repo/file");
+}
+
+#[test]
+fn legacy_singular_pending_question_is_still_read() {
+    let value = json!({"session":{"pendingQuestion":{"requestId":9,"questions":[
+        {"id":"q","prompt":"Choose","options":[{"id":"a","label":"A"}]}]}}});
+    let parsed = questions(&value);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].id, "9");
+    assert_eq!(parsed[0].items[0].options[0].id, "a");
+    let empty = json!({"session":{"pendingQuestions":[]}});
+    assert!(questions(&empty).is_empty());
+    let none = json!({"session":{}});
+    assert!(questions(&none).is_empty());
 }
 
 #[test]

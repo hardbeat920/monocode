@@ -93,7 +93,7 @@ describe("canSteerQueuedHead", () => {
         chat({
           busy: true,
           turnReady: true,
-          pendingQuestion: { requestId: 1, questions: [], autoResolveAt: 1000 },
+          pendingQuestions: [{ requestId: 1, questions: [], autoResolveAt: 1000 }],
         }),
       ),
     ).toBe(true);
@@ -113,7 +113,7 @@ describe("canSteerQueuedHead", () => {
     { worktreePreparing: true },
     { worktreeRemoved: true },
     { usageLimit: { resetsAt: 1000 } },
-    { pendingQuestion: { requestId: 1, questions: [] } },
+    { pendingQuestions: [{ requestId: 1, questions: [] }] },
   ])("holds an unavailable session: %j", (patch) => {
     expect(
       canSteerQueuedHead(chat({ busy: true, turnReady: true, ...patch })),

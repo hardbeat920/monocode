@@ -1,9 +1,10 @@
-import type {
-  Attachment,
-  Block,
-  EditedResendRejection,
-  HarnessId,
-  Session,
+import {
+  hasPendingQuestions,
+  type Attachment,
+  type Block,
+  type EditedResendRejection,
+  type HarnessId,
+  type Session,
 } from "./session";
 import { isOperatorUserTurn, operatorUserPrompt } from "./operatorCommand";
 
@@ -168,7 +169,7 @@ export function lastTurnRecall(session: Session): LastTurnRecall | null {
 }
 
 export function canEditLastTurn(session: Session): boolean {
-  if (session.inboxAsk || session.busy || session.pendingQuestion) return false;
+  if (session.inboxAsk || session.busy || hasPendingQuestions(session)) return false;
   if (session.editingQueuedMessageId) return false;
   if ((session.queuedMessages?.length ?? 0) > 0) return false;
   if (!harnessSupportsEditLastTurn(session.harness)) return false;

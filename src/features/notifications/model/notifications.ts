@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   HARNESS_TITLE,
+  pendingQuestionsOf,
   sessionDisplayTitle,
   type Session,
 } from "../../sessions/model/session";
@@ -146,19 +147,12 @@ export function pendingInputNotifications(
         );
       }
     }
-    if (session.pendingQuestion) {
+    for (const question of pendingQuestionsOf(session)) {
       pending.set(
-        JSON.stringify([
-          session.id,
-          "question",
-          session.pendingQuestion.requestId,
-        ]),
+        JSON.stringify([session.id, "question", question.requestId]),
         {
           session,
-          event: {
-            kind: "question",
-            requestId: session.pendingQuestion.requestId,
-          },
+          event: { kind: "question", requestId: question.requestId },
         },
       );
     }
@@ -184,10 +178,9 @@ export function notificationText(
   const harness = HARNESS_TITLE[session.harness];
   if (event !== "finished") {
     if (event.kind === "question") {
-      const question =
-        session.pendingQuestion?.requestId === event.requestId
-          ? session.pendingQuestion
-          : undefined;
+      const question = pendingQuestionsOf(session).find(
+        (prompt) => prompt.requestId === event.requestId,
+      );
       const prompt = question?.title || question?.questions[0]?.prompt;
       return {
         title,

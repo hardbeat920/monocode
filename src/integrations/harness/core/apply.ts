@@ -108,32 +108,61 @@ export function applyHarnessEvent(
       );
       return { ...session, blocks };
     }
-    case "question.asked":
+    case "question.asked": {
+      const prompt = {
+        requestId: event.requestId,
+        questions: event.questions,
+        ...(event.title ? { title: event.title } : {}),
+        ...(event.autoResolveAt != null
+          ? { autoResolveAt: event.autoResolveAt }
+          : {}),
+      };
+      const pending = session.pendingQuestions ?? [];
+      const existing = pending.findIndex(
+        (question) => question.requestId === event.requestId,
+      );
       return {
         ...session,
-        pendingQuestion: {
-          requestId: event.requestId,
-          questions: event.questions,
-          ...(event.title ? { title: event.title } : {}),
-          ...(event.autoResolveAt != null
-            ? { autoResolveAt: event.autoResolveAt }
-            : {}),
-        },
+        pendingQuestions:
+          existing >= 0
+            ? pending.map((question, index) =>
+                index === existing ? prompt : question,
+              )
+            : [...pending, prompt],
       };
-    case "question.updated":
-      return session.pendingQuestion?.requestId === event.requestId
-        ? {
-            ...session,
-            pendingQuestion: {
-              ...session.pendingQuestion,
-              autoResolveAt: event.autoResolveAt,
-            },
-          }
-        : session;
-    case "question.resolved":
-      return session.pendingQuestion?.requestId === event.requestId
-        ? { ...session, pendingQuestion: undefined }
-        : session;
+    }
+    case "question.updated": {
+      const pending = session.pendingQuestions ?? [];
+      if (
+        !pending.some((question) => question.requestId === event.requestId)
+      ) {
+        return session;
+      }
+      return {
+        ...session,
+        pendingQuestions: pending.map((question) =>
+          question.requestId === event.requestId
+            ? { ...question, autoResolveAt: event.autoResolveAt }
+            : question,
+        ),
+      };
+    }
+    case "question.resolved": {
+      const pending = session.pendingQuestions ?? [];
+      if (
+        !pending.some((question) => question.requestId === event.requestId)
+      ) {
+        return session;
+      }
+      const remaining = pending.filter(
+        (question) => question.requestId !== event.requestId,
+      );
+      if (remaining.length === 0) {
+        const { pendingQuestions: _cleared, ...rest } = session;
+        return rest;
+      }
+      return { ...session, pendingQuestions: remaining };
+    }
     case "context":
       return {
         ...session,
@@ -539,7 +568,7 @@ export function stopStreaming(session: Session, endedAt = Date.now()): Session {
     ...settled,
     busy: false,
     turnReady: false,
-    pendingQuestion: undefined,
+    pendingQuestions: undefined,
     blocks: stampTurnDuration(
       settled.blocks
         .filter((block) => !isBareProseStream(block))

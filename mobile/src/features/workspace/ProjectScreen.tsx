@@ -124,16 +124,24 @@ export function ProjectScreen({
   // before, would hold the slide back.
   const pushStarted = usePushStarted(!!sessionId);
   const conversation = useConversation(sessionId ?? null, pushStarted);
-  // The tool call the open session waits on, answered from the card over the
-  // composer; the poll clears it once the desktop has the answer.
-  const approval = sessionId ? session?.approval : undefined;
-  const [approvalBusy, setApprovalBusy] = useState(false);
+  // The tool calls the open session waits on, answered from cards over the
+  // composer; the poll clears each once the desktop has the answer.
+  const approvals = !sessionId
+    ? []
+    : (session?.approvals ?? (session?.approval ? [session.approval] : []));
+  const [approvalBusy, setApprovalBusy] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Kept answered until the poll clears it, so a second tap cannot race the
   // desktop's request and surface "already answered" for a decision it took.
-  const [answeredApproval, setAnsweredApproval] = useState<string | null>(null);
-  const answerApproval = async (decision: "allow" | "deny") => {
-    if (!sessionId || !approval || approvalBusy) return;
-    setApprovalBusy(true);
+  const [answeredApprovals, setAnsweredApprovals] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const answerApproval = async (requestId: number, decision: "allow" | "deny") => {
+    if (!sessionId) return;
+    const key = `${sessionId}:${requestId}`;
+    if (approvalBusy.has(key) || answeredApprovals.has(key)) return;
+    setApprovalBusy((current) => new Set(current).add(key));
     try {
       if (decision === "allow" && !(await confirmAllowWithBiometrics())) {
         showAlert(
@@ -142,12 +150,16 @@ export function ProjectScreen({
         );
         return;
       }
-      await respondApproval(sessionId, approval.requestId, decision);
-      setAnsweredApproval(`${sessionId}:${approval.requestId}`);
+      await respondApproval(sessionId, requestId, decision);
+      setAnsweredApprovals((current) => new Set(current).add(key));
     } catch (reason) {
       showAlert("Approval not sent", reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setApprovalBusy(false);
+      setApprovalBusy((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
     }
   };
 
@@ -386,17 +398,26 @@ export function ProjectScreen({
       dockStyle={sessionId ? undefined : pages.slide}
       composer={
         <>
-          {sessionId && approval ? (
-            <ApprovalCard
-              title={approval.title}
-              busy={
-                approvalBusy ||
-                answeredApproval === `${sessionId}:${approval.requestId}`
-              }
-              onAllow={() => void answerApproval("allow")}
-              onDeny={() => void answerApproval("deny")}
-            />
-          ) : null}
+          {sessionId
+            ? approvals.map((approval) => {
+                const key = `${sessionId}:${approval.requestId}`;
+                return (
+                  <ApprovalCard
+                    key={key}
+                    title={approval.title}
+                    busy={
+                      approvalBusy.has(key) || answeredApprovals.has(key)
+                    }
+                    onAllow={() =>
+                      void answerApproval(approval.requestId, "allow")
+                    }
+                    onDeny={() =>
+                      void answerApproval(approval.requestId, "deny")
+                    }
+                  />
+                );
+              })
+            : null}
           {sessionId && conversation.question ? (
             <QuestionCard conversationId={sessionId} prompt={conversation.question} />
           ) : null}

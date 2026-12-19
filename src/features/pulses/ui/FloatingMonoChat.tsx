@@ -19,7 +19,11 @@ import {
   pulseAgentMessageDeliveries,
   pulseAgentPendingTranscriptBlocks,
 } from "../model/monoMessaging";
-import { sessionWorkCwd, type Session } from "../../sessions/model/session";
+import {
+  firstPendingQuestion,
+  sessionWorkCwd,
+  type Session,
+} from "../../sessions/model/session";
 import {
   FLOATING_PULSE_AGENT_CHANGED,
   floatingPulseAgentAttachments,
@@ -386,6 +390,7 @@ function FloatingConversation({
   onOpenArtifact: (id: string) => void;
 }) {
   const transcript = usePulseAgentTranscript(session, true);
+  const pendingQuestion = firstPendingQuestion(session);
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
@@ -442,7 +447,7 @@ function FloatingConversation({
           harness={session.harness}
           model={session.model}
           modelSettings={session.modelSettings}
-          pendingQuestion={!!session.pendingQuestion}
+          pendingQuestion={!!pendingQuestion}
           backgroundTasks={session.backgroundTasks}
           onApproval={(requestId, decision) =>
             void action({ kind: "approval", requestId, decision })
@@ -454,10 +459,10 @@ function FloatingConversation({
           onOpenSession={() => void action({ kind: "reveal" })}
         />
       </div>
-      {session.pendingQuestion ? (
+      {pendingQuestion ? (
         <div className="max-h-[45%] shrink-0 overflow-y-auto px-2 pb-2">
           <QuestionForm
-            prompt={session.pendingQuestion}
+            prompt={pendingQuestion}
             onReply={(requestId, reply) =>
               void action({ kind: "question", requestId, reply })
             }

@@ -60,6 +60,7 @@ describe("Codex requests reach the chat and notifications", () => {
 
   function render(event?: HarnessEvent) {
     if (event) session = applyHarnessEvent(session, event);
+    const question = session.pendingQuestions?.[0];
     root.render(
       createElement(
         Fragment,
@@ -71,9 +72,9 @@ describe("Codex requests reach the chat and notifications", () => {
           onApproval: (id, decision) =>
             codexAdapter.respondApproval(session.id, id, decision),
         }),
-        session.pendingQuestion
+        question
           ? createElement(QuestionForm, {
-              prompt: session.pendingQuestion,
+              prompt: question,
               onReply: (id, reply) =>
                 codexAdapter.respondQuestion!(session.id, id, reply),
               onInteraction: (id) =>
@@ -232,7 +233,7 @@ describe("Codex requests reach the chat and notifications", () => {
           input.dispatchEvent(new Event("input", { bubbles: true }));
         });
       }
-      expect(session.pendingQuestion?.autoResolveAt).toBeUndefined();
+      expect(session.pendingQuestions?.[0]?.autoResolveAt).toBeUndefined();
       await act(async () => button("Continue").click());
       const steer = sent.find((message) => message.method === "turn/steer")!;
       expect(steer.params).toEqual({
@@ -420,7 +421,7 @@ describe("Codex requests reach the chat and notifications", () => {
               : new Event(action, { bubbles: true }),
           );
         });
-        expect(session.pendingQuestion?.autoResolveAt).toBeUndefined();
+        expect(session.pendingQuestions?.[0]?.autoResolveAt).toBeUndefined();
         expect(container.textContent).not.toContain(
           "Continues without an answer",
         );

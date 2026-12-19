@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { newSession } from "../../sessions/model/session";
+import { setWindowFocused } from "../../notifications/model/notifications";
 import { useMobileWorkspace } from "./useMobileWorkspace";
 
 const desktop = vi.hoisted(() => ({
@@ -252,6 +254,82 @@ describe("new mobile session publication", () => {
     expect(approvalNotice?.[1].data.expiresAt).toBeLessThanOrEqual(
       Date.now() + 5 * 60 * 1000,
     );
+    setWindowFocused(true);
+  });
+
+  it("pushes each newly appeared approval with its own request id", async () => {
+    desktop.invoke.mockImplementation(async (method: string) =>
+      method === "mobile_status" ? { enabled: true } : undefined,
+    );
+    setWindowFocused(false);
+
+    const initial = {
+      ...newSession("/code/app"),
+      id: "s-push",
+      title: "Build API",
+      busy: true,
+    };
+    function NotifyProbe({ sessions }: { sessions: (typeof initial)[] }) {
+      useMobileWorkspace({ sessions, activeSessionId: "s-push", command });
+      return null;
+    }
+    const approvalBlock = (requestId: number, title: string) => ({
+      id: `tool-${requestId}`,
+      role: "tool" as const,
+      text: title,
+      tool: { title, kind: "execute" as const },
+      approval: { requestId },
+    });
+    const approvalNotices = () =>
+      desktop.invoke.mock.calls
+        .filter(([method]) => method === "mobile_notify")
+        .map(([, params]) => params.data)
+        .filter((data) => data.categoryId === "approval");
+
+    act(() => root.render(createElement(NotifyProbe, { sessions: [initial] })));
+    await flush();
+    const both = {
+      ...initial,
+      blocks: [
+        approvalBlock(41, "First run"),
+        approvalBlock(42, "Second run"),
+      ],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [both] })));
+    await flush();
+    expect(approvalNotices().map((data) => data.requestId).sort()).toEqual([
+      41, 42,
+    ]);
+    expect(
+      approvalNotices().find((data) => data.requestId === 41),
+    ).toMatchObject({ taskId: "tool-41", command: "First run" });
+    expect(
+      approvalNotices().find((data) => data.requestId === 42),
+    ).toMatchObject({ taskId: "tool-42", command: "Second run" });
+
+    const resolved = {
+      ...both,
+      blocks: [
+        approvalBlock(41, "First run"),
+        {
+          ...approvalBlock(42, "Second run"),
+          approval: { requestId: 42, decided: "allow" as const },
+        },
+      ],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [resolved] })));
+    await flush();
+    expect(approvalNotices()).toHaveLength(2);
+
+    const third = {
+      ...resolved,
+      blocks: [...resolved.blocks, approvalBlock(43, "Third run")],
+    };
+    act(() => root.render(createElement(NotifyProbe, { sessions: [third] })));
+    await flush();
+    expect(approvalNotices().map((data) => data.requestId).sort()).toEqual([
+      41, 42, 43,
+    ]);
     setWindowFocused(true);
   });
 });

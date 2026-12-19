@@ -1214,7 +1214,7 @@ describe("OpenCode child permission routing", () => {
         applyHarnessEvent,
         newSession("opencode", "/repo"),
       );
-      const request = session.pendingQuestion!;
+      const request = session.pendingQuestions![0];
       expect(request.questions[0].prompt).toBe(`Question from ${id}`);
       respondOpenCodeQuestion("opencode-live", request.requestId, {
         kind: "skipped",
@@ -1229,7 +1229,7 @@ describe("OpenCode child permission routing", () => {
     }
     expect(
       events.reduce(applyHarnessEvent, newSession("opencode", "/repo"))
-        .pendingQuestion,
+        .pendingQuestions,
     ).toBeUndefined();
     idle();
     await done;

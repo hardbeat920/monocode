@@ -384,8 +384,17 @@ fn accounting(
     (context, metrics)
 }
 
-pub(crate) fn question(snapshot: &Value) -> Option<Question> {
-    let prompt = &snapshot["session"]["pendingQuestion"];
+pub(crate) fn questions(snapshot: &Value) -> Vec<Question> {
+    let session = &snapshot["session"];
+    let legacy = &session["pendingQuestion"];
+    let prompts = match session["pendingQuestions"].as_array() {
+        Some(items) if !items.is_empty() => items.as_slice(),
+        _ if legacy.is_object() => std::slice::from_ref(legacy),
+        _ => return Vec::new(),
+    };
+    prompts.iter().filter_map(question_prompt).collect()
+}
+fn question_prompt(prompt: &Value) -> Option<Question> {
     let id = prompt["requestId"].as_i64()?;
     let items = prompt["questions"]
         .as_array()?
@@ -660,7 +669,7 @@ pub(crate) fn run_with_client(
             let revision = snapshot["revision"].as_u64();
             let running = snapshot["status"] == "running";
             let current_approvals = approvals(&snapshot);
-            let current_question = question(&snapshot);
+            let current_questions = questions(&snapshot);
             let mut next = update(if running { "Working…" } else { "Ready" }, !running);
             next.start = latest_rows.len();
             if revision != last_revision {
@@ -693,9 +702,9 @@ pub(crate) fn run_with_client(
                 .filter(|a| !seen_approvals.contains(&a.id))
                 .collect();
             seen_approvals = current_ids;
-            let question_ids: HashSet<_> = current_question.iter().map(|q| q.id.clone()).collect();
+            let question_ids: HashSet<_> = current_questions.iter().map(|q| q.id.clone()).collect();
             next.questions_resolved = seen_questions.difference(&question_ids).cloned().collect();
-            next.questions = current_question
+            next.questions = current_questions
                 .iter()
                 .filter(|q| !seen_questions.contains(&q.id))
                 .cloned()
@@ -745,19 +754,15 @@ pub(crate) fn run_with_client(
                 );
                 match control.decision {
                     Decision::Allow | Decision::Session => next["decision"] = json!("allow"),
-                    Decision::Deny
-                        if current_question
-                            .as_ref()
-                            .is_some_and(|q| q.id == control.id) =>
-                    {
+                    Decision::Deny if current_questions.iter().any(|q| q.id == control.id) => {
                         next["type"] = json!("answer");
                         next["reply"] = json!({"kind":"skipped"});
                     }
                     Decision::Deny => next["decision"] = json!("deny"),
                     Decision::Answer(answers) => {
-                        let question = current_question
-                            .as_ref()
-                            .filter(|q| q.id == control.id)
+                        let question = current_questions
+                            .iter()
+                            .find(|q| q.id == control.id)
                             .ok_or("Host question is no longer pending")?;
                         next["type"] = json!("answer");
                         next["reply"] = reply(question, answers);

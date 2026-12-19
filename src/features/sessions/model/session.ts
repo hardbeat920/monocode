@@ -595,10 +595,10 @@ export type Session = {
   /** Handoff chip shown above the composer. In-memory, one-shot. */
   handoffCard?: HandoffComposerCard;
   /**
-   * Live clarifying questions from AskUserQuestion / ask_question / etc.
-   * In-memory; request ids do not survive restarts.
+   * Live clarifying questions from AskUserQuestion / ask_question / etc.,
+   * in arrival order. In-memory; request ids do not survive restarts.
    */
-  pendingQuestion?: UserQuestionPrompt;
+  pendingQuestions?: UserQuestionPrompt[];
 };
 
 export type PendingHarnessSwitch = {
@@ -841,6 +841,28 @@ export function canReplaceSessionTitle(
   );
 }
 
+const NO_PENDING_QUESTIONS: UserQuestionPrompt[] = [];
+
+export function pendingQuestionsOf(
+  session: Pick<Session, "pendingQuestions">,
+): readonly UserQuestionPrompt[] {
+  return session.pendingQuestions?.length
+    ? session.pendingQuestions
+    : NO_PENDING_QUESTIONS;
+}
+
+export function firstPendingQuestion(
+  session: Pick<Session, "pendingQuestions">,
+): UserQuestionPrompt | undefined {
+  return session.pendingQuestions?.[0];
+}
+
+export function hasPendingQuestions(
+  session: Pick<Session, "pendingQuestions">,
+): boolean {
+  return (session.pendingQuestions?.length ?? 0) > 0;
+}
+
 export function hasPendingApproval(blocks: Block[]): boolean {
   return blocks.some((block) => block.approval && !block.approval.decided);
 }
@@ -848,7 +870,7 @@ export function hasPendingApproval(blocks: Block[]): boolean {
 export function sessionNeedsInput(session: Session): boolean {
   return (
     !session.worktreeRemoved &&
-    (hasPendingApproval(session.blocks) || session.pendingQuestion != null)
+    (hasPendingApproval(session.blocks) || hasPendingQuestions(session))
   );
 }
 

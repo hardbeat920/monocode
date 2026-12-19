@@ -26,6 +26,13 @@ const state = vi.hoisted(() => ({
       command?: string;
       expiresAt?: number;
     };
+    approvals?: {
+      requestId: number;
+      title?: string;
+      taskId?: string;
+      command?: string;
+      expiresAt?: number;
+    }[];
   }[],
   settings: { status: "undetermined", canAskAgain: true } as {
     status: string;
@@ -387,6 +394,55 @@ it("includes task, command and expiry in a scheduled approval alert", async () =
       }),
     }),
   );
+});
+
+it("schedules an alert for each newly pending approval without repeating resolved ones", async () => {
+  state.sessions = [
+    { id: "session-1", projectId: "project", busy: false, waiting: null },
+  ];
+  await render();
+  state.appState = "background";
+  const approval = (requestId: number, command: string) => ({
+    requestId,
+    title: command,
+    taskId: `task-${requestId}`,
+    command,
+    expiresAt: Date.now() + 5 * 60_000,
+  });
+  const first = approval(1, "first run");
+  const second = approval(2, "second run");
+  state.sessions = [
+    {
+      id: "session-1",
+      projectId: "project",
+      busy: false,
+      waiting: "approval",
+      approval: first,
+      approvals: [first, second],
+    },
+  ];
+  await render();
+  expect(state.schedule).toHaveBeenCalledTimes(2);
+  expect(
+    state.schedule.mock.calls
+      .map(([arg]) => arg.content.data.requestId)
+      .sort(),
+  ).toEqual([1, 2]);
+
+  const third = approval(3, "third run");
+  state.sessions = [
+    {
+      id: "session-1",
+      projectId: "project",
+      busy: false,
+      waiting: "approval",
+      approval: third,
+      approvals: [third, second, first],
+    },
+  ];
+  await render();
+  expect(state.schedule).toHaveBeenCalledTimes(3);
+  expect(state.schedule.mock.calls[2][0].content.data.requestId).toBe(3);
 });
 
 it("retries a push token that failed to come, and posts its own alerts meanwhile", async () => {

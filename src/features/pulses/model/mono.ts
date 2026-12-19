@@ -11,6 +11,7 @@ import {
   TAB_GROUP_COLORS,
 } from "../../workspace/model/tabGroups";
 import {
+  firstPendingQuestion,
   hasPendingApproval,
   type Block,
   type Session,
@@ -444,10 +445,11 @@ export const PULSE_AGENT_STATUS_LABEL: Record<PulseAgentStatus, string> = {
 export function pulseAgentState(
   session: Pick<
     Session,
-    "blocks" | "busy" | "pendingQuestion" | "worktreeRemoved" | "usageLimit"
+    "blocks" | "busy" | "pendingQuestions" | "worktreeRemoved" | "usageLimit"
   >,
 ): PulseAgentState {
-  const { blocks, pendingQuestion: question } = session;
+  const { blocks } = session;
+  const question = firstPendingQuestion(session);
   if (!session.worktreeRemoved && question) {
     return {
       status: "needs-you",

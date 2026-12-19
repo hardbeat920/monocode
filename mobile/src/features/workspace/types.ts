@@ -156,14 +156,18 @@ export type SessionSummary = {
   busy?: boolean;
   /** What it waits on the user for; absent from an older desktop. */
   waiting?: "approval" | "question";
-  /** The tool call the desktop asks the user to approve, when it waits on one. */
-  approval?: {
-    requestId: number;
-    title?: string;
-    taskId?: string;
-    command?: string;
-    expiresAt?: number;
-  };
+  /** The newest tool call the desktop asks the user to approve, when it waits on one. */
+  approval?: Approval;
+  /** Every tool call waiting for approval, newest first; absent on an older desktop. */
+  approvals?: Approval[];
+};
+
+export type Approval = {
+  requestId: number;
+  title?: string;
+  taskId?: string;
+  command?: string;
+  expiresAt?: number;
 };
 
 // The desktop's UserQuestionPrompt (src/features/sessions/model/userQuestion.ts):

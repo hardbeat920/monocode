@@ -1,5 +1,9 @@
 import type { FailedPrChecksSnapshot } from "../../inbox/model/githubPrChecks";
-import { sessionDisplayTitle, type Session } from "../../sessions/model/session";
+import {
+  pendingQuestionsOf,
+  sessionDisplayTitle,
+  type Session,
+} from "../../sessions/model/session";
 import { toolCallLabel } from "../../sessions/model/transcriptActivity";
 import { leafIds, type WorkspaceTab } from "../../workspace/model/layout";
 
@@ -87,27 +91,19 @@ export function buildAttentionQueue({
     const title = sessionDisplayTitle(session.title, session.harness);
     const projectLabel = projectBaseName(session.cwd);
 
-    // 1. Undecided tool approval (highest priority)
-    let pendingApprovalBlock: Session["blocks"][number] | undefined;
+    // 1. Undecided tool approvals (highest priority)
     for (let i = session.blocks.length - 1; i >= 0; i -= 1) {
       const block = session.blocks[i];
-      if (block.approval && !block.approval.decided) {
-        pendingApprovalBlock = block;
-        break;
-      }
-    }
-    if (pendingApprovalBlock?.approval) {
+      if (!block.approval || block.approval.decided) continue;
       sessionsWithInputPrompt.add(session.id);
       items.push({
-        id: `approval:${session.id}:${pendingApprovalBlock.approval.requestId}`,
+        id: `approval:${session.id}:${block.approval.requestId}`,
         priority: "awaiting_approval",
         title,
-        subtitle: `Approve: ${toolCallLabel(pendingApprovalBlock, session.cwd)}`,
+        subtitle: `Approve: ${toolCallLabel(block, session.cwd)}`,
         projectLabel,
         timestamp:
-          pendingApprovalBlock.startedAt ??
-          pendingApprovalBlock.sentAt ??
-          sessionTimestamp(session),
+          block.startedAt ?? block.sentAt ?? sessionTimestamp(session),
         target: {
           kind: "session",
           sessionId: session.id,
@@ -117,15 +113,15 @@ export function buildAttentionQueue({
       });
     }
 
-    // 2. Pending clarifying question
-    if (session.pendingQuestion) {
+    // 2. Pending clarifying questions
+    for (const question of pendingQuestionsOf(session)) {
       sessionsWithInputPrompt.add(session.id);
       const qLabel =
-        session.pendingQuestion.title ||
-        session.pendingQuestion.questions[0]?.prompt ||
+        question.title ||
+        question.questions[0]?.prompt ||
         "Question awaiting answer";
       items.push({
-        id: `question:${session.id}:${session.pendingQuestion.requestId}`,
+        id: `question:${session.id}:${question.requestId}`,
         priority: "awaiting_question",
         title,
         subtitle: qLabel,

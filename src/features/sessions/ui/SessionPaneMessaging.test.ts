@@ -165,18 +165,20 @@ it("keeps the same input, current draft and attachments when a question appears 
     ...pane,
     session: {
       ...pane.session,
-      pendingQuestion: {
-        requestId: 1,
-        questions: [
-          {
-            id: "q",
-            prompt: "Which project?",
-            multiSelect: false,
-            allowCustom: true,
-            options: [],
-          },
-        ],
-      },
+      pendingQuestions: [
+        {
+          requestId: 1,
+          questions: [
+            {
+              id: "q",
+              prompt: "Which project?",
+              multiSelect: false,
+              allowCustom: true,
+              options: [],
+            },
+          ],
+        },
+      ],
     },
   };
   render(questioned);

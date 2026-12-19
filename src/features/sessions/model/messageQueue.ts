@@ -1,5 +1,5 @@
 import { isPreparingHandoff } from "./handoff";
-import type { QueuedMessage, Session } from "./session";
+import { firstPendingQuestion, type QueuedMessage, type Session } from "./session";
 
 export function queuedHead(session: Session): QueuedMessage | undefined {
   return session.queuedMessages?.[0];
@@ -51,6 +51,7 @@ export function canDispatchQueuedHead(session: Session): boolean {
 /** Monos deliver one waiting follow-up at a time after the provider is ready. */
 export function canSteerQueuedHead(session: Session): boolean {
   const head = queuedHead(session);
+  const question = firstPendingQuestion(session);
   return (
     !!head &&
     !head.monoSessionCompletion &&
@@ -60,9 +61,7 @@ export function canSteerQueuedHead(session: Session): boolean {
     !session.worktreeRemoved &&
     !session.pendingSwitch &&
     !session.usageLimit &&
-    !(
-      session.pendingQuestion && session.pendingQuestion.autoResolveAt == null
-    ) &&
+    !(question && question.autoResolveAt == null) &&
     session.queueStatus !== "paused" &&
     session.queueStatus !== "resuming" &&
     !isEditingQueuedHead(session) &&

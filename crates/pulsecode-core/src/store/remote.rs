@@ -416,6 +416,9 @@ impl Store {
             configuration,
             running: value["status"] == "running",
             needs_input: host["needsInput"] == true
+                || host["pendingQuestions"]
+                    .as_array()
+                    .is_some_and(|questions| !questions.is_empty())
                 || host["pendingQuestion"].is_object()
                 || host["blocks"].as_array().is_some_and(|blocks| {
                     blocks.iter().any(|b| {
@@ -608,6 +611,41 @@ mod tests {
         );
         assert_eq!(settings.access, crate::agent::AccessMode::Auto);
         assert_eq!(settings.model_settings["reasoningEffort"], "high");
+    }
+
+    #[test]
+    fn pending_questions_keep_needs_input_set() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let project = project(&store, "env");
+        let mut value = snapshot("session");
+        value["session"]["pendingQuestions"] = json!([{"requestId": 1, "questions": []}]);
+        let summary = store.register_remote_summary(&project, &value).unwrap();
+        assert!(
+            store
+                .remote_session(summary.id)
+                .unwrap()
+                .unwrap()
+                .needs_input
+        );
+        value["session"]["pendingQuestions"] = json!([]);
+        let summary = store.register_remote_summary(&project, &value).unwrap();
+        assert!(
+            !store
+                .remote_session(summary.id)
+                .unwrap()
+                .unwrap()
+                .needs_input
+        );
+        value["session"]["pendingQuestions"] = json!([]);
+        value["session"]["pendingQuestion"] = json!({"requestId": 2, "questions": []});
+        let summary = store.register_remote_summary(&project, &value).unwrap();
+        assert!(
+            store
+                .remote_session(summary.id)
+                .unwrap()
+                .unwrap()
+                .needs_input
+        );
     }
 
     #[test]

@@ -28,6 +28,7 @@ import {
 import { fuzzyMatch } from "../../../shared/lib/fuzzy";
 import {
   hasPendingApproval,
+  hasPendingQuestions,
   type PulseAgentSpawnedSession,
   type Session,
 } from "../../sessions/model/session";
@@ -200,7 +201,7 @@ export function PulseAgentSessionList({
   for (const row of rows) {
     const live = sessions.find((entry) => entry.id === row.id);
     if (live?.busy) busyIds.add(row.id);
-    else if (live && (hasPendingApproval(live.blocks) || live.pendingQuestion))
+    else if (live && (hasPendingApproval(live.blocks) || hasPendingQuestions(live)))
       approvalIds.add(row.id);
     else if (live || row.createdAt) doneIds.add(row.id);
   }
@@ -308,7 +309,7 @@ export function PulseAgentSessionList({
                   linkedUpdate={false}
                   needsApproval={
                     !!live &&
-                    (hasPendingApproval(live.blocks) || !!live.pendingQuestion)
+                    (hasPendingApproval(live.blocks) || hasPendingQuestions(live))
                   }
                   project={
                     agent.projects.find(

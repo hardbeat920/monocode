@@ -33,6 +33,8 @@ import {
   type RecentProject,
 } from "../../projects/model/recents";
 import {
+  firstPendingQuestion,
+  hasPendingQuestions,
   sessionDisplayTitle,
   sessionDraftBlock,
   sessionWorkCwd,
@@ -723,6 +725,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
     (!draftBlock && (!isEmpty || inSplit || !!session.inboxAsk || !!agent));
   const composerDockMotion = useComposerDockMotion(dockComposer);
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
+  const pendingQuestion = firstPendingQuestion(session);
   const composer = (
     <Composer
       key={session.id}
@@ -767,7 +770,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       inboxCard={session.inboxCard}
       noteCard={session.noteCard}
       handoffCard={session.handoffCard}
-      question={session.pendingQuestion}
+      question={pendingQuestion}
       onQuoteRequestConsumed={acknowledgeQuote}
       onInboxCardDismiss={() => onInboxCardDismiss?.(session.id)}
       onNoteCardDismiss={() => onNoteCardDismiss?.(session.id)}
@@ -1093,7 +1096,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     harness={session.harness}
                     model={session.model}
                     modelSettings={session.modelSettings}
-                    pendingQuestion={!!session.pendingQuestion}
+                    pendingQuestion={hasPendingQuestions(session)}
                     backgroundTasks={session.backgroundTasks}
                     onApproval={session.worktreeRemoved ? undefined : approve}
                     onAddToChat={addSelectionToChat}
@@ -1245,9 +1248,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onResume={() => onResumeQueue(session.id)}
                     variant="messages"
                   />
-                  {session.pendingQuestion ? (
+                  {pendingQuestion ? (
                     <QuestionForm
-                      prompt={session.pendingQuestion}
+                      prompt={pendingQuestion}
                       onReply={replyQuestion}
                       onInteraction={(id) =>
                         onQuestionInteraction?.(session.id, id)

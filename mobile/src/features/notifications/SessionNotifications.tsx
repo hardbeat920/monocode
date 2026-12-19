@@ -16,7 +16,7 @@ import {
   useNotificationPreferences,
   type NotificationCategory,
 } from "@/features/settings/notifications";
-import type { SessionSummary } from "@/features/workspace/types";
+import type { Approval, SessionSummary } from "@/features/workspace/types";
 
 // Only for when the app is out of view; one landing as it comes back stays
 // in the list.
@@ -32,7 +32,12 @@ Notifications.setNotificationHandler({
   },
 });
 
-type Seen = Pick<SessionSummary, "busy" | "waiting">;
+type Seen = {
+  busy: boolean | undefined;
+  waiting: SessionSummary["waiting"];
+  approvalIds: number[];
+};
+
 type Data = { projectId: string; sessionId: string };
 /** Further and further apart, for a push token that didn't come. */
 const RETRY_MS = [5_000, 15_000, 45_000];
@@ -275,7 +280,13 @@ export function SessionNotifications() {
     seen.current = new Map(
       sessions.map((session) => [
         session.id,
-        { busy: session.busy, waiting: session.waiting },
+        {
+          busy: session.busy,
+          waiting: session.waiting,
+          approvalIds: (
+            session.approvals ?? (session.approval ? [session.approval] : [])
+          ).map((approval) => approval.requestId),
+        },
       ]),
     );
     if (!before) return;
@@ -288,53 +299,89 @@ export function SessionNotifications() {
     for (const session of sessions) {
       const last = before.get(session.id);
       if (!last) continue;
+      const approvals: Approval[] =
+        session.approvals ?? (session.approval ? [session.approval] : []);
+      const isApproval = session.waiting === "approval";
+      const lastApprovalIds = new Set(last.approvalIds);
+      const newApprovals = isApproval
+        ? approvals.filter(
+            (approval) => !lastApprovalIds.has(approval.requestId),
+          )
+        : [];
+      const approvalNotice =
+        isApproval && (last.waiting !== "approval" || newApprovals.length > 0);
+      const waitingChanged =
+        !!session.waiting && session.waiting !== last.waiting;
       const category: NotificationCategory | null =
-        session.waiting && session.waiting !== last.waiting
+        approvalNotice || waitingChanged
           ? "agentInput"
           : last.busy && !session.busy && !session.waiting
             ? "agentFinished"
             : null;
       if (!category || !preferences.enabled(category)) continue;
       const project = projects.find((entry) => entry.id === session.projectId);
-      const isApproval = category === "agentInput" && session.waiting === "approval";
-      const approval = isApproval ? session.approval : undefined;
-      const approvalRequestId = approval?.requestId;
+      if (approvalNotice) {
+        const notifyApprovals = !isApproval
+          ? []
+          : last.waiting !== "approval"
+            ? approvals.length > 0
+              ? approvals
+              : [undefined]
+            : newApprovals;
+        for (const approval of notifyApprovals) {
+          const approvalRequestId = approval?.requestId;
+          void Notifications.scheduleNotificationAsync({
+            content: {
+              title: session.title || "Session",
+              subtitle: project?.name,
+              categoryIdentifier:
+                approvalRequestId !== undefined
+                  ? APPROVAL_CATEGORY
+                  : undefined,
+              body: "Needs your approval",
+              data: {
+                projectId: session.projectId,
+                sessionId: session.id,
+                ...(approvalRequestId !== undefined
+                  ? {
+                      conversationId: session.monoId
+                        ? `mono:${session.monoId}`
+                        : session.id,
+                      requestId: approvalRequestId,
+                      categoryId: APPROVAL_CATEGORY,
+                      ...(session.monoId ? { monoId: session.monoId } : {}),
+                      taskId:
+                        approval?.taskId ||
+                        approval?.title ||
+                        `approval-${approvalRequestId}`,
+                      command:
+                        approval?.command ||
+                        approval?.title ||
+                        "Tool approval",
+                      expiresAt:
+                        approval?.expiresAt ?? Date.now() + APPROVAL_TTL_MS,
+                    }
+                  : {}),
+              } satisfies Target,
+            },
+            trigger:
+              Platform.OS === "android" ? { channelId: SESSION_CHANNEL } : null,
+          });
+        }
+        continue;
+      }
+
       void Notifications.scheduleNotificationAsync({
         content: {
           title: session.title || "Session",
           subtitle: project?.name,
-          categoryIdentifier:
-            isApproval && approvalRequestId !== undefined
-              ? APPROVAL_CATEGORY
-              : undefined,
           body:
             category === "agentFinished"
               ? "Finished"
-              : isApproval
-                ? "Needs your approval"
-                : "Has a question for you",
+              : "Has a question for you",
           data: {
             projectId: session.projectId,
             sessionId: session.id,
-            ...(isApproval && approvalRequestId !== undefined
-              ? {
-                  conversationId: session.monoId
-                    ? `mono:${session.monoId}`
-                    : session.id,
-                  requestId: approvalRequestId,
-                  categoryId: APPROVAL_CATEGORY,
-                  ...(session.monoId ? { monoId: session.monoId } : {}),
-                  taskId:
-                    approval?.taskId ||
-                    approval?.title ||
-                    `approval-${approvalRequestId}`,
-                  command:
-                    approval?.command ||
-                    approval?.title ||
-                    "Tool approval",
-                  expiresAt: approval?.expiresAt ?? Date.now() + APPROVAL_TTL_MS,
-                }
-              : {}),
           } satisfies Target,
         },
         trigger: Platform.OS === "android" ? { channelId: SESSION_CHANNEL } : null,
