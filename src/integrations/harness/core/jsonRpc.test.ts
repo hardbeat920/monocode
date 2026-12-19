@@ -82,4 +82,40 @@ describe("JsonRpcClient", () => {
       vi.useRealTimers();
     }
   });
+  it("counts an idle deadline from the server's last message", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new JsonRpcClient("idle", {});
+      const outcome = client
+        .request("session/prompt", undefined, 60_000, { idle: true })
+        .then(() => "resolved", (e: Error) => e.message);
+      for (let i = 0; i < 5; i += 1) {
+        await vi.advanceTimersByTimeAsync(50_000);
+        client.pushLine(JSON.stringify({ jsonrpc: "2.0", method: "session/update" }));
+      }
+      await expect(Promise.race([outcome, Promise.resolve("pending")])).resolves.toBe("pending");
+      await vi.advanceTimersByTimeAsync(61_000);
+      await expect(outcome).resolves.toBe("session/prompt timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pauses an idle deadline while the server waits on our reply", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new JsonRpcClient("approval", {});
+      const outcome = client
+        .request("session/prompt", undefined, 60_000, { idle: true })
+        .then(() => "resolved", (e: Error) => e.message);
+      client.pushLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "session/request_permission" }));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await expect(Promise.race([outcome, Promise.resolve("pending")])).resolves.toBe("pending");
+      await client.respond(7, { outcome: "allow" });
+      await vi.advanceTimersByTimeAsync(61_000);
+      await expect(outcome).resolves.toBe("session/prompt timed out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

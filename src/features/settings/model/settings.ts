@@ -479,6 +479,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "memory ram cpu performance process warm park background",
   },
   {
+    id: "agent-turn-timeout",
+    section: "providers",
+    label: "Agent turn timeout",
+    keywords: "antigravity fx grok hermes devin timed out stop long running orchestrator silent stuck",
+  },
+  {
     id: "project-notifications",
     section: "inbox",
     label: "Project notifications",
@@ -1128,6 +1134,33 @@ export function loadIdleAgentLimit(): IdleAgentLimit {
 export function saveIdleAgentLimit(value: IdleAgentLimit) {
   try {
     localStorage.setItem(IDLE_AGENT_LIMIT_KEY, String(value));
+  } catch {
+    // private mode / quota
+  }
+}
+
+const AGENT_TURN_TIMEOUT_KEY = "monocode.agentTurnTimeoutMinutes";
+
+/** Minutes an agent turn may stay silent before it is stopped; 0 never. */
+export const AGENT_TURN_TIMEOUTS = [15, 30, 60, 120, 0] as const;
+export type AgentTurnTimeout = (typeof AGENT_TURN_TIMEOUTS)[number];
+export const AGENT_TURN_TIMEOUT_DEFAULT: AgentTurnTimeout = 30;
+
+export function loadAgentTurnTimeout(): AgentTurnTimeout {
+  try {
+    const raw = Number(localStorage.getItem(AGENT_TURN_TIMEOUT_KEY) ?? NaN);
+    return (
+      AGENT_TURN_TIMEOUTS.find((minutes) => minutes === raw) ??
+      AGENT_TURN_TIMEOUT_DEFAULT
+    );
+  } catch {
+    return AGENT_TURN_TIMEOUT_DEFAULT;
+  }
+}
+
+export function saveAgentTurnTimeout(value: AgentTurnTimeout) {
+  try {
+    localStorage.setItem(AGENT_TURN_TIMEOUT_KEY, String(value));
   } catch {
     // private mode / quota
   }

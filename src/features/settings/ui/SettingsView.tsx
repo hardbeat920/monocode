@@ -364,6 +364,10 @@ import {
   saveIdleAgentLimit,
   IDLE_AGENT_LIMITS,
   type IdleAgentLimit,
+  loadAgentTurnTimeout,
+  saveAgentTurnTimeout,
+  AGENT_TURN_TIMEOUTS,
+  type AgentTurnTimeout,
   saveCloseToTray,
   saveCollapsedProjectRailMode,
   saveComposerRunner,
@@ -3386,6 +3390,8 @@ function ProvidersPage({
   const [claudeHooks, setClaudeHooks] = useState(loadClaudeHooks);
   const [idleAgentLimit, setIdleAgentLimit] =
     useState<IdleAgentLimit>(loadIdleAgentLimit);
+  const [agentTurnTimeout, setAgentTurnTimeout] =
+    useState<AgentTurnTimeout>(loadAgentTurnTimeout);
   const [scope, setScope] = useState<string>(GLOBAL_PROVIDER_SCOPE);
   const [hiddenGlobally, setHiddenGlobally] = useState(
     loadHiddenPickerProviders,
@@ -3443,6 +3449,12 @@ function ProvidersPage({
   const onClaudeHooks = (next: boolean) => {
     saveClaudeHooks(next);
     setClaudeHooks(next);
+  };
+
+  const onAgentTurnTimeout = (next: string) => {
+    const minutes = Number(next) as AgentTurnTimeout;
+    saveAgentTurnTimeout(minutes);
+    setAgentTurnTimeout(minutes);
   };
 
   const onIdleAgentLimit = (next: string) => {
@@ -3567,6 +3579,22 @@ function ProvidersPage({
               label: limit === 0 ? "None" : String(limit),
             }))}
             onChange={onIdleAgentLimit}
+          />
+        </Row>
+        <Row
+          id="agent-turn-timeout"
+          label="Agent turn timeout"
+          description="Stop an Antigravity, fx, Grok, Hermes Agent or Devin turn after the agent has been silent this long. A turn that keeps working is never stopped. Choose Never for orchestrators that wait on long jobs. Other agents have no limit."
+        >
+          <Segmented
+            label="Agent turn timeout"
+            value={String(agentTurnTimeout)}
+            options={AGENT_TURN_TIMEOUTS.map((minutes) => ({
+              value: String(minutes),
+              label:
+                minutes === 0 ? "Never" : minutes < 60 ? `${minutes}m` : `${minutes / 60}h`,
+            }))}
+            onChange={onAgentTurnTimeout}
           />
         </Row>
         <Row
