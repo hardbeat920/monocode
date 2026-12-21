@@ -661,6 +661,7 @@ pub(crate) struct TranscriptView {
     work_item_cards: user_links::Cards,
     source: Vec<Row>,
     source_bytes: usize,
+    source_revision: u64,
     attachment_images: HashMap<String, gpui::Entity<attachments::Photo>>,
     visuals: HashMap<usize, visuals::CachedVisual>,
     /// Visual ids the answers place in their prose.
@@ -899,6 +900,19 @@ impl TranscriptView {
     /// Whether `history_rows` holds every turn, not only the newest pages.
     pub(crate) fn history_complete(&self) -> bool {
         self.history_before.is_none()
+    }
+    /// Changes whenever the searchable source changes, including older pages.
+    pub(crate) fn source_revision(&self) -> u64 {
+        self.source_revision
+    }
+    /// Clear conversation-find highlighting without rebuilding the transcript.
+    pub(crate) fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.search_match = None;
+        self.history_search = None;
+        cx.notify();
+    }
+    pub(crate) fn search_target(&self) -> Option<(usize, String)> {
+        self.search_match.clone()
     }
     pub(crate) fn document(text: String, cx: &mut Context<Self>) -> Self {
         let mut view = Self::new();
@@ -2461,6 +2475,7 @@ impl TranscriptView {
             work_item_cards: Default::default(),
             source: Vec::new(),
             source_bytes: 0,
+            source_revision: 0,
             attachment_images: HashMap::new(),
             visuals: HashMap::new(),
             placed: HashSet::new(),
@@ -2896,6 +2911,7 @@ impl TranscriptView {
             start <= self.source.len(),
             "transcript patches must be contiguous"
         );
+        self.source_revision = self.source_revision.wrapping_add(1);
         let known = self.source.len();
         for (ix, row) in rows.into_iter().enumerate() {
             let ix = start + ix;

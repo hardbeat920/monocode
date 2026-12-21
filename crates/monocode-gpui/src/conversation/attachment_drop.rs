@@ -17,6 +17,31 @@ impl Conversation {
             .id(id)
             .key_context("Session")
             .relative()
+            .capture_action(cx.listener(|this, _: &input::Newline, window, cx| {
+                if this.find.open
+                    && this.find.input.read(cx).focus_handle(cx).is_focused(window)
+                    && !this.find.input.read(cx).is_composing()
+                {
+                    this.step_find(true, cx);
+                    cx.stop_propagation();
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::file_editor::Find, window, cx| {
+                this.open_find(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::file_editor::FindNext, _, cx| {
+                this.step_find(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::file_editor::FindPrevious, _, cx| {
+                this.step_find(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::file_editor::DismissSearch, window, cx| {
+                if !this.close_find(window, cx) {
+                    cx.propagate();
+                }
+            }))
             .child(self.completion.read(cx).container_probe())
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
