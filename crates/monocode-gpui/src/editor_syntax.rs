@@ -729,6 +729,26 @@ fn point(text: &str, at: usize) -> Point {
     Point::new(text[..at].matches('\n').count(), at - line_start)
 }
 
+/// Elixir's doc pattern colours an attribute's arguments by the attribute's
+/// name, so an edit inside `@doc """…"""` repaints the whole attribute: the
+/// name and its heredoc are on different lines and the tree does not change.
+fn widen_to_attributes(tree: &Tree, ranges: &mut [Range<usize>]) {
+    for range in ranges {
+        let mut node = tree
+            .root_node()
+            .descendant_for_byte_range(range.start, range.end);
+        while let Some(inner) = node {
+            if inner.kind() == "unary_operator" && inner.child(0).is_some_and(|op| op.kind() == "@")
+            {
+                range.start = range.start.min(inner.start_byte());
+                range.end = range.end.max(inner.end_byte());
+                break;
+            }
+            node = inner.parent();
+        }
+    }
+}
+
 /// Widens byte ranges to whole lines and merges the overlapping ones.
 fn line_ranges(text: &str, mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     for range in &mut ranges {
@@ -851,6 +871,9 @@ impl Session {
                     .map(|range| range.start_byte..range.end_byte)
                     .collect();
                 dirty.push(edit.start..edit.new_end);
+                if self.lang == Lang::Elixir {
+                    widen_to_attributes(&tree, &mut dirty);
+                }
                 let tokens = std::mem::take(&mut self.tokens)
                     .into_iter()
                     .filter_map(|token| {
@@ -1060,6 +1083,10 @@ export function Counter({ start }: { start: number }) {
                 "a.py",
                 "def f(x):\n    return \"y\" + str(x)  # done\n\nclass A:\n    pass\n",
             ),
+            (
+                "a.ex",
+                "defmodule A do\n  @moduledoc \"\"\"\n  Docs.\n  \"\"\"\n\n  @doc ~S\"\"\"\n  More.\n  \"\"\"\n  def f(x) when is_list(x), do: x |> Enum.map(&g/1)\n\n  defp g(y) do\n    \"#{y}\" <> ~s(z) # done\n  end\nend\n",
+            ),
         ] {
             let mut session = Session::new(path).unwrap();
             let mut text = source.to_owned();
@@ -1249,6 +1276,25 @@ export function Counter({ start }: { start: number }) {
             Session::new("mix.exs").is_some(),
             "scripts use the same grammar"
         );
+    }
+
+    #[test]
+    fn elixir_doc_heredocs_follow_their_attribute_incrementally() {
+        let doc = "defmodule Demo do\n  @moduledoc \"\"\"\n  Counts things.\n  \"\"\"\n\n  def run, do: :ok\nend\n";
+        let plain = doc.replace("moduledoc", "otherattr");
+        // Only the attribute's name changes, on a line the heredoc's body is
+        // not on; the body is documentation under `@moduledoc` alone.
+        for (before, after, body) in [
+            (doc, plain.as_str(), "var(--syntax-string)"),
+            (plain.as_str(), doc, "var(--syntax-comment)"),
+        ] {
+            let mut session = Session::new("a.ex").unwrap();
+            session.analyze(before, None);
+            let incremental = session.analyze(after, None).tokens;
+            let fresh = Session::new("a.ex").unwrap().analyze(after, None).tokens;
+            assert_eq!(kind_at(&fresh, after, "Counts"), Some(body));
+            assert_eq!(normalized(&incremental), normalized(&fresh), "{after}");
+        }
     }
 
     #[test]
