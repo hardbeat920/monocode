@@ -729,23 +729,38 @@ fn point(text: &str, at: usize) -> Point {
     Point::new(text[..at].matches('\n').count(), at - line_start)
 }
 
-/// Elixir's doc pattern colours an attribute's arguments by the attribute's
-/// name, so an edit inside `@doc """…"""` repaints the whole attribute: the
-/// name and its heredoc are on different lines and the tree does not change.
-fn widen_to_attributes(tree: &Tree, ranges: &mut [Range<usize>]) {
+/// Elixir's query colours some nodes by another node's text: a heredoc by its
+/// attribute's name (`@doc`), a definition's name by its keyword (`def`).
+/// Editing the one repaints the other, which can be on other lines of a tree
+/// whose structure did not change. Each range grows to the attributes it
+/// touches and to the arguments of the calls whose name it touches.
+fn widen_to_dependents(tree: &Tree, ranges: &mut [Range<usize>]) {
     for range in ranges {
-        let mut node = tree
-            .root_node()
-            .descendant_for_byte_range(range.start, range.end);
-        while let Some(inner) = node {
-            if inner.kind() == "unary_operator" && inner.child(0).is_some_and(|op| op.kind() == "@")
-            {
-                range.start = range.start.min(inner.start_byte());
-                range.end = range.end.max(inner.end_byte());
-                break;
+        let (start, end) = (range.start, range.end);
+        let touches = |node: Node| node.start_byte() <= end && start <= node.end_byte();
+        walk(tree, |node| {
+            if !touches(node) {
+                return false;
             }
-            node = inner.parent();
-        }
+            let dependents = match node.kind() {
+                "unary_operator" if node.child(0).is_some_and(|op| op.kind() == "@") => Some(node),
+                "call"
+                    if node
+                        .child_by_field_name("target")
+                        .is_some_and(|name| name.kind() == "identifier" && touches(name)) =>
+                {
+                    let mut cursor = node.walk();
+                    node.children(&mut cursor)
+                        .find(|child| child.kind() == "arguments")
+                }
+                _ => None,
+            };
+            if let Some(dependents) = dependents {
+                range.start = range.start.min(dependents.start_byte());
+                range.end = range.end.max(dependents.end_byte());
+            }
+            true
+        });
     }
 }
 
@@ -872,7 +887,7 @@ impl Session {
                     .collect();
                 dirty.push(edit.start..edit.new_end);
                 if self.lang == Lang::Elixir {
-                    widen_to_attributes(&tree, &mut dirty);
+                    widen_to_dependents(&tree, &mut dirty);
                 }
                 let tokens = std::mem::take(&mut self.tokens)
                     .into_iter()
@@ -1278,23 +1293,54 @@ export function Counter({ start }: { start: number }) {
         );
     }
 
+    /// Tokens of a fresh pass over `after`, which an incremental pass from
+    /// `before` must reproduce.
+    fn elixir_incremental(before: &str, after: &str) -> Vec<Token> {
+        let mut session = Session::new("a.ex").unwrap();
+        session.analyze(before, None);
+        let incremental = session.analyze(after, None).tokens;
+        let fresh = Session::new("a.ex").unwrap().analyze(after, None).tokens;
+        assert_eq!(normalized(&incremental), normalized(&fresh), "{after}");
+        fresh
+    }
+
     #[test]
     fn elixir_doc_heredocs_follow_their_attribute_incrementally() {
-        let doc = "defmodule Demo do\n  @moduledoc \"\"\"\n  Counts things.\n  \"\"\"\n\n  def run, do: :ok\nend\n";
-        let plain = doc.replace("moduledoc", "otherattr");
         // Only the attribute's name changes, on a line the heredoc's body is
         // not on; the body is documentation under `@moduledoc` alone.
-        for (before, after, body) in [
-            (doc, plain.as_str(), "var(--syntax-string)"),
-            (plain.as_str(), doc, "var(--syntax-comment)"),
-        ] {
-            let mut session = Session::new("a.ex").unwrap();
-            session.analyze(before, None);
-            let incremental = session.analyze(after, None).tokens;
-            let fresh = Session::new("a.ex").unwrap().analyze(after, None).tokens;
-            assert_eq!(kind_at(&fresh, after, "Counts"), Some(body));
-            assert_eq!(normalized(&incremental), normalized(&fresh), "{after}");
+        let doc = "defmodule Demo do\n  @moduledoc \"\"\"\n  Counts things.\n  \"\"\"\n\n  def run, do: :ok\nend\n";
+        let plain = doc.replace("moduledoc", "otherattr");
+        // One update that renames two attributes is a single edit across both.
+        let docs = "defmodule Demo do\n  @moduledoc \"\"\"\n  Counts things.\n  \"\"\"\n\n  @doc \"\"\"\n  Runs.\n  \"\"\"\n  def run, do: :ok\nend\n";
+        let plains = docs
+            .replace("moduledoc", "otherattr")
+            .replace("@doc", "@note");
+        for (documented, plain) in [(doc, plain.as_str()), (docs, plains.as_str())] {
+            for body in ["Counts", "Runs"] {
+                if !documented.contains(body) {
+                    continue;
+                }
+                let tokens = elixir_incremental(documented, plain);
+                assert_eq!(kind_at(&tokens, plain, body), Some("var(--syntax-string)"));
+                let tokens = elixir_incremental(plain, documented);
+                assert_eq!(
+                    kind_at(&tokens, documented, body),
+                    Some("var(--syntax-comment)")
+                );
+            }
         }
+    }
+
+    #[test]
+    fn elixir_definition_names_follow_their_keyword_incrementally() {
+        // The name is a definition only under a `def`-family keyword, and is
+        // not on the keyword's line here.
+        let def = "defmodule Demo do\n  def(\n    run\n  ) do\n    :ok\n  end\nend\n";
+        let call = def.replace("def(", "xyz(");
+        let tokens = elixir_incremental(def, &call);
+        assert_eq!(kind_at(&tokens, &call, "run"), None);
+        let tokens = elixir_incremental(&call, def);
+        assert_eq!(kind_at(&tokens, def, "run"), Some("var(--syntax-callable)"));
     }
 
     #[test]
