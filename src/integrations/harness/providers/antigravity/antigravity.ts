@@ -1,3 +1,4 @@
+import { turnTimeout } from "../../core/turnTimeout";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
@@ -73,7 +74,6 @@ type Resume = {
 const INIT_TIMEOUT_MS = 12_000;
 const SESSION_TIMEOUT_MS = 45_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-const PROMPT_TIMEOUT_MS = 30 * 60_000;
 // Antigravity answers session/prompt only after its post-turn work (trajectory
 // idle + external hooks) finishes, so a wedged server never resolves it. Silence
 // is ambiguous — a long quiet tool call is legitimate — so past this point we
@@ -697,7 +697,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         sessionId: live.acpSessionId,
         prompt: blocks,
       },
-      PROMPT_TIMEOUT_MS,
+      ...turnTimeout(),
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;
