@@ -34,6 +34,7 @@ import type {
 type SessionSetupResult = {
   sessionId?: string;
   session_id?: string;
+  modes?: unknown;
   configOptions?: unknown;
 };
 
@@ -47,6 +48,7 @@ type Live = {
   acpSessionId: string;
   cwd: string;
   modelConfigId: string;
+  modes: unknown;
   configOptions: SessionConfigOption[];
   muteUpdates: boolean;
   cancelled: boolean;
@@ -555,6 +557,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       acp,
       acpSessionId,
       cwd: input.cwd,
+      modes: setup?.modes,
       modelConfigId: extractModelConfigId(configOptions),
       configOptions,
       muteUpdates: didLoad,
@@ -633,7 +636,7 @@ async function applyRuntimeMode(
       "session/set_mode",
       {
         sessionId: live.acpSessionId,
-        modeId: antigravityModeId(runtimeMode, planning),
+        modeId: antigravityModeId(runtimeMode, planning, live.modes, live.configOptions),
       },
       CONTROL_TIMEOUT_MS,
     );
