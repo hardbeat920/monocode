@@ -90,6 +90,7 @@ impl Conversation {
             || self.follow_ups.sending.is_some()
             || self.follow_ups.requested.is_some()
             || self.pending_search.is_some()
+            || self.find.open
             || self.response_request.is_some()
             || self.response_menu.is_some()
         {
