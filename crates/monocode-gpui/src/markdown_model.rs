@@ -10,7 +10,6 @@ pub(crate) struct InlineStyle {
     pub strikethrough: bool,
     pub link: Option<String>,
     pub task: Option<TaskMarker>,
-    pub math: bool,
     pub search: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -55,9 +54,6 @@ pub(crate) enum Block {
         align: Vec<TableAlign>,
     },
     Rule,
-    Math {
-        tex: String,
-    },
     /// `![caption](visual:id)` on its own line: a published visual placed
     /// in the prose.
     Visual {
@@ -447,10 +443,7 @@ fn parse_with_breaks(text: &str, hard_breaks: bool) -> BlockTree {
 fn parse_at(text: &str, base: usize, hard_breaks: bool) -> BlockTree {
     let parser = Parser::new_ext(
         text,
-        Options::ENABLE_TABLES
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_MATH,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
     );
     let mut tree = BlockTree::default();
     let mut pending = Vec::new();
@@ -594,16 +587,12 @@ fn blocks(events: &mut Events<'_>, until: Option<TagEnd>, depth: usize) -> Vec<B
                 _ => {}
             },
             Event::Rule => out.push(Block::Rule),
-            Event::DisplayMath(tex) => out.push(Block::Math {
-                tex: tex.into_string(),
-            }),
             // Tight list items have no paragraph event around their inline runs.
             event @ (Event::Text(_)
             | Event::Code(_)
             | Event::TaskListMarker(_)
             | Event::SoftBreak
-            | Event::HardBreak
-            | Event::InlineMath(_)) => {
+            | Event::HardBreak) => {
                 let mut runs = vec![];
                 append_run(&mut runs, event, InlineStyle::default());
                 while let Some(next) = events.peek() {
@@ -729,10 +718,6 @@ fn append_run(out: &mut Vec<InlineRun>, event: Event<'_>, mut style: InlineStyle
             style.task = Some(TaskMarker { checked });
             "\u{200b}".into()
         }
-        Event::InlineMath(text) => {
-            style.math = true;
-            text.into_string()
-        }
         _ => return,
     };
     out.push(InlineRun { text, style });
@@ -757,6 +742,83 @@ mod note_break_tests {
             panic!("expected code")
         };
         assert_eq!(code, "one\ntwo\n");
+    }
+}
+
+#[cfg(test)]
+mod dollar_tests {
+    use super::*;
+
+    fn styled_text(runs: &[InlineRun]) -> Vec<(String, bool, bool)> {
+        let mut out: Vec<(String, bool, bool)> = Vec::new();
+        for run in runs {
+            match out.last_mut() {
+                Some((text, bold, code)) if (*bold, *code) == (run.style.bold, run.style.code) => {
+                    text.push_str(&run.text)
+                }
+                _ => out.push((run.text.clone(), run.style.bold, run.style.code)),
+            }
+        }
+        out
+    }
+    fn paragraph(block: &Block) -> Vec<(String, bool, bool)> {
+        let Block::Paragraph { runs } = block else {
+            panic!("expected paragraph, got {block:?}")
+        };
+        styled_text(runs)
+    }
+
+    #[test]
+    fn two_amounts_in_one_block_stay_literal() {
+        let prose = "the +$1,000 is printed on the statement, the other 7 deposits ($7,800).";
+        let tree = parse_full(prose);
+        assert_eq!(
+            paragraph(&tree.blocks[0].block),
+            [(prose.to_owned(), false, false)]
+        );
+    }
+
+    #[test]
+    fn markdown_between_two_amounts_still_applies() {
+        let tree = parse_full("pay $5 for **this** and `echo $HOME` (total $5-$6)");
+        assert_eq!(
+            paragraph(&tree.blocks[0].block),
+            [
+                ("pay $5 for ".to_owned(), false, false),
+                ("this".to_owned(), true, false),
+                (" and ".to_owned(), false, false),
+                ("echo $HOME".to_owned(), false, true),
+                (" (total $5-$6)".to_owned(), false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn amounts_in_table_cells_and_list_items_stay_literal() {
+        let tree = parse_full("| a | b |\n| - | - |\n| $1-$2 | $3 |\n\n- from $4-$5\n");
+        let Block::Table { rows, .. } = &tree.blocks[0].block else {
+            panic!("expected table")
+        };
+        assert_eq!(
+            styled_text(&rows[0][0]),
+            [("$1-$2".to_owned(), false, false)]
+        );
+        let Block::List { items, .. } = &tree.blocks[1].block else {
+            panic!("expected list")
+        };
+        assert_eq!(
+            paragraph(&items[0][0]),
+            [("from $4-$5".to_owned(), false, false)]
+        );
+    }
+
+    #[test]
+    fn double_dollar_text_is_shown_instead_of_dropped() {
+        let tree = parse_full("$$x^2$$");
+        assert_eq!(
+            paragraph(&tree.blocks[0].block),
+            [("$$x^2$$".to_owned(), false, false)]
+        );
     }
 }
 

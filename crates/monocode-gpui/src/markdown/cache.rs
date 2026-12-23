@@ -38,7 +38,7 @@ impl PreparedInline {
             let range = start..text.len();
             let word_start = word;
             let mut pieces = Vec::new();
-            if !style.code && !style.math && style.link.is_none() {
+            if !style.code && style.link.is_none() {
                 for piece in run.text.split_inclusive(char::is_whitespace) {
                     let index = (!piece.trim().is_empty()).then(|| {
                         let index = word;
@@ -49,7 +49,7 @@ impl PreparedInline {
                     cursor += piece.len();
                 }
             }
-            if style.code || style.math {
+            if style.code {
                 fonts.push((range.clone(), crate::fonts::mono().into()));
             }
             if let Some(url) = &style.link {
@@ -114,7 +114,6 @@ fn row_bytes(row: &MarkdownRow) -> usize {
                     .sum::<usize>()
                     + std::mem::size_of_val(align.as_slice())
             }
-            Part::Math(text) => text.capacity(),
             _ => 0,
         }
 }
