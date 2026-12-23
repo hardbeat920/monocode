@@ -3,6 +3,15 @@ import { writeChild } from "./child";
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
+  /** Restarts an idle deadline when the child sends anything. */
+  touch?: () => void;
+};
+
+export type JsonRpcRequestOptions = {
+  /** The deadline counts silence from the child, not the request's age. */
+  idle?: boolean;
+  /** While true (e.g. an approval is waiting on the person), the deadline holds. */
+  held?: () => boolean;
 };
 
 export type JsonRpcId = number | string;
@@ -58,6 +67,7 @@ export class JsonRpcClient {
   pushLine(line: string) {
     const trimmed = line.trim();
     if (!trimmed) return;
+    for (const pending of this.pending.values()) pending.touch?.();
     let msg: JsonRpcMessage;
     try {
       msg = JSON.parse(trimmed) as JsonRpcMessage;
@@ -93,6 +103,7 @@ export class JsonRpcClient {
     method: string,
     params?: unknown,
     timeoutMs = 0,
+    options: JsonRpcRequestOptions = {},
   ): Promise<T> {
     if (this.closed) throw new Error("Harness process is not running");
     const id = this.nextId++;
@@ -101,22 +112,27 @@ export class JsonRpcClient {
     // Tauri to deliver its stdout event before harness_write resolves; adding
     // the pending entry after send() silently discarded that response.
     const response = new Promise<T>((resolve, reject) => {
-      const timer =
-        timeoutMs > 0
-          ? setTimeout(() => {
-              this.pending.delete(key);
-              reject(new Error(`${method} timed out`));
-            }, timeoutMs)
-          : undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => {
+        if (timeoutMs <= 0) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (options.held?.()) return arm();
+          this.pending.delete(key);
+          reject(new Error(`${method} timed out`));
+        }, timeoutMs);
+      };
+      arm();
       this.pending.set(key, {
         resolve: (value) => {
-          if (timer) clearTimeout(timer);
+          clearTimeout(timer);
           resolve(value as T);
         },
         reject: (error) => {
-          if (timer) clearTimeout(timer);
+          clearTimeout(timer);
           reject(error);
         },
+        touch: options.idle ? arm : undefined,
       });
     });
     // The deadline may settle `response` while we are still suspended in
