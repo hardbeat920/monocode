@@ -319,6 +319,17 @@ pub(super) fn respond(
                 },
             );
         }
+        "pi-form" => {
+            return write_json(
+                stdin,
+                if answered {
+                    let answers: Vec<_> = pairs.map(|(q, a)| (q.id.clone(), a)).collect();
+                    json!({"type":"extension_ui_response","id":wire,"data":ask_form::data(request, &answers)})
+                } else {
+                    json!({"type":"extension_ui_response","id":wire,"cancelled":true})
+                },
+            );
+        }
         _ => json!({}),
     };
     write_json(stdin, json!({"jsonrpc":"2.0","id":wire,"result":result}))
@@ -405,6 +416,109 @@ mod tests {
             response,
             json!({"type":"extension_ui_response","id":"r","value":"Second"})
         );
+    }
+    const ASK_FORM: &str = r#"<form><p>Sessions are lost on restart.</p><fieldset><legend>Session store</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite</label><label><input type="radio" name="store" value="redis"> Redis</label></fieldset><label>Lifetime (days) <input type="number" name="ttl" value="30"></label></form>"#;
+    #[test]
+    fn omp_ask_forms_become_one_question_and_answer_with_form_data() {
+        let mut p = protocol(Kind::Omp);
+        let mut out = Vec::new();
+        let events = p
+            .frame(
+                json!({"type":"extension_ui_request","id":"form-1","method":"form","html":ASK_FORM}),
+                &mut out,
+            )
+            .unwrap();
+        assert!(out.is_empty(), "the form waits for the user");
+        let Event::Question(question) = &events[0] else {
+            panic!("expected question")
+        };
+        assert_eq!(question.title, "Session store");
+        let prompts: Vec<_> = question.items.iter().map(|i| i.prompt.as_str()).collect();
+        assert_eq!(
+            prompts,
+            [
+                "Sessions are lost on restart.\n\nSession store",
+                "Lifetime (days)"
+            ]
+        );
+        assert!(question.items.iter().all(|i| i.allow_custom && !i.multiple));
+        let response = answer(
+            &mut p,
+            &events[0],
+            vec![vec!["Redis".into()], vec!["14".into()]],
+        );
+        assert_eq!(
+            response,
+            json!({"type":"extension_ui_response","id":"form-1","data":{"store":"redis","ttl":14.0}})
+        );
+        let events = p
+            .frame(
+                json!({"type":"extension_ui_request","id":"form-2","method":"form","html":ASK_FORM}),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        let Event::Question(question) = &events[0] else {
+            panic!("expected question")
+        };
+        let mut out = Vec::new();
+        p.respond(
+            Control {
+                id: question.id.clone(),
+                decision: Decision::Deny,
+            },
+            &mut out,
+        )
+        .unwrap();
+        let skipped: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            skipped,
+            json!({"type":"extension_ui_response","id":"form-2","cancelled":true})
+        );
+    }
+    #[test]
+    fn omp_cancel_closes_the_dialog_named_by_its_target() {
+        let mut p = protocol(Kind::Omp);
+        let events = p
+            .frame(
+                json!({"type":"extension_ui_request","id":"form-1","method":"form","html":ASK_FORM}),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        let Event::Question(question) = &events[0] else {
+            panic!("expected question")
+        };
+        let mut out = Vec::new();
+        let unrelated = p.frame(json!({"type":"extension_ui_request","id":"cancel-0","method":"cancel","targetId":"other"}),&mut out).unwrap();
+        assert!(unrelated.is_empty() && out.is_empty());
+        let events = p.frame(json!({"type":"extension_ui_request","id":"cancel-1","method":"cancel","targetId":"form-1"}),&mut out).unwrap();
+        assert_eq!(events, vec![Event::QuestionResolved(question.id.clone())]);
+        assert!(p.questions.is_empty());
+    }
+    #[test]
+    fn omp_password_forms_are_refused_not_collected_as_chat_text() {
+        let mut p = protocol(Kind::Omp);
+        let mut out = Vec::new();
+        let events = p.frame(json!({"type":"extension_ui_request","id":"form-1","method":"form","html":"<form><label>Token <input type=password name=token></label></form>"}),&mut out).unwrap();
+        assert!(matches!(events.as_slice(), [Event::Status(_)]));
+        let response: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            response,
+            json!({"type":"extension_ui_response","id":"form-1","cancelled":true})
+        );
+        assert!(p.questions.is_empty());
+    }
+    #[test]
+    fn omp_forms_without_questions_are_dismissed_instead_of_blocking_the_turn() {
+        let mut p = protocol(Kind::Omp);
+        let mut out = Vec::new();
+        let events = p.frame(json!({"type":"extension_ui_request","id":"form-1","method":"form","html":"<form><p>Only text</p></form>"}),&mut out).unwrap();
+        assert!(matches!(events.as_slice(), [Event::Status(_)]));
+        let response: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            response,
+            json!({"type":"extension_ui_response","id":"form-1","cancelled":true})
+        );
+        assert!(p.questions.is_empty());
     }
     #[test]
     fn secret_and_duplicate_questions_are_rejected() {
