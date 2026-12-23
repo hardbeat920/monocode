@@ -546,6 +546,9 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.cwd,
     { provider: "claude", id: input.providerAccountId ?? "default" },
     "claude",
+    undefined,
+    undefined,
+    true,
   );
 
   liveByThread.set(input.sessionId, live);

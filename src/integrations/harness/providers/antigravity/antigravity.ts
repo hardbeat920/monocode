@@ -469,6 +469,9 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       antigravitySpawnCwd(path, input.cwd),
       undefined,
       "antigravity",
+      undefined,
+      undefined,
+      true,
     );
     if (retired()) throw new Error("Antigravity session stopped during startup");
     try {

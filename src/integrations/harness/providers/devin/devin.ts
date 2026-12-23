@@ -298,6 +298,7 @@ export async function startDevinAcp(
     "devin",
     undefined,
     options.askBeforeEdits,
+    true,
   );
   let init: unknown;
   try {
