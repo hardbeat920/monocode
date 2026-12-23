@@ -9,6 +9,7 @@ mod keybindings;
 mod mcp;
 mod mobile;
 mod monos;
+mod orchestration;
 mod providers;
 mod skills;
 mod worktrees;
@@ -18,6 +19,7 @@ pub(crate) use appearance::{ACCENTS, swatch};
 pub(super) use connections::ConnectionsState;
 pub(crate) use keybindings::command_shortcut;
 pub(super) use mobile::MobileState;
+pub(super) use orchestration::OrchestrationEditor;
 
 use super::{Section, SettingsView};
 use gpui::{AnyElement, Context, Window};
@@ -37,6 +39,7 @@ impl SettingsView {
             Section::Keybindings => self.keybindings_page(cx),
             Section::Chat => self.chat_page(cx),
             Section::Providers => self.providers_page(cx),
+            Section::Orchestrator => self.orchestration_page(cx),
             Section::Mcp => self.mcp_page(cx),
             Section::Skills => self.skills_page(cx),
             Section::Monos => self.monos_page(cx),

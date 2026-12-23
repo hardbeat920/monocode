@@ -21,6 +21,7 @@ mod media;
 #[cfg(test)]
 #[path = "file_editor/tests.rs"]
 mod parity_tests;
+mod pdf;
 mod search;
 mod selection;
 
@@ -157,6 +158,7 @@ pub(crate) struct FileEditor {
     match_index: usize,
     document: Option<TextDocument>,
     image: Option<Arc<Image>>,
+    pdf: Option<Entity<pdf::PdfPreview>>,
     media: Option<Entity<media::MediaPreview>>,
     media_events: Option<Subscription>,
     /// Each edit renders a fresh sprite; the one it replaces is given back.
@@ -301,6 +303,7 @@ impl FileEditor {
             match_index: 0,
             document: None,
             image: None,
+            pdf: None,
             media: None,
             media_events: None,
             svg_preview: None,
@@ -390,6 +393,9 @@ impl FileEditor {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                if !matches!(&result, Ok(Document::Pdf { .. })) {
+                    this.pdf = None;
+                }
                 match result {
                     Ok(Document::Text(doc)) => {
                         if !force
@@ -425,6 +431,31 @@ impl FileEditor {
                         this.apply_navigation(cx);
                         this.update_preview(cx);
                         this.schedule_analysis(cx);
+                        cx.emit(FileEvent::Dirty);
+                    }
+                    Ok(Document::Pdf { bytes }) => {
+                        if this.dirty && !force {
+                            this.disk_changed = true;
+                            cx.notify();
+                            return;
+                        }
+                        if !force
+                            && this
+                                .pdf
+                                .as_ref()
+                                .is_some_and(|pdf| pdf.read(cx).same_bytes(&bytes))
+                        {
+                            return;
+                        }
+                        this.pdf =
+                            Some(cx.new(|cx| pdf::PdfPreview::new(this.path.clone(), bytes, cx)));
+                        this.media = None;
+                        this.image = None;
+                        this.document = None;
+                        this.unsupported = None;
+                        this.error = None;
+                        this.dirty = false;
+                        this.disk_changed = false;
                         cx.emit(FileEvent::Dirty);
                     }
                     Ok(Document::Image {
@@ -1020,7 +1051,9 @@ impl gpui::Render for FileEditor {
             None if self.preview => self.svg_preview.clone().map(ImageSource::Render),
             None => None,
         };
-        let body: AnyElement = if let Some(media) = &self.media {
+        let body: AnyElement = if let Some(pdf) = &self.pdf {
+            pdf.clone().into_any_element()
+        } else if let Some(media) = &self.media {
             media.clone().into_any_element()
         } else if let Some(image) = preview_image {
             div()

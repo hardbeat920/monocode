@@ -1,5 +1,6 @@
 //! Subscription usage, ported from rateLimits.ts and src-tauri/rate_limits.rs.
 //! Blocking probes belong on a worker. Credentials are read only, never rotated.
+pub mod antigravity;
 pub(crate) mod claude;
 mod devin;
 mod opencode;
@@ -43,6 +44,9 @@ impl Window {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
     pub windows: Vec<Window>,
+    /// All model groups for details; windows remains the active model's limits.
+    #[serde(default)]
+    pub groups: Vec<QuotaGroup>,
     pub updated_at: i64,
     #[serde(default)]
     pub reset_credits: Option<ResetCredits>,
@@ -51,6 +55,13 @@ pub struct Snapshot {
     #[serde(default)]
     pub identity: Option<crate::accounts::Identity>,
 }
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct QuotaGroup {
+    pub id: String,
+    pub label: String,
+    pub windows: Vec<Window>,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResetCredits {
     pub available_count: u64,
@@ -133,6 +144,9 @@ pub fn fetch_for(
     profile: &crate::accounts::Profile,
     model: Option<&str>,
 ) -> Result<Snapshot, FetchError> {
+    if kind == Kind::Antigravity {
+        return antigravity::fetch(model);
+    }
     if kind == Kind::Devin {
         return fetch_devin();
     }
@@ -505,6 +519,22 @@ fn parse_reset_credits(value: &Value) -> Option<ResetCredits> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[ignore = "requires an authenticated Antigravity CLI"]
+    fn antigravity_live_usage_is_not_reported_as_disconnected() {
+        let snapshot = fetch_for(
+            Kind::Antigravity,
+            &Default::default(),
+            Some("gemini-4-hydrogen-high"),
+        )
+        .expect("an authenticated Antigravity account must expose its real quota");
+        assert!(!snapshot.windows.is_empty());
+        assert!(snapshot
+            .windows
+            .iter()
+            .all(|w| w.used_percent.is_finite() && (0. ..=100.).contains(&w.used_percent)));
+    }
 
     #[test]
     fn explicit_codex_windows_win_before_positional_fallbacks() {

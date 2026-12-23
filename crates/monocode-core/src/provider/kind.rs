@@ -70,6 +70,15 @@ impl Kind {
             _ => self.id(),
         }
     }
+    /// Other executable names the same harness ships under. Antigravity's
+    /// installer now drops the standalone `.par` ACP server in favour of the
+    /// unified `agy` CLI, which serves ACP through `agy acp`.
+    pub fn binary_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::Antigravity => &["agy"],
+            _ => &[],
+        }
+    }
     pub(super) fn install_dirs(self) -> &'static [&'static str] {
         match self {
             Self::Grok => &[".grok/bin"],
@@ -90,7 +99,7 @@ impl Kind {
         matches!(self, Self::Pi | Self::Omp)
     }
     pub fn subscription_usage(self) -> bool {
-        matches!(self, Self::Codex | Self::Claude)
+        matches!(self, Self::Codex | Self::Claude | Self::Antigravity)
     }
     /// The name shown when the binary is missing, matching the React harness map.
     fn install_name(self) -> &'static str {
@@ -100,7 +109,7 @@ impl Kind {
             Self::Cursor => "Cursor CLI",
             Self::Grok => "Grok Build CLI",
             Self::OpenCode => "OpenCode CLI",
-            Self::Antigravity => "Antigravity ACP server (agy_acp_server.par)",
+            Self::Antigravity => "Antigravity CLI (agy)",
             Self::Pi => "Pi CLI",
             Self::Omp => "omp CLI",
             Self::Fx => "fx CLI",
@@ -157,7 +166,7 @@ mod tests {
     fn unavailable_hint_matches_the_react_copy() {
         assert_eq!(
             Kind::Antigravity.unavailable_hint(),
-            "Antigravity ACP server (agy_acp_server.par) not found. Install it, or restart MonoCode if it is already installed."
+            "Antigravity CLI (agy) not found. Install it, or restart MonoCode if it is already installed."
         );
         assert_eq!(
             Kind::Pi.unavailable_hint(),

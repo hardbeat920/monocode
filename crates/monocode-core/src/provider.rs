@@ -196,6 +196,13 @@ pub fn resolve_auto(kind: Kind) -> Option<PathBuf> {
     ] {
         candidates.push(Path::new(dir).join(kind.binary_name()));
     }
+    for alias in kind.binary_aliases() {
+        let paths: Vec<_> = candidates
+            .iter()
+            .filter_map(|p| p.parent().map(|dir| dir.join(alias)))
+            .collect();
+        candidates.extend(paths);
+    }
     if matches!(kind, Kind::Cursor | Kind::Pi) {
         let alias = if kind == Kind::Cursor {
             "agent"
@@ -1106,6 +1113,9 @@ impl Protocol {
             if self.visible_question.as_deref() == Some(control.id.as_str()) {
                 self.visible_question = None;
             }
+            if kind == "antigravity" {
+                return self.acp_answer_question(&wire, &question, control.decision, stdin);
+            }
             if kind == "codex-async" {
                 if let Decision::Answer(answers) = &control.decision {
                     let text = question
@@ -1567,11 +1577,16 @@ fn run_operation(
         _ => acp::configure(&mut command, &request)?,
     }
     command
-        .current_dir(if request.kind == Kind::Antigravity {
-            request.binary.parent().unwrap_or(&request.cwd)
-        } else {
-            &request.cwd
-        })
+        .current_dir(
+            if request.kind == Kind::Antigravity
+                && !acp::antigravity_uses_acp_subcommand(&request.binary)
+            {
+                // The standalone `.par` server resolves its resources beside itself.
+                request.binary.parent().unwrap_or(&request.cwd)
+            } else {
+                &request.cwd
+            },
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

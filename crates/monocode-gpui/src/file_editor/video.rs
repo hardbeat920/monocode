@@ -34,8 +34,28 @@ struct Hosted {
     view: Retained<NSView>,
     player: Retained<AnyObject>,
 }
-#[derive(Clone)]
+// GPUI owns this guard only while the canvas participates in a frame.
+// A cached editor can outlive its pane. Reparenting shares the guard so
+// dropping the old pane cannot detach the newly painted player.
+struct Mount(Rc<RefCell<Option<Hosted>>>);
+impl Drop for Mount {
+    fn drop(&mut self) {
+        if let Some(host) = self.0.borrow().as_ref() {
+            host.detach();
+        }
+    }
+}
+impl Hosted {
+    fn detach(&self) {
+        unsafe {
+            let _: () = msg_send![&self.player, pause];
+        }
+        self.clip.setHidden(true);
+        self.clip.removeFromSuperview();
+    }
+}
 pub(super) struct Video {
+    mount: Rc<RefCell<std::rc::Weak<Mount>>>,
     path: String,
     host: Rc<RefCell<Option<Hosted>>>,
 }
@@ -43,6 +63,7 @@ impl Video {
     pub(super) fn new(path: String) -> Self {
         Self {
             path,
+            mount: Default::default(),
             host: Rc::new(RefCell::new(None)),
         }
     }
@@ -54,9 +75,8 @@ impl Video {
         }
     }
     pub(super) fn hide(&self) {
-        self.pause();
         if let Some(host) = self.host.borrow().as_ref() {
-            host.clip.setHidden(true);
+            host.detach();
         }
     }
     pub(super) fn metadata(&self) -> Option<(u32, u32, f64, bool)> {
@@ -85,8 +105,16 @@ impl Video {
     }
     pub(super) fn element(&self) -> AnyElement {
         let host = self.host.clone();
+        let mount = self.mount.clone();
         let path = self.path.clone();
         canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            window.with_global_id(("native-video", Rc::as_ptr(&host) as usize).into(), |id, window| {
+                window.with_element_state(id, |previous: Option<Rc<Mount>>, _| {
+                    let guard = previous.or_else(|| mount.borrow().upgrade()).unwrap_or_else(|| Rc::new(Mount(host.clone())));
+                    *mount.borrow_mut() = Rc::downgrade(&guard);
+                    ((), guard)
+                });
+            });
             let Ok(handle) = HasWindowHandle::window_handle(window) else { return; };
             let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return; };
             let parent = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
@@ -96,7 +124,7 @@ impl Video {
             let bounds = bounds.map(|v| v * zoom);
             let mut host = host.borrow_mut();
             if clipped.size.width <= gpui::px(0.) || clipped.size.height <= gpui::px(0.) {
-                if let Some(host) = host.as_ref() { host.clip.setHidden(true); }
+                if let Some(host) = host.as_ref() { host.detach(); }
                 return;
             }
             let y = if parent.isFlipped() { f64::from(clipped.top()) } else { parent.bounds().size.height - f64::from(clipped.bottom()) };
@@ -136,10 +164,7 @@ impl Video {
 impl Drop for Video {
     fn drop(&mut self) {
         if let Some(host) = self.host.borrow_mut().take() {
-            unsafe {
-                let _: () = msg_send![&host.player, pause];
-            }
-            host.clip.removeFromSuperview();
+            host.detach();
         }
     }
 }
@@ -166,5 +191,77 @@ mod tests {
                 "{selector}: expected {expected}, actual {actual}"
             );
         }
+    }
+    struct Preview {
+        video: Video,
+        visible: bool,
+        slot: usize,
+    }
+    impl gpui::Render for Preview {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            gpui::div()
+                .id(("pane", self.slot))
+                .size_full()
+                .when(self.visible, |d| d.child(self.video.element()))
+        }
+    }
+
+    #[gpui::test]
+    fn cached_video_detaches_when_its_pane_disappears(cx: &mut gpui::TestAppContext) {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|_| Preview {
+                    video: Video::new("fixture.mp4".into()),
+                    visible: true,
+                    slot: 0,
+                })
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        let mounted = window
+            .update(cx, |view, _, _| view.video.mount.borrow().clone())
+            .unwrap();
+        assert!(mounted.upgrade().is_some());
+        // Moving between pane slots must not tear down the reparented player.
+        window
+            .update(cx, |view, _, cx| {
+                view.slot = 1;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        assert!(mounted.upgrade().is_some());
+        window
+            .update(cx, |view, _, cx| {
+                view.visible = false;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        assert!(
+            mounted.upgrade().is_none(),
+            "cached session retained its native overlay"
+        );
+        window
+            .update(cx, |view, _, cx| {
+                view.visible = true;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        window
+            .update(cx, |view, _, _| {
+                assert!(view.video.mount.borrow().upgrade().is_some())
+            })
+            .unwrap();
     }
 }

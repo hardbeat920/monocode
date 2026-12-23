@@ -408,12 +408,18 @@ impl UsageFooter {
             _ => "Rate-limit details".into(),
         };
         let windows = state.snapshot.iter().flat_map(|s| &s.windows);
+        let groups = state.snapshot.iter().flat_map(|s| &s.groups);
+        let grouped = state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| !s.groups.is_empty());
         let has_windows = state
             .snapshot
             .as_ref()
-            .is_some_and(|s| !s.windows.is_empty());
+            .is_some_and(|s| !s.windows.is_empty() || !s.groups.is_empty());
         div()
             .id("usage-details-content")
+            .debug_selector(|| "usage-details-content".into())
             .role(Role::Dialog)
             .aria_label(format!("{} usage details", self.kind.label()))
             .track_focus(&self.details)
@@ -423,6 +429,8 @@ impl UsageFooter {
             }))
             .flex()
             .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
             .text_size(px(11.))
             .text_color(content(1.))
             .child(
@@ -541,8 +549,34 @@ impl UsageFooter {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_shrink_0()
                     .gap(px(6.))
-                    .children(windows.map(|w| self.window_card(w, now))),
+                    .children(
+                        windows
+                            .filter(|_| !grouped)
+                            .map(|w| self.window_card(w, now)),
+                    )
+                    .children(groups.map(|group| {
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "usage-quota-group-{}",
+                                group.id
+                            )))
+                            .debug_selector(|| format!("usage-quota-group-{}", group.id))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .mb_1()
+                            .child(
+                                div()
+                                    .px_1()
+                                    .py_1()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(content(0.7))
+                                    .child(group.label.clone()),
+                            )
+                            .children(group.windows.iter().map(|w| self.window_card(w, now)))
+                    })),
             )
             .children(
                 state
@@ -721,7 +755,13 @@ impl UsageFooter {
                             "remaining"
                         }
                     ))
-                    .child(div().truncate().child(w.reset_label(now))),
+                    .child(div().truncate().child(
+                        if self.kind == Kind::Antigravity && used == 0. && w.resets_at.is_none() {
+                            "Quota available".into()
+                        } else {
+                            w.reset_label(now)
+                        },
+                    )),
             )
     }
     fn suggestion(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -815,7 +855,13 @@ impl Render for UsageFooter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = &self.cache[index(self.kind)];
         let now = usage::now_ms();
-        let label = if let Some(snapshot) = &state.snapshot {
+        let label = if state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.windows.is_empty() && !s.groups.is_empty())
+        {
+            "quota details".into()
+        } else if let Some(snapshot) = &state.snapshot {
             snapshot
                 .windows
                 .iter()
@@ -972,6 +1018,89 @@ impl Render for UsageFooter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[gpui::test]
+    fn antigravity_details_show_both_groups_and_scroll_to_the_second_group(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let window = cx.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                        gpui::point(px(0.), px(0.)),
+                        gpui::size(px(400.), px(300.)),
+                    ))),
+                    ..Default::default()
+                },
+                |_, cx| cx.new(|cx| UsageFooter::new(Kind::Antigravity, cx)),
+            )
+            .unwrap()
+        });
+        window
+            .update(cx, |footer, window, cx| {
+                let windows = vec![
+                    usage::Window {
+                        used_percent: 36.,
+                        minutes: 300,
+                        resets_at: Some(usage::now_ms() + 3_600_000),
+                    },
+                    usage::Window {
+                        used_percent: 10.,
+                        minutes: 10_080,
+                        resets_at: Some(usage::now_ms() + 86_400_000),
+                    },
+                ];
+                footer.cache[index(Kind::Antigravity)].complete(Ok(Snapshot {
+                    windows: windows.clone(),
+                    groups: vec![
+                        usage::QuotaGroup {
+                            id: "gemini".into(),
+                            label: "Gemini models".into(),
+                            windows,
+                        },
+                        usage::QuotaGroup {
+                            id: "3p".into(),
+                            label: "Claude & GPT models".into(),
+                            windows: vec![
+                                usage::Window {
+                                    used_percent: 0.,
+                                    minutes: 300,
+                                    resets_at: None,
+                                },
+                                usage::Window {
+                                    used_percent: 0.,
+                                    minutes: 10_080,
+                                    resets_at: None,
+                                },
+                            ],
+                        },
+                    ],
+                    updated_at: usage::now_ms(),
+                    ..Default::default()
+                }));
+                footer.toggle(window, cx);
+            })
+            .unwrap();
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.refresh().unwrap();
+        let first = visual.debug_bounds("usage-quota-group-gemini").unwrap();
+        let second = visual.debug_bounds("usage-quota-group-3p").unwrap();
+        assert!(second.origin.y > first.origin.y);
+        let panel = visual.debug_bounds("usage-details-content").unwrap();
+        assert!(panel.size.height <= px(460.));
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: panel.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-240.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        visual.run_until_parked();
+        let scrolled = visual.debug_bounds("usage-quota-group-3p").unwrap();
+        assert!(
+            scrolled.origin.y < second.origin.y,
+            "the second group's limits must remain reachable: panel={panel:?}, first={first:?}, second={second:?}, after={scrolled:?}"
+        );
+    }
+
     #[gpui::test]
     fn details_open_with_keyboard_escape_restores_focus_and_provider_caches_stay_separate(
         cx: &mut gpui::TestAppContext,

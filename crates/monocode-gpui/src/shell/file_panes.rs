@@ -3,6 +3,53 @@
 use super::*;
 
 impl Shell {
+    pub(super) fn open_link_path(
+        &mut self,
+        raw: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigation_revision += 1;
+        let revision = self.navigation_revision;
+        let cwd = self.git.read(cx).project().to_owned();
+        let (path, location) = crate::file_editor::file_location(&raw, &cwd);
+        let root = cwd.clone();
+        let work = cx.background_executor().spawn(async move {
+            monocode_core::files::document::resolve_link_path(
+                std::path::Path::new(&path),
+                std::path::Path::new(&root),
+            )
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.navigation_revision != revision {
+                    return;
+                }
+                let path = match path {
+                    Ok(path) => path.to_string_lossy().into_owned(),
+                    Err(error) => {
+                        this.error = Some(error);
+                        cx.notify();
+                        return;
+                    }
+                };
+                this.open_review(crate::review::ReviewTab::File { cwd, path }, window, cx);
+                if this.mono_active(cx)
+                    && let Some(owner) = this.workspace.active
+                    && let Some(pane) = this.independent_file_pane(owner, cx)
+                {
+                    this.open_file_pane(pane, window, cx);
+                }
+                if let Some((line, column)) = location
+                    && let Some(pane) = this.active_review(cx)
+                {
+                    pane.update(cx, |pane, cx| pane.navigate_file(line, column, cx));
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn independent_file_pane(&mut self, id: i64, cx: &mut Context<Self>) -> Option<i64> {
         let pane = self.take_review_pane(id, cx)?;
         self.workspace.open(pane);
@@ -111,6 +158,46 @@ mod tests {
     use crate::{review::ReviewTab, shell::tests::window};
     use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, point};
 
+    #[gpui::test]
+    fn bare_file_link_finds_a_unique_project_file_in_a_subdirectory(cx: &mut TestAppContext) {
+        let (window, _, _) = window(cx);
+        cx.run_until_parked();
+        let folder =
+            std::env::temp_dir().join(format!("monocode-bare-file-link-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("static/img")).unwrap();
+        let target = folder.join("static/img/scene.jpg");
+        std::fs::write(&target, "image fixture").unwrap();
+        window
+            .update(cx, |shell, w, cx| {
+                let cwd = folder.to_string_lossy().into_owned();
+                shell.select_project(cwd, w, cx);
+                shell.create_session(shell.default_choice(), false, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        window
+            .update(cx, |shell, w, cx| {
+                shell.focus_active(w, cx);
+                // Markdown binds a bare mention to its document's project first.
+                w.dispatch_action(
+                    Box::new(crate::file_editor::OpenPath(
+                        folder.join("scene.jpg").to_string_lossy().into_owned(),
+                    )),
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |shell, _, cx| {
+                let review = shell.active_review(cx).unwrap();
+                let editor = review.read(cx).active_editor().unwrap();
+                assert_eq!(editor.read(cx).path, target.to_string_lossy());
+            })
+            .unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
     #[gpui::test]
     fn mono_file_link_opens_visible_editor_and_preserves_its_chat(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
