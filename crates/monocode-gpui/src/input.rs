@@ -156,6 +156,31 @@ pub fn bind(cx: &mut App) {
             KeyBinding::new("cmd-shift-down", SelectDocumentEnd, Some("Composer")),
             KeyBinding::new("cmd-backspace", DeleteToHome, Some("Composer")),
             KeyBinding::new("cmd-delete", DeleteToEnd, Some("Composer")),
+            KeyBinding::new("ctrl-a", Home, Some("Composer")),
+            KeyBinding::new("ctrl-e", End, Some("Composer")),
+            KeyBinding::new("ctrl-b", Left, Some("Composer")),
+            KeyBinding::new("ctrl-f", Right, Some("Composer")),
+            KeyBinding::new("ctrl-p", Up, Some("Composer")),
+            KeyBinding::new("ctrl-n", Down, Some("Composer")),
+            KeyBinding::new("ctrl-left", Home, Some("Composer")),
+            KeyBinding::new("ctrl-right", End, Some("Composer")),
+            KeyBinding::new("ctrl-shift-a", SelectHome, Some("Composer")),
+            KeyBinding::new("ctrl-shift-e", SelectEnd, Some("Composer")),
+            KeyBinding::new("ctrl-shift-b", SelectLeft, Some("Composer")),
+            KeyBinding::new("ctrl-shift-f", SelectRight, Some("Composer")),
+            KeyBinding::new("ctrl-shift-p", SelectUp, Some("Composer")),
+            KeyBinding::new("ctrl-shift-n", SelectDown, Some("Composer")),
+            KeyBinding::new("ctrl-shift-left", SelectHome, Some("Composer")),
+            KeyBinding::new("ctrl-shift-right", SelectEnd, Some("Composer")),
+            KeyBinding::new("ctrl-alt-b", WordLeft, Some("Composer")),
+            KeyBinding::new("ctrl-alt-f", WordRight, Some("Composer")),
+            KeyBinding::new("ctrl-alt-shift-b", SelectWordLeft, Some("Composer")),
+            KeyBinding::new("ctrl-alt-shift-f", SelectWordRight, Some("Composer")),
+            KeyBinding::new("ctrl-d", Delete, Some("Composer")),
+            KeyBinding::new("ctrl-h", Backspace, Some("Composer")),
+            KeyBinding::new("ctrl-k", DeleteToEnd, Some("Composer")),
+            KeyBinding::new("ctrl-alt-backspace", DeleteWordLeft, Some("Composer")),
+            KeyBinding::new("alt-enter", Newline, Some("Composer")),
         ]);
     } else {
         cx.bind_keys([
@@ -2351,6 +2376,59 @@ mod native_input_tests {
             assert_eq!(selected(&input, cx), "e\u{301}🙂");
             cx.simulate_input(window.into(), "X");
             assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "café X");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn control_keys_edit_as_a_macos_text_view_does(cx: &mut TestAppContext) {
+        let window = field(cx, false);
+        let input = window.root(cx).unwrap();
+        // Each row is the result NSTextView gives for the same key from the same caret.
+        for (caret, key, expected) in [
+            (5, "ctrl-a", "|one two\nthree four"),
+            (5, "ctrl-e", "one two|\nthree four"),
+            (5, "ctrl-b", "one |two\nthree four"),
+            (5, "ctrl-f", "one tw|o\nthree four"),
+            (5, "ctrl-n", "one two\nthree| four"),
+            (13, "ctrl-p", "one t|wo\nthree four"),
+            (5, "ctrl-d", "one t|o\nthree four"),
+            (5, "ctrl-h", "one |wo\nthree four"),
+            (5, "ctrl-k", "one t|\nthree four"),
+            (5, "ctrl-left", "|one two\nthree four"),
+            (5, "ctrl-right", "one two|\nthree four"),
+            (5, "ctrl-shift-a", "[one t]wo\nthree four"),
+            (5, "ctrl-shift-e", "one t[wo]\nthree four"),
+            (5, "ctrl-shift-b", "one [t]wo\nthree four"),
+            (5, "ctrl-shift-f", "one t[w]o\nthree four"),
+            (5, "ctrl-shift-n", "one t[wo\nthree] four"),
+            (13, "ctrl-shift-p", "one t[wo\nthree] four"),
+            (5, "ctrl-shift-left", "[one t]wo\nthree four"),
+            (5, "ctrl-shift-right", "one t[wo]\nthree four"),
+            (5, "ctrl-alt-b", "one |two\nthree four"),
+            (5, "ctrl-alt-f", "one two|\nthree four"),
+            (5, "ctrl-alt-shift-b", "one [t]wo\nthree four"),
+            (5, "ctrl-alt-shift-f", "one t[wo]\nthree four"),
+            (5, "ctrl-alt-backspace", "one |wo\nthree four"),
+            (5, "alt-enter", "one t\n|wo\nthree four"),
+        ] {
+            replace(window, "one two\nthree four", cx);
+            window
+                .update(cx, |i, _, cx| i.select_range(caret..caret, cx))
+                .unwrap();
+            cx.refresh().unwrap();
+            cx.simulate_keystrokes(window.into(), key);
+            let marked = input.read_with(cx, |i, _| {
+                let mut text = i.content.to_string();
+                if i.selection.is_empty() {
+                    text.insert(i.selection.start, '|');
+                } else {
+                    text.insert(i.selection.end, ']');
+                    text.insert(i.selection.start, '[');
+                }
+                text
+            });
+            assert_eq!(marked, expected, "{key}");
         }
     }
 
