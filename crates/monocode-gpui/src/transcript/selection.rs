@@ -31,8 +31,12 @@ struct State {
     response: usize,
     quote: bool,
     drag: Option<Drag>,
-    menu: Option<Point<Pixels>>,
+    menu: Option<Menu>,
     layouts: HashMap<((usize, usize), usize, usize), Fragment>,
+}
+struct Menu {
+    position: Point<Pixels>,
+    copied: Option<Instant>,
 }
 struct Fragment {
     row: (usize, usize),
@@ -114,6 +118,7 @@ impl Selection {
     }
 }
 const MENU_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+const COPIED_FEEDBACK: std::time::Duration = std::time::Duration::from_millis(1500);
 /// The top centre of the selection's first line, as React anchors to the
 /// range's first client rect rather than the pointer.
 fn menu_anchor(state: &State) -> Option<Point<Pixels>> {
@@ -365,7 +370,7 @@ impl Element for SelectedText {
 impl TranscriptView {
     pub(super) fn selection_turn(&self) -> Option<usize> {
         let state = self.selection.0.borrow();
-        state.menu?;
+        state.menu.as_ref()?;
         self.messages
             .iter()
             .find(|m| m.start == state.response)
@@ -487,7 +492,10 @@ impl TranscriptView {
                 if state.drag.is_some() || state.anchor != anchor || state.head != head {
                     return;
                 }
-                state.menu = Some(menu_anchor(&state).unwrap_or(fallback));
+                state.menu = Some(Menu {
+                    position: menu_anchor(&state).unwrap_or(fallback),
+                    copied: None,
+                });
                 drop(state);
                 cx.notify();
             });
@@ -543,7 +551,9 @@ impl TranscriptView {
     }
     pub(super) fn selection_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.selection.0.borrow();
-        let position = state.menu?;
+        let menu = state.menu.as_ref()?;
+        let position = menu.position;
+        let copied = menu.copied.is_some();
         let quote = state.quote;
         let response = state.response;
         drop(state);
@@ -582,11 +592,33 @@ impl TranscriptView {
             .flex_col()
             .gap(px(2.))
             .child(
-                button("selection-copy", "Copy", "copy").on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                    },
-                )),
+                button(
+                    "selection-copy",
+                    if copied { "Copied" } else { "Copy" },
+                    if copied { "check" } else { "copy" },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                    let born = Instant::now();
+                    if let Some(menu) = this.selection.0.borrow_mut().menu.as_mut() {
+                        menu.copied = Some(born)
+                    }
+                    cx.notify();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(COPIED_FEEDBACK).await;
+                        let _ = this.update(cx, |this, cx| {
+                            let mut state = this.selection.0.borrow_mut();
+                            if let Some(menu) =
+                                state.menu.as_mut().filter(|menu| menu.copied == Some(born))
+                            {
+                                menu.copied = None;
+                                drop(state);
+                                cx.notify()
+                            }
+                        });
+                    })
+                    .detach();
+                })),
             )
             .when(quote, |d| {
                 d.child(
@@ -722,7 +754,10 @@ mod tests {
                 state.response = response;
                 state.anchor = Some(Position { row: key, byte: 7 });
                 state.head = Some(Position { row: key, byte: 11 });
-                state.menu = Some(gpui::point(px(10.), px(10.)));
+                state.menu = Some(Menu {
+                    position: gpui::point(px(10.), px(10.)),
+                    copied: None,
+                });
             }
             assert_eq!(view.selected_text().as_deref(), Some("this"));
             assert!(view.selection_menu(cx).is_some());
