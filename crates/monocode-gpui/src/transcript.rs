@@ -732,12 +732,12 @@ pub(crate) struct TranscriptView {
     /// Finished replies fold their work under "worked for".
     fold_work: bool,
     search_match: Option<(usize, String)>,
-    highlights: HashMap<u64, Option<Arc<HighlightedDocument>>>,
-    highlighting: HashSet<u64>,
-    highlight_queue: VecDeque<Arc<Fence>>,
+    highlights: HashMap<(u64, bool), Option<Arc<HighlightedDocument>>>,
+    highlighting: HashSet<(u64, bool)>,
+    highlight_queue: VecDeque<(Arc<Fence>, bool)>,
     highlight_active: bool,
     highlight_epoch: u64,
-    highlight_order: VecDeque<(u64, usize)>,
+    highlight_order: VecDeque<((u64, bool), usize)>,
     highlight_bytes: usize,
     copied: Option<u64>,
     copied_response: Option<(usize, Instant)>,
@@ -4383,36 +4383,38 @@ impl TranscriptView {
             cx.notify_paint();
         }
     }
-    fn highlight(&mut self, fence: &Arc<Fence>, cx: &mut Context<Self>) {
-        if self.highlights.contains_key(&fence.key) || self.highlighting.contains(&fence.key) {
+    fn highlight(&mut self, fence: &Arc<Fence>, light: bool, cx: &mut Context<Self>) {
+        let key = (fence.key, light);
+        if self.highlights.contains_key(&key) || self.highlighting.contains(&key) {
             return;
         }
         // Replace an obsolete queued version of a growing fence before it starts.
-        self.highlight_queue.retain(|queued| {
-            let obsolete =
-                fence.language == queued.language && fence.code.starts_with(queued.code.as_ref());
+        self.highlight_queue.retain(|(queued, queued_light)| {
+            let obsolete = *queued_light == light
+                && fence.language == queued.language
+                && fence.code.starts_with(queued.code.as_ref());
             if obsolete {
-                self.highlighting.remove(&queued.key);
+                self.highlighting.remove(&(queued.key, *queued_light));
             }
             !obsolete
         });
         if self.highlight_queue.len() >= 8 {
             return;
         }
-        self.highlighting.insert(fence.key);
-        self.highlight_queue.push_back(fence.clone());
+        self.highlighting.insert(key);
+        self.highlight_queue.push_back((fence.clone(), light));
         self.pump_highlights(cx);
     }
     fn pump_highlights(&mut self, cx: &mut Context<Self>) {
         if self.highlight_active {
             return;
         }
-        let Some(fence) = self.highlight_queue.pop_front() else {
+        let Some((fence, light)) = self.highlight_queue.pop_front() else {
             return;
         };
         self.highlight_active = true;
         let epoch = self.highlight_epoch;
-        let key = fence.key;
+        let key = (fence.key, light);
         let bytes = fence.code.len();
         let code = fence.code.to_string();
         let language = fence.language.clone();
@@ -4421,6 +4423,7 @@ impl TranscriptView {
                 source: &code,
                 path: None,
                 fence_tag: Some(&language),
+                light,
             })
             .ok()
             .map(Arc::new)
@@ -4459,7 +4462,8 @@ impl TranscriptView {
         ix: usize,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        self.highlight(&fence, cx);
+        let light = crate::theme::is_light();
+        self.highlight(&fence, light, cx);
         let first = lines.start == 0;
         let last = lines.end == fence.lines.len();
         let key = fence.key;
@@ -4597,7 +4601,9 @@ impl TranscriptView {
                     .child(markdown::code_lines_selected(
                         &fence,
                         lines,
-                        self.highlights.get(&key).and_then(|v| v.as_deref()),
+                        self.highlights
+                            .get(&(key, light))
+                            .and_then(|v| v.as_deref()),
                         self.search_match.as_ref().map_or("", |(_, q)| q.as_str()),
                         self.search_match
                             .as_ref()

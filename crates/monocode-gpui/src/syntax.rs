@@ -1,8 +1,8 @@
-//! AgentMarkdown's existing Shiki Dark+ palette applied to native text runs.
+//! AgentMarkdown's existing Shiki Dark+ palette and a light palette applied to native text runs.
 use std::{ops::Range, sync::OnceLock};
 use syntect::{
     easy::HighlightLines,
-    highlighting::{Color, FontStyle, StyleModifier, Theme, ThemeItem},
+    highlighting::{Color, FontStyle, StyleModifier, Theme, ThemeItem, ThemeSet},
     parsing::SyntaxSet,
     util::LinesWithEndings,
 };
@@ -10,6 +10,7 @@ pub(crate) struct HighlightRequest<'a> {
     pub source: &'a str,
     pub path: Option<&'a str>,
     pub fence_tag: Option<&'a str>,
+    pub light: bool,
 }
 pub(crate) struct HighlightSpan {
     pub range: Range<usize>,
@@ -28,7 +29,16 @@ fn color(value: &str) -> Option<Color> {
         a: 255,
     })
 }
-fn theme() -> &'static Theme {
+fn light_theme() -> &'static Theme {
+    static THEME: OnceLock<Theme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        ThemeSet::load_defaults()
+            .themes
+            .remove("InspiredGitHub")
+            .expect("syntect ships the InspiredGitHub theme")
+    })
+}
+fn dark_theme() -> &'static Theme {
     static THEME: OnceLock<Theme> = OnceLock::new();
     THEME.get_or_init(|| {
         let data: serde_json::Value =
@@ -82,6 +92,9 @@ pub(crate) struct LineHighlighter {
 }
 impl LineHighlighter {
     pub(crate) fn new(path: Option<&str>, fence_tag: Option<&str>) -> Self {
+        Self::with_theme(path, fence_tag, dark_theme())
+    }
+    fn with_theme(path: Option<&str>, fence_tag: Option<&str>, theme: &'static Theme) -> Self {
         let syntax = syntaxes();
         let language = fence_tag.or(path).unwrap_or("");
         let ext = match language {
@@ -103,7 +116,7 @@ impl LineHighlighter {
             })
             .unwrap_or_else(|| syntax.find_syntax_plain_text());
         Self {
-            inner: HighlightLines::new(definition, theme()),
+            inner: HighlightLines::new(definition, theme),
         }
     }
     /// One line, with or without its line ending; spans cover its text only.
@@ -142,7 +155,11 @@ pub(crate) fn highlight(request: HighlightRequest<'_>) -> Result<HighlightedDocu
     if request.source.len() > 500_000 {
         return Err(());
     }
-    let mut highlighter = LineHighlighter::new(request.path, request.fence_tag);
+    let mut highlighter = if request.light {
+        LineHighlighter::with_theme(request.path, request.fence_tag, light_theme())
+    } else {
+        LineHighlighter::new(request.path, request.fence_tag)
+    };
     let mut lines = Vec::new();
     for line in LinesWithEndings::from(request.source) {
         lines.push(highlighter.line(line)?);

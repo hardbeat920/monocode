@@ -255,6 +255,7 @@ fn highlight_file(path: &str, blocks: &[Block]) -> Option<Vec<Vec<Vec<HighlightS
             source: &source,
             path: Some(ext),
             fence_tag: None,
+            light: false,
         }) else {
             continue;
         };
