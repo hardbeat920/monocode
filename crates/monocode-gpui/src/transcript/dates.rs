@@ -115,26 +115,34 @@ impl TranscriptView {
         if !self.mono || self.document {
             return None;
         }
-        let row = self.source.get(start)?;
-        let stamp = if row.role == "user" {
-            start
-        } else if row.is_prompt() {
-            return None;
-        } else {
-            let turn = self.source[..start]
-                .iter()
-                .rposition(|r| r.is_prompt())
-                .map_or(0, |ix| ix + 1);
-            if start != turn {
-                return opens_later_day(&self.source, start)
-                    .then_some(row.sent_at)
-                    .flatten();
+        let stamp = match self.source.get(start) {
+            Some(row) if row.role == "user" => start,
+            Some(row) if row.is_prompt() => return None,
+            Some(row) => {
+                let turn = self.source[..start]
+                    .iter()
+                    .rposition(|r| r.is_prompt())
+                    .map_or(0, |ix| ix + 1);
+                if start != turn {
+                    return opens_later_day(&self.source, start)
+                        .then_some(row.sent_at)
+                        .flatten();
+                }
+                let prompt = self.prompt_start(turn);
+                if self.source[prompt..turn].iter().any(|r| r.role == "user") {
+                    return None;
+                }
+                prompt
             }
-            let prompt = self.prompt_start(turn);
-            if self.source[prompt..turn].iter().any(|r| r.role == "user") {
-                return None;
+            None if start == self.source.len() => {
+                let turn = self.awaiting_first_row()?;
+                let prompt = self.prompt_start(turn);
+                if self.source[prompt..turn].iter().any(|r| r.role == "user") {
+                    return None;
+                }
+                prompt
             }
-            prompt
+            None => return None,
         };
         self.mono_opens_stretch(stamp)
             .then_some(self.source[stamp].sent_at)
