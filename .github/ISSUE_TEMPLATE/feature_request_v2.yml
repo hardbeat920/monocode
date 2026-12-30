@@ -1,0 +1,54 @@
+# Monocode's "Request a Feature" opens this form with some fields filled in,
+# by id: `version` and `os-version` (src/feedback.rs). Keep those ids, and
+# this file's name. Monocode v1 has a form of its own, `feature_request.yml`,
+# in the public repository.
+name: Feature request (v2 beta)
+description: Suggest an idea or improvement for Monocode v2 for macOS
+labels: [enhancement, beta, triage, v2]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Please leave out API keys, private code and anything else you wouldn't post openly.
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What would you like Monocode to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it helps
+      description: What are you trying to get done, and what gets in the way today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: examples
+    attributes:
+      label: Screenshots or examples
+      description: Optional. Drop in images or video, or link to somewhere that does this well.
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: Monocode version
+      description: Shown in Settings → About.
+      placeholder: "2.0.0-beta.9"
+    validations:
+      required: false
+
+  - type: input
+    id: os-version
+    attributes:
+      label: macOS version
+      description: And the kind of processor.
+      placeholder: "macOS 26.1 (arm64)"
+    validations:
+      required: false
