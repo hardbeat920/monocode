@@ -32,7 +32,7 @@ pub(crate) fn apply(prefs: &Preferences, cx: &mut App) {
             continue;
         };
         if let Some(shortcut) = override_
-            && rebound.insert((command, binding.action().name()))
+            && rebound.insert((command, binding.action().name(), binding.predicate()))
             && let Ok(custom) = KeyBinding::load(
                 shortcut,
                 binding.action().boxed_clone(),

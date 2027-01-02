@@ -81,6 +81,16 @@ impl TranscriptView {
         self.window_before = before;
         self.history_pager = pager;
         self.history_failed = false;
+        self.source_revision = self.source_revision.wrapping_add(1);
+    }
+    /// Raw archive data is scanned in the background without installing every
+    /// old page and Markdown parser into the visible transcript.
+    pub(crate) fn find_snapshot(&self) -> (u64, Vec<Row>, Option<(i64, HistoryPager)>) {
+        (
+            self.source_revision,
+            self.source.clone(),
+            self.history_before.zip(self.history_pager.clone()),
+        )
     }
     /// The store cursor for the turns just above the window, for a paired
     /// phone, which sees only the window's rows, to page in the rest itself.
@@ -103,13 +113,13 @@ impl TranscriptView {
             .collect()
     }
     /// Reveal a saved search hit. Its row counts from the first turn, so read
-    /// every older turn first; the loaded rows then number from it too.
+    /// older pages until the target is present; the loaded rows retain numbering.
     pub(crate) fn reveal_saved_search(&mut self, row: usize, query: &str, cx: &mut Context<Self>) {
         if self.history_before.is_some() {
             self.history_search = Some((row, query.into()));
             self.list.pause_following_tail();
             if !self.history_loading {
-                self.load_older_page(true, cx);
+                self.load_older_page(false, cx);
             }
             return;
         }
@@ -165,6 +175,7 @@ impl TranscriptView {
             return;
         };
         self.history_loading = true;
+        self.history_failed = false;
         self.list.pause_following_tail();
         let epoch = self.highlight_epoch;
         let mono = self.mono;
@@ -191,6 +202,7 @@ impl TranscriptView {
                         this.reveal_saved_search(row, &query, cx);
                     }
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -204,6 +216,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.history_before = page.before;
+        self.source_revision = self.source_revision.wrapping_add(1);
         let k = page.rows.len();
         if k == 0 {
             return;
@@ -411,6 +424,7 @@ impl TranscriptView {
         });
         self.source = Vec::new();
         self.source_bytes = 0;
+        self.source_revision = self.source_revision.wrapping_add(1);
         self.history_start = 0;
         self.history_loading = false;
         self.history_requested = false;
