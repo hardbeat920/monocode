@@ -1092,6 +1092,7 @@ mod fence_highlight_tests {
                 source,
                 path: None,
                 fence_tag: Some(&fence.language),
+                light: false,
             })
             .unwrap();
             assert_eq!(result.lines.len(), 2);
@@ -1101,6 +1102,30 @@ mod fence_highlight_tests {
             }
         }
         assert_eq!(Fence::new("javascript", source).language, "javascript");
+    }
+
+    #[test]
+    fn light_fences_use_readable_plain_text_and_syntax_colors() {
+        let plain = highlight(HighlightRequest {
+            source: "const x = 1;",
+            path: None,
+            fence_tag: Some("text"),
+            light: true,
+        })
+        .unwrap();
+        let plain_color = plain.lines[0][0].color;
+        assert!((plain_color >> 16) < 0x80);
+        assert!(((plain_color >> 8) & 0xFF) < 0x80);
+        assert!((plain_color & 0xFF) < 0x80);
+
+        let tagged = highlight(HighlightRequest {
+            source: "const x = 1;",
+            path: None,
+            fence_tag: Some("javascript"),
+            light: true,
+        })
+        .unwrap();
+        assert!(tagged.lines[0].iter().any(|span| span.color != plain_color));
     }
 }
 
