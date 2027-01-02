@@ -31,8 +31,24 @@ struct State {
     response: usize,
     quote: bool,
     drag: Option<Drag>,
-    menu: Option<Point<Pixels>>,
+    menu: Option<Menu>,
+    hover: Option<Hover>,
     layouts: HashMap<((usize, usize), usize, usize), Fragment>,
+}
+struct Menu {
+    position: Point<Pixels>,
+    copied: Option<Instant>,
+}
+/// The inline code span under the pointer. Its menu acts on the span's text
+/// and never touches the selection.
+struct Hover {
+    span: ((usize, usize), usize, usize),
+    text: SharedString,
+    response: usize,
+    quote: bool,
+    menu: Menu,
+    over_span: bool,
+    over_menu: bool,
 }
 struct Fragment {
     row: (usize, usize),
@@ -55,6 +71,14 @@ pub(crate) struct TextSelection {
     row_text: Option<SharedString>,
     cursor: gpui::CursorStyle,
 }
+impl State {
+    fn shown_menu(&mut self) -> Option<&mut Menu> {
+        self.hover
+            .as_mut()
+            .map(|hover| &mut hover.menu)
+            .or(self.menu.as_mut())
+    }
+}
 impl Selection {
     pub(super) fn hide_menu(&self) {
         let mut state = self.0.borrow_mut();
@@ -69,7 +93,10 @@ impl Selection {
     }
     pub(super) fn active(&self) -> bool {
         let state = self.0.borrow();
-        state.drag.is_some() || state.menu.is_some() || state.anchor != state.head
+        state.drag.is_some()
+            || state.menu.is_some()
+            || state.hover.is_some()
+            || state.anchor != state.head
     }
     pub(super) fn clear(&self) {
         let mut state = self.0.borrow_mut();
@@ -77,6 +104,7 @@ impl Selection {
         state.head = None;
         state.drag = None;
         state.menu = None;
+        state.hover = None;
         state.layouts.clear();
     }
     pub(super) fn begin_frame(&self) {
@@ -114,6 +142,8 @@ impl Selection {
     }
 }
 const MENU_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+const COPIED_FEEDBACK: std::time::Duration = std::time::Duration::from_millis(1500);
+const HOVER_LEAVE_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 /// The top centre of the selection's first line, as React anchors to the
 /// range's first client rect rather than the pointer.
 fn menu_anchor(state: &State) -> Option<Point<Pixels>> {
@@ -190,6 +220,54 @@ impl TextSelection {
         next.offset += offset;
         next
     }
+    pub(crate) fn hover_span(
+        &self,
+        text: SharedString,
+        hovered: bool,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let span = (self.row, self.response, self.offset);
+        let mut state = self.state.0.borrow_mut();
+        if !hovered {
+            if let Some(hover) = state.hover.as_mut().filter(|hover| hover.span == span) {
+                hover.over_span = false;
+                drop(state);
+                let _ = self
+                    .view
+                    .update(cx, |view, cx| view.end_hover_after_grace(cx));
+            }
+            return;
+        }
+        if state.drag.is_some() || state.anchor != state.head {
+            return;
+        }
+        if let Some(hover) = state.hover.as_mut().filter(|hover| hover.span == span) {
+            hover.over_span = true;
+            return;
+        }
+        let position = state.layouts.get(&span).map_or_else(
+            || window.mouse_position(),
+            |fragment| {
+                let bounds = fragment.layout.bounds();
+                gpui::point(bounds.center().x, bounds.top())
+            },
+        );
+        state.hover = Some(Hover {
+            span,
+            text,
+            response: self.response,
+            quote: self.quote,
+            menu: Menu {
+                position,
+                copied: None,
+            },
+            over_span: true,
+            over_menu: false,
+        });
+        drop(state);
+        let _ = self.view.update(cx, |_, cx| cx.notify());
+    }
     pub(crate) fn has_selection(&self) -> bool {
         let state = self.state.0.borrow();
         state.anchor != state.head || state.drag.as_ref().is_some_and(|drag| drag.moved)
@@ -250,6 +328,7 @@ impl TextSelection {
                         moved: false,
                     });
                     state.menu = None;
+                    state.hover = None;
                     drop(state);
                     if let Some(focus) = &view.selection_focus {
                         window.focus(focus, cx)
@@ -363,12 +442,34 @@ impl Element for SelectedText {
     }
 }
 impl TranscriptView {
+    fn end_hover_after_grace(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_LEAVE_GRACE).await;
+            let _ = this.update(cx, |this, cx| {
+                let pointer_left = this
+                    .selection
+                    .0
+                    .borrow()
+                    .hover
+                    .as_ref()
+                    .is_some_and(|hover| !hover.over_span && !hover.over_menu);
+                if pointer_left {
+                    this.selection.0.borrow_mut().hover = None;
+                    cx.notify()
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn selection_turn(&self) -> Option<usize> {
         let state = self.selection.0.borrow();
-        state.menu?;
+        let response = match &state.hover {
+            Some(hover) => hover.response,
+            None => state.menu.as_ref().map(|_| state.response)?,
+        };
         self.messages
             .iter()
-            .find(|m| m.start == state.response)
+            .find(|m| m.start == response)
             .map(|m| m.turn)
     }
     /// The selection context for one rendered row of `response`. Documents
@@ -487,7 +588,10 @@ impl TranscriptView {
                 if state.drag.is_some() || state.anchor != anchor || state.head != head {
                     return;
                 }
-                state.menu = Some(menu_anchor(&state).unwrap_or(fallback));
+                state.menu = Some(Menu {
+                    position: menu_anchor(&state).unwrap_or(fallback),
+                    copied: None,
+                });
                 drop(state);
                 cx.notify();
             });
@@ -543,11 +647,18 @@ impl TranscriptView {
     }
     pub(super) fn selection_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.selection.0.borrow();
-        let position = state.menu?;
-        let quote = state.quote;
-        let response = state.response;
+        let hover = state.hover.as_ref();
+        let menu = hover.map(|hover| &hover.menu).or(state.menu.as_ref())?;
+        let position = menu.position;
+        let copied = menu.copied.is_some();
+        let quote = hover.map_or(state.quote, |hover| hover.quote);
+        let response = hover.map_or(state.response, |hover| hover.response);
+        let hovered_text = hover.map(|hover| hover.text.to_string());
         drop(state);
-        let text = self.selected_text()?;
+        let text = match hovered_text {
+            Some(text) => text,
+            None => self.selected_text()?,
+        };
         let copy = text.clone();
         let note = text.clone();
         let turn = self
@@ -581,12 +692,47 @@ impl TranscriptView {
             .flex()
             .flex_col()
             .gap(px(2.))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                let hovering_span = {
+                    let mut state = this.selection.0.borrow_mut();
+                    state
+                        .hover
+                        .as_mut()
+                        .map(|hover| hover.over_menu = *hovered)
+                        .is_some()
+                };
+                if hovering_span && !*hovered {
+                    this.end_hover_after_grace(cx)
+                }
+            }))
             .child(
-                button("selection-copy", "Copy", "copy").on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                    },
-                )),
+                button(
+                    "selection-copy",
+                    if copied { "Copied" } else { "Copy" },
+                    if copied { "check" } else { "copy" },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                    let born = Instant::now();
+                    if let Some(menu) = this.selection.0.borrow_mut().shown_menu() {
+                        menu.copied = Some(born)
+                    }
+                    cx.notify();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(COPIED_FEEDBACK).await;
+                        let _ = this.update(cx, |this, cx| {
+                            let mut state = this.selection.0.borrow_mut();
+                            if let Some(menu) =
+                                state.shown_menu().filter(|menu| menu.copied == Some(born))
+                            {
+                                menu.copied = None;
+                                drop(state);
+                                cx.notify()
+                            }
+                        });
+                    })
+                    .detach();
+                })),
             )
             .when(quote, |d| {
                 d.child(
@@ -649,7 +795,10 @@ impl TranscriptView {
                 .child(panel)
                 .on_dismiss(move |_, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        this.selection.0.borrow_mut().menu = None;
+                        let mut state = this.selection.0.borrow_mut();
+                        state.menu = None;
+                        state.hover = None;
+                        drop(state);
                         cx.notify()
                     });
                 })
@@ -722,10 +871,113 @@ mod tests {
                 state.response = response;
                 state.anchor = Some(Position { row: key, byte: 7 });
                 state.head = Some(Position { row: key, byte: 11 });
-                state.menu = Some(gpui::point(px(10.), px(10.)));
+                state.menu = Some(Menu {
+                    position: gpui::point(px(10.), px(10.)),
+                    copied: None,
+                });
             }
             assert_eq!(view.selected_text().as_deref(), Some("this"));
             assert!(view.selection_menu(cx).is_some());
         });
+    }
+    #[gpui::test]
+    fn hovered_code_span_menu_follows_the_pointer_and_yields_to_a_selection(
+        cx: &mut TestAppContext,
+    ) {
+        let window =
+            cx.add_window(|_, cx| TranscriptView::document("Run `cargo test` now.".into(), cx));
+        let (span, row) = window
+            .update(cx, |view, _, cx| {
+                let row = view
+                    .rows
+                    .iter()
+                    .find(|row| matches!(&row.body, Body::Markdown(md) if crate::markdown::selection_text(md) == "Run cargo test now."))
+                    .unwrap();
+                let response = view.messages[row.message].start;
+                let span = view.text_selection(row.key, response, true, cx).unwrap().offset(4);
+                (span, row.key)
+            })
+            .unwrap();
+        fn hover(
+            span: &TextSelection,
+            hovered: bool,
+            window: gpui::WindowHandle<TranscriptView>,
+            cx: &mut TestAppContext,
+        ) {
+            cx.update_window(window.into(), |_, window, cx| {
+                span.hover_span("cargo test".into(), hovered, window, cx)
+            })
+            .unwrap();
+        }
+        fn leave_grace_passes(cx: &mut TestAppContext) {
+            cx.executor().advance_clock(HOVER_LEAVE_GRACE);
+            cx.run_until_parked();
+        }
+        fn menu_is_open(
+            window: gpui::WindowHandle<TranscriptView>,
+            cx: &mut TestAppContext,
+        ) -> bool {
+            window
+                .update(cx, |view, _, cx| view.selection_menu(cx).is_some())
+                .unwrap()
+        }
+
+        hover(&span, true, window, cx);
+        assert!(menu_is_open(window, cx), "opens without a delay");
+        window
+            .update(cx, |view, _, _| assert!(view.selected_text().is_none()))
+            .unwrap();
+
+        hover(&span, false, window, cx);
+        window
+            .update(cx, |view, _, _| {
+                view.selection
+                    .0
+                    .borrow_mut()
+                    .hover
+                    .as_mut()
+                    .unwrap()
+                    .over_menu = true
+            })
+            .unwrap();
+        leave_grace_passes(cx);
+        assert!(
+            menu_is_open(window, cx),
+            "stays while the pointer is on the menu"
+        );
+
+        window
+            .update(cx, |view, _, cx| {
+                view.selection
+                    .0
+                    .borrow_mut()
+                    .hover
+                    .as_mut()
+                    .unwrap()
+                    .over_menu = false;
+                view.end_hover_after_grace(cx)
+            })
+            .unwrap();
+        leave_grace_passes(cx);
+        assert!(
+            !menu_is_open(window, cx),
+            "closes once the pointer left both"
+        );
+
+        window
+            .update(cx, |view, _, _| {
+                let mut state = view.selection.0.borrow_mut();
+                state.response = span.response;
+                state.anchor = Some(Position { row, byte: 0 });
+                state.head = Some(Position { row, byte: 3 });
+            })
+            .unwrap();
+        hover(&span, true, window, cx);
+        assert!(!menu_is_open(window, cx), "a selection keeps its own menu");
+        window
+            .update(cx, |view, _, _| {
+                assert_eq!(view.selected_text().as_deref(), Some("Run"))
+            })
+            .unwrap();
     }
 }
