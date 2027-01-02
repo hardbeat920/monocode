@@ -4,6 +4,7 @@ import {
   Archive,
   BellOff,
   FolderOpen,
+  FileScript,
   FolderTree,
   ImagePlus,
   Pin,
@@ -21,6 +22,7 @@ import {
 import { IS_MAC, IS_WIN } from "../../platform/tauri/platform";
 import { projectKey, projectName } from "../../shared/lib/paths";
 import {
+  isLocalProject,
   loadPinnedProjects,
   sameProjectPath,
   subscribeProjectPathsChanged,
@@ -56,6 +58,7 @@ import {
 } from "../../features/projects/model/projectGroups";
 import { useTabGroupLogos } from "../../features/projects/hooks/useTabGroupLogos";
 import { ProjectBackgroundDialog } from "../../features/projects/ui/ProjectBackgroundDialog";
+import { ProjectInstructionsDialog } from "../../features/projects/ui/ProjectInstructionsDialogs";
 import { RemoveProjectDialog } from "../../features/projects/ui/RemoveProjectDialog";
 import {
   TabGroupMenu,
@@ -84,6 +87,7 @@ const REVEAL_LABEL = IS_MAC
     : "Open Containing Folder";
 
 function projectMenuExtraItems(
+  local: boolean,
   pinned: boolean,
   canRemove: boolean,
   canConfigureNotifications: boolean,
@@ -111,6 +115,9 @@ function projectMenuExtraItems(
     },
   ];
   const items: TabGroupMenuExtraItem[] = [
+    ...(local
+      ? [{ id: "instructions", label: "Instructions…", icon: FileScript }]
+      : []),
     {
       id: "background",
       label: "Background image",
@@ -222,6 +229,10 @@ export function useProjectMenu({
     path: string;
     name: string;
   } | null>(null);
+  const [instructionsProject, setInstructionsProject] = useState<{
+    path: string;
+    name: string;
+  } | null>(null);
   const [backgroundProject, setBackgroundProject] = useState<{
     project: string;
     name: string;
@@ -327,6 +338,7 @@ export function useProjectMenu({
     close();
     setRemoving(null);
     setBackgroundProject(null);
+    setInstructionsProject(null);
   };
 
   const groupLabels = projectMenu ? loadTabGroupLabels() : {};
@@ -381,6 +393,11 @@ export function useProjectMenu({
       onOpenNotificationSettings?.(path);
     } else if (action === "pin" || action === "unpin") {
       toggleProjectPin(path);
+    } else if (action === "instructions") {
+      setInstructionsProject({
+        path,
+        name: resolveTabGroupLabel(key, groupLabels, basename(path)),
+      });
     } else if (action === "background") {
       setBackgroundProject({
         project: key,
@@ -446,6 +463,7 @@ export function useProjectMenu({
             : undefined
         }
         extraItems={projectMenuExtraItems(
+          isLocalProject(projectMenu.path),
           loadPinnedProjects().some((pinned) =>
             sameProjectPath(pinned, projectMenu.path),
           ),
@@ -584,6 +602,16 @@ export function useProjectMenu({
           }}
         />
       ) : null}
+      {instructionsProject ? (
+        <ProjectInstructionsDialog
+          path={instructionsProject.path}
+          name={instructionsProject.name}
+          onClose={() => {
+            setInstructionsProject(null);
+            restoreFocus();
+          }}
+        />
+      ) : null}
       {backgroundProject ? (
         <ProjectBackgroundDialog
           project={backgroundProject.project}
@@ -610,7 +638,8 @@ export function useProjectMenu({
       groupMenu != null ||
       notificationMenu != null ||
       removing != null ||
-      backgroundProject != null,
+      backgroundProject != null ||
+      instructionsProject != null,
     element,
   };
 }

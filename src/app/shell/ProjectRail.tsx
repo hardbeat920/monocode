@@ -2,6 +2,7 @@ import {
   BellOff,
   ChevronDown,
   ChevronRight,
+  FilePlus,
   FolderPlus,
   Internet,
   Inbox,
@@ -89,6 +90,7 @@ import { useNotificationProjects } from "../../features/notifications/hooks/useN
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import { Popover } from "../../shared/ui/Popover";
 import { OPEN_REMOTE_PROJECT_EVENT } from "../../features/connections/model/connections";
+import { OPEN_NEW_PROJECT_EVENT } from "../../features/projects/model/projectInstructions";
 import {
   useRemoteMachineOnline,
   useRemoteMachines,
@@ -1208,8 +1210,16 @@ function projectCardAriaLabel(
   return parts.join(", ");
 }
 
-/** Adds a folder on this computer, or one on a connected machine. */
-function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
+/** Creates a project folder, or adds a folder on this computer or on a connected machine. */
+export function AddProjectButton({
+  onOpenFolder,
+  title = "Open project",
+  triggerClassName = "grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content aria-expanded:bg-content/8 aria-expanded:text-content",
+}: {
+  onOpenFolder: () => void;
+  title?: string;
+  triggerClassName?: string;
+}) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const item =
@@ -1219,12 +1229,13 @@ function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
       <button
         ref={anchor}
         type="button"
-        title="Open project"
-        aria-label="Open project"
+        title={title}
+        aria-label={title}
         aria-haspopup="menu"
         aria-expanded={open}
+        data-tauri-drag-region="false"
         onClick={() => setOpen((value) => !value)}
-        className="grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content aria-expanded:bg-content/8 aria-expanded:text-content"
+        className={triggerClassName}
       >
         <Plus className="size-3.5" strokeWidth={1.75} />
       </button>
@@ -1238,6 +1249,18 @@ function AddProjectButton({ onOpenFolder }: { onOpenFolder: () => void }) {
           aria-label="Open project"
           className="p-1"
         >
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              window.dispatchEvent(new Event(OPEN_NEW_PROJECT_EVENT));
+            }}
+          >
+            <FilePlus className="size-3.5 shrink-0" strokeWidth={1.75} />
+            New project…
+          </button>
           <button
             type="button"
             role="menuitem"
