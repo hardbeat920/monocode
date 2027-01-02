@@ -56,6 +56,7 @@ import {
 import { isNoteImagePath } from "../../notes";
 import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
 import { InboxMedia } from "../../inbox/ui/InboxMedia";
+import { agentMathPlugin, parseAgentMarkdownBlocks } from "./agentMath";
 import { DocumentImage, ImageAltText } from "./DocumentImage";
 import { isLocalMediaPath, LocalMedia } from "./LocalMedia";
 import {
@@ -72,7 +73,6 @@ import {
   useWordFading,
   WORD_FADE_MS,
 } from "./wordFade";
-import { parseStreamingMarkdown } from "./streamingMarkdown";
 import { HighlightedCodeBlock } from "./HighlightedCodeBlock";
 import { TranscriptPacing, TranscriptVisibility } from "./transcriptVisibility";
 import { usePacedReveal } from "../../settings/model/displayPrefs";
@@ -80,6 +80,7 @@ import {
   useStreamPresentation,
   type StreamMeasurement,
 } from "../model/streamingPerformance";
+import "katex/dist/katex.min.css";
 
 const MERMAID_BASE_CONFIG = {
   startOnLoad: false,
@@ -94,7 +95,7 @@ const mermaid = createLazyMermaidPlugin({
   },
 });
 
-const MARKDOWN_PLUGINS = { code: boundedCode, mermaid };
+const MARKDOWN_PLUGINS = { code: boundedCode, mermaid, math: agentMathPlugin };
 
 const MARKDOWN_HARDEN: Pluggable = [
   harden,
@@ -707,11 +708,11 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   // Only instrumentation needs the expected block list outside Streamdown.
   // Feed that same list to its parser so measuring never doubles the parsing.
   const measuredBlocks = useMemo(
-    () => (measurement ? parseStreamingMarkdown(paced.text) : undefined),
+    () => (measurement ? parseAgentMarkdownBlocks(paced.text) : undefined),
     [measurement, paced.text],
   );
   const parseBlocks = useCallback(
-    (source: string) => measuredBlocks ?? parseStreamingMarkdown(source),
+    (source: string) => measuredBlocks ?? parseAgentMarkdownBlocks(source),
     [measuredBlocks],
   );
   const blockCommitted = useMemo(() => {
