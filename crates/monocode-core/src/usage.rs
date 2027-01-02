@@ -50,6 +50,47 @@ pub struct Snapshot {
     pub extra_usage_balance: Option<f64>,
     #[serde(default)]
     pub identity: Option<crate::accounts::Identity>,
+    /// Claude usage credits: what credit-billed models (Fable) draw on
+    /// instead of the plan windows.
+    #[serde(default)]
+    pub credits: Option<CreditSpend>,
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CreditSpend {
+    pub used: Money,
+    pub limit: Option<Money>,
+    pub status: CreditStatus,
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Money {
+    pub amount: f64,
+    pub currency: String,
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum CreditStatus {
+    Enabled,
+    Disabled { reason: Option<String> },
+}
+impl Money {
+    pub fn label(&self) -> String {
+        if self.currency == "USD" {
+            format!("${:.2}", self.amount)
+        } else {
+            format!("{:.2} {}", self.amount, self.currency)
+        }
+    }
+}
+impl CreditSpend {
+    /// Footer text: "$401.44", "$401.44 / $500.00", or "credits off".
+    pub fn label(&self) -> String {
+        match (&self.status, &self.limit) {
+            (CreditStatus::Disabled { .. }, _) => "credits off".into(),
+            (CreditStatus::Enabled, None) => self.used.label(),
+            (CreditStatus::Enabled, Some(limit)) => {
+                format!("{} / {}", self.used.label(), limit.label())
+            }
+        }
+    }
 }
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResetCredits {
@@ -452,7 +493,33 @@ fn parse_claude(value: &Value) -> Result<Snapshot, FetchError> {
     Ok(Snapshot {
         windows,
         updated_at: now_ms(),
+        credits: parse_claude_spend(&value["spend"]),
         ..Default::default()
+    })
+}
+/// `spend` from Claude's usage response. Money arrives as
+/// `{amount_minor, currency, exponent}`; `limit` was null in every payload
+/// seen so far, so its shape is assumed to match `used`.
+fn parse_claude_spend(spend: &Value) -> Option<CreditSpend> {
+    let money = |raw: &Value, currency: &str| -> Option<Money> {
+        let minor = raw["amount_minor"].as_f64()?;
+        let exponent = i32::try_from(raw["exponent"].as_i64()?).ok()?;
+        Some(Money {
+            amount: minor / 10_f64.powi(exponent),
+            currency: raw["currency"].as_str().unwrap_or(currency).to_owned(),
+        })
+    };
+    let currency = spend["used"]["currency"].as_str()?;
+    Some(CreditSpend {
+        used: money(&spend["used"], currency)?,
+        limit: money(&spend["limit"], currency),
+        status: if spend["enabled"].as_bool()? {
+            CreditStatus::Enabled
+        } else {
+            CreditStatus::Disabled {
+                reason: spend["disabled_reason"].as_str().map(str::to_owned),
+            }
+        },
     })
 }
 
@@ -610,8 +677,33 @@ mod tests {
         assert_eq!(snapshot.windows[0].used_percent, 23.4);
         assert_eq!(snapshot.windows[0].resets_at, Some(1792326600000));
         assert_eq!(snapshot.windows[1].used_percent, 0.);
+        assert_eq!(snapshot.credits, None);
         assert!(parse_claude(&json!({})).unwrap_err().unavailable);
         assert!(!parse_claude(&json!(null)).unwrap_err().unavailable);
+    }
+    #[test]
+    fn claude_spend_reads_minor_units_and_disabled_state() {
+        let used = json!({"amount_minor": 40144, "currency": "USD", "exponent": 2});
+        let enabled = parse_claude_spend(&json!({"used": used, "limit": null, "enabled": true}))
+            .unwrap();
+        assert_eq!(enabled.label(), "$401.44");
+        let capped = parse_claude_spend(&json!({
+            "used": used,
+            "limit": {"amount_minor": 50000, "currency": "USD", "exponent": 2},
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(capped.label(), "$401.44 / $500.00");
+        let off = parse_claude_spend(&json!({
+            "used": used, "enabled": false, "disabled_reason": "org_level_disabled_until"
+        }))
+        .unwrap();
+        assert_eq!(off.label(), "credits off");
+        assert_eq!(
+            off.status,
+            CreditStatus::Disabled { reason: Some("org_level_disabled_until".into()) }
+        );
+        assert_eq!(parse_claude_spend(&Value::Null), None);
     }
     #[test]
     fn reset_countdowns_match_the_footer() {

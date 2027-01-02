@@ -576,6 +576,43 @@ impl UsageFooter {
                             )
                     }),
             )
+            .children(
+                state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.credits.as_ref())
+                    .map(|credits| {
+                        div()
+                            .mt(px(6.))
+                            .rounded_lg()
+                            .bg(content(0.045))
+                            .border_1()
+                            .border_color(content(0.06))
+                            .px_3()
+                            .py(px(10.))
+                            .flex()
+                            .justify_between()
+                            .items_baseline()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(content(0.65))
+                                    .child("Usage credits"),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(match &credits.status {
+                                        usage::CreditStatus::Enabled => {
+                                            format!("{} used", credits.label())
+                                        }
+                                        usage::CreditStatus::Disabled { .. } => "Off".into(),
+                                    }),
+                            )
+                    }),
+            )
             .children(self.suggestion(cx))
             .children(self.banked_resets(cx))
             .into_any()
@@ -826,6 +863,7 @@ impl Render for UsageFooter {
                         w.countdown(now)
                     )
                 })
+                .chain(snapshot.credits.as_ref().map(usage::CreditSpend::label))
                 .collect::<Vec<_>>()
                 .join(" · ")
         } else if state.fetching || state.error.is_none() {
