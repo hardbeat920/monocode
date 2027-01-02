@@ -787,6 +787,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalog_rows_offer_agents_and_select_build_by_default() {
+        let agents = vec![
+            json!({"value":"plan","name":"plan"}),
+            json!({"value":"build","name":"build"}),
+        ];
+        let row = catalog_row(
+            "anthropic/claude-sonnet-4",
+            &json!({"name":"Claude Sonnet 4"}),
+            None,
+            &agents,
+        );
+        let options = row["configOptions"].as_array().unwrap();
+        let agent = options
+            .iter()
+            .find(|option| option["id"] == "agent")
+            .expect("agents become a model control");
+        assert_eq!(agent["name"], "Agent");
+        assert_eq!(agent["type"], "select");
+        assert_eq!(agent["currentValue"], "build");
+        assert_eq!(agent["options"], json!(agents));
+
+        let no_agents = catalog_row(
+            "anthropic/claude-sonnet-4",
+            &json!({"name":"Claude Sonnet 4"}),
+            None,
+            &[],
+        );
+        assert!(no_agents["configOptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|option| option["id"] != "agent"));
+    }
+
+    #[test]
     fn app_access_threads_skip_the_shared_v2_service() {
         let mut request = Request {
             kind: Kind::OpenCode,
