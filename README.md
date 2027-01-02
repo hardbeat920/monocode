@@ -1,123 +1,111 @@
-<p align="center">
-  <img src="public/monocode.png" alt="MonoCode" width="88" />
-</p>
-
-<h1 align="center">MonoCode</h1>
+<h1 align="center">Monocode</h1>
 
 <p align="center">
-  <strong>A desktop UI for your coding agents.</strong>
+  <strong>A team of coding agents in every project.</strong>
 </p>
 
 <p align="center">
-  <img width="1680" height="1050" alt="Screenshot 2026-09-04 at 06 34 00" src="https://github.com/user-attachments/assets/2cd4a6ec-eb1e-4b45-8627-a76442ea3874" />
+  <img width="1680" alt="Monocode v2: a project's group chat with a team of coding agents, its channels on the left and the team on the right" src="docs/monocode-v2.png" />
 </p>
 
-Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, and Hermes Agent. If they’re installed and logged in, MonoCode can run them. Tabs are sessions. The composer is the input. MonoCode does not sell tokens.
+<p align="center">
+  <strong><a href="https://github.com/hardbeat920/monocode/releases">Download the v2 beta</a></strong>
+  · <a href="https://usemono.dev">usemono.dev</a>
+  · <a href="https://usemono.dev/changelog">What's new</a>
+  · <a href="#the-original-app-v1">Original app (v1)</a>
+</p>
 
-## Install
+**Monocode v2 is in beta.** It's a native macOS app where Claude Code, Codex and Antigravity work as one team, in the same thread as you. Mention a teammate by name, or just write and whoever fits best replies, takes on work in the background and keeps you posted.
 
-> Install and log in to at least one provider first:
->
-> - [Claude Code](https://claude.com/product/claude-code) - `claude auth login`
-> - [Codex](https://developers.openai.com/codex/cli) - `codex login`
-> - [Cursor CLI](https://cursor.com/cli) - `agent login`
-> - [Grok Build](https://docs.x.ai/build/overview) - `curl -fsSL https://x.ai/cli/install.sh | bash` then `grok login`
-> - [OpenCode](https://opencode.ai) - `opencode auth login`
-> - [Antigravity](https://antigravity.google/docs/cli-install) (macOS/Linux) - `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then run `agy` once to sign in
-> - [Pi](https://pi.dev/) - `npm install -g @earendil-works/pi-coding-agent`
-> - [omp](https://omp.sh) - `curl -fsSL https://omp.sh/install | sh`
-> - [fx](https://fx.sh) - `curl -fsSL https://fx.sh/setup.sh | bash` then `fx login`
-> - [Hermes Agent](https://github.com/NousResearch/hermes-agent) - macOS/Linux: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`; Windows PowerShell: `iex (irm https://hermes-agent.nousresearch.com/install.ps1)`; then run `hermes model`
+It runs the agent CLIs already on your computer, with the subscriptions you're signed in to. Monocode doesn't sell tokens.
 
-macOS (Apple Silicon): download [MonoCode.dmg](https://dl.usemono.dev/MonoCode.dmg), open it, drag MonoCode to Applications.
+> [!NOTE]
+> v2 is a new app, rebuilt from the ground up in Rust and GPUI. Its source isn't public. The code in this repository is the [original app (v1)](#the-original-app-v1), which is still available for macOS, Linux and Windows.
 
-macOS (Intel): download [MonoCode_x64.dmg](https://dl.usemono.dev/MonoCode_x64.dmg), open it, drag MonoCode to Applications.
+## Install v2
 
-Linux (x86_64): download the `.deb` or AppImage from [GitHub Releases](https://github.com/hardbeat920/monocode/releases/latest). Install the `.deb` with `sudo apt install ./MonoCode_*.deb`, or make the AppImage executable with `chmod +x MonoCode_*.AppImage` and run it directly. On Fedora and Enterprise Linux 10, download the `.rpm` from the same release page — see [Fedora / Enterprise Linux packages](#fedora--enterprise-linux-packages) for the one extra repository step Enterprise Linux needs.
+You need a Mac with Apple silicon, running macOS 13 or later, and at least one of these agents installed and signed in:
 
-Windows (x86_64): download the NSIS installer from [GitHub Releases](https://github.com/hardbeat920/monocode/releases/latest) and run it.
+| Agent | Provider | Install |
+| --- | --- | --- |
+| Claude Code | Anthropic | `curl -fsSL https://claude.ai/install.sh \| bash` |
+| Codex | OpenAI | `npm install -g @openai/codex` |
+| Antigravity (`agy` 1.5.22 or newer) | Google | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |
 
-## Some notes
+1. Download the disk image from the newest 2.0.0 beta on the [releases page](https://github.com/hardbeat920/monocode/releases), or get it from [usemono.dev](https://usemono.dev).
+2. Open it and drag Monocode to Applications. After that, the app offers updates itself.
+3. Open Monocode, turn on the agents you want to use, choose a project folder and say what you need.
 
-Experimental remote sessions: run agents on an always-on Windows, Linux, or macOS machine and connect from the desktop. See [remote access setup and current limitations](docs/remote-access.md).
+**Already have the original app?** The two keep separate data, so you can use both. Their names differ only in capitals, which macOS usually treats as the same, so rename the original in Applications, for example to `MonoCode v1`, before you drag v2 in. Otherwise Finder offers to replace it.
 
-This is very early and you should expect bugs.
+## What's in v2
 
-### Agent access to MonoCode
+- **One long conversation per project.** It picks up where you left off, with searchable history.
+- **A team in the background.** Teammates run tasks in parallel, each on the account and model you choose.
+- **Channels.** Separate threads for separate work, in the same checkout or a Git worktree of their own. With two or more teammates, each one is a group chat where they all answer you themselves.
+- **Prototypes.** Have several teammates design variations, compare them side by side, then ask for changes or have one built.
+- **Documents and artifacts.** Plans, reviews, charts, diagrams and interactive pages open inside the app.
+- **Remote computers.** Work on projects on a Linux x86_64 server or another Apple silicon Mac over SSH.
+- **Voice calls.** Talk to your coworker and hand over work out loud. Needs a Codex login.
+- **Reminders.** Ask your coworker to come back to something once or on a schedule, while Monocode is open.
+- **Git, files and terminal.** Review and commit changes, open pull requests with the GitHub CLI, edit files and run commands.
+- **Skills.** Use the `SKILL.md` folders you already have, for one message, a teammate or a whole project.
 
-Type `/operator` at the start of a composer message to enable MonoCode access in that thread. For example, `/operator start two Codex sessions: one to inspect the API and one to review the UI`, or `/operator list my notes`. The slash picker also offers this command. The transcript shows only the request text in a translucent amber bubble; MonoCode removes the command from the request sent to the agent and supplies the local `app` CLI path and instructions on that turn. Later turns in the same thread can use the CLI without repeating `/operator`; other threads receive no CLI instructions or app access. The CLI can act only during an active agent turn. The agent can run the shown `app --help` command for the exact JSON input fields.
+Found a problem? [Report a v2 bug](https://github.com/hardbeat920/monocode/issues/new?template=bug_report_v2.yml) or [suggest a feature](https://github.com/hardbeat920/monocode/issues/new?template=feature_request_v2.yml).
 
-- `models.list` shows available providers, models, settings, and permission modes.
-- `sessions.start` opens a tab in the current project with a prompt. Set `placement: "right"` or `placement: "down"` to split the calling session's pane instead; `besideSessionId` selects another visible session pane in the project. Reuse the returned session ID as the next `besideSessionId` to build nested layouts. By default it submits the prompt; set `draft: true` to save it unsent without starting an agent turn. It accepts a provider, model, effort or other model settings, permission mode, and current checkout or new worktree choice. Set `worktreeCwd` to a path from `worktrees.list` for a specific existing checkout. Use `worktrees.create` to create a worktree on a named new or existing local branch, then pass its path as `worktreeCwd`. Omit `runtimeMode` to inherit the calling session's permission mode, or set it explicitly to override. It returns the new session ID as soon as the pane and prompt are accepted, so the agent can move it into a folder immediately.
-- `sessions.list` shows project sessions. `sessions.read` returns up to three recent user/assistant exchanges, with a cursor for older exchanges and a per-message character cap. `sessions.send` submits a follow-up to an idle session, while `sessions.draft` saves an unsent message for the user to review. `folders.list` and `folders.move` organize project sessions in sidebar folders, including a new folder.
-- `notes.list` returns titles and short previews; `notes.read` returns one full note by ID.
+---
 
-Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.
+## The original app (v1)
 
-Small, focused pull requests are welcome. Anything large is worth an issue first - see [CONTRIBUTING.md](CONTRIBUTING.md).
+Everything from here down is about MonoCode v1, the app whose source is in this repository. It still works as it is, though feature work has moved to v2.
 
-## Build from source
+MonoCode v1 is a GUI for your coding agents, where tabs are sessions. It works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Hermes Agent and Devin.
 
-Supports macOS, Linux, and Windows.
+### Install v1
 
-Need Node.js 20+ and a current stable Rust toolchain. On Linux, ensure standard Tauri prerequisites are installed (e.g. `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libsoup-3.0-dev`, `libjavascriptcoregtk-4.1-dev`). On Windows, the installer bootstraps the [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) runtime when it is missing.
+Install and sign in to at least one supported agent first. See [provider setup](docs/providers.md) for instructions.
+
+| Platform | Download |
+| --- | --- |
+| macOS, Apple silicon | [MonoCode.dmg](https://dl.usemono.dev/MonoCode.dmg) |
+| macOS, Intel | [MonoCode_x64.dmg](https://dl.usemono.dev/MonoCode_x64.dmg) |
+| Linux, x86_64 | [.deb, .rpm or AppImage](https://github.com/hardbeat920/monocode/releases/tag/v0.16.0) |
+| Windows, x86_64 | [Installer](https://github.com/hardbeat920/monocode/releases/download/v0.16.0/MonoCode_0.16.0_x64-setup.exe) |
+
+On macOS, open the DMG and drag MonoCode to Applications. On Windows, run the installer. See [Linux setup](docs/install.md) for dependencies and package instructions.
+
+### Get started with v1
+
+Open a project folder, choose an agent and send a message. Each tab is a session. Split panes to work with sessions side by side.
+
+- Keep conversations organized by project.
+- Use separate Git worktrees for parallel tasks.
+- Edit files and review changes in the app.
+- Start a message with `/operator` to let an agent open sessions and manage worktrees and notes.
+
+Monos are experimental agents that work across your projects. They keep a memory and can run scheduled tasks you set up with them.
+
+If something breaks, [report a v1 bug](https://github.com/hardbeat920/monocode/issues/new?template=bug_report.yml).
+
+### v1 guides
+
+- [Provider setup](docs/providers.md)
+- [Linux installation](docs/install.md)
+- [Agent access with /operator](docs/agent-access.md)
+- [Remote sessions, experimental](docs/remote-access.md)
+
+### Build v1 from source
+
+You'll need Node.js 20+ and a stable Rust toolchain. See [build setup](docs/building.md) for platform dependencies and packaging.
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-### Ubuntu / Debian packages
+The mobile app is a separate Expo project in [`mobile/`](mobile/README.md). Run it with `cd mobile && npm install && npm start`.
 
-On an Ubuntu/Debian workstation, the repository can install the native Tauri prerequisites and build distributable Linux packages directly:
-
-```bash
-npm run setup:linux:deb
-npm ci
-npm run build:linux
-```
-
-The Linux build emits `.deb` and AppImage bundles under `target/release/bundle/`.
-Tauri loads `src-tauri/tauri.linux.conf.json` automatically for Linux development and builds.
-
-### Fedora / Enterprise Linux packages
-
-On Fedora, or on an Enterprise Linux 10 system (registered RHEL, Rocky, Alma, CentOS Stream, Oracle), install the release `.rpm` from [GitHub Releases](https://github.com/hardbeat920/monocode/releases/latest). Enterprise Linux needs EPEL first, because `webkit2gtk4.1` is an EPEL package there — CRB is not needed to run MonoCode. On Oracle Linux 10, `epel-release` does not enable `ol10_developer_EPEL`, which is the repository that provides that package. Enable it before installing the rpm:
-
-```bash
-# Enterprise Linux 10 only; skip on Fedora.
-sudo dnf install -y epel-release   # RHEL: sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
-# Oracle Linux 10, instead of epel-release:
-# sudo dnf install -y oracle-epel-release-el10 dnf-plugins-core
-# sudo dnf config-manager --set-enabled ol10_developer_EPEL
-sudo dnf install ./MonoCode-*.rpm
-```
-
-The `.rpm` declares its own runtime dependencies, so `dnf` pulls the WebKitGTK stack for you. GitHub Releases builds that package on Enterprise Linux 10 so it loads on Fedora and EL 10. Building natively links the system WebKitGTK instead of the Ubuntu-built libraries shipped in the AppImage, which avoids graphics issues (e.g. `Could not create default EGL display`) on newer Mesa/Wayland systems.
-
-To build it yourself instead — which also enables EPEL 10 and CRB automatically, since the -devel packages need CRB:
-
-```bash
-npm run setup:linux:fedora
-npm ci
-npm run build:fedora
-```
-
-That emits a `.rpm` under `target/release/bundle/rpm/`, installable with `sudo dnf install ./target/release/bundle/rpm/MonoCode-*.rpm`. EL 9 and older are unsupported (`webkit2gtk4.1-devel` only exists in EPEL 10).
-
-### Troubleshooting on Fedora / Wayland
-
-The portable AppImage bundles Ubuntu-built Wayland libraries that can fail against newer Mesa drivers: the app aborts at startup with `Could not create default EGL display: EGL_BAD_PARAMETER`, or opens a blank window. The native `.rpm` above links the system WebKitGTK stack and does not have this problem — prefer it on Fedora.
-
-### Windows packages
-
-```bash
-npm ci
-npm run build:windows
-```
-
-The Windows build emits an NSIS installer under `target/release/bundle/nsis/`.
-Tauri loads `src-tauri/tauri.windows.conf.json` automatically for Windows development and builds.
+Small, focused contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Contributors
 
@@ -125,12 +113,10 @@ Thanks to everyone who contributes to MonoCode!
 
 [![MonoCode contributors](https://contrib.rocks/image?repo=hardbeat920/monocode)](https://github.com/hardbeat920/monocode/graphs/contributors)
 
+Contributor image by [contrib.rocks](https://contrib.rocks).
+
 ## License
 
-[MIT](LICENSE). Provider names and logos are trademarks of their owners - see [NOTICE](NOTICE).
+The source in this repository, which is the original app and its native preview, is under the [MIT license](LICENSE). Monocode v2 isn't part of this repository or covered by that license.
 
-## Acknowledgments
-
-Special thanks to the project that helps us recognize MonoCode's contributors:
-
-- [contrib.rocks](https://contrib.rocks)
+Provider names and logos are trademarks of their owners. See [NOTICE](NOTICE).

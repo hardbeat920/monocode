@@ -4,7 +4,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { mathFromMarkdown } from "mdast-util-math";
 import { gfm } from "micromark-extension-gfm";
 import { math } from "micromark-extension-math";
-import { parseMarkdownIntoBlocks } from "streamdown";
+import { parseStreamingMarkdown } from "./streamingMarkdown";
 
 // KaTeX layout time grows roughly quadratically with input length, and it runs
 // on the UI thread, so anything longer is shown as its LaTeX source instead.
@@ -251,9 +251,9 @@ function escapeBlock(block: string): string {
 }
 
 /**
- * Streamdown's block splitter with dollar escaping per block. While a reply
+ * The streaming block splitter with dollar escaping per block. While a reply
  * streams only its last block changes, so finished blocks come from the cache.
  */
 export function parseAgentMarkdownBlocks(markdown: string): string[] {
-  return parseMarkdownIntoBlocks(markdown).map(escapeBlock);
+  return parseStreamingMarkdown(markdown).map(escapeBlock);
 }

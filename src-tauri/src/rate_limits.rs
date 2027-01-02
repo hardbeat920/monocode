@@ -1,3 +1,4 @@
+use crate::jsonc::strip_jsonc_comments;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -240,63 +241,6 @@ fn parse_opencode_config(raw: &str) -> Option<Value> {
     })
 }
 
-fn strip_jsonc_comments(raw: &str) -> Option<String> {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    let mut in_string = false;
-    let mut escaped = false;
-
-    while let Some(ch) = chars.next() {
-        if in_string {
-            out.push(ch);
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-
-        match (ch, chars.peek().copied()) {
-            ('"', _) => {
-                in_string = true;
-                out.push(ch);
-            }
-            ('/', Some('/')) => {
-                let _ = chars.next();
-                out.push(' ');
-                for next in chars.by_ref() {
-                    if next == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                }
-            }
-            ('/', Some('*')) => {
-                let _ = chars.next();
-                out.push(' ');
-                let mut closed = false;
-                while let Some(next) = chars.next() {
-                    if next == '\n' {
-                        out.push('\n');
-                    }
-                    if next == '*' && chars.next_if_eq(&'/').is_some() {
-                        closed = true;
-                        break;
-                    }
-                }
-                if !closed {
-                    return None;
-                }
-            }
-            _ => out.push(ch),
-        }
-    }
-    Some(out)
-}
-
 fn strip_jsonc_trailing_commas(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
@@ -380,6 +324,8 @@ pub(crate) fn extract_opencode_go_api_key(raw: &str) -> Option<String> {
 struct ClaudeCredentials {
     access_token: String,
     expires_at_ms: Option<i64>,
+    /// The CLI can renew an expired access token by itself on its next run.
+    refreshable: bool,
 }
 
 fn usage_result(
@@ -423,11 +369,32 @@ fn fetch_claude_usage_sync(config_dir: Option<PathBuf>) -> Result<ClaudeUsageFet
     // usage footer must remain read-only: independently refreshing here can
     // race a live CLI (or another MonoCode window) and leave one process with
     // a spent refresh token, which forces the user through sign-in again.
+    // The access token lasts about 8 hours. With a refresh token present the
+    // CLI renews it on its next run, so report stale usage, not a sign-out
+    // (the message must not read as an auth failure to `needsProviderLogin`).
     if token_expired(creds.expires_at_ms, now_ms()) {
-        return Ok(usage_error(401));
+        return Ok(if creds.refreshable {
+            renews_on_next_message()
+        } else {
+            usage_error(401)
+        });
     }
 
-    Ok(fetch_usage_with_token(&creds.access_token))
+    let result = fetch_usage_with_token(&creds.access_token);
+    Ok(if creds.refreshable && result.http_status == Some(401) {
+        renews_on_next_message()
+    } else {
+        result
+    })
+}
+
+fn renews_on_next_message() -> ClaudeUsageFetch {
+    usage_result(
+        "error",
+        None,
+        None,
+        Some("Claude usage updates after your next Claude message".into()),
+    )
 }
 
 fn fetch_usage_with_token(token: &str) -> ClaudeUsageFetch {
@@ -476,9 +443,12 @@ fn usage_error(status: u16) -> ClaudeUsageFetch {
 fn read_claude_credentials(config_dir: Option<&std::path::Path>) -> Option<ClaudeCredentials> {
     #[cfg(target_os = "macos")]
     {
+        // A Keychain item that is present but blank (the CLI clears it when a
+        // refresh fails) means signed out. An old .credentials.json must not
+        // stand in for it with a long-dead refresh token.
         let service = claude_keychain_service(config_dir);
-        if let Some(creds) = read_macos_keychain_credentials(&service) {
-            return Some(creds);
+        if let Some(secret) = read_macos_keychain_secret(&service) {
+            return credentials_from_blob(&secret);
         }
     }
     read_credentials_file(config_dir)
@@ -503,9 +473,16 @@ fn claude_credentials_path(config_dir: Option<&std::path::Path>) -> Option<PathB
 fn credentials_from_blob(raw: &str) -> Option<ClaudeCredentials> {
     let blob: Value = serde_json::from_str(raw.trim()).ok()?;
     let access_token = extract_access_token(raw)?;
+    let refreshable = blob
+        .get("claudeAiOauth")
+        .unwrap_or(&blob)
+        .get("refreshToken")
+        .and_then(Value::as_str)
+        .is_some_and(|token| !token.trim().is_empty());
     Some(ClaudeCredentials {
         access_token,
         expires_at_ms: oauth_expires_at_ms(&blob),
+        refreshable,
     })
 }
 
@@ -559,7 +536,7 @@ fn now_ms() -> i64 {
 }
 
 #[cfg(target_os = "macos")]
-fn read_macos_keychain_credentials(service: &str) -> Option<ClaudeCredentials> {
+fn read_macos_keychain_secret(service: &str) -> Option<String> {
     let candidates = [
         {
             let mut args = keychain_find_args(service);
@@ -579,9 +556,7 @@ fn read_macos_keychain_credentials(service: &str) -> Option<ClaudeCredentials> {
     ];
     for args in candidates {
         if let Some(secret) = security_output(&args) {
-            if let Some(creds) = credentials_from_blob(&secret) {
-                return Some(creds);
-            }
+            return Some(secret);
         }
     }
     None
@@ -734,6 +709,23 @@ fn run_with_timeout(cmd: &mut std::process::Command, timeout: Duration) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_credentials_note_whether_the_cli_can_renew_them() {
+        let renewable =
+            credentials_from_blob(r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r"}}"#)
+                .unwrap();
+        assert!(renewable.refreshable);
+        let wiped =
+            credentials_from_blob(r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":""}}"#)
+                .unwrap();
+        assert!(!wiped.refreshable);
+        // The footer must not read the stale-usage note as a sign-out.
+        let message = renews_on_next_message().error.unwrap().to_lowercase();
+        assert!(!["expired", "sign-in", "not signed in", "authentication"]
+            .iter()
+            .any(|word| message.contains(word)));
+    }
 
     #[test]
     fn extract_access_token_from_claude_credentials() {

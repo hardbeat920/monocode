@@ -1,0 +1,66 @@
+# Monocode's "Report a Bug" opens this form with some fields filled in, by
+# id: `version`, `os-version` and `environment` (src/feedback.rs). Keep
+# those ids, and this file's name. Monocode v1 has a form of its own,
+# `bug_report.yml`, in the public repository.
+name: Bug report (v2 beta)
+description: Report a problem in Monocode v2 for macOS
+labels: [bug, beta, triage, v2]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Please leave out API keys, private code and anything else you wouldn't post openly. For a vulnerability, [report it privately](https://github.com/hardbeat920/monocode/security/advisories/new) instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: upload
+    id: media
+    attributes:
+      label: Screenshots or video
+      description: Optional. Check them for private code or conversations first.
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: Monocode version
+      description: Shown in Settings → About.
+      placeholder: "2.0.0-beta.9"
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: macOS version
+      description: And the kind of processor.
+      placeholder: "macOS 26.1 (arm64)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: The agents you use, and anything else that may matter, such as a remote computer.
+      placeholder: "Agents: Claude Code, Codex"
+    validations:
+      required: false
