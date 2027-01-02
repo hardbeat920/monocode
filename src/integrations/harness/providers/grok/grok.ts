@@ -1,3 +1,4 @@
+import { turnTimeout } from "../../core/turnTimeout";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
@@ -66,7 +67,6 @@ const INIT_TIMEOUT_MS = 12_000;
 const AUTH_TIMEOUT_MS = 15_000;
 const SESSION_TIMEOUT_MS = 45_000;
 const CONTROL_TIMEOUT_MS = 15_000;
-const PROMPT_TIMEOUT_MS = 30 * 60_000;
 
 const CLIENT_CAPABILITIES = {
   fs: { readTextFile: false, writeTextFile: false },
@@ -136,7 +136,7 @@ export async function compactGrokContext(
         await live.acp.request(
           "_x.ai/compact_conversation",
           { sessionId: live.acpSessionId },
-          PROMPT_TIMEOUT_MS,
+          ...turnTimeout(),
         );
       } catch (error) {
         if (live.cancelled) return;
@@ -463,7 +463,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         sessionId: live.acpSessionId,
         prompt: blocks,
       },
-      PROMPT_TIMEOUT_MS,
+      ...turnTimeout(),
     );
     if (live.cancelled) return;
     live.onEvent({ type: "message.completed" });

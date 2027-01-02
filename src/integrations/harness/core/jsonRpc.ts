@@ -3,6 +3,15 @@ import { writeChild } from "./child";
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
+  /** Re-arm the deadline: idle requests call it on every inbound message. */
+  touch?: () => void;
+};
+
+export type RequestOptions = {
+  /** Count the timeout from the server's last message instead of the send,
+   *  and pause it while the server waits on our reply to one of its requests
+   *  (an approval). A turn that keeps working is never cut off. */
+  idle?: boolean;
 };
 
 export type JsonRpcId = number | string;
@@ -42,6 +51,7 @@ export type JsonRpcClientOptions = {
 export class JsonRpcClient {
   private nextId = 1;
   private readonly pending = new Map<string, Pending>();
+  private readonly awaitingReply = new Set<string>();
   private closed = false;
   private readonly includeJsonrpc: boolean;
   private readonly label: string;
@@ -93,6 +103,7 @@ export class JsonRpcClient {
     method: string,
     params?: unknown,
     timeoutMs = 0,
+    options: RequestOptions = {},
   ): Promise<T> {
     if (this.closed) throw new Error("Harness process is not running");
     const id = this.nextId++;
@@ -101,22 +112,28 @@ export class JsonRpcClient {
     // Tauri to deliver its stdout event before harness_write resolves; adding
     // the pending entry after send() silently discarded that response.
     const response = new Promise<T>((resolve, reject) => {
-      const timer =
-        timeoutMs > 0
-          ? setTimeout(() => {
-              this.pending.delete(key);
-              reject(new Error(`${method} timed out`));
-            }, timeoutMs)
-          : undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => {
+        clearTimeout(timer);
+        timer = undefined;
+        if (timeoutMs <= 0) return;
+        if (options.idle && this.awaitingReply.size > 0) return;
+        timer = setTimeout(() => {
+          this.pending.delete(key);
+          reject(new Error(`${method} timed out`));
+        }, timeoutMs);
+      };
+      arm();
       this.pending.set(key, {
         resolve: (value) => {
-          if (timer) clearTimeout(timer);
+          clearTimeout(timer);
           resolve(value as T);
         },
         reject: (error) => {
-          if (timer) clearTimeout(timer);
+          clearTimeout(timer);
           reject(error);
         },
+        touch: options.idle ? arm : undefined,
       });
     });
     // The deadline may settle `response` while we are still suspended in
@@ -152,6 +169,7 @@ export class JsonRpcClient {
   }
 
   async respond(id: JsonRpcId, result: unknown): Promise<void> {
+    this.replied(id);
     await this.send({
       ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
       id,
@@ -163,6 +181,7 @@ export class JsonRpcClient {
     id: JsonRpcId,
     error: { code: number; message: string; data?: unknown },
   ): Promise<void> {
+    this.replied(id);
     await this.send({
       ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
       id,
@@ -191,7 +210,17 @@ export class JsonRpcClient {
     }
   }
 
+  private replied(id: JsonRpcId) {
+    if (this.awaitingReply.delete(String(id))) this.touchIdle();
+  }
+
+  private touchIdle() {
+    for (const pending of this.pending.values()) pending.touch?.();
+  }
+
   private handle(msg: JsonRpcMessage) {
+    if (msg.method && msg.id != null) this.awaitingReply.add(String(msg.id));
+    this.touchIdle();
     if (msg.id != null && (msg.result !== undefined || msg.error)) {
       const key = String(msg.id);
       const pending = this.pending.get(key);
