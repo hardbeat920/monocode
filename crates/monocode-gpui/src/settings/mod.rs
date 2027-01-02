@@ -51,6 +51,7 @@ pub(crate) struct SettingsContext {
     pub new_layout_boxy: bool,
     /// The selected project, or empty outside one.
     pub cwd: String,
+    pub orchestration: Option<Entity<crate::conversation::Conversation>>,
     pub project_label: String,
     pub archived: Vec<ArchivedSession>,
     /// Projects archived from the rail, as (path, label).
@@ -77,6 +78,7 @@ impl PartialEq for SettingsContext {
             && self.classic == other.classic
             && self.new_layout_boxy == other.new_layout_boxy
             && self.cwd == other.cwd
+            && self.orchestration == other.orchestration
             && self.project_label == other.project_label
             && self.archived == other.archived
             && self.archived_projects == other.archived_projects
@@ -259,6 +261,10 @@ pub(crate) struct SettingsView {
     accent_custom_open: bool,
     accent_anchor: AnchorSlot,
     mobile: pages::MobileState,
+    orchestration_editor: Option<(
+        Entity<crate::conversation::Conversation>,
+        Entity<pages::OrchestrationEditor>,
+    )>,
     _subscriptions: Vec<Subscription>,
 }
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -409,6 +415,7 @@ impl SettingsView {
             accent_custom_open: false,
             accent_anchor: AnchorSlot::default(),
             mobile: pages::MobileState::default(),
+            orchestration_editor: None,
             _subscriptions: subscriptions,
         };
         this.watch_mobile(cx);

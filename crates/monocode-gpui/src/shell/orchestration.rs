@@ -27,6 +27,17 @@ pub(super) struct Run {
     settings: Settings,
     tasks: Vec<Assignment>,
     stopped: bool,
+    token: Arc<()>,
+}
+impl Run {
+    fn accepts_start(&self, token: &Arc<()>, ix: usize) -> bool {
+        Arc::ptr_eq(&self.token, token)
+            && !self.stopped
+            && self
+                .tasks
+                .get(ix)
+                .is_some_and(|task| task.state == State::Starting)
+    }
 }
 impl Shell {
     pub(super) fn observe_orchestration(
@@ -74,16 +85,67 @@ impl Shell {
             cx.notify();
             return;
         }
-        let mut settings = conversation.settings.clone();
+        let selection = conversation.settings.orchestration_worker.clone();
+        let provider = selection.as_ref().map_or_else(
+            || conversation.summary.provider.clone(),
+            |worker| worker.provider.clone(),
+        );
+        let Some(kind) = monocode_core::provider::Kind::parse(&provider) else {
+            self.error = Some("Choose an installed worker harness.".into());
+            cx.notify();
+            return;
+        };
+        let mut settings = match selection {
+            Some(worker) => Settings {
+                model: worker.model,
+                effort: worker.effort,
+                thinking: worker.thinking,
+                model_settings: worker.model_settings,
+                access: conversation.settings.access,
+                account: crate::accounts::get(cx)
+                    .map(|center| center.read(cx).selected(kind, &conversation.summary.cwd))
+                    .unwrap_or_default(),
+                ..Settings::default()
+            },
+            None => {
+                let mut settings = conversation.settings.clone();
+                settings.model = conversation
+                    .account_model()
+                    .map(str::to_owned)
+                    .or(settings.model);
+                settings
+            }
+        };
+        if kind == monocode_core::provider::Kind::OpenCode
+            && !settings.model.as_deref().is_some_and(|model| {
+                model
+                    .split_once('/')
+                    .is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty())
+            })
+        {
+            self.error = Some("Choose an OpenCode worker model before starting agents.".into());
+            cx.notify();
+            return;
+        }
         settings.plan = false;
         settings.orchestrator = false;
+        settings.orchestration_worker = None;
         settings.operator = false;
         settings.operator_enabled = false;
         settings.handoff = None;
+        settings.pending_provider_switch = None;
+        settings.new_worktree = false;
+        settings.worktree_base = None;
+        settings.prepared_prompt = None;
+        settings.turn_model = None;
+        settings.remote_action = None;
+        settings.mono = None;
+        settings.mono_message_id = None;
+        settings.mono_sent_at = None;
+        settings.internal_message = false;
         settings.turns.clear();
         settings.environment.clear();
         settings.attachments.clear();
-        let provider = conversation.summary.provider.clone();
         let tasks = plan
             .tasks
             .into_iter()
@@ -102,6 +164,7 @@ impl Shell {
                 settings,
                 tasks,
                 stopped: false,
+                token: Arc::new(()),
             },
         );
         self.schedule_orchestration(lead, cx);
@@ -137,7 +200,7 @@ impl Shell {
                         && let Some(view) = self.sessions.get(&id)
                     {
                         let view = view.read(cx);
-                        if !view.busy {
+                        if !view.external_submission_pending() {
                             let (success, report) = view.external_outcome(cx);
                             task.report = report;
                             task.state = if success { State::Done } else { State::Failed };
@@ -185,13 +248,12 @@ impl Shell {
             .filter(|t| t.state == State::Done)
             .map(|t| t.task.id.clone())
             .collect();
-        let reports = run
+        let reports: HashMap<_, _> = run
             .tasks
             .iter()
             .filter(|t| t.state == State::Done)
-            .map(|t| format!("{}: {}", t.task.title, t.report))
-            .collect::<Vec<_>>()
-            .join("\n\n");
+            .map(|t| (t.task.id.clone(), format!("{}: {}", t.task.title, t.report)))
+            .collect();
         let mut jobs = Vec::new();
         if !run.stopped {
             for (ix, task) in run.tasks.iter_mut().enumerate() {
@@ -214,7 +276,14 @@ impl Shell {
                     run.cwd.clone(),
                     run.provider.clone(),
                     run.settings.clone(),
-                    reports.clone(),
+                    task.task
+                        .depends_on
+                        .iter()
+                        .filter_map(|id| reports.get(id))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n\n"),
+                    run.token.clone(),
                 ));
             }
         }
@@ -319,7 +388,7 @@ impl Shell {
                 }
             }
         }
-        for (ix, task, cwd, provider, mut settings, reports) in jobs {
+        for (ix, task, cwd, provider, mut settings, reports, token) in jobs {
             let store = self.store.clone();
             let project = self.sessions[&lead].read(cx).summary.cwd.clone();
             let work = cx.background_executor().spawn(async move {
@@ -351,12 +420,33 @@ impl Shell {
                 Ok::<_, String>((
                     summary,
                     settings,
-                    orchestration::worker_prompt(&task, &reports),
+                    orchestration::worker_prompt(
+                        &task,
+                        &monocode_core::response::limit(&reports, 48_000),
+                    ),
                 ))
             });
             cx.spawn(async move |this, cx| {
                 let result = work.await;
                 let _ = this.update(cx, |this, cx| {
+                    // Startup may finish after Stop and a new run on the same
+                    // lead. It must never mutate or launch that replacement.
+                    if !this
+                        .orchestrations
+                        .get(&lead)
+                        .is_some_and(|run| run.accepts_start(&token, ix))
+                    {
+                        if let Ok((summary, _, _)) = result {
+                            let store = this.store.clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    let _ = locked(&store)
+                                        .and_then(|mut store| store.delete(summary.id));
+                                })
+                                .detach();
+                        }
+                        return;
+                    }
                     match result {
                         Ok((summary, settings, prompt)) => {
                             let id = summary.id;
@@ -395,6 +485,140 @@ impl Shell {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+    fn assignment(id: &str, state: State, session: Option<i64>) -> Assignment {
+        Assignment {
+            task: Task {
+                id: id.into(),
+                title: id.into(),
+                prompt: "Inspect".into(),
+                files: vec![id.into()],
+                depends_on: vec![],
+            },
+            session,
+            state,
+            report: String::new(),
+        }
+    }
+    #[test]
+    fn late_startups_cannot_join_a_replacement_run_or_index_past_its_tasks() {
+        let old_token = Arc::new(());
+        let mut run = Run {
+            cwd: "/work".into(),
+            provider: "opencode".into(),
+            settings: Settings::default(),
+            tasks: vec![assignment("new", State::Starting, None)],
+            stopped: false,
+            token: Arc::new(()),
+        };
+        assert!(!run.accepts_start(&old_token, 0));
+        assert!(!run.accepts_start(&old_token, 10));
+        assert!(run.accepts_start(&run.token, 0));
+        run.stopped = true;
+        assert!(!run.accepts_start(&run.token, 0));
+    }
+    #[gpui::test]
+    fn pending_worker_submission_does_not_release_dependencies(cx: &mut TestAppContext) {
+        let (window, worker, lead) = crate::shell::tests::window(cx);
+        window
+            .update(cx, |shell, _, cx| {
+                shell.sessions[&worker].update(cx, |v, cx| {
+                    v.load(cx);
+                    assert!(v.external_submission_pending());
+                    assert!(!v.busy);
+                });
+                let mut dependent = assignment("dependent", State::Pending, None);
+                dependent.task.depends_on = vec!["worker".into()];
+                shell.orchestrations.insert(
+                    lead,
+                    Run {
+                        cwd: "/work".into(),
+                        provider: "opencode".into(),
+                        settings: Settings::default(),
+                        tasks: vec![
+                            assignment("worker", State::Running, Some(worker)),
+                            dependent,
+                        ],
+                        stopped: false,
+                        token: Arc::new(()),
+                    },
+                );
+                shell.orchestration_session_changed(worker, cx);
+                let run = shell.orchestrations.get_mut(&lead).unwrap();
+                assert!(run.tasks[0].state == State::Running);
+                assert!(run.tasks[1].state == State::Pending);
+                run.stopped = true;
+                for task in &mut run.tasks {
+                    task.state = State::Blocked;
+                }
+                shell.schedule_orchestration(lead, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+    #[gpui::test]
+    fn agy_lead_dispatches_the_selected_opencode_swarm(cx: &mut TestAppContext) {
+        let (window, _, lead) = crate::shell::tests::window(cx);
+        window
+            .update(cx, |shell, _, cx| {
+                shell.sessions[&lead].update(cx, |v, _| {
+                    v.summary.provider = "antigravity".into();
+                    v.settings.model = Some("gemini-pro-orchestrator".into());
+                    v.settings.effort = Some("high".into());
+                    v.settings.orchestration_worker = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "provider":"opencode",
+                            "model":"opencode-go/deepseek-v4.1-flash",
+                            "effort":"low",
+                            "thinking":true,
+                            "model_settings":{"variant":"high"}
+                        }))
+                        .unwrap(),
+                    );
+                });
+                shell.start_orchestration(
+                    lead,
+                    Plan {
+                        title: "Review".into(),
+                        summary: String::new(),
+                        tasks: vec![Task {
+                            id: "review".into(),
+                            title: "Review".into(),
+                            prompt: "Inspect and report".into(),
+                            files: vec!["src".into()],
+                            depends_on: vec![],
+                        }],
+                    },
+                    cx,
+                );
+                let run = shell.orchestrations.get(&lead).unwrap();
+                assert_eq!(run.provider, "opencode");
+                assert_eq!(
+                    run.settings.model.as_deref(),
+                    Some("opencode-go/deepseek-v4.1-flash")
+                );
+                assert_eq!(run.settings.effort.as_deref(), Some("low"));
+                assert_eq!(run.settings.thinking, Some(true));
+                assert_eq!(
+                    run.settings
+                        .model_settings
+                        .get("variant")
+                        .map(String::as_str),
+                    Some("high")
+                );
+                assert_eq!(
+                    shell.sessions[&lead].read(cx).settings.effort.as_deref(),
+                    Some("high")
+                );
+                assert!(run.settings.orchestration_worker.is_none());
+                assert_eq!(
+                    shell.sessions[&lead].read(cx).summary.provider,
+                    "antigravity"
+                );
+                shell.stop_orchestration(lead, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
     #[gpui::test]
     fn reviewed_dispatch_caps_workers_serializes_scopes_and_stops_before_launch(
         cx: &mut TestAppContext,

@@ -527,6 +527,9 @@ fn rich_inline(
             children.push(
                 div()
                     .id(SharedString::from(format!("{id}-code-{run_ix}")))
+                    .debug_selector(move || format!("rich-code-{run_ix}"))
+                    .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -556,9 +559,20 @@ fn rich_inline(
                                 link_menu(&menu_path, event.position, window, cx);
                                 cx.stop_propagation();
                             })
-                            .child(crate::activity::file_icon(&text, 14.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(crate::activity::file_icon(&text, 14.)),
+                            )
                     })
-                    .child(child)
+                    .child(
+                        div()
+                            .debug_selector(move || format!("rich-code-label-{run_ix}"))
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .truncate()
+                            .child(child),
+                    )
                     .into_any_element(),
             );
             offset += run.text.len();
@@ -888,7 +902,7 @@ pub(crate) fn code_lines(
     query: &str,
     current: bool,
 ) -> Div {
-    code_lines_selected(fence, range, highlighted, query, current, None)
+    render_code_lines(fence, range, highlighted, query, current, None, false)
 }
 pub(crate) fn code_lines_selected(
     fence: &Fence,
@@ -897,6 +911,26 @@ pub(crate) fn code_lines_selected(
     query: &str,
     current: bool,
     selection: Option<TextSelection>,
+) -> Div {
+    render_code_lines(
+        fence,
+        range,
+        highlighted,
+        query,
+        current,
+        selection,
+        fence.language == "text",
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn render_code_lines(
+    fence: &Fence,
+    range: Range<usize>,
+    highlighted: Option<&HighlightedDocument>,
+    query: &str,
+    current: bool,
+    selection: Option<TextSelection>,
+    wrap: bool,
 ) -> Div {
     let selection = selection.map(|selection| {
         selection.with_text(
@@ -916,8 +950,9 @@ pub(crate) fn code_lines_selected(
         .max()
         .unwrap_or(0);
     div()
-        .w(px(longest as f32 * 7.3 + 48.))
-        .min_w_full()
+        .debug_selector(|| "fenced-lines".into())
+        .when(wrap, |d| d.w_full().min_w_0())
+        .when(!wrap, |d| d.w(px(longest as f32 * 7.3 + 48.)).min_w_full())
         .flex()
         .flex_col()
         .children(range.map(|ix| {
@@ -952,8 +987,10 @@ pub(crate) fn code_lines_selected(
                 child
             };
             div()
+                .debug_selector(move || format!("fenced-line-{ix}"))
                 .flex()
-                .min_w_full()
+                .when(wrap, |d| d.w_full().min_w_0())
+                .when(!wrap, |d| d.min_w_full())
                 .line_height(px(20.))
                 .text_size(px(12.))
                 .font_family(crate::fonts::mono())
@@ -970,7 +1007,11 @@ pub(crate) fn code_lines_selected(
                     )
                 })
                 .when(!fence.numbered, |d| d.pl(px(10.)))
-                .child(child)
+                .child(
+                    div()
+                        .when(wrap, |d| d.flex_1().min_w_0().whitespace_normal())
+                        .child(child),
+                )
         }))
 }
 
@@ -1146,6 +1187,62 @@ mod rich_wrap_tests {
                 ))
         }
     }
+    struct FileFixture;
+    impl gpui::Render for FileFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let runs = vec![
+                InlineRun {
+                    text: "/Users/person/Documents/CodeRepo/CareCenterPortal/tmp/statement-layout-multi-sample-20261211.pdf".into(),
+                    style: InlineStyle { code: true, link: Some("/project/report.pdf".into()), ..Default::default() },
+                },
+                InlineRun { text: " next preview".into(), style: InlineStyle::default() },
+                InlineRun { text: "very_long_code_token_".repeat(20), style: InlineStyle { code: true, ..Default::default() } },
+            ];
+            div()
+                .w_full()
+                .debug_selector(|| "file-column".into())
+                .child(rich_inline(
+                    &runs,
+                    "files".into(),
+                    Tone::Normal,
+                    None,
+                    Instant::now(),
+                    0,
+                    14.,
+                    None,
+                ))
+        }
+    }
+    #[gpui::test]
+    fn long_file_and_code_labels_stay_inside_their_chips_after_resize(cx: &mut TestAppContext) {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| cx.new(|_| FileFixture))
+                .unwrap()
+        });
+        let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        for width in [900., 320., 220., 900.] {
+            visual.simulate_window_resize(window.into(), gpui::size(px(width), px(600.)));
+            visual.run_until_parked();
+            visual.refresh().unwrap();
+            let column = visual.debug_bounds("file-column").unwrap();
+            for (chip_id, label_id) in [
+                ("rich-code-0", "rich-code-label-0"),
+                ("rich-code-2", "rich-code-label-2"),
+            ] {
+                let chip = visual.debug_bounds(chip_id).unwrap();
+                let label = visual.debug_bounds(label_id).unwrap();
+                assert!(
+                    chip.right() <= column.right(),
+                    "chip must fit the column: {chip:?} {column:?}"
+                );
+                assert!(
+                    label.right() <= chip.right(),
+                    "label must fit the chip: {label:?} {chip:?}"
+                );
+                assert_eq!(chip.size.height, px(24.), "inline chips stay on one line");
+            }
+        }
+    }
     #[gpui::test]
     fn cjk_prose_with_inline_code_wraps_within_column(cx: &mut TestAppContext) {
         let window = cx.update(|cx| {
@@ -1164,6 +1261,127 @@ mod rich_wrap_tests {
         assert!(
             prose.size.height > px(24.),
             "long prose did not wrap: {prose:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod text_fence_wrap_tests {
+    use super::*;
+    use gpui::{Context, TestAppContext, VisualTestContext};
+    struct Fixture {
+        scroll: gpui::ScrollHandle,
+        language: &'static str,
+    }
+    impl gpui::Render for Fixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let code = format!(
+                "{}\n{}\nEND OF TEXT",
+                "Remaining charges after room discounts and adjustments. ".repeat(20),
+                "unbroken".repeat(80)
+            );
+            let fence = Fence::new(self.language, &code);
+            div()
+                .id("fence-viewport")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .debug_selector(|| "fence-column".into())
+                        .child(code_lines_selected(
+                            &fence,
+                            0..fence.lines.len(),
+                            None,
+                            "",
+                            false,
+                            None,
+                        )),
+                )
+        }
+    }
+    #[gpui::test]
+    fn long_text_fence_fits_column_and_expands_to_show_every_line(cx: &mut TestAppContext) {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|_| Fixture {
+                    scroll: Default::default(),
+                    language: "text",
+                })
+            })
+            .unwrap()
+        });
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        for width in [640., 220., 640.] {
+            window
+                .update(visual, |fixture, _, cx| {
+                    fixture.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                    cx.notify();
+                })
+                .unwrap();
+            visual.simulate_window_resize(window.into(), gpui::size(px(width), px(600.)));
+            visual.run_until_parked();
+            visual.refresh().unwrap();
+            let column = visual.debug_bounds("fence-column").unwrap();
+            let block = visual.debug_bounds("fenced-lines").unwrap();
+            assert!(
+                block.right() <= column.right(),
+                "text block must fit response width: {block:?} {column:?}"
+            );
+            let first = visual.debug_bounds("fenced-line-0").unwrap();
+            let second = visual.debug_bounds("fenced-line-1").unwrap();
+            let last = visual.debug_bounds("fenced-line-2").unwrap();
+            assert!(
+                first.size.height > px(20.) && second.size.height > px(20.),
+                "both prose and unbroken text must wrap"
+            );
+            assert!(
+                second.top() >= first.bottom() && last.top() >= second.bottom(),
+                "wrapped lines must not overlap"
+            );
+            assert!(
+                last.bottom() <= block.bottom(),
+                "end of text must remain reachable"
+            );
+            window
+                .update(visual, |fixture, _, cx| {
+                    fixture
+                        .scroll
+                        .set_offset(gpui::point(px(0.), px(-100_000.)));
+                    cx.notify();
+                })
+                .unwrap();
+            visual.run_until_parked();
+            visual.refresh().unwrap();
+            let end = visual.debug_bounds("fenced-line-2").unwrap();
+            assert!(
+                end.top() >= px(0.) && end.bottom() <= px(600.),
+                "scrolling must reach the final line: {end:?}"
+            );
+        }
+    }
+    #[gpui::test]
+    fn programming_fences_retain_horizontal_scroll_width(cx: &mut TestAppContext) {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|_| Fixture {
+                    scroll: Default::default(),
+                    language: "rust",
+                })
+            })
+            .unwrap()
+        });
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_window_resize(window.into(), gpui::size(px(640.), px(600.)));
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+        let block = visual.debug_bounds("fenced-lines").unwrap();
+        assert!(block.size.width > px(640.));
+        assert_eq!(
+            visual.debug_bounds("fenced-line-0").unwrap().size.height,
+            px(20.)
         );
     }
 }

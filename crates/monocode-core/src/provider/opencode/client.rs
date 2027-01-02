@@ -46,8 +46,21 @@ impl Client {
         }
         request
     }
+    fn is_prompt_submission(&self, method: &str, path: &str) -> bool {
+        self.v2
+            && method == "POST"
+            && path.starts_with("/api/session/")
+            && path.ends_with("/prompt")
+    }
     pub fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
-        self.request_timeout(method, path, body, Duration::from_secs(30))
+        // Admission can lag while the local OpenCode 2 server is busy.
+        // Wait on the original POST: replaying it could run the prompt twice.
+        let timeout = if self.is_prompt_submission(method, path) {
+            Duration::from_secs(120)
+        } else {
+            Duration::from_secs(30)
+        };
+        self.request_timeout(method, path, body, timeout)
     }
     pub fn request_timeout(
         &self,
@@ -69,14 +82,17 @@ impl Client {
                 let body = response.into_string().unwrap_or_default();
                 return Err(format!("OpenCode HTTP {code}: {body}"));
             }
+            Err(ureq::Error::Transport(error)) if self.is_prompt_submission(method, path) => {
+                let reason = if error.to_string().contains("timed out") {
+                    "timed out"
+                } else {
+                    "lost the connection"
+                };
+                return Err(format!("MonoCode {reason} waiting for OpenCode to confirm the prompt. Delivery is unknown. Check the session before resending."));
+            }
             Err(error) => return Err(format!("OpenCode HTTP request failed: {error}")),
         };
-        let text = response.into_string().map_err(|e| e.to_string())?;
-        if text.trim().is_empty() {
-            return Ok(Value::Null);
-        }
-        let mut value: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("OpenCode returned invalid JSON: {e}"))?;
+        let mut value = read_json_body(response, response_limit(method, path))?;
         if value.get("data").is_some() {
             value = value["data"].take();
         }
@@ -689,5 +705,150 @@ impl Read for HttpBody {
             self.separator = true;
         }
         Ok(bytes)
+    }
+}
+
+// Screenshot/tool messages can exceed ureq's 10 MiB into_string limit. Keep
+// other API responses at that limit and bound history explicitly at 64 MiB.
+fn response_limit(method: &str, path: &str) -> usize {
+    if method == "GET"
+        && path
+            .split('?')
+            .next()
+            .is_some_and(|path| path.ends_with("/message"))
+    {
+        64 * 1024 * 1024
+    } else {
+        10 * 1024 * 1024
+    }
+}
+fn read_json_body(response: ureq::Response, limit: usize) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err(format!(
+            "OpenCode JSON response exceeds the {limit}-byte limit"
+        ));
+    }
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("OpenCode returned invalid JSON: {e}"))
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_history_can_exceed_ten_mib_but_other_responses_remain_bounded() {
+        let body = serde_json::to_string(&json!({"data":"x".repeat(11 * 1024 * 1024)})).unwrap();
+        let response = ureq::Response::new(200, "OK", &body).unwrap();
+        let value = read_json_body(
+            response,
+            response_limit("GET", "/api/session/session/message?limit=50"),
+        )
+        .unwrap();
+        assert_eq!(value["data"].as_str().unwrap().len(), 11 * 1024 * 1024);
+        let response = ureq::Response::new(200, "OK", &body).unwrap();
+        assert!(
+            read_json_body(response, response_limit("GET", "/api/config"))
+                .unwrap_err()
+                .contains("limit")
+        );
+    }
+    #[test]
+    fn json_reader_enforces_its_exact_byte_boundary_and_validates_json() {
+        let body = r#"{"data":"🧭"}"#;
+        assert!(read_json_body(ureq::Response::new(200, "OK", body).unwrap(), body.len()).is_ok());
+        assert!(read_json_body(
+            ureq::Response::new(200, "OK", body).unwrap(),
+            body.len() - 1
+        )
+        .unwrap_err()
+        .contains("limit"));
+        assert!(
+            read_json_body(ureq::Response::new(200, "OK", "{").unwrap(), 100)
+                .unwrap_err()
+                .contains("invalid JSON")
+        );
+        assert!(
+            read_json_body(ureq::Response::new(200, "OK", " \n").unwrap(), 100)
+                .unwrap()
+                .is_null()
+        );
+    }
+}
+#[cfg(test)]
+mod prompt_timeout_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn missing_prompt_acknowledgement_reports_uncertain_delivery_without_paths() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client::new(
+            format!("http://{}", listener.local_addr().unwrap()),
+            "/private/project".into(),
+            true,
+            None,
+        );
+        let error = client
+            .request_timeout(
+                "POST",
+                "/api/session/test/prompt",
+                Some(json!({})),
+                Duration::from_millis(150),
+            )
+            .unwrap_err();
+        assert!(
+            error.contains("timed out") && error.contains("Delivery is unknown"),
+            "{error}"
+        );
+        assert!(!error.contains("private") && !error.contains("/api/"));
+    }
+    #[test]
+    #[ignore = "exercises the real 30-second HTTP deadline"]
+    fn delayed_v2_prompt_acknowledgement_is_accepted_once() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client::new(
+            format!("http://{}", listener.local_addr().unwrap()),
+            "/private/project".into(),
+            true,
+            None,
+        );
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /api/session/test/prompt?"));
+            while !line.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+            }
+            let mut payload = [0; 2];
+            reader.read_exact(&mut payload).unwrap();
+            assert_eq!(&payload, b"{}");
+            std::thread::sleep(Duration::from_secs(31));
+            let body = r#"{"data":{"id":"accepted"}}"#;
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            listener.set_nonblocking(true).unwrap();
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+        let result = client.request("POST", "/api/session/test/prompt", Some(json!({})));
+        server.join().unwrap();
+        assert_eq!(result.unwrap()["id"], "accepted");
     }
 }

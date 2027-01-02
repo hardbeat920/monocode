@@ -9,6 +9,7 @@ use std::path::Path;
 pub(super) struct State {
     pub(super) open: Option<OpenMenu>,
     error: Option<String>,
+    generation: u64,
 }
 pub(super) struct OpenMenu {
     position: Point<Pixels>,
@@ -88,6 +89,7 @@ impl TranscriptView {
             return;
         };
         self.selection.hide_menu();
+        self.links.generation += 1;
         self.links.error = None;
         self.links.open = None;
         // Replacing an open menu must restore to the transcript, rather than
@@ -127,6 +129,8 @@ impl TranscriptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.links.generation += 1;
+        self.links.error = None;
         match (action, target) {
             ("open-web", Target::Web(url)) => cx.open_url(url),
             ("copy-link", Target::Web(url)) => {
@@ -139,34 +143,56 @@ impl TranscriptView {
                 );
                 window.dispatch_action(Box::new(crate::file_editor::OpenPath(target)), cx);
             }
-            ("copy-path", Target::File { path, .. }) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
-            }
-            ("copy-relative-path", Target::File { path, base, .. }) => cx.write_to_clipboard(
-                ClipboardItem::new_string(files::display_path(path, base.as_deref())),
-            ),
-            ("open-default" | "reveal", Target::File { path, .. }) => {
+            (
+                "open-default" | "reveal" | "copy-path" | "copy-relative-path",
+                Target::File { path, base, .. },
+            ) => {
                 let path = path.clone();
-                let external = action == "open-default";
+                let base = base.clone();
+                let action = action.to_owned();
+                let operation = action.clone();
+                let root = base.clone();
+                let generation = self.links.generation;
                 let work = cx.background_executor().spawn(async move {
-                    if external {
-                        files::open_path_with_default_app(Path::new(&path))
-                    } else {
-                        files::reveal_path(Path::new(&path))
+                    let path = files::document::resolve_link_path(
+                        Path::new(&path),
+                        Path::new(root.as_deref().unwrap_or("")),
+                    )?;
+                    match operation.as_str() {
+                        "open-default" => files::open_path_with_default_app(&path)?,
+                        "reveal" => files::reveal_path(&path)?,
+                        _ => {}
                     }
+                    Ok::<_, String>(path)
                 });
                 cx.spawn(async move |this, cx| {
-                    if let Err(error) = work.await {
-                        let _ = this.update(cx, |this, cx| {
-                            let action = if external {
-                                "open the file in its default app"
-                            } else {
-                                "complete the file action"
-                            };
-                            this.links.error = Some(format!("Could not {action}: {error}"));
-                            cx.notify();
-                        });
-                    }
+                    let result = work.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.links.generation != generation {
+                            return;
+                        }
+                        match result {
+                            Ok(path) if action == "copy-path" || action == "copy-relative-path" => {
+                                let path = path.to_string_lossy();
+                                let text = if action == "copy-relative-path" {
+                                    files::display_path(&path, base.as_deref())
+                                } else {
+                                    path.into_owned()
+                                };
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
+                            Err(error) => {
+                                let operation = if action == "open-default" {
+                                    "open the file in its default app"
+                                } else {
+                                    "complete the file action"
+                                };
+                                this.links.error = Some(format!("Could not {operation}: {error}"));
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    });
                 })
                 .detach();
             }
@@ -186,39 +212,102 @@ impl TranscriptView {
             .when_some(self.links.error.as_ref(), |d, error| {
                 d.child(
                     div()
-                        .id("transcript-link-error")
-                        .role(Role::Alert)
                         .absolute()
-                        .bottom(px(16.))
+                        .left(px(16.))
                         .right(px(16.))
-                        .max_w(px(384.))
+                        .bottom(px(16.))
                         .flex()
-                        .items_start()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(rgb(0xf87171))
-                        .bg(rgb(0x252525))
-                        .text_size(px(12.))
-                        .text_color(rgb(0xfca5a5))
-                        .child(error.clone())
+                        .justify_end()
                         .child(
                             div()
-                                .id("dismiss-link-error")
-                                .role(Role::Button)
-                                .aria_label("Dismiss file action error")
-                                .flex_shrink_0()
-                                .cursor_pointer()
-                                .child("Dismiss")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.links.error = None;
-                                    cx.notify();
-                                })),
+                                .id("transcript-link-error")
+                                .debug_selector(|| "transcript-link-error".into())
+                                .role(Role::Alert)
+                                .aria_label(error.clone())
+                                .occlude()
+                                .w_full()
+                                .min_w_0()
+                                .max_w(px(384.))
+                                .flex()
+                                .items_start()
+                                .gap_3()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(rgb(0xf87171))
+                                .bg(rgb(0x252525))
+                                .text_size(px(12.))
+                                .text_color(rgb(0xfca5a5))
+                                .child(
+                                    div()
+                                        .id("transcript-link-error-text")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .max_h(px(180.))
+                                        .overflow_y_scroll()
+                                        .whitespace_normal()
+                                        .child(error.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .id("dismiss-link-error")
+                                        .debug_selector(|| "dismiss-link-error".into())
+                                        .role(Role::Button)
+                                        .aria_label("Dismiss file action error")
+                                        .flex_shrink_0()
+                                        .cursor_pointer()
+                                        .child("Dismiss")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.links.generation += 1;
+                                            this.links.error = None;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 )
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    #[gpui::test]
+    fn long_file_error_keeps_dismiss_inside_the_visible_card(cx: &mut TestAppContext) {
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|_| TranscriptView::new())
+            })
+            .unwrap()
+        });
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        for width in [900., 320.] {
+            visual.simulate_window_resize(window.into(), gpui::size(px(width), px(600.)));
+            window.update(visual, |view, _, cx| {
+                view.links.error = Some(format!("Could not complete the file action: /Users/person/Documents/{}file.png: No such file", "very-long-folder-name/".repeat(20)));
+                cx.notify();
+            }).unwrap();
+            visual.refresh().unwrap();
+            let card = visual.debug_bounds("transcript-link-error").unwrap();
+            let dismiss = visual.debug_bounds("dismiss-link-error").unwrap();
+            assert!(
+                card.left() >= px(0.) && card.right() <= px(width),
+                "error must fit the viewport"
+            );
+            assert!(
+                dismiss.left() >= card.left() && dismiss.right() <= card.right(),
+                "long paths must not push Dismiss outside the card"
+            );
+            visual.simulate_click(dismiss.center(), Default::default());
+            visual.run_until_parked();
+            window
+                .update(visual, |view, _, _| assert!(view.links.error.is_none()))
+                .unwrap();
+            assert!(visual.debug_bounds("transcript-link-error").is_none());
+        }
     }
 }

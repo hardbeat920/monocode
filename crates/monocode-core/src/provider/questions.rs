@@ -135,7 +135,8 @@ impl Protocol {
             items.push(QuestionItem {
                 id,
                 prompt: prompt.into(),
-                multiple: row["multiSelect"] == true
+                multiple: row["is_multi_select"] == true
+                    || row["multiSelect"] == true
                     || row["multiple"] == true
                     || row["allowMultiple"] == true,
                 allow_custom,
@@ -283,6 +284,7 @@ pub(super) fn respond(
         "codex" => {
             json!({"answers":pairs.filter(|(_,a)|!a.is_empty()).map(|(q,a)|(q.id.clone(),json!({"answers":a}))).collect::<serde_json::Map<_,_>>()})
         }
+        "antigravity" => return Ok(()), // Synthetic ACP tool question; Protocol sends the next prompt.
         "codex-async" => return Ok(()), // Answers are sent through turn/steer by Protocol::respond.
         "claude" => {
             let mut input = request["input"].clone();
