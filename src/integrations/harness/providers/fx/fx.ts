@@ -267,6 +267,9 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
     input.cwd,
     undefined,
     "fx",
+    undefined,
+    undefined,
+    true,
   );
 
   try {
