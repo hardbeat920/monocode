@@ -22,6 +22,7 @@ const mock = vi.hoisted(() => {
     promptStop: "end_turn",
     blockWrites: false,
     resolveGates: null as Array<() => void> | null,
+    setupModes: null as string[] | null,
     setupConfigOptions: null as unknown[] | null,
     setConfigResult: null as unknown,
   };
@@ -66,6 +67,7 @@ vi.mock("../../core/child", () => ({
       }
       const setup = {
         sessionId: "provider-session",
+        modes: mock.setupModes && { availableModes: mock.setupModes.map((id) => ({ id })) },
         configOptions: mock.setupConfigOptions ?? [
           { id: "model", category: "model", currentValue: "m1", options: [
             { value: "m1", name: "Model One" }, { value: "m2", name: "Model Two" },
@@ -133,6 +135,7 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     mock.promptStop = "end_turn";
     mock.blockWrites = false;
     mock.resolveGates = null;
+    mock.setupModes = null;
     mock.setupConfigOptions = null;
     mock.setConfigResult = null;
     mock.spawn.mockClear();
@@ -211,6 +214,25 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     }));
     expect(events.some((e) => e.type === "message.delta")).toBe(false);
     expect(mock.sent.some((m) => m.method === "session/cancel")).toBe(true);
+  });
+
+  it("uses advertised Antigravity modes and resets access on the next turn", async () => {
+    mock.setupModes = ["default", "accept-edits", "auto", "plan"];
+    mock.autoPrompt = true;
+    await provider.send({ ...input, runtimeMode: "full-access" });
+    await provider.send(input);
+    await provider.send({ ...input, runtimeMode: "auto-accept-edits" });
+    expect(mock.sent.filter((m) => m.method === "session/set_mode").map((m) => m.params?.modeId))
+      .toEqual(["auto", "default", "accept-edits"]);
+  });
+
+  it("uses mode config choices without widening edit access to auto", async () => {
+    mock.setupConfigOptions = [{ id: "mode", options: [{ value: "default" }, { value: "auto" }] }];
+    mock.autoPrompt = true;
+    await provider.send({ ...input, runtimeMode: "full-access" });
+    await provider.send({ ...input, runtimeMode: "auto-accept-edits" });
+    expect(mock.sent.filter((m) => m.method === "session/set_mode").map((m) => m.params?.modeId))
+      .toEqual(["auto", "default"]);
   });
 
   it("fails closed when the provider rejects mode selection", async () => {

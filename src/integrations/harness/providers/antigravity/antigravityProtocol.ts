@@ -12,7 +12,7 @@ import {
 } from "../../core/preview";
 import { acpAgentInfo } from "../../core/acpSubagents";
 
-export type AntigravityModeId = "default" | "auto_edit" | "yolo";
+export type AntigravityModeId = "default" | "auto_edit" | "yolo" | "accept-edits" | "auto";
 
 export type AntigravityPermissionRequest = {
   title: string;
@@ -48,12 +48,24 @@ export function antigravitySpawnCwd(binary: string, fallback: string): string {
 export function antigravityModeId(
   runtimeMode: RuntimeMode,
   planning = false,
+  modes?: unknown,
+  configOptions: SessionConfigOption[] = [],
 ): AntigravityModeId {
-  // No native plan mode. Use default and deny non-read permissions on the client.
-  if (planning) return "default";
-  if (runtimeMode === "full-access") return "yolo";
-  if (runtimeMode === "auto-accept-edits") return "auto_edit";
-  return "default";
+  if (planning || (runtimeMode !== "full-access" && runtimeMode !== "auto-accept-edits")) {
+    return "default";
+  }
+  const available = asRecord(modes)?.availableModes;
+  const ids = Array.isArray(available)
+    ? available.map((mode) => stringField(asRecord(mode) ?? {}, "id")).filter(Boolean)
+    : [];
+  const choices = ids.length ? ids : configOptions.find(
+    (option) => option.id === "mode" || option.category === "mode",
+  )?.choices;
+  // Older servers may omit the list. MonoCode handles remaining permissions.
+  const legacy = runtimeMode === "full-access" ? "yolo" : "auto_edit";
+  const current = runtimeMode === "full-access" ? "auto" : "accept-edits";
+  if (!choices?.length || choices.includes(legacy)) return legacy;
+  return choices.includes(current) ? current : "default";
 }
 
 export function autoPermissionOption(
