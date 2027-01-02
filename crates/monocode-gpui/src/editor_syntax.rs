@@ -39,6 +39,7 @@ enum Lang {
     Toml,
     Ruby,
     Zig,
+    Elixir,
 }
 
 /// The same file → language decisions as `languageForPath` in editorLanguage.ts,
@@ -68,6 +69,7 @@ fn language_for_path(path: &str) -> Option<Lang> {
         ".toml" => Lang::Toml,
         ".rb" | ".rake" => Lang::Ruby,
         ".zig" => Lang::Zig,
+        ".ex" | ".exs" => Lang::Elixir,
         _ => match name.as_str() {
             ".bashrc" | ".bash_profile" | ".zshrc" | ".zprofile" => Lang::Bash,
             "gemfile" | "rakefile" => Lang::Ruby,
@@ -154,8 +156,9 @@ struct Grammar {
     /// Patterns gated on `#is?`/`#is-not?` local-scope predicates. Without a
     /// locals pass they would match everywhere, so they are skipped.
     skipped: Vec<bool>,
-    /// Neovim-style queries let a later pattern override an earlier one on
-    /// the same node (Zig's call pattern follows its field pattern).
+    /// Some queries let a later pattern override an earlier one on the same
+    /// node: Zig's call pattern follows its field pattern, and Elixir's
+    /// `def`/`if` keyword patterns follow its call pattern.
     later_patterns_win: bool,
 }
 
@@ -259,6 +262,17 @@ impl Grammar {
                 vec![tree_sitter_zig::HIGHLIGHTS_QUERY],
                 false,
             ),
+            // Elixir's query captures `true`, `false` and `nil` as plain
+            // constants, which keep the default colour; colour them as the
+            // other languages' literals unless a later pattern claims them.
+            Lang::Elixir => (
+                tree_sitter_elixir::LANGUAGE,
+                vec![
+                    "[(boolean) (nil)] @constant.builtin",
+                    tree_sitter_elixir::HIGHLIGHTS_QUERY,
+                ],
+                false,
+            ),
         };
         let language = Language::new(language);
         // Neovim-style queries (Zig's) use `#lua-match?`, which tree-sitter
@@ -279,7 +293,7 @@ impl Grammar {
             query,
             captures,
             skipped,
-            later_patterns_win: lang == Lang::Zig,
+            later_patterns_win: matches!(lang, Lang::Zig | Lang::Elixir),
         })
     }
 }
@@ -302,7 +316,7 @@ fn grammar(lang: Lang) -> Option<&'static Grammar> {
 /// Highlights `range` of the tree (clipped to it) as flat, sorted,
 /// non-overlapping tokens. Nested captures win over their ancestors, and of
 /// several patterns on one node the earliest wins, as in tree-sitter-highlight
-/// (the latest, for Neovim-style queries).
+/// (the latest, for queries written that way: see `later_patterns_win`).
 fn highlight(grammar: &Grammar, tree: &Tree, text: &str, range: Range<usize>) -> Vec<Token> {
     let mut cursor = QueryCursor::new();
     cursor.set_byte_range(range.clone());
@@ -715,6 +729,41 @@ fn point(text: &str, at: usize) -> Point {
     Point::new(text[..at].matches('\n').count(), at - line_start)
 }
 
+/// Elixir's query colours some nodes by another node's text: a heredoc by its
+/// attribute's name (`@doc`), a definition's name by its keyword (`def`).
+/// Editing the one repaints the other, which can be on other lines of a tree
+/// whose structure did not change. Each range grows to the attributes it
+/// touches and to the arguments of the calls whose name it touches.
+fn widen_to_dependents(tree: &Tree, ranges: &mut [Range<usize>]) {
+    for range in ranges {
+        let (start, end) = (range.start, range.end);
+        let touches = |node: Node| node.start_byte() <= end && start <= node.end_byte();
+        walk(tree, |node| {
+            if !touches(node) {
+                return false;
+            }
+            let dependents = match node.kind() {
+                "unary_operator" if node.child(0).is_some_and(|op| op.kind() == "@") => Some(node),
+                "call"
+                    if node
+                        .child_by_field_name("target")
+                        .is_some_and(|name| name.kind() == "identifier" && touches(name)) =>
+                {
+                    let mut cursor = node.walk();
+                    node.children(&mut cursor)
+                        .find(|child| child.kind() == "arguments")
+                }
+                _ => None,
+            };
+            if let Some(dependents) = dependents {
+                range.start = range.start.min(dependents.start_byte());
+                range.end = range.end.max(dependents.end_byte());
+            }
+            true
+        });
+    }
+}
+
 /// Widens byte ranges to whole lines and merges the overlapping ones.
 fn line_ranges(text: &str, mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     for range in &mut ranges {
@@ -837,6 +886,9 @@ impl Session {
                     .map(|range| range.start_byte..range.end_byte)
                     .collect();
                 dirty.push(edit.start..edit.new_end);
+                if self.lang == Lang::Elixir {
+                    widen_to_dependents(&tree, &mut dirty);
+                }
                 let tokens = std::mem::take(&mut self.tokens)
                     .into_iter()
                     .filter_map(|token| {
@@ -927,7 +979,7 @@ pub(crate) fn analyze(
 mod tests {
     use super::*;
 
-    const LANGS: [(Lang, &str); 17] = [
+    const LANGS: [(Lang, &str); 18] = [
         (Lang::JavaScript, "a.jsx"),
         (Lang::TypeScript, "a.ts"),
         (Lang::Tsx, "a.tsx"),
@@ -945,6 +997,7 @@ mod tests {
         (Lang::Toml, "a.toml"),
         (Lang::Ruby, "a.rb"),
         (Lang::Zig, "a.zig"),
+        (Lang::Elixir, "a.ex"),
     ];
 
     const TSX: &str = r#"import { useState } from "react";
@@ -1045,6 +1098,10 @@ export function Counter({ start }: { start: number }) {
                 "a.py",
                 "def f(x):\n    return \"y\" + str(x)  # done\n\nclass A:\n    pass\n",
             ),
+            (
+                "a.ex",
+                "defmodule A do\n  @moduledoc \"\"\"\n  Docs.\n  \"\"\"\n\n  @doc ~S\"\"\"\n  More.\n  \"\"\"\n  def f(x) when is_list(x), do: x |> Enum.map(&g/1)\n\n  defp g(y) do\n    \"#{y}\" <> ~s(z) # done\n  end\nend\n",
+            ),
         ] {
             let mut session = Session::new(path).unwrap();
             let mut text = source.to_owned();
@@ -1135,6 +1192,155 @@ export function Counter({ start }: { start: number }) {
             "{:?}",
             analysis.diagnostics
         );
+    }
+
+    #[test]
+    fn elixir_later_patterns_override_the_general_call_pattern() {
+        let elixir = "defmodule Demo.Counter do\n  @moduledoc \"Counts things.\"\n  @limit 10\n\n  # Adds one.\n  def bump(value, _opts) when is_integer(value) do\n    if value < @limit do\n      value |> Kernel.+(1) |> clamp()\n    else\n      {:error, \"full #{value}\", nil}\n    end\n  end\n\n  defp clamp(total), do: min(total, 99)\nend\n";
+        let analysis = Session::new("lib/demo/counter.ex")
+            .unwrap()
+            .analyze(elixir, None);
+        let tokens = &analysis.tokens;
+        // Definitions and special forms are calls in the grammar; the keyword
+        // patterns come after the call pattern and must win over it.
+        for keyword in [
+            "defmodule",
+            "def bump",
+            "defp",
+            "if value",
+            "when",
+            "do\n",
+            "else",
+        ] {
+            assert_eq!(
+                kind_at(tokens, elixir, keyword),
+                Some("var(--syntax-keyword)"),
+                "{keyword}"
+            );
+        }
+        assert_eq!(
+            kind_at(tokens, elixir, "nil}"),
+            Some("var(--syntax-keyword)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "bump"),
+            Some("var(--syntax-callable)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "is_integer"),
+            Some("var(--syntax-callable)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "clamp()"),
+            Some("var(--syntax-callable)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "Demo.Counter"),
+            Some("var(--syntax-type)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "Kernel"),
+            Some("var(--syntax-type)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "@limit 10"),
+            Some("var(--syntax-meta)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "10\n"),
+            Some("var(--syntax-number)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, ":error"),
+            Some("var(--syntax-string)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "\"full"),
+            Some("var(--syntax-string)")
+        );
+        // Interpolations are not string-coloured.
+        assert_eq!(kind_at(tokens, elixir, "value}"), None);
+        // Doc attributes and their strings read as documentation.
+        assert_eq!(
+            kind_at(tokens, elixir, "@moduledoc"),
+            Some("var(--syntax-comment)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "\"Counts"),
+            Some("var(--syntax-comment)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "# Adds"),
+            Some("var(--syntax-comment)")
+        );
+        assert_eq!(
+            kind_at(tokens, elixir, "_opts"),
+            Some("var(--syntax-comment)")
+        );
+        // Plain variables keep the default colour.
+        assert_eq!(kind_at(tokens, elixir, "value <"), None);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        // `do … end` folds from the end of its opening line to its `end`.
+        let (from, to) = (elixir.find('\n').unwrap(), elixir.rfind("end").unwrap());
+        assert!(analysis.folds.iter().any(|f| f.from == from && f.to == to));
+        assert!(
+            Session::new("mix.exs").is_some(),
+            "scripts use the same grammar"
+        );
+    }
+
+    /// Tokens of a fresh pass over `after`, which an incremental pass from
+    /// `before` must reproduce.
+    fn elixir_incremental(before: &str, after: &str) -> Vec<Token> {
+        let mut session = Session::new("a.ex").unwrap();
+        session.analyze(before, None);
+        let incremental = session.analyze(after, None).tokens;
+        let fresh = Session::new("a.ex").unwrap().analyze(after, None).tokens;
+        assert_eq!(normalized(&incremental), normalized(&fresh), "{after}");
+        fresh
+    }
+
+    #[test]
+    fn elixir_doc_heredocs_follow_their_attribute_incrementally() {
+        // Only the attribute's name changes, on a line the heredoc's body is
+        // not on; the body is documentation under `@moduledoc` alone.
+        let doc = "defmodule Demo do\n  @moduledoc \"\"\"\n  Counts things.\n  \"\"\"\n\n  def run, do: :ok\nend\n";
+        let plain = doc.replace("moduledoc", "otherattr");
+        // One update that renames two attributes is a single edit across both.
+        let docs = "defmodule Demo do\n  @moduledoc \"\"\"\n  Counts things.\n  \"\"\"\n\n  @doc \"\"\"\n  Runs.\n  \"\"\"\n  def run, do: :ok\nend\n";
+        let plains = docs
+            .replace("moduledoc", "otherattr")
+            .replace("@doc", "@note");
+        for (documented, plain) in [(doc, plain.as_str()), (docs, plains.as_str())] {
+            for body in ["Counts", "Runs"] {
+                if !documented.contains(body) {
+                    continue;
+                }
+                let tokens = elixir_incremental(documented, plain);
+                assert_eq!(kind_at(&tokens, plain, body), Some("var(--syntax-string)"));
+                let tokens = elixir_incremental(plain, documented);
+                assert_eq!(
+                    kind_at(&tokens, documented, body),
+                    Some("var(--syntax-comment)")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn elixir_definition_names_follow_their_keyword_incrementally() {
+        // The name is a definition only under a `def`-family keyword, and is
+        // not on the keyword's line here.
+        let def = "defmodule Demo do\n  def(\n    run\n  ) do\n    :ok\n  end\nend\n";
+        let call = def.replace("def(", "xyz(");
+        let tokens = elixir_incremental(def, &call);
+        assert_eq!(kind_at(&tokens, &call, "run"), None);
+        let tokens = elixir_incremental(&call, def);
+        assert_eq!(kind_at(&tokens, def, "run"), Some("var(--syntax-callable)"));
     }
 
     #[test]
