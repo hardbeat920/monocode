@@ -4588,6 +4588,7 @@ impl TranscriptView {
                 div()
                     .id(("code-scroll", ix))
                     .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
                     .w_full()
                     .py(px(10.))
                     .pr_2()
